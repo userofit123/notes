@@ -55,3 +55,18 @@ jobs:
         run: cd android && npm ci && npm run sync
       - name: Compile the debug build
         run: cd android/android && chmod +x gradlew && ./gradlew assembleDebug
+      # The signed build the release makes, when the repository has the signing secrets. Nothing is published.
+      - name: Check the signed build
+        working-directory: android/android
+        env:
+          KEYSTORE_B64: ${{ secrets.NOTES_KEYSTORE_B64 }}
+          NOTES_KEYSTORE_PASSWORD: ${{ secrets.NOTES_KEYSTORE_PASSWORD }}
+          NOTES_KEY_ALIAS: ${{ secrets.NOTES_KEY_ALIAS }}
+          NOTES_KEY_PASSWORD: ${{ secrets.NOTES_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::warning::No signing secrets: releases get a debug APK"; exit 0; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/notes.jks"
+          export NOTES_KEYSTORE="$RUNNER_TEMP/notes.jks"
+          ./gradlew assembleRelease
+          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | head -3
+          rm -f "$RUNNER_TEMP/notes.jks"
