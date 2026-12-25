@@ -278,3 +278,33 @@ select.fld-in:disabled { opacity: .6; }
 .nb-linkstate .icon { color: var(--acc); }
 .nb-linkstate.changed, .nb-linkstate.failed { color: var(--down-fg); }
 .nb-missing { color: var(--down-fg); }
+
+/* ---- the phone's sidebar: the folders slide over the notes from the start edge ---- */
+.nb .nb-scrim { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, #000 36%, transparent); opacity: var(--nb-scrim, 1); -webkit-tap-highlight-color: transparent; }
+.nb .n-nav.nb-drawer { position: fixed; inset-block: 0; inset-inline-start: 0; z-index: 41; flex: none;
+  width: min(86vw, 320px); padding-top: calc(var(--st, 0px) + 12px); padding-bottom: calc(var(--sb, 0px) + 24px); padding-inline-start: calc(var(--sl, 0px) + 12px);
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  background: var(--bg); border-inline-end: 1px solid var(--ol); border-start-end-radius: 20px; border-end-end-radius: 20px;
+  box-shadow: 0 12px 40px color-mix(in srgb, #000 22%, transparent); }
+.nb .n-nav.nb-drawer.dragging { transition: none !important; }
+.nb .nb-drawer .n-navhead { padding-inline-end: 0; }
+.nb .nb-drawer .n-navbtns { width: 100%; }
+.nb .nb-drawer .n-navbtns .n-addbtn { margin-inline-end: auto; }
+.nb .nb-side-btn { margin-inline-start: -8px; flex: none; }
+.nb-drawer-enter-active { transition: translate var(--dur-3) var(--ease-drawer); }
+.nb-drawer-leave-active { transition: translate calc(var(--dur-3) * .7) var(--ease-drawer); }
+.nb-drawer-enter-from, .nb-drawer-leave-to { translate: -100% 0; }
+:root[dir=rtl] :is(.nb-drawer-enter-from, .nb-drawer-leave-to) { translate: 100% 0; }
+.nb-fade-enter-active { transition: opacity var(--dur-3) var(--ease-out); }
+.nb-fade-leave-active { transition: opacity calc(var(--dur-3) * .7) var(--ease-out); }
+.nb-fade-enter-from, .nb-fade-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .nb-drawer-enter-from, .nb-drawer-leave-to, :root[dir=rtl] :is(.nb-drawer-enter-from, .nb-drawer-leave-to) { translate: 0 0; opacity: 0; }
+  .nb-drawer-enter-active, .nb-drawer-leave-active { transition: opacity 160ms ease-out; }
+}
+
+/* Phone: every icon button is a 44px touch target; the drawn circle stays its size, the area around it takes the tap */
+.nb.is-phone :is(.n-lhead, .n-navhead, .n-rbar, .nb-tools, .nb-tabs) .ib:not(.n-more, .nb-twist) { position: relative; }
+.nb.is-phone .ib::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; border-radius: 999px; }
+.nb.is-phone .n-search input { height: 44px; }
+.nb.is-phone .nb-side-btn { width: 44px; height: 44px; }

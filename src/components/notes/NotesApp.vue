@@ -65,12 +65,51 @@ const browse = computed(() => view.value === "browse");
 function setView(v) { view.value = v; localStorage.setItem(VIEW, v); if (v === "browse" && win.nlevel === 0) win.nlevel = 1; }
 addEventListener("notes:view", (e) => setView(e.detail)); // (Settings, Notes)
 const note = computed(() => noteById(win.nitem));
-const lvl = computed(() => { const l = win.nlevel === 2 && !note.value ? 1 : win.nlevel; return browse.value ? Math.max(1, l) : l; });
-const shows = (lv) => (props.solo ? lv === 2 : browse.value && lv === 0 ? false : stack.value ? lvl.value === lv : lv > 0 || !slim.value);
+// On a phone the folders are a sidebar that slides over the notes (the button at the top left), not a page of their own.
+const drawer = ref(false);
+const lvl = computed(() => { const l = win.nlevel === 2 && !note.value ? 1 : win.nlevel; return browse.value || stack.value ? Math.max(1, l) : l; });
+const shows = (lv) => (props.solo ? lv === 2 : stack.value && lv === 0 ? drawer.value : browse.value && lv === 0 ? false : stack.value ? lvl.value === lv : lv > 0 || !slim.value);
 const dir = ref("fwd");
 watch(() => win.nlevel, (n, o) => (dir.value = n > o ? "fwd" : "back"));
 const push = computed(() => (stack.value ? (dir.value === "fwd" ? "m-push-fwd" : "m-push-back") : "n-none"));
-const paneClass = (lv) => stack.value && { "m-push-top": lvl.value === lv, "m-push-under": lvl.value === lv + 1 };
+const paneClass = (lv) => stack.value && lv > 0 && { "m-push-top": lvl.value === lv, "m-push-under": lvl.value === lv + 1 };
+watch(stack, (on) => { if (!on) drawer.value = false; });
+watch(() => [lvl.value, win.nbox], () => { drawer.value = false; });
+useBack(() => drawer.value, () => { drawer.value = false; });
+const navEl = ref(null), sideBtn = ref(null);
+watch(drawer, async (on) => {
+  await nextTick();
+  if (on) navEl.value?.querySelector(".n-box[aria-current], .n-box")?.focus({ preventScroll: true });
+  else if (stack.value && navEl.value?.contains(document.activeElement)) sideBtn.value?.focus({ preventScroll: true });
+});
+// A flick or a drag toward its own edge closes the sidebar; it follows the finger meanwhile.
+let swipe = null;
+function swipeStart(e) {
+  if (!drawer.value || swipe || (e.pointerType === "mouse" && e.button !== 0)) return;
+  swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, on: false };
+}
+function swipeMove(e) {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const rtl = getComputedStyle(navEl.value).direction === "rtl";
+  const dx = (e.clientX - swipe.x) * (rtl ? -1 : 1), dy = e.clientY - swipe.y;
+  if (!swipe.on) {
+    if (Math.abs(dx) < 8 || Math.abs(dy) > Math.abs(dx)) { if (Math.abs(dy) > 10) swipe = null; return; }
+    swipe.on = true; navEl.value.setPointerCapture?.(e.pointerId); navEl.value.classList.add("dragging");
+  }
+  swipe.dx = Math.min(0, dx);
+  const w = navEl.value.offsetWidth || 1;
+  navEl.value.style.translate = `${(rtl ? -1 : 1) * swipe.dx}px 0`;
+  navEl.value.parentElement?.style.setProperty("--nb-scrim", String(1 + swipe.dx / w));
+}
+function swipeEnd(e) {
+  if (!swipe || e.pointerId !== swipe.id) return;
+  const { dx, t, on } = swipe; swipe = null;
+  if (!on) return;
+  const el = navEl.value, w = el.offsetWidth || 1;
+  el.classList.remove("dragging");
+  el.style.translate = ""; el.parentElement?.style.removeProperty("--nb-scrim");
+  if (-dx > w / 3 || -dx / Math.max(1, performance.now() - t) > 0.11) drawer.value = false;
+}
 
 // ---- folders ----
 // Folders, and subfolders one level down (a subfolder's parent is a top folder).
@@ -127,8 +166,8 @@ async function removeFolder(f) {
 }
 // Back: up a level; in the browser, up a folder too
 const upFolder = () => (browse.value && lvl.value === 1 && inFolder.value ? inFolder.value : null);
-useBack(() => (stack.value || upFolder()) && (lvl.value > (browse.value ? 1 : 0) || upFolder()) && `${lvl.value}:${inFolder.value ?? ""}`,
-  () => { if (lvl.value === 1 && upFolder()) { dir.value = "back"; pick(parentOf(inFolder.value)); } else win.nlevel = Math.max(browse.value ? 1 : 0, lvl.value - 1); });
+useBack(() => (stack.value || upFolder()) && (lvl.value > (browse.value || stack.value ? 1 : 0) || upFolder()) && `${lvl.value}:${inFolder.value ?? ""}`,
+  () => { if (lvl.value === 1 && upFolder()) { dir.value = "back"; pick(parentOf(inFolder.value)); } else win.nlevel = Math.max(browse.value || stack.value ? 1 : 0, lvl.value - 1); });
 const editing = ref(null); // the folder whose settings are open (FolderSettings.vue)
 const folderMenu = (e, f, opts) => openMenu(e, [
   !f.parent ? { label: "New folder inside…", icon: "plus", run: async () => { const id = await addFolder(f.id); if (id) pick(id); } } : null,
@@ -384,29 +423,31 @@ function onKey(e) {
 
 <template>
   <div ref="root" class="panes nb" :class="{ stack, 'm-push': stack, 'is-phone': phone, slim, browse, solo: !!solo, split: !!beside }" tabindex="-1" @keydown="onKey">
-    <Transition :name="push" :css="stack">
-    <nav v-show="shows(0)" class="n-nav" :class="[paneClass(0), { twisty: tops.some((t) => subsOf(t.id).length) }]" aria-label="Folders">
+    <Transition name="nb-fade"><div v-if="stack && drawer" class="nb-scrim" aria-hidden="true" @click="drawer = false" /></Transition>
+    <Transition name="nb-drawer" :css="stack">
+    <nav v-show="shows(0)" ref="navEl" class="n-nav" :class="{ twisty: tops.some((t) => subsOf(t.id).length), 'nb-drawer': stack }" aria-label="Folders"
+         :role="stack ? 'dialog' : undefined" :aria-modal="stack ? 'true' : undefined"
+         @pointerdown="stack && swipeStart($event)" @pointermove="stack && swipeMove($event)" @pointerup="stack && swipeEnd($event)" @pointercancel="stack && swipeEnd($event)">
       <div class="n-navhead"><div class="n-navbtns">
         <button class="btn tonal sm n-addbtn" @click="newFolder(null)"><Icon name="plus" :size="16" />New folder</button>
-        <button class="ib" aria-label="Show as tiles, like a file browser" data-tip="Browser view" @click="setView('browse')"><Icon name="grid" :size="19" /></button>
-        <button class="ib" aria-label="Settings" data-tip="Settings · Ctrl+," @click="emit('settings')"><Icon name="settings" :size="20" /></button>
+        <button v-if="!stack" class="ib" aria-label="Show as tiles, like a file browser" data-tip="Browser view" @click="setView('browse')"><Icon name="grid" :size="19" /></button>
+        <button class="ib" aria-label="Settings" data-tip="Settings · Ctrl+," @click="drawer = false; emit('settings')"><Icon name="settings" :size="20" /></button>
+        <button v-if="stack" class="ib" aria-label="Close the folders" @click="drawer = false"><Icon name="close" :size="20" /></button>
       </div></div>
       <div class="n-boxes">
-        <button class="n-box" :class="{ on: !stack && !inFolder }" :aria-current="!stack && !inFolder ? 'true' : undefined" @click="pick(null)">
+        <button class="n-box" :class="{ on: !inFolder }" :aria-current="!inFolder ? 'true' : undefined" @click="pick(null)">
           <span class="n-bi"><Icon name="inbox" :size="18" /></span><span class="n-bn">All notes</span><span v-if="all.length" class="n-count">{{ all.length }}</span>
-          <Icon v-if="stack" name="chevron" :size="16" class="n-chev" />
         </button>
       </div>
       <template v-for="t in tops" :key="t.id">
         <template v-for="f in [t, ...(closed.has(t.id) ? [] : subsOf(t.id))]" :key="f.id">
           <div class="n-src nb-fold" :class="{ sub: f.parent }" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
-            <button class="n-box" :class="{ on: !stack && inFolder === f.id }" :aria-current="!stack && inFolder === f.id ? 'true' : undefined" @click="pick(f.id)">
+            <button class="n-box" :class="{ on: inFolder === f.id }" :aria-current="inFolder === f.id ? 'true' : undefined" @click="pick(f.id)">
               <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-bn" dir="auto">{{ f.name }}</span>
               <Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" :aria-label="folderShut(f.id) ? 'Locked' : 'Unlocked'" />
               <Icon v-if="f.link" name="linkfile" :size="13" class="nb-lk" :aria-label="`Linked folder: ${f.link.name}`" />
               <span v-if="countIn(f.id) && !folderShut(f.id)" class="n-count">{{ countIn(f.id) }}</span>
-              <Icon v-if="stack" name="chevron" :size="16" class="n-chev" />
-            </button>
+                </button>
             <button v-if="!f.parent && subsOf(f.id).length" class="ib sm nb-twist" :class="{ shut: closed.has(f.id) }" :aria-expanded="!closed.has(f.id)" :aria-label="`${closed.has(f.id) ? 'Show' : 'Hide'} the folders in ${f.name}`" @click.stop="toggleOpen(f.id)"><Icon name="chevron" :size="14" /></button>
             <button class="ib n-more" :aria-label="`More for ${f.name}`" aria-haspopup="menu" data-tip="More" @click="folderMenu($event, f, below($event))"><Icon name="more" :size="16" /></button>
           </div>
@@ -422,8 +463,7 @@ function onKey(e) {
     <section v-show="shows(1)" class="n-list" :class="[paneClass(1), { dropping }]" :aria-label="boxName"
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop">
       <div class="n-lhead">
-        <button v-if="stack && !browse" class="s-back" @click="win.nlevel = 0"><Icon name="chevron" :size="18" class="flip" />Folders</button>
-        <button v-else-if="stack && browse && inFolder" class="s-back" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="18" class="flip" />{{ folderName(parentOf(inFolder)) ?? "Notes" }}</button>
+        <button v-if="stack && browse && inFolder" class="s-back" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="18" class="flip" />{{ folderName(parentOf(inFolder)) ?? "Notes" }}</button>
         <!-- the browser: where you are, each step a way back to it -->
         <nav v-if="browse && !stack && inFolder" class="nb-crumbs" aria-label="Where you are">
           <template v-for="(c, i) in crumbs" :key="c.id ?? 'top'">
@@ -433,6 +473,7 @@ function onKey(e) {
           </template>
         </nav>
         <div class="n-ltitle">
+          <button v-if="stack" ref="sideBtn" class="ib nb-side-btn" aria-label="Folders" :aria-expanded="drawer" data-tip="Folders" @click="drawer = true"><Icon name="sidebar" :size="20" /></button>
           <button v-if="slim && !browse" class="nb-pick" aria-haspopup="menu" @click="pickMenu"><h2 dir="auto">{{ boxName }}</h2><Icon name="chevron" :size="16" class="nb-down" /></button>
           <h2 v-else dir="auto">{{ boxName }}</h2>
           <button v-if="inFolder" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
