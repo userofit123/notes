@@ -167,7 +167,13 @@ export function startUpdateCheck() {
     await lookForUpdate();
     // (a newer version where the app can't update itself: the update bar says so, with Get it)
   };
-  const byItself = async () => auto.check && (auto.data || !(await onMobileData())) && look();
+  let last = 0;
+  const byItself = async () => { if (!auto.check || (!auto.data && (await onMobileData()))) return; last = Date.now(); await look(); };
   setTimeout(byItself, 8000);
   setInterval(byItself, 12 * 3600_000);
+  // An app left open, or kept in the background by the phone, for days: it looks again when it comes back into view
+  // or online, at most once an hour.
+  const again = () => { if (document.visibilityState === "visible" && Date.now() - last > 3600_000 && self.state !== "downloading") byItself(); };
+  document.addEventListener("visibilitychange", again);
+  addEventListener("online", again);
 }

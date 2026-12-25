@@ -186,9 +186,10 @@
 .panes .n-first h2 { font-size: var(--fs-h1); letter-spacing: -.02em; text-wrap: balance; }
 .n-first-help { max-width: 42ch; color: var(--tx2); line-height: 1.5; text-wrap: pretty; }
 .n-first .err { max-width: 460px; }
+.n-first .upd { text-align: start; }
 
 /* ----- narrow window or phone: one pane at a time ----- */
-.panes.stack > * { flex: 1; width: auto; border: 0; }
+.panes.stack > :not(.upd) { flex: 1; width: auto; border: 0; }
 .panes.stack .s-back { margin: 0; margin-inline-start: -6px; }
 .panes.stack .n-lhead .s-back { justify-self: start; }
 .panes.is-phone .n-nav { padding: 12px 12px 40px; }

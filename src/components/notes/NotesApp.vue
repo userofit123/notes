@@ -203,6 +203,7 @@ function onKey(e) {
         <button class="btn tonal" @click="add('plain')">New Markdown note</button>
       </div>
       <button class="ib nb-firstset" aria-label="Settings" data-tip="Settings" @click="emit('settings')"><Icon name="settings" :size="20" /></button>
+      <UpdateNotice bar @settings="emit('settings', 'about')" />
     </section>
 
     <template v-else>
