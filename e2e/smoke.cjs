@@ -38,7 +38,7 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.waitForTimeout(600);
   s = await onServer(d);
   check("the folder is on the server", s.folders.some((f) => f.name === "Recipes"), s.folders);
-  await d.locator(".n-ltools .ib[aria-label='Choose the kind of note']").click();
+  await d.locator(".n-ltools .ib[aria-label='More things to make']").click();
   await d.getByText("Markdown note", { exact: true }).click();
   await d.locator(".nb-title").fill("Ideas");
   await d.locator(".nb-plain").fill("# Plans\n\n- one\n- two");
