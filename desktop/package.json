@@ -7,7 +7,7 @@
   "description": "Notes for Linux, Windows and Mac",
   "private": true,
   "main": "main.js",
-  "desktopName": "notes.desktop",
+  "desktopName": "io.github.userofit123.notes.desktop",
   "author": "userofit123",
   "scripts": {
     "start": "node prepare.mjs && electron .",
@@ -56,7 +56,8 @@
       "category": "Office",
       "icon": "icons",
       "executableName": "notes",
-      "maintainer": "userofit123 <45289144+userofit123@users.noreply.github.com>"
+      "maintainer": "userofit123 <45289144+userofit123@users.noreply.github.com>",
+      "syncDesktopName": true
     },
     "win": {
       "target": [
@@ -80,7 +81,8 @@
     "rpm": {
       "fpm": [
         "--rpm-rpmbuild-define",
-        "_build_id_links none"
+        "_build_id_links none",
+        "linux/io.github.userofit123.notes.metainfo.xml=/usr/share/metainfo/io.github.userofit123.notes.metainfo.xml"
       ]
     },
     "publish": {
@@ -88,6 +90,11 @@
       "owner": "userofit123",
       "repo": "notes",
       "releaseType": "release"
+    },
+    "deb": {
+      "fpm": [
+        "linux/io.github.userofit123.notes.metainfo.xml=/usr/share/metainfo/io.github.userofit123.notes.metainfo.xml"
+      ]
     }
   }
 }

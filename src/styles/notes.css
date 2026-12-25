@@ -111,7 +111,9 @@ html.phone .s-back { height: 44px; }
 .nb .n-navhead .ib { flex: none; }
 /* the first note's welcome keeps Settings in reach, in its corner */
 /* the note pane's bar with no note open: the same height, so the panes' tops line up */
-.nb-emptybar { flex: none; }
+.nb-emptybar { flex: none; border-bottom-color: transparent; }
+/* With no note open the bar holds nothing but the window buttons: no glass of its own */
+.nb-emptybar::before { content: none; }
 
 /* The installed desktop app (no system title bar, app.css: html.frameless): the panes' top bars move the window when
    dragged, and the window buttons sit over the end of the last pane's bar, which keeps room for them. */

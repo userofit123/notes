@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What app stores (GNOME Software, KDE Discover) show for the installed Notes. Its id is the desktop file's name, so
+     they never take Notes for another app of the same name. -->
+<component type="desktop-application">
+  <id>io.github.userofit123.notes</id>
+  <name>Notes</name>
+  <summary>Notes on your own server, or on this computer</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary=https://polyformproject.org/licenses/noncommercial/1.0.0/</project_license>
+  <developer id="io.github.userofit123">
+    <name>userofit123</name>
+  </developer>
+  <description>
+    <p>Rich and Markdown notes with folders, pictures and encryption. Keep them on your own server, or on this computer
+      with no server at all. Notes work offline and update themselves.</p>
+  </description>
+  <launchable type="desktop-id">io.github.userofit123.notes.desktop</launchable>
+  <url type="homepage">https://github.com/userofit123/notes</url>
+  <url type="bugtracker">https://github.com/userofit123/notes/issues</url>
+  <categories>
+    <category>Office</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>
