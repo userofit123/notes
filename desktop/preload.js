@@ -9,6 +9,8 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   // "maximize" (or restore) | "close"); winState() is { max, focused }, and on("win-state") tells each change.
   frameless: true,
   win: (a) => ipcRenderer.send("win", a),
+  // a note in a window of its own
+  noteWindow: (id) => ipcRenderer.send("note-window", id),
   winState: () => ipcRenderer.sendSync("win-state"),
   // The local account's server on this computer: { url, token }, or null (src/core/accounts.js).
   local: ipcRenderer.sendSync("local-server"),

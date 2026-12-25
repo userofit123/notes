@@ -1,0 +1,31 @@
+// The settings of the notes, in layers: the account's (the defaults for everything), each folder's and subfolder's, and
+// each note's. A folder or note that doesn't set one takes its parent's ("Same as …"); the closest layer that sets it wins.
+// How things look, the view and the fingerprint are this device's own (core/theme.js, the view toggle, core/locks.js).
+// server/notebook.js checks the same shapes (test/settings.test.js keeps the two alike).
+
+// The account's defaults, as a new account starts.
+export const ACCOUNT = { offline: true, type: "rich", sort: "edited", encrypt: true, lock: "none", autolock: 5 };
+// What a folder or subfolder may set (absent: the same as its parent). lock: "none" (open), "app" (Notes' own lock:
+// the Notes password or the fingerprint) or "own" (a password of its own).
+export const FOLDER = { offline: [true, false], type: ["rich", "plain"], sort: ["edited", "created", "name"], encrypt: [true, false], lock: ["none", "app", "own"], color: [0, 1, 2, 3, 4, 5, 6, 7] };
+// What a note may set.
+export const NOTE = { offline: [true, false], lock: ["none", "app", "own"] };
+const ACCOUNT_OK = { offline: [true, false], type: FOLDER.type, sort: FOLDER.sort, encrypt: [true, false], lock: ["none", "app"], autolock: [0, 1, 5, 15, 60] };
+
+const pickFrom = (allowed, s) => Object.fromEntries(Object.entries(allowed).filter(([k, ok]) => s && Object.hasOwn(s, k) && ok.includes(s[k])).map(([k]) => [k, s[k]]));
+export const cleanFolderSet = (s) => pickFrom(FOLDER, s);
+export const cleanNoteSet = (s) => pickFrom(NOTE, s);
+export const cleanAccount = (s) => ({ ...ACCOUNT, ...pickFrom(ACCOUNT_OK, s) });
+
+// A folder and the folder it's in (subfolders go one level deep): nearest first.
+export function chainOf(id, folders) {
+  const byId = (x) => (x ? folders.find((f) => f.id === x && !f.gone) : null);
+  const f = byId(id), p = f ? byId(f.parent) : null;
+  return [f, p].filter(Boolean);
+}
+// The value in force for a key, and where it comes from: { value, from } (from: "note", a folder's name, or "account").
+export function effective(key, { folder = null, folders = [], account = ACCOUNT, note = null } = {}) {
+  if (note?.set && Object.hasOwn(note.set, key)) return { value: note.set[key], from: "note" };
+  for (const f of chainOf(folder, folders)) if (f.set && Object.hasOwn(f.set, key)) return { value: f.set[key], from: f.name, folder: f.id };
+  return { value: (account ?? ACCOUNT)[key] ?? ACCOUNT[key], from: "account" };
+}

@@ -1,6 +1,9 @@
-// The Notes app's text: which formatting a rich note has, and its way to Markdown and back. Notes are kept as
-// Markdown; the editor (components/notebook/NoteEditor.vue) and the tests use this same list, so what is saved is what is
-// shown. Only what is listed here ever reaches the page: raw HTML in a note is read into these pieces or dropped.
+// The Notes app's text: which formatting a note has, and its way to Markdown and back. A Markdown note is kept as
+// Markdown (shown with formatting() in its preview). A rich note is a full document, kept as HTML (documentFormatting():
+// fonts, sizes, colours, highlight, underline, alignment, tables…); one written before that is Markdown, read as such
+// and kept as HTML from its next change. The editor (components/notes/NoteEditor.vue) and the tests use these same
+// lists, so what is saved is what is shown. Only what is listed here ever reaches the page: anything else in a note's
+// HTML is read into these pieces or dropped.
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import { TaskList, TaskItem } from "@tiptap/extension-list";
@@ -8,6 +11,13 @@ import { TableKit } from "@tiptap/extension-table";
 import Paragraph from "@tiptap/extension-paragraph";
 import Heading from "@tiptap/extension-heading";
 import { Markdown, MarkdownManager } from "@tiptap/markdown";
+import Underline from "@tiptap/extension-underline";
+import { TextStyle, Color, FontFamily, FontSize } from "@tiptap/extension-text-style";
+import Highlight from "@tiptap/extension-highlight";
+import TextAlign from "@tiptap/extension-text-align";
+import Subscript from "@tiptap/extension-subscript";
+import Superscript from "@tiptap/extension-superscript";
+import { generateHTML, generateJSON } from "@tiptap/core";
 import { safeLink, safePicture } from "./notebook.js";
 
 const Picture = Image.extend({
@@ -47,6 +57,46 @@ export const formatting = ({ picture = Picture } = {}) => [
   Markdown.configure({ markedOptions: { gfm: true } }),
 ];
 export { Picture };
+
+// The fonts and sizes a rich note offers (the toolbar's lists). A font is a stack, so it shows on every device.
+export const FONTS = { Default: null, Sans: "Inter Variable, system-ui, sans-serif", Serif: "Georgia, 'Times New Roman', serif", Mono: "ui-monospace, 'Cascadia Code', Menlo, monospace", Rounded: "ui-rounded, 'Nunito', system-ui, sans-serif", Handwriting: "'Segoe Print', 'Bradley Hand', cursive" };
+export const SIZES = ["12px", "14px", "16px", "18px", "20px", "24px", "30px", "36px"];
+// Colours for text and highlight, as names a person knows, readable on light and dark
+export const COLORS = { Red: "#e5484d", Orange: "#f76b15", Yellow: "#d6a100", Green: "#30a46c", Teal: "#12a594", Blue: "#0090ff", Purple: "#8e4ec6", Pink: "#d6409f", Grey: "#8b8d98" };
+export const MARKS = { Yellow: "#ffe36b", Green: "#a6eec3", Blue: "#a8d8ff", Pink: "#ffc2e0", Orange: "#ffcf9e", Purple: "#dcc6ff" };
+
+// A rich note, as a full document.
+export const documentFormatting = ({ picture = Picture } = {}) => [
+  ...formatting({ picture }),
+  Underline,
+  TextStyle, Color, FontFamily, FontSize,
+  Highlight.configure({ multicolor: true }),
+  TextAlign.configure({ types: ["heading", "paragraph"] }),
+  Subscript, Superscript,
+];
+
+// Is this text HTML (a rich note written as a document), or Markdown (a Markdown note, or a rich note from before)?
+export const isHtml = (s) => /^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|hr|div|img)\b/i.test(String(s ?? ""));
+// A rich note's HTML, as Markdown (Copy as Markdown, switching it to a Markdown note): what Markdown can't say
+// (colours, fonts, underline, alignment) goes.
+export function htmlToMarkdown(html) {
+  if (!isHtml(html)) return String(html ?? "");
+  const ext = documentFormatting();
+  const m = new MarkdownManager({ extensions: ext, markedOptions: { gfm: true } });
+  return m.serialize(generateJSON(html, ext)).replace(/(?:\s|&nbsp;)+$/, "");
+}
+// Markdown as a rich note's HTML (a Markdown note switched to rich, a Markdown file added as a rich note).
+export function markdownToHtml(md) {
+  if (isHtml(md)) return md;
+  const ext = documentFormatting();
+  const m = new MarkdownManager({ extensions: ext, markedOptions: { gfm: true } });
+  return generateHTML(m.parse(String(md ?? "")), ext);
+}
+// Some HTML (a file, a page) as a rich note's: only what a rich note has stays.
+export function cleanHtml(html) {
+  const ext = documentFormatting();
+  return generateHTML(generateJSON(String(html ?? ""), ext), ext);
+}
 
 // A text read as rich and written back, to see what would be lost on the way (lib/notebook.js losesWords).
 export function throughRich(md) {

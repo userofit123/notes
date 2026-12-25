@@ -209,13 +209,15 @@ useBack(() => menu.open, closeMenu);
           <!-- a line that says why there is nothing to choose (an empty submenu) -->
           <component :is="it.why ? 'button' : 'div'" v-else-if="it.note" class="ctx-note" :type="it.why ? 'button' : null" :role="it.why ? 'menuitem' : 'presentation'" :tabindex="it.why ? -1 : null" :data-why="it.why || null" :data-why-open="it.why ? '' : null">{{ it.note }}</component>
           <button v-else-if="inPlace" role="menuitem" tabindex="-1" :class="{ danger: it.danger }" @click="run(it, $event)">
-            <span v-if="it.icon === null" class="icon ctx-noic" aria-hidden="true" />
+            <span v-if="it.swatch" class="icon ctx-sw" :style="{ '--sw': it.swatch }" aria-hidden="true" />
+            <span v-else-if="it.icon === null" class="icon ctx-noic" aria-hidden="true" />
             <Icon v-else :name="it.icon ?? 'app'" :size="17" /><span class="ctx-l">{{ it.label }}</span>
           </button>
           <button v-else :role="it.checked !== undefined ? 'menuitemcheckbox' : 'menuitem'" :aria-checked="it.checked" tabindex="-1" :data-n="n" :aria-keyshortcuts="it.keys" :class="{ danger: it.danger, open: sub?.n === n }"
                   :aria-haspopup="it.items ? 'menu' : undefined" :aria-expanded="it.items ? sub?.n === n : undefined"
                   @click="run(it, $event, n)" @pointerenter="hover(n, $event)">
-            <svg v-if="it.glyph" class="icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="GLYPH[it.glyph]" /></svg>
+            <span v-if="it.swatch" class="icon ctx-sw" :style="{ '--sw': it.swatch }" aria-hidden="true" />
+            <svg v-else-if="it.glyph" class="icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="GLYPH[it.glyph]" /></svg>
             <span v-else-if="it.icon === null" class="icon ctx-noic" aria-hidden="true" />
             <Icon v-else :name="it.icon ?? 'app'" :size="17" /><span class="ctx-l">{{ it.label }}</span>
             <kbd v-if="it.hint" class="ctx-k" aria-hidden="true">{{ it.hint }}</kbd>
@@ -230,7 +232,8 @@ useBack(() => menu.open, closeMenu);
           <hr v-if="it === '-'" />
           <component :is="it.why ? 'button' : 'div'" v-else-if="it.note" class="ctx-note" :type="it.why ? 'button' : null" :role="it.why ? 'menuitem' : 'presentation'" :tabindex="it.why ? -1 : null" :data-why="it.why || null" :data-why-open="it.why ? '' : null">{{ it.note }}</component>
           <button v-else role="menuitem" tabindex="-1" :class="{ danger: it.danger }" :aria-keyshortcuts="it.keys" @click="run(it, $event)">
-            <svg v-if="it.glyph" class="icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="GLYPH[it.glyph]" /></svg>
+            <span v-if="it.swatch" class="icon ctx-sw" :style="{ '--sw': it.swatch }" aria-hidden="true" />
+            <svg v-else-if="it.glyph" class="icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="GLYPH[it.glyph]" /></svg>
             <span v-else-if="it.icon === null" class="icon ctx-noic" aria-hidden="true" />
             <Icon v-else :name="it.icon ?? 'app'" :size="17" /><span class="ctx-l">{{ it.label }}</span>
             <kbd v-if="it.hint" class="ctx-k" aria-hidden="true">{{ it.hint }}</kbd>

@@ -84,6 +84,25 @@ function createWindow() {
   win.loadFile(INDEX);
 }
 
+// A note in a window of its own (its menu's "Open in a new window"): the same page, showing just that note.
+const notesWindows = new Set();
+function openNoteWindow(id) {
+  const w = new BrowserWindow({
+    width: 760, height: 820, minWidth: 380, minHeight: 400, show: false, title: NAME, icon: path.join(__dirname, "icon.png"),
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#111218" : "#faf7ff", autoHideMenuBar: true, frame: false,
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false },
+  });
+  notesWindows.add(w);
+  w.once("ready-to-show", () => w.show());
+  w.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
+  w.webContents.on("will-navigate", (e, url) => { if (url.split(/[?#]/)[0] !== appIndex) { e.preventDefault(); openOutside(url); } });
+  const tell = () => { if (!w.isDestroyed()) w.webContents.send("win-state", { max: w.isMaximized() || w.isFullScreen(), focused: w.isFocused() }); };
+  for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "focus", "blur"]) w.on(ev, tell);
+  w.on("closed", () => notesWindows.delete(w));
+  w.loadFile(INDEX, { hash: "note=" + id });
+}
+ipcMain.on("note-window", (e, id) => { if (fromApp(e) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(id))) openNoteWindow(id); });
+
 // Start with the computer. Windows and Mac: the system's login items. Linux: a file in ~/.config/autostart.
 const linuxAutostart = path.join(os.homedir(), ".config", "autostart", "notes.desktop");
 function getAutostart() {

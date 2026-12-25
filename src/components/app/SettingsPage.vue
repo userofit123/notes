@@ -9,6 +9,8 @@ import LookSection from "./LookSection.vue";
 import AccountSection from "./AccountSection.vue";
 import AboutSection from "./AboutSection.vue";
 import BackupSection from "./BackupSection.vue";
+import NotesSection from "./NotesSection.vue";
+import SecuritySection from "./SecuritySection.vue";
 
 // One place for every setting, in pages: how it looks, the account, backups, and about Notes. Each page's sections are
 // listed under it in the side, to go straight to one. The gear and Ctrl+, open it where it was last left.
@@ -16,6 +18,8 @@ const props = defineProps({ tab: { type: String, default: "" } });
 const emit = defineEmits(["close"]);
 // (parts: the sections' headings, as each page writes them)
 const TABS = [
+  { id: "notes", label: "Notes", icon: "file", about: "The defaults for every folder and note. A folder or note can set its own.", parts: ["Defaults", "On this device"] },
+  { id: "security", label: "Security", icon: "lock", about: "Encryption, and locking Notes, folders and notes.", parts: ["Encryption", "Locks"] },
   { id: "look", label: "Appearance", icon: "palette", about: "Light or dark, colours, wallpaper and motion.", parts: ["Colours", "Wallpaper", "Surfaces and shapes", "Motion"] },
   { id: "account", label: "Account", icon: "user", about: "Your sign-in and where your notes are kept.", parts: ["Your account", "Where your notes are kept"] },
   { id: "backup", label: "Backup", icon: "download", about: "Save every note to a file, put a backup back, or add notes from Markdown files.", parts: ["Everything", "Add notes from files"] },
@@ -115,7 +119,9 @@ function navKey(e) {
         </nav>
         <div ref="body" :id="`set-pane-${tab}`" class="set-body" role="tabpanel" :aria-labelledby="`set-tab-${tab}`" @scroll.passive="onScroll">
           <div class="set-pane-h"><h3 class="set-pane-t">{{ current.label }}</h3><p class="set-pane-d">{{ current.about }}</p></div>
-          <BackupSection v-if="tab === 'backup'" />
+          <NotesSection v-if="tab === 'notes'" />
+          <SecuritySection v-else-if="tab === 'security'" />
+          <BackupSection v-else-if="tab === 'backup'" />
           <LookSection v-else-if="tab === 'look'" />
           <AccountSection v-else-if="tab === 'account'" />
           <AboutSection v-else />

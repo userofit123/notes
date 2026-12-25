@@ -19,8 +19,14 @@ export function typedLink(v) {
   return safeLink(/^[^\s/@]+@[^\s/@]+\.[^\s/@]+$/.test(s) ? "mailto:" + s : "https://" + s);
 }
 
-// Markdown as plain words, for a note's line in the list and for search.
+// A rich note's HTML as plain words: each block on a line of its own, tags gone, the usual entities read.
+const htmlText = (h) => String(h).replace(/<(script|style)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>/gi, "\n")
+  .replace(/<\/(p|h[1-6]|li|blockquote|pre|tr|div)>/gi, "\n").replace(/<\/t[dh]>/gi, " ").replace(/<[^>]+>/g, "")
+  .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+const looksHtml = (s) => /^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|hr|div|img)\b/i.test(s);
+// Markdown (or a rich note's HTML) as plain words, for a note's line in the list and for search.
 export function plainText(md) {
+  if (looksHtml(String(md ?? ""))) return htmlText(md);
   return String(md ?? "")
     .replace(/^\s*(```|~~~).*$/gm, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")

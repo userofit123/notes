@@ -139,3 +139,122 @@ html.frameless body:has(.menu-catch) .nb :is(.n-navhead, .n-lhead, .n-rbar) { -w
 .nb.slim:not(.stack) .n-list { flex-basis: 340px; }
 .nb.slim .n-ltitle { flex-wrap: wrap; }
 .nb.slim .nb-pick { flex: 1 1 auto; min-width: min(100%, 9em); }
+
+/* ----- folders: colours, subfolders, the browser ----- */
+/* a folder's colour (FolderSettings.vue), readable on light and dark */
+.nb, .set { --fc0: #e5484d; --fc1: #f76b15; --fc2: #d6a100; --fc3: #30a46c; --fc4: #12a594; --fc5: #0090ff; --fc6: #8e4ec6; --fc7: #d6409f; }
+html[data-mode="dark"] :is(.nb, .set) { --fc0: #ff6369; --fc1: #ff8b3e; --fc2: #f5d90a; --fc3: #3dd68c; --fc4: #0bd8b6; --fc5: #70b8ff; --fc6: #bf7af0; --fc7: #f665b0; }
+/* a subfolder, under its folder in the side. When any folder has some, every folder gets a small gutter at the start
+   for the arrow that shows or hides them, so the names stay in one line */
+.nb .nb-fold { position: relative; }
+.nb .n-nav.twisty .nb-fold .n-box { padding-inline-start: 32px; }
+.nb .n-nav.twisty .nb-fold.sub .n-box { padding-inline-start: 56px; }
+.nb .n-nav:not(.twisty) .nb-fold.sub .n-box { padding-inline-start: 34px; }
+.nb-twist { position: absolute; inset-inline-start: 2px; top: 50%; translate: 0 -50%; width: 22px; height: 22px; min-width: 0; padding: 0; color: var(--tx2); z-index: 1; border-radius: var(--r-xs); }
+.nb-twist .icon { rotate: 90deg; transition: rotate var(--d-m) var(--ease-out); }
+.nb-twist.shut .icon { rotate: 0deg; }
+:root[dir=rtl] .nb-twist.shut .icon { rotate: 180deg; }
+.nb:not(.stack) .nb-fold:is(:hover, :has(:focus-visible)) .n-bn { padding-inline-end: 34px; }
+/* the open folder's own menu, beside its name */
+.nb-fmore { flex: none; color: var(--tx2); margin-inline-start: -4px; }
+.nb .n-ltitle h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a folder in the list, where the side doesn't show it */
+.nb .nb-subrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 2px 10px; }
+.nb .nb-subrow .n-title { grid-column: 2; }
+.nb .nb-subrow .n-meta { grid-column: 3; }
+.nb-subrow-ic { display: grid; color: var(--acc); }
+.nb .nb-subrow .n-chev { color: var(--tx2); }
+
+/* the browser: where you are, then tiles */
+.nb-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: 0 0 -2px -6px; min-width: 0; font-size: var(--fs-small); color: var(--tx2); }
+.nb-crumb { height: 26px; padding: 0 6px; border: 0; border-radius: var(--r-xs); background: none; color: inherit; font: inherit; cursor: pointer; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-crumb.here { cursor: default; color: var(--tx); font-weight: var(--fw-medium); display: inline-flex; align-items: center; }
+@media (hover: hover) and (pointer: fine) { button.nb-crumb:hover { background: var(--hover); color: var(--tx); } }
+.nb-crumb-sep { flex: none; opacity: .6; }
+:root[dir=rtl] .nb-crumb-sep { rotate: 180deg; }
+.nb.browse:not(.stack) .n-list { flex: 0 1 560px; min-width: 340px; }
+.nb.browse.slim:not(.stack) .n-list { flex-basis: 380px; }
+.nb-tiles { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-content: start; gap: 10px; padding: 10px 14px calc(var(--sb) + 80px); }
+.nb.stack .nb-tiles { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); padding-inline: 12px; }
+.nb-tile-w { display: grid; min-width: 0; }
+.nb-tile { display: grid; grid-template-rows: auto auto 1fr auto; gap: 4px; min-height: 132px; padding: 12px; border-radius: var(--r-md); border: var(--card-bd); background: var(--card); box-shadow: var(--card-sh);
+  -webkit-backdrop-filter: var(--card-fx); backdrop-filter: var(--card-fx); text-align: start; color: inherit; font: inherit; cursor: pointer; min-width: 0;
+  transition: background-color var(--d-hover) ease, box-shadow var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
+.nb-tile:active { transform: scale(.98); }
+@media (hover: hover) and (pointer: fine) { .nb-tile:hover { background: color-mix(in srgb, var(--card) 88%, var(--tx) 4%); } }
+.nb-tile.on { box-shadow: inset 0 0 0 2px var(--acc), var(--card-sh); }
+.nb-tile.fold { grid-template-rows: auto auto 1fr; min-height: 104px; }
+.nb-tile-ic { display: grid; color: var(--acc); margin-bottom: 4px; }
+.nb-tile-n { font-weight: var(--fw-medium); font-size: var(--fs-row); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.nb-tile-s { color: var(--tx2); font-size: var(--fs-label); }
+.nb-tile-b { color: var(--tx2); font-size: var(--fs-small); line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow-wrap: anywhere; }
+.nb-tile .n-meta { display: flex; align-items: center; gap: 4px; color: var(--tx2); font-size: var(--fs-label); min-width: 0; }
+.nb-tile .n-meta bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb .n-meta .icon[aria-label="Not kept on this device"] { color: var(--tx2); }
+/* a note not kept here, opened without a connection */
+.nb-thin { padding: 24px; text-align: center; }
+.nb-thin p { max-width: 40ch; }
+.nb-thin p + p { color: var(--tx2); font-size: var(--fs-small); }
+
+/* a folder's settings */
+.nb-fset { width: min(560px, 100%); }
+.nb-fset .set-head h2 { display: flex; align-items: center; gap: 8px; }
+.nb-fset .set-head h2 .icon { color: var(--acc); }
+.fld-in { width: 100%; height: var(--field-h); padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--ol); background: var(--s1); color: var(--tx); }
+select.fld-in:disabled { opacity: .6; }
+.nb-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.nb-sw { width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; background: var(--c); cursor: pointer; display: grid; place-items: center; color: var(--tx2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #000 12%, transparent); transition: transform var(--d-press) var(--ease-out), box-shadow var(--d-hover) ease; }
+.nb-sw.none { background: var(--s1); box-shadow: inset 0 0 0 1px var(--ol); }
+.nb-sw.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c, var(--acc)); }
+.nb-sw:active { transform: scale(.92); }
+.nb-fset-note { color: var(--tx2); }
+
+/* ----- a rich note's toolbar: lists (style, font, size, colour, alignment) beside the buttons ----- */
+.nb:not(.is-phone):not(.stack) .nb-tools { flex-wrap: wrap; row-gap: 4px; overflow: visible; }
+.nb-tsel { display: inline-flex; align-items: center; justify-content: center; gap: 2px; position: relative; height: 32px; padding: 0 6px; border: 0; border-radius: var(--r-xs); background: none; color: var(--tx2); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+.nb-tsel:not(.ib) { width: auto; min-width: 44px; }
+.nb-tsel.wide { min-width: 92px; justify-content: space-between; }
+.nb-tsel-t { max-width: 11ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx); font-weight: var(--fw-medium); }
+.nb-tsel-c { rotate: 90deg; opacity: .7; flex: none; }
+.nb.is-phone .nb-tsel { height: 44px; }
+.nb.is-phone .nb-tsel:not(.ib) { width: auto; padding-inline: 8px; }
+.nb.is-phone .nb-tsel.ib { width: 44px; }
+@media (hover: hover) and (pointer: fine) { .nb-tsel:hover { background: var(--hover); } }
+.nb-tsel.on { background: var(--accc); color: var(--onc); }
+/* the colour now, as a bar under the letter */
+.nb-tbar { position: absolute; left: 50%; bottom: 5px; width: 16px; height: 3px; margin-left: -8px; border-radius: 2px; }
+.nb.is-phone .nb-tbar { bottom: 9px; }
+/* what a rich note can hold beyond Markdown */
+.nb-body mark { border-radius: 3px; padding: 0 2px; color: #1c1c1f; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.nb-body mark:not([data-color]) { background: #ffe36b; }
+.nb-body sub, .nb-body sup { font-size: .75em; line-height: 0; }
+.nb-body hr { border: 0; border-top: 1px solid var(--ol); margin: 18px 0; }
+.nb-body table { display: table; border-collapse: collapse; margin: 12px 0; width: 100%; table-layout: fixed; }
+.nb-body :is(td, th) { border: 1px solid var(--ol); padding: 6px 8px; vertical-align: top; min-width: 60px; position: relative; }
+.nb-body th { background: color-mix(in srgb, var(--tx) 5%, transparent); font-weight: var(--fw-medium); text-align: start; }
+.nb-body .selectedCell::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--acc) 18%, transparent); pointer-events: none; }
+.nb-body .tableWrapper { overflow-x: auto; }
+
+/* ----- several notes open ----- */
+/* tabs over the note */
+.nb-tabs { flex: none; display: flex; gap: 2px; padding: 6px 8px 0; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--ol); }
+.nb-tabs::-webkit-scrollbar { display: none; }
+.nb-tab { flex: 0 1 200px; min-width: 96px; display: flex; align-items: center; height: 34px; border-radius: var(--r-sm) var(--r-sm) 0 0; color: var(--tx2); position: relative; }
+.nb-tab.on { background: color-mix(in srgb, var(--card) 85%, transparent); color: var(--tx); box-shadow: inset 0 2px 0 var(--acc); }
+@media (hover: hover) and (pointer: fine) { .nb-tab:not(.on):hover { background: var(--hover); } }
+.nb-tab-b { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-small); text-align: start; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-tab.on .nb-tab-b { font-weight: var(--fw-medium); }
+.nb-tab-x { flex: none; width: 24px; height: 24px; margin-inline-end: 4px; color: var(--tx2); opacity: .7; }
+.nb-tab.on .nb-tab-x, .nb-tab:hover .nb-tab-x { opacity: 1; }
+/* a note beside the open one */
+.nb.split .n-read { flex: 1 1 0; min-width: 0; }
+.nb-side { border-inline-start: 1px solid var(--ol); }
+.nb-side-t { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--tx2); font-size: var(--fs-small); font-weight: var(--fw-medium); }
+.nb-side-t bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-side-t .icon { flex: none; color: var(--acc); }
+/* the phone: the notes opened lately */
+.nb-recent { position: relative; }
+.nb-recent i { position: absolute; top: 4px; inset-inline-end: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--acc); color: var(--onacc, #fff); font-size: 10px; font-style: normal; font-weight: var(--fw-bold); line-height: 16px; text-align: center; }
+/* a note in a window of its own */
+.nb.solo .n-read { flex: 1; }

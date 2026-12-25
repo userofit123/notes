@@ -20,6 +20,7 @@
 .ctx button.danger:focus-visible { background: color-mix(in srgb, var(--down) 12%, transparent); }
 @media (hover: hover) and (pointer: fine) { .ctx button.danger:hover { background: color-mix(in srgb, var(--down) 12%, transparent); } }
 .ctx .ctx-noic { width: 17px; height: 17px; }
+.ctx .ctx-sw { width: 17px; height: 17px; flex: none; border-radius: 50%; background: var(--sw); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tx) 18%, transparent); }
 /* phones: rows big enough for a finger */
 html.phone .ctx button { min-height: 44px; }
 /* phones: the menu is centred across the screen (ContextMenu.vue placePhone), as wide as its longest row, at least a
