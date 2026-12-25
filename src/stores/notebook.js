@@ -2,7 +2,8 @@ import { reactive } from "vue";
 import { api, call, noServer, session, token } from "../core/server.js";
 import { hasUnsent, openNotebookDb } from "../core/notebookDb.js";
 import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
-import { cleanAccount, effective } from "../lib/settings.js";
+import { cleanAccount, effective, chainOf } from "../lib/settings.js";
+import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck } from "../core/vault.js";
 import { toast } from "./notes.js";
 
 // The notes (stores/notes.js is the pop-ups). Every change is kept on this device first, then
@@ -16,17 +17,65 @@ import { toast } from "./notes.js";
 // "Keep offline" is off): its text is read from the server when it's opened, and isn't kept here.
 export const notebook = reactive({ loaded: false, notes: [], folders: [], state: "saved", settings: cleanAccount({}), settingsDirty: false, vault: null });
 const UNSENT = "notes:notebook-unsent";
-const FIELDS = ["title", "body", "type", "folder", "pinned", "set"];
+const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock"];
 const plain = (n) => JSON.parse(JSON.stringify(n));
 const copyOf = (n) => Object.fromEntries(FIELDS.map((k) => [k, k === "set" ? { ...(n.set ?? {}) } : n[k] ?? null]));
 const sameVal = (a, b) => (a && typeof a === "object") || (b && typeof b === "object") ? JSON.stringify(a ?? {}) === JSON.stringify(b ?? {}) : (a ?? null) === (b ?? null);
 const differs = (n, sent) => FIELDS.some((k) => !sameVal(n[k], sent[k]));
+// ---- locked notes ----
+// A note's lock: the nearest of its own, its subfolder's and its folder's ("none" when none sets one; the account's own
+// lock is Notes itself, core/vault.js). { value: "none" | "app" | "own", owner (whose password, for "own"), rec }
+export function lockOf(n) {
+  if (n?.set && Object.hasOwn(n.set, "lock")) return { value: n.set.lock, owner: n.id, rec: n.lock ?? null };
+  for (const f of chainOf(n?.folder ?? null, notebook.folders)) if (f.set && Object.hasOwn(f.set, "lock")) return { value: f.set.lock, owner: f.id, rec: f.lock ?? null, folder: f };
+  return { value: "none" };
+}
+// How the server gets a note: 0 as it is, 1 locked with the notes' key (encryption), 2 locked with a password of its own.
+export function encOf(n) {
+  const l = lockOf(n);
+  if (l.value === "own" && l.rec) return 2;
+  return notebook.vault && effective("encrypt", { folder: n.folder, folders: notebook.folders, account: notebook.settings }).value ? 1 : 0;
+}
+const keyOf = (n, enc = encOf(n)) => (enc === 2 ? vault.own.get(lockOf(n).owner) ?? null : enc === 1 ? vault.key : null);
+// Is it shut now (locked with the Notes password and not unlocked, or with its own and not unlocked)?
+export function isShut(n) {
+  if (n?.sealed) return true;
+  const l = lockOf(n);
+  return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !vault.own.has(l.owner));
+}
+// A note as the server has it (locked), read: { title, body } or null (no key for it here yet).
+async function unsealed(n) {
+  const key = keyOf(n, n.enc);
+  if (!key) return null;
+  try { const { t, b } = JSON.parse(await openWith(key, n.cipher ?? n.body)); return { title: String(t ?? ""), body: String(b ?? "") }; } catch { return null; }
+}
+// After the Notes password (or a lock's own) is given: the notes that were waiting for it are read.
+export async function unsealAll() {
+  for (const n of notebook.notes.filter((x) => x.sealed)) {
+    const got = await unsealed(n);
+    if (!got) continue;
+    Object.assign(n, got, { sealed: false });
+    if (!n.base) n.base = copyOf(n);
+    keep(n);
+  }
+}
+// Locked again: notes with a password of their own are shut (their words leave the page); the rest stay readable.
+addEventListener("notes:relock", () => {
+  for (const n of notebook.notes) if (n.enc === 2 && !n.sealed && !n.dirty) Object.assign(n, { sealed: true, title: "", body: "" });
+});
+// A lock or encryption changed (a folder's or a note's): what's in it goes to the server again, locked the new way.
+export function relocked(test) {
+  for (const n of notebook.notes) if (!n.gone && !n.sealed && test(n)) { n.dirty = true; n.enc = encOf(n); keep(n); }
+  notebook.state = "saving";
+  later(200);
+}
+
 // Is this note kept on this device? (A phone's own account keeps everything: it's the only copy.)
 export const keptHere = (n) => noServer() || !!n.dirty || effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings }).value;
 const page = crypto.randomUUID(); // this page, so it knows its own changes when the server announces them
 export const noteById = (id) => notebook.notes.find((n) => n.id === id && !n.gone);
 
-let db = null, loading = null;
+let db = null, loading = null, watching = false;
 export function ensureNotebook() {
   return (loading ??= (async () => {
     db = await openNotebookDb();
@@ -37,7 +86,12 @@ export function ensureNotebook() {
     if (last) { const i = notes.findIndex((n) => n.id === last.id); if (i < 0) notes.push(last); else if (last.at >= notes[i].at) notes[i] = last; await db.put("notes", last).then(() => localStorage.removeItem(LAST())).catch(() => {}); }
     const kept = JSON.parse(localStorage.getItem(SETTINGS()) ?? "null");
     if (kept) Object.assign(notebook, { settings: cleanAccount(kept.settings), settingsDirty: !!kept.dirty, vault: kept.vault ?? null });
+    // the notes' key, if this device keeps it (core/vault.js); Notes starts locked when it's set to
+    await loadKey(db.name);
+    if (notebook.settings.lock === "app" && notebook.vault) vault.appLocked = true;
+    if (!watching) { watching = true; watchAway(() => notebook.settings.autolock, () => notebook.settings.lock === "app" && !!notebook.vault); bioCheck(); }
     Object.assign(notebook, { notes, folders, loaded: true });
+    unsealAll();
     if (notes.some((n) => n.dirty)) notebook.state = noServer() ? "saved" : "here";
     if (read) dropPictures(); // a list that couldn't be read says nothing about which pictures are used
     syncNotebook();
@@ -56,7 +110,15 @@ function keep(n) {
   // a note this device doesn't keep: only what the list needs (its name stays, its text goes)
   const v = keptHere(n) || n.thin ? plain(n) : { ...plain(n), body: "", thin: true };
   if (v.thin) { v.body = ""; if (v.base) v.base = { ...v.base, body: "" }; }
-  writes = writes.then(() => db.put("notes", v)).then(() => {
+  writes = writes.then(async () => {
+    // one with a password of its own is kept locked here too (its words only ever on the page, while it's unlocked)
+    if (encOf(n) === 2 && !n.sealed) {
+      const key = keyOf(n, 2);
+      if (key) { n.cipher = await sealWith(key, JSON.stringify({ t: n.title, b: n.body })); n.enc = 2; }
+      Object.assign(v, { title: "", body: "", base: null, cipher: n.cipher, enc: 2, sealed: true });
+    }
+    return db.put("notes", v);
+  }).then(() => {
     if (!db.kept) notebook.state = noServer() ? "failed" : notebook.state;
     else if (noServer()) notebook.state = "saved";
   }).catch(() => { notebook.state = "failed"; });
@@ -85,7 +147,7 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 // ---- changing ----
 export function editNote(id, patch, { touch = true } = {}) {
   const n = noteById(id);
-  if (!n || n.thin || Object.keys(patch).every((k) => sameVal(n[k], patch[k]))) return;
+  if (!n || n.thin || n.sealed || Object.keys(patch).every((k) => sameVal(n[k], patch[k]))) return;
   Object.assign(n, patch, { dirty: true }, touch ? { at: Date.now() } : {});
   changed(n);
 }
@@ -138,6 +200,15 @@ export function saveSettings(patch) {
   if ("offline" in patch) rekeep();
   later(100);
 }
+// The Notes password's record (core/vault.js): kept here, and on the server (where every device finds it). old: the
+// record's check before, which the server wants, so only a device that knew the old password can change it.
+export async function saveVault(record, old = null) {
+  if (!noServer()) await call("notebook/vault", { method: "PUT", body: { vault: record, old, from: page } });
+  notebook.vault = record;
+  keepSettings();
+}
+export function vaultName() { return db?.name ?? null; }
+
 // The folder goes. Its subfolders move up to the top; its notes stay, in the folder it was in (or in none). The server
 // does the same with its copies.
 export function deleteFolder(id) {
@@ -202,20 +273,29 @@ export async function pictureUrl(id) {
     const res = await fetch(api("notebook/picture?id=" + id), { headers: token() ? { authorization: "Bearer " + token() } : {} }).catch(() => null);
     if (!res?.ok) return null;
     blob = await res.blob();
+    // a locked note's picture: opened with the key of the note that shows it
+    if (res.headers.get("content-type")?.startsWith("application/octet-stream")) {
+      const shows = notebook.notes.find((n) => !n.gone && !n.sealed && pictureIds(n.body).includes(id));
+      const key = shows ? keyOf(shows, shows.enc) : null;
+      try { blob = key ? await openFile(key, blob, "image/webp") : null; } catch { blob = null; }
+      if (!blob) return null;
+      if (shows.enc === 2) { if (!seen.has(id)) seen.set(id, URL.createObjectURL(blob)); return seen.get(id); } // never kept here unlocked
+    }
     // kept here only when a note that's kept here shows it
-    if (notebook.notes.some((n) => !n.gone && keptHere(n) && pictureIds(n.body).includes(id))) db.put("pictures", { id, blob, at: Date.now(), sent: true }).catch(() => {});
+    if (notebook.notes.some((n) => !n.gone && keptHere(n) && pictureIds(n.body).includes(id))) db.put("pictures", { id, blob, at: Date.now(), sent: true, sentLocked: true }).catch(() => {});
   }
   if (!blob) return null;
   if (!seen.has(id)) seen.set(id, URL.createObjectURL(blob));
   return seen.get(id);
 }
 const refused = new Set(); // pictures the server had no room for: asked again when Notes is next opened, not at every save
-async function sendPicture(id, again = false) {
+// key: the picture is in a locked note, so it goes locked too
+async function sendPicture(id, again = false, key = null) {
   if (refused.has(id)) return;
   const p = await db.get("pictures", id).catch(() => null);
-  if (!p || (p.sent && !again)) return;
+  if (!p || p.locked || (p.sent && !again && (!key || p.sentLocked))) return;
   // a picture the server won't take (too many of them) must not hold back the words around it
-  try { await call("notebook/picture?id=" + id, { method: "POST", body: p.blob }); }
+  try { await call("notebook/picture?id=" + id + (key ? "&enc=1" : ""), { method: "POST", body: key ? await sealFile(key, p.blob) : p.blob }); }
   catch (e) {
     if (e.status !== 413 && e.status !== 415) throw e;
     refused.add(id);
@@ -223,7 +303,7 @@ async function sendPicture(id, again = false) {
     await db.put("pictures", { ...p, sent: false, refused: true }).catch(() => {});
     return;
   }
-  await db.put("pictures", { ...p, sent: true, refused: false }).catch(() => {});
+  await db.put("pictures", { ...p, sent: true, refused: false, sentLocked: !!key }).catch(() => {});
 }
 let retried = false;
 async function retryPictures() {
@@ -305,7 +385,8 @@ async function push() {
       keepFolder(f);
     }
   }
-  for (const n of notebook.notes.filter((x) => x.dirty)) await sendNote(n);
+  // a locked note waits for its key (the Notes password, given on this device) before it can go
+  for (const n of notebook.notes.filter((x) => x.dirty)) { if (n.gone || encOf(n) === 0 || keyOf(n) || (n.enc === 2 && n.cipher)) await sendNote(n); }
   await retryPictures();
 }
 
@@ -320,11 +401,20 @@ async function sendNote(n) {
         await db.remove("notes", n.id).catch(() => {});
         return;
       }
-      for (const id of pictureIds(n.body)) await sendPicture(id);
-      const r = await call("notebook/note", { method: "PUT", body: { note: { ...sent, id: n.id, at, created: n.created }, base: n.rev, from: page } });
+      const enc = encOf(n), key = keyOf(n, enc), pics = pictureIds(n.body);
+      for (const id of pics) await sendPicture(id, false, key);
+      // locked: the title and text go as one locked piece (a note with a password of its own: as kept here)
+      let out = { ...sent, id: n.id, at, created: n.created, enc };
+      if (enc) {
+        const cipher = enc === 2 && (!key || n.sealed) ? n.cipher : await sealWith(key, JSON.stringify({ t: sent.title ?? "", b: sent.body ?? "" }));
+        if (enc === 2) n.cipher = cipher;
+        out = { ...out, title: "", body: cipher, pictures: pics, lock: enc === 2 && lockOf(n).owner === n.id ? n.lock ?? null : null };
+      }
+      n.enc = enc;
+      const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page } });
       Object.assign(n, { rev: r.rev, base: sent, stuck: undefined });
       n.dirty = !!n.gone || differs(n, sent);
-      for (const id of r.missing ?? []) await sendPicture(id, true);
+      for (const id of r.missing ?? []) await sendPicture(id, true, key);
     } catch (e) {
       if (e.status === 413 || (e.status === 409 && e.data?.error === "too-many")) {
         // it stays here; trying again won't help until it is shorter
@@ -333,8 +423,9 @@ async function sendNote(n) {
         break;
       }
       if (e.status !== 409) throw e;
-      const theirs = e.data?.note;
+      let theirs = e.data?.note;
       if (!theirs) { Object.assign(n, { rev: 0, base: null }); continue; } // deleted there, written in here: it stays
+      if (theirs.enc) { const got = await unsealed({ ...theirs, cipher: theirs.body }); if (!got) throw Object.assign(new Error("locked"), { status: 0 }); theirs = { ...theirs, ...got }; }
       if (n.gone) { Object.assign(n, copyOf(theirs), { gone: false, dirty: false, rev: theirs.rev, base: copyOf(theirs), at: theirs.at }); break; } // the other way round
       const { note, copy } = settle(n.base, copyOf(n), copyOf(theirs));
       const { at: _, ...fields } = note;
@@ -382,8 +473,14 @@ async function pull() {
   while (want.length) {
     const got = (await call("notebook/read", { method: "POST", body: { ids: want.slice(0, 200) } })).notes;
     if (!got.length) break;
-    for (const { pictures, ...n } of got) {
-      const next = { set: {}, ...n, base: copyOf(n), dirty: false, thin: false };
+    for (const { pictures, ...raw } of got) {
+      let n = raw;
+      // locked on the server: read with its key, or kept shut until the key is given here
+      if (raw.enc) {
+        const opened = await unsealed({ ...raw, cipher: raw.body });
+        n = opened ? { ...raw, ...opened, cipher: raw.enc === 2 ? raw.body : undefined, sealed: false } : { ...raw, title: "", body: "", cipher: raw.body, sealed: true };
+      }
+      const next = { set: {}, ...n, base: n.sealed ? null : copyOf(n), dirty: false, thin: false };
       const have = notebook.notes.find((x) => x.id === n.id);
       if (have?.dirty) continue;
       if (have) Object.assign(have, next); else notebook.notes.push(next);

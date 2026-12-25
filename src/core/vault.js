@@ -1,0 +1,148 @@
+import { reactive } from "vue";
+import { b64, unb64, fromPassword, keyFrom, newKeyBytes, seal, open, sealText, openText, random, recoveryCode, tidyCode, ITER } from "./crypto.js";
+
+// The Notes password, and what it keeps: encryption, and locks.
+//
+// Encryption: the notes have a key of their own (32 random bytes). It's kept on the server only locked: once with the
+// Notes password, once with a recovery code shown when the password is made. A note in an encrypted folder goes to
+// the server locked with that key, so the server only ever has scrambled copies; this device keeps it readable, to
+// open offline. The key, once unlocked, is kept on this device (unless it's turned off), so the password is asked
+// once per device.
+//
+// Locks: Notes itself, a folder or a note can be locked. "app": opened with the Notes password (or a fingerprint, on
+// Android), and locked again when Notes has been away a while (Settings: Lock after). "own": a password of its own,
+// whose key locks the folder's or note's text everywhere, this device included; it's never kept, only asked.
+//
+// The vault's record (notebook.vault, on the server): { salt, iter, key (the notes' key, locked with the password),
+// recovery (the same, locked with the recovery code), check (a known text locked with the notes' key) }.
+export const vault = reactive({
+  key: null,          // the notes' key, unlocked (a CryptoKey that can't be read back out)
+  appLocked: false,   // Notes is locked: the lock screen shows over it
+  open: new Set(),    // folders and notes locked with the Notes password that are unlocked now
+  own: new Map(),     // folders and notes with a password of their own that are unlocked now: id → key
+  bio: { can: false, on: false }, // Android: a fingerprint can unlock (can), and is set up on this device (on)
+});
+const CHECK = "notes-vault", OWN_CHECK = "notes-lock";
+
+// ---- the notes' key, kept on this device (IndexedDB can keep a CryptoKey without anything being able to read it) ----
+const KEYS = "notes-keys";
+const idb = () => new Promise((ok, no) => { const r = indexedDB.open(KEYS, 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+async function keyStore(mode, fn) {
+  const db = await idb();
+  return new Promise((ok, no) => { const t = db.transaction("k", mode), r = fn(t.objectStore("k")); t.oncomplete = () => { db.close(); ok(r?.result); }; t.onerror = t.onabort = () => { db.close(); no(t.error); }; });
+}
+let slot = "here"; // which account's key (core/notebookDb.js names the database: one per account and person)
+export const REMEMBER = "notes:remember-key";
+export const remembers = () => localStorage.getItem(REMEMBER) !== "0";
+export async function loadKey(name) {
+  slot = name;
+  vault.key = null;
+  try { vault.key = (await keyStore("readonly", (s) => s.get(slot))) ?? null; } catch { /* no database here */ }
+  return vault.key;
+}
+const keepKey = (key) => (remembers() ? keyStore("readwrite", (s) => s.put(key, slot)).catch(() => {}) : Promise.resolve());
+export const forgetKey = () => keyStore("readwrite", (s) => s.delete(slot)).catch(() => {});
+export async function setRemember(on) {
+  localStorage.setItem(REMEMBER, on ? "1" : "0");
+  if (on && vault.key) await keepKey(vault.key); else if (!on) await forgetKey();
+}
+
+// ---- making, unlocking and changing it ----
+async function wrap(raw, password, salt, iter) { return b64(await seal(await fromPassword(password, salt, iter), raw)); }
+async function unwrap(wrapped, password, salt, iter) { return open(await fromPassword(password, salt, iter), unb64(wrapped)); }
+// A new Notes password: a new key for the notes. Gives the vault's record (for the server) and the recovery code (shown once).
+export async function createVault(password) {
+  const raw = newKeyBytes(), salt = b64(random(16)), code = recoveryCode();
+  const key = await keyFrom(raw);
+  const record = { salt, iter: ITER, key: await wrap(raw, password, salt, ITER), recovery: await wrap(raw, tidyCode(code), salt, 200_000), check: await sealText(key, CHECK), at: Date.now() };
+  vault.key = key; await keepKey(key);
+  lastRaw = raw;
+  return { record, code };
+}
+let lastRaw = null; // the key's bytes, just after it was unlocked with the password: to set up a fingerprint then, or change the password
+// The Notes password (or the recovery code, recovery: true) against the vault's record: true when it opens it.
+export async function unlockVault(record, secret, { recovery = false } = {}) {
+  try {
+    const raw = recovery ? await unwrap(record.recovery, tidyCode(secret), record.salt, 200_000) : await unwrap(record.key, secret, record.salt, record.iter);
+    const key = await keyFrom(raw);
+    if ((await openText(key, record.check)) !== CHECK) return false;
+    vault.key = key; lastRaw = raw; await keepKey(key);
+    return true;
+  } catch { return false; }
+}
+// Only checks the password (to unlock Notes, or a folder locked with it): the record isn't changed.
+export async function checkPassword(record, password) {
+  try { const raw = await unwrap(record.key, password, record.salt, record.iter); lastRaw = raw; return (await openText(await keyFrom(raw), record.check)) === CHECK; } catch { return false; }
+}
+// A new password for the same key (after the old one, or the recovery code, was just given): a new record, same notes.
+export async function rewrap(record, password) {
+  if (!lastRaw) throw new Error("Unlock first");
+  return { ...record, key: await wrap(lastRaw, password, record.salt, record.iter), at: Date.now() };
+}
+export const keyBytes = () => lastRaw;
+export function lockKeyAway() { lastRaw = null; }
+
+// ---- text and files, with the notes' key or a lock's own ----
+export const sealWith = (key, text) => sealText(key, text);
+export const openWith = (key, s) => openText(key, s);
+export async function sealFile(key, blob) { return new Blob([await seal(key, new Uint8Array(await blob.arrayBuffer()))], { type: "application/octet-stream" }); }
+export async function openFile(key, blob, type = "image/webp") { return new Blob([await open(key, new Uint8Array(await blob.arrayBuffer()))], { type }); }
+
+// ---- a password of its own (a folder or a note): its record is { s: salt, i: rounds, c: check }, as base64 JSON ----
+export async function makeOwnLock(password) {
+  const salt = b64(random(16)), key = await fromPassword(password, salt, ITER);
+  return { lock: btoa(JSON.stringify({ s: salt, i: ITER, c: await sealText(key, OWN_CHECK) })), key };
+}
+export async function openOwnLock(lock, password) {
+  try {
+    const { s, i, c } = JSON.parse(atob(lock));
+    const key = await fromPassword(password, s, i);
+    return (await openText(key, c)) === OWN_CHECK ? key : null;
+  } catch { return null; }
+}
+
+// ---- locking again ----
+let away = 0;
+export function relockAll() {
+  vault.open = new Set();
+  vault.own = new Map();
+  lockKeyAway();
+  dispatchEvent(new CustomEvent("notes:relock"));
+}
+// Notes locks itself when it's been out of sight this many minutes (0: as soon as it's out of sight).
+export function watchAway(minutes, appLock) {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { away = Date.now(); if (minutes() === 0) lockNow(appLock()); return; }
+    if (away && Date.now() - away >= minutes() * 60_000) lockNow(appLock());
+    away = 0;
+  });
+}
+export function lockNow(appLock) { relockAll(); if (appLock) vault.appLocked = true; }
+
+// ---- Android: a fingerprint (NotesBiometricPlugin keeps the key's bytes locked by the phone's own key store) ----
+const bioPlugin = () => (window.notesApp?.android ? window.Capacitor?.Plugins?.NotesBiometric ?? null : null);
+export async function bioCheck() {
+  const p = bioPlugin();
+  if (!p) return (vault.bio = { can: false, on: false });
+  try { const r = await p.status(); vault.bio = { can: !!r.can, on: !!r.on }; } catch { vault.bio = { can: false, on: false }; }
+  return vault.bio;
+}
+// Set up after the password was just given (the key's bytes are known then).
+export async function bioEnroll() {
+  const p = bioPlugin();
+  if (!p || !lastRaw) return false;
+  try { await p.enroll({ secret: b64(lastRaw) }); vault.bio.on = true; return true; } catch { return false; }
+}
+export async function bioForget() { try { await bioPlugin()?.forget(); } catch {} vault.bio.on = false; }
+// The fingerprint: unlocks (gives the notes' key) when the phone says it's the owner's.
+export async function bioUnlock(record) {
+  const p = bioPlugin();
+  if (!p) return false;
+  try {
+    const { secret } = await p.unlock({ title: "Unlock Notes", subtitle: "Use your fingerprint" });
+    const raw = unb64(secret), key = await keyFrom(raw);
+    if ((await openText(key, record.check)) !== CHECK) return false;
+    vault.key = key; lastRaw = raw; await keepKey(key);
+    return true;
+  } catch { return false; }
+}

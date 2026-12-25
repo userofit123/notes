@@ -38,6 +38,8 @@
     </application>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- unlocking Notes with a fingerprint (NotesBiometricPlugin) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- "Only on Wi-Fi" for updates: whether the connection now is mobile data (NotesUpdaterPlugin.metered) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- the update's download progress, and "Update ready to install", as a notification (NotesUpdaterPlugin) -->

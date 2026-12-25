@@ -101,3 +101,5 @@ html.phone .ask-btns .btn { height: var(--ph-btn-lg); flex: 1; justify-content: 
 .choose-form { display: grid; gap: 14px; }
 .gate-card .choose-form .back { justify-self: center; height: 36px; margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { .pick { transition: background var(--d-hover) linear; } .pick:active { transform: none; } }
+.ask-err { color: var(--down-fg); font-size: var(--fs-small); }
+.ask-alt { justify-self: start; gap: 6px; }

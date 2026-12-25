@@ -17,6 +17,9 @@ import { noServer } from "../../core/server.js";
 import { effective } from "../../lib/settings.js";
 import FolderSettings from "./FolderSettings.vue";
 import NoteSide from "./NoteSide.vue";
+import { isShut, lockOf } from "../../stores/notebook.js";
+import { vault } from "../../core/vault.js";
+import { openLock, setLock, needKey } from "../../core/locks.js";
 
 // The notes: folders, the notes in the chosen one, and the open note (the panes: panes.css, the n- classes). Wide
 // window: all three side by side; narrower: the folders step into a menu; a phone or a small window: one at a time,
@@ -87,7 +90,16 @@ const colorOf = (f) => (Number.isInteger(f?.set?.color) ? `var(--fc${f.set.color
 const CLOSED = "notes:closed";
 const closed = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(CLOSED)) ?? []; } catch { return []; } })()));
 function toggleOpen(id) { const s = new Set(closed.value); s.has(id) ? s.delete(id) : s.add(id); closed.value = s; localStorage.setItem(CLOSED, JSON.stringify([...s])); }
-function pick(id) { win.nbox = id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && parentOf(id) && closed.value.has(parentOf(id))) toggleOpen(parentOf(id)); }
+// a folder's lock (its own, or its folder's): asked before it opens
+const folderLock = (id) => lockOf({ folder: id, set: {} });
+const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !vault.own.has(l.owner)); };
+const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
+async function pick(id) {
+  if (id && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
+  win.nbox = id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && parentOf(id) && closed.value.has(parentOf(id))) toggleOpen(parentOf(id));
+}
+// locked again (Notes was away): a locked folder that's open goes back to All notes, a locked note closes
+addEventListener("notes:relock", () => { if (inFolder.value && folderShut(inFolder.value)) win.nbox = { kind: "all" }; });
 async function addFolder(parent = null) {
   const name = await askText(parent ? `New folder in “${folderName(parent)}”` : "New folder", "", "Make", { placeholder: "Folder name" });
   if (!name) return null;
@@ -143,10 +155,15 @@ const SORTS = {
 };
 // The notes shown: a search looks through every note. In the browser, only what's in the open folder (at the top:
 // the notes in no folder); in the side view, All notes is every note, and a folder its own notes.
+// what a locked note shows while it's shut: no name, no words
+const shut = (n) => isShut(n);
+const titleOf = (n) => (shut(n) ? "Locked note" : nameOf(n));
+const sealedCount = computed(() => notebook.notes.filter((n) => n.sealed && n.enc === 1 && !n.gone).length);
+const visible = computed(() => all.value.filter((n) => !(n.folder && folderShut(n.folder))));
 const list = computed(() => {
-  if (q.value.trim()) return findNotes(all.value, q.value);
+  if (q.value.trim()) return findNotes(visible.value.filter((n) => !shut(n)), q.value);
   const mine = browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
-  return all.value.filter(mine).sort(SORTS[sortBy.value] ?? SORTS.edited);
+  return visible.value.filter(mine).sort(SORTS[sortBy.value] ?? SORTS.edited);
 });
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
 const subList = computed(() => (q.value.trim() ? [] : browse.value ? subsOf(inFolder.value) : (slim.value || stack.value) && inFolder.value ? subsOf(inFolder.value) : []));
@@ -156,7 +173,13 @@ const firstRun = computed(() => notebook.loaded && !all.value.length && !folders
 const offlineOf = (n) => effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings });
 const setOffline = (n, v) => { const set = { ...(n.set ?? {}) }; if (v === null) delete set.offline; else set.offline = v; editNote(n.id, { set }, { touch: false }); };
 // Opening a note: in its tab if it has one; else in the tab that's showing (or a new tab, asked for or Ctrl+click).
-function open(id, { tab = false } = {}) {
+async function open(id, opts = {}) {
+  const n = noteById(id);
+  if (n?.sealed && n.enc === 1 && !(await needKey())) return;
+  if (n && isShut(n) && !(await openLock(lockOf(n), "this note"))) return;
+  openNow(id, opts);
+}
+function openNow(id, { tab = false } = {}) {
   if (win.nitem && win.nitem !== id && !win.tabs.includes(win.nitem)) dropEmpty(win.nitem);
   if (!stack.value && !props.solo) {
     const tabs = win.tabs.filter((t) => noteById(t));
@@ -190,7 +213,7 @@ function openWindow(id) {
   else window.open(`${location.pathname}#note=${id}`, "_blank", "noopener");
 }
 // the phone: the notes opened lately, to go back to one
-const recentMenu = (e) => openMenu(e, win.recent.filter((x) => x !== win.nitem && noteById(x)).map((x) => ({ label: nameOf(noteById(x)), icon: "file", run: () => open(x) })), below(e));
+const recentMenu = (e) => openMenu(e, win.recent.filter((x) => x !== win.nitem && noteById(x)).map((x) => ({ label: titleOf(noteById(x)), icon: shut(noteById(x)) ? "lock" : "file", run: () => open(x) })), below(e));
 const recentCount = computed(() => win.recent.filter((x) => x !== win.nitem && noteById(x)).length);
 
 watch(() => [lvl.value, win.nitem], ([l], [was, id]) => { if (stack.value && was === 2 && l < 2 && id) dropEmpty(id); });
@@ -255,6 +278,16 @@ const noteMenu = (e, n, opts) => openMenu(e, [
       { label: `Same as ${up.from === "account" ? "your settings" : `“${up.from}”`} (${up.value ? "kept" : "not kept"})`, icon: own ? "blank" : "check", run: () => setOffline(n, null) },
       { label: "Keep on this device", icon: own && n.set.offline ? "check" : "blank", run: () => setOffline(n, true) },
       { label: "Don't keep on this device", icon: own && !n.set.offline ? "check" : "blank", run: () => setOffline(n, false) },
+    ];
+  })() },
+  { label: "Lock", icon: "lock", items: (() => {
+    const own = n.set && Object.hasOwn(n.set, "lock") ? n.set.lock : null, up = lockOf({ ...n, set: {} });
+    const L = { none: "no lock", app: "Notes password", own: "its own password" };
+    return [
+      { label: `Same as ${n.folder && folderName(n.folder) ? `“${folderName(n.folder)}”` : "your settings"} (${L[up.value]})`, icon: own === null ? "check" : "blank", run: () => setLock(n, "note", null) },
+      { label: "Lock with the Notes password", icon: own === "app" ? "check" : "blank", run: () => own !== "app" && setLock(n, "note", "app") },
+      { label: "Lock with its own password…", icon: own === "own" ? "check" : "blank", run: () => own !== "own" && setLock(n, "note", "own") },
+      { label: "No lock", icon: own === "none" ? "check" : "blank", run: () => own !== "none" && setLock(n, "note", "none") },
     ];
   })() },
   "-",
@@ -334,7 +367,9 @@ function onKey(e) {
         <template v-for="f in [t, ...(closed.has(t.id) ? [] : subsOf(t.id))]" :key="f.id">
           <div class="n-src nb-fold" :class="{ sub: f.parent }" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
             <button class="n-box" :class="{ on: !stack && inFolder === f.id }" :aria-current="!stack && inFolder === f.id ? 'true' : undefined" @click="pick(f.id)">
-              <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-bn" dir="auto">{{ f.name }}</span><span v-if="countIn(f.id)" class="n-count">{{ countIn(f.id) }}</span>
+              <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-bn" dir="auto">{{ f.name }}</span>
+              <Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" :aria-label="folderShut(f.id) ? 'Locked' : 'Unlocked'" />
+              <span v-if="countIn(f.id) && !folderShut(f.id)" class="n-count">{{ countIn(f.id) }}</span>
               <Icon v-if="stack" name="chevron" :size="16" class="n-chev" />
             </button>
             <button v-if="!f.parent && subsOf(f.id).length" class="ib sm nb-twist" :class="{ shut: closed.has(f.id) }" :aria-expanded="!closed.has(f.id)" :aria-label="`${closed.has(f.id) ? 'Show' : 'Hide'} the folders in ${f.name}`" @click.stop="toggleOpen(f.id)"><Icon name="chevron" :size="14" /></button>
@@ -374,19 +409,21 @@ function onKey(e) {
         </div>
         <label class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
       </div>
+      <!-- encrypted notes from another device, and this one doesn't have the key yet -->
+      <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
       <div v-if="!notebook.loaded" class="n-wait w-loading"><span v-for="i in 4" :key="i" class="sk" /></div>
       <!-- the browser: the folders in here, then the notes, as tiles -->
       <div v-else-if="browse && (subList.length || list.length)" class="nb-tiles">
         <div v-for="f in subList" :key="f.id" class="nb-tile-w" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
           <button class="nb-tile fold" @click="pick(f.id)">
             <span class="nb-tile-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="30" /></span>
-            <span class="nb-tile-n" dir="auto">{{ f.name }}</span><span class="nb-tile-s">{{ summary(f) }}</span>
+            <span class="nb-tile-n" dir="auto">{{ f.name }}<Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="nb-tile-s">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span>
           </button>
         </div>
         <div v-for="n in list" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
-            <span class="nb-tile-n"><bdi>{{ nameOf(n) }}</bdi></span>
-            <span class="nb-tile-b" dir="auto">{{ n.thin ? "" : snippet(n) }}</span>
+            <span class="nb-tile-n"><Icon v-if="shut(n)" name="lock" :size="14" class="nb-lk" /><bdi>{{ titleOf(n) }}</bdi></span>
+            <span class="nb-tile-b" dir="auto">{{ n.thin || shut(n) ? "" : snippet(n) }}</span>
             <span class="n-meta"><Icon v-if="n.pinned" name="pin" :size="12" aria-label="Pinned" /><Icon v-if="!offlineOf(n).value && !noServer()" name="cloud" :size="12" aria-label="Not kept on this device" /><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="q && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template></span>
           </button>
         </div>
@@ -394,13 +431,13 @@ function onKey(e) {
       <ul v-else-if="list.length || subList.length" class="n-items">
         <li v-for="f in subList" :key="f.id" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
           <button class="n-item nb-subrow" @click="pick(f.id)">
-            <span class="nb-subrow-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-title"><bdi>{{ f.name }}</bdi></span><span class="n-meta">{{ summary(f) }}</span><Icon name="chevron" :size="16" class="n-chev" />
+            <span class="nb-subrow-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-title"><bdi>{{ f.name }}</bdi><Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="n-meta">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span><Icon name="chevron" :size="16" class="n-chev" />
           </button>
         </li>
         <li v-for="n in list" :key="n.id" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="n-item unread" :class="{ on: !stack && n.id === win.nitem }" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
-            <span class="n-title"><bdi>{{ nameOf(n) }}</bdi></span>
-            <span v-if="!n.thin && snippet(n) && snippet(n) !== nameOf(n)" class="n-sum" dir="auto">{{ snippet(n) }}</span>
+            <span class="n-title"><Icon v-if="shut(n)" name="lock" :size="13" class="nb-lk" /><bdi>{{ titleOf(n) }}</bdi></span>
+            <span v-if="!n.thin && !shut(n) && snippet(n) && snippet(n) !== nameOf(n)" class="n-sum" dir="auto">{{ snippet(n) }}</span>
             <span class="n-meta"><Icon v-if="n.pinned" name="pin" :size="12" aria-label="Pinned" /><Icon v-if="!offlineOf(n).value && !noServer()" name="cloud" :size="12" aria-label="Not kept on this device" /><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="(!inFolder || q) && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template></span>
           </button>
         </li>
@@ -415,8 +452,8 @@ function onKey(e) {
       <!-- the notes open in tabs, when there are two or more -->
       <div v-if="tabs.length > 1 && !stack && !solo" class="nb-tabs" role="tablist" aria-label="Open notes">
         <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem }" @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="noteMenu($event, noteById(t))">
-          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ nameOf(noteById(t)) }}</bdi></button>
-          <button class="ib nb-tab-x" :aria-label="`Close ${nameOf(noteById(t))}`" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
+          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
+          <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
         </div>
       </div>
       <template v-if="note">
@@ -435,7 +472,9 @@ function onKey(e) {
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
-        <div v-if="note.thin" class="n-empty nb-thin"><Icon name="cloud" :size="28" /><p><b>{{ nameOf(note) }}</b> isn't kept on this device.</p><p>It opens when the server can be reached. To have it here without a connection, turn on Keep offline for it or its folder.</p></div>
+        <div v-if="shut(note)" class="n-empty nb-thin"><Icon name="lock" :size="28" /><p><b>This note is locked.</b></p>
+          <button class="btn tonal sm" @click="open(note.id)"><Icon name="unlock" :size="15" />Unlock</button></div>
+        <div v-else-if="note.thin" class="n-empty nb-thin"><Icon name="cloud" :size="28" /><p><b>{{ nameOf(note) }}</b> isn't kept on this device.</p><p>It opens when the server can be reached. To have it here without a connection, turn on Keep offline for it or its folder.</p></div>
         <div v-else class="nb-page">
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"
                     @beforeinput="titleKey" @input="onTitle" />

@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch, nextTick } from "vue";
-import { asking, answer } from "../core/ask.js";
+import { asking, answer, submit, useAlt } from "../core/ask.js";
+import Icon from "./Icon.vue";
 import { useBack } from "../core/back.js";
 
 // The "are you sure?" window. Escape, Back or a tap outside means no.
@@ -33,11 +34,14 @@ function trap(e) {
       <div class="ask glass-pop" role="alertdialog" aria-modal="true" aria-labelledby="ask-t" :aria-describedby="asking.text ? 'ask-d' : null" @keydown.tab="trap">
         <h2 id="ask-t">{{ asking.title }}</h2>
         <p v-if="asking.text" id="ask-d" class="muted">{{ asking.text }}</p>
-        <input v-if="asking.input !== null" ref="input" v-model="asking.input" class="ask-in" :placeholder="asking.placeholder" :aria-label="asking.title"
-               @keydown.enter.prevent="answer(true)" />
+        <input v-if="asking.input !== null" ref="input" v-model="asking.input" class="ask-in" :type="asking.password ? 'password' : 'text'" :placeholder="asking.placeholder" :aria-label="asking.password ? asking.placeholder : asking.title"
+               :autocomplete="asking.password ? (asking.twice ? 'new-password' : 'current-password') : 'off'" :aria-invalid="!!asking.error" @input="asking.error = ''" @keydown.enter.prevent="asking.twice && !asking.input2 ? $refs.again?.focus() : submit()" />
+        <input v-if="asking.twice" ref="again" v-model="asking.input2" class="ask-in" type="password" placeholder="The same again" aria-label="The same password again" autocomplete="new-password" @input="asking.error = ''" @keydown.enter.prevent="submit()" />
+        <p v-if="asking.error" class="ask-err" role="alert">{{ asking.error }}</p>
+        <button v-if="asking.alt" type="button" class="btn tonal ask-alt" :disabled="asking.busy" @click="useAlt"><Icon name="finger" :size="17" />{{ asking.alt.label }}</button>
         <div class="ask-btns">
           <button class="btn ghost" @click="answer(false)">Cancel</button>
-          <button ref="yes" class="btn filled" :class="{ danger: asking.danger }" :disabled="asking.input !== null && !asking.input.trim()" @click="answer(true)">{{ asking.yes }}</button>
+          <button ref="yes" class="btn filled" :class="{ danger: asking.danger }" :disabled="(asking.input !== null && !asking.input.trim()) || asking.busy" @click="submit()">{{ asking.busy ? "Checking…" : asking.yes }}</button>
         </div>
       </div>
     </div>

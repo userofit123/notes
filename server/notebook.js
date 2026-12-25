@@ -200,7 +200,8 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const enc = url.searchParams.get("enc") === "1";
       const buf = Buffer.concat(parts), type = enc ? "application/octet-stream" : pictureType(buf), b = book(req.user.id);
       if (!type) return send(res, 415, { error: "not-a-picture" });
-      if (Object.hasOwn(b.db.pictures, id)) return send(res, 200, { ok: true }); // sent twice: a picture never changes
+      // sent twice: a picture never changes, except that a locked copy may take the place of one sent before it was locked
+      if (Object.hasOwn(b.db.pictures, id) && !(enc && b.db.pictures[id].type !== "application/octet-stream")) return send(res, 200, { ok: true });
       if (Object.values(b.db.pictures).reduce((s, p) => s + p.size, 0) + n > LIMITS.pictures) return send(res, 413, { error: "pictures-full" });
       b.write("p/" + id, buf);
       b.db.pictures[id] = { type, size: n };

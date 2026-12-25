@@ -1,4 +1,72 @@
 <script setup>
-// (round 3)
+import { computed, onMounted } from "vue";
+import Icon from "../Icon.vue";
+import { notebook, saveSettings, relocked, encOf } from "../../stores/notebook.js";
+import { vault, remembers, setRemember, bioCheck, bioForget, lockNow } from "../../core/vault.js";
+import { setUpPassword, changePassword, useRecoveryCode, turnOnFingerprint, needKey, turnOffPassword } from "../../core/locks.js";
+import { ref } from "vue";
+
+// Encryption (the Notes password, and which notes go to the server encrypted by default) and locks (Notes itself,
+// when it locks again, and the fingerprint on this phone).
+const has = computed(() => !!notebook.vault);
+const remember = ref(remembers());
+onMounted(bioCheck);
+const AFTER = [[0, "Right away"], [1, "1 minute"], [5, "5 minutes"], [15, "15 minutes"], [60, "1 hour"]];
+async function setEncrypt(on) { saveSettings({ encrypt: on }); if (on && !(await needKey())) return; relocked((n) => n.enc !== 2 && (encOf(n) === 1) !== (n.enc === 1)); }
+async function setAppLock(on) { if (on && !has.value && !(await setUpPassword())) return; saveSettings({ lock: on ? "app" : "none" }); }
+async function toggleRemember(on) { remember.value = on; await setRemember(on); }
 </script>
-<template><section class="grp"><h3>Encryption</h3></section></template>
+
+<template>
+  <section class="grp">
+    <h3>Encryption</h3>
+    <div class="sbox">
+      <div v-if="!has" class="srow col">
+        <span class="lbl"><b>Encrypt your notes</b><small class="wrap">Make a Notes password, and your notes are encrypted on this device before they reach the server: the server only keeps scrambled copies. It also unlocks Notes and the folders you lock.</small></span>
+        <button class="btn filled sm sec-go" @click="setUpPassword"><Icon name="lock" :size="16" />Make a Notes password</button>
+      </div>
+      <template v-else>
+        <div class="srow">
+          <span class="lbl"><b><Icon name="shield" :size="15" class="sec-ok" />Your Notes password is set</b><small class="wrap">{{ vault.key ? "This device has the key, so your encrypted notes open here." : "This device doesn't have the key yet." }}</small></span>
+          <button v-if="!vault.key" class="btn tonal sm" @click="needKey()">Unlock</button>
+        </div>
+        <label class="srow tog"><span class="lbl"><b>Encrypt notes by default</b><small class="wrap">Every folder is encrypted unless it turns it off in its settings.</small></span>
+          <input type="checkbox" :checked="notebook.settings.encrypt" @change="setEncrypt($event.target.checked)" /></label>
+        <label class="srow tog"><span class="lbl"><b>Remember on this device</b><small class="wrap">The key stays here, so your password is asked once. Off: it's asked each time Notes starts.</small></span>
+          <input type="checkbox" :checked="remember" @change="toggleRemember($event.target.checked)" /></label>
+        <div class="srow sec-btns">
+          <button class="btn tonal sm" @click="changePassword">Change password</button>
+          <button class="btn ghost sm" @click="useRecoveryCode">Forgot it? Use the recovery code</button>
+          <button class="btn ghost sm danger-t" @click="turnOffPassword">Turn off encryption</button>
+        </div>
+      </template>
+    </div>
+  </section>
+  <section class="grp">
+    <h3>Locks</h3>
+    <div class="sbox">
+      <label class="srow tog"><span class="lbl"><b>Lock Notes</b><small class="wrap">Notes asks for your Notes password{{ vault.bio.can ? " or fingerprint" : "" }} when it opens, and after it's been away.</small></span>
+        <input type="checkbox" :checked="notebook.settings.lock === 'app'" @change="setAppLock($event.target.checked)" /></label>
+      <div class="srow">
+        <span class="lbl"><b>Lock again after</b><small class="wrap">How long Notes, and the folders and notes you've unlocked, stay open once you leave.</small></span>
+        <select class="fld-in sec-sel" :value="notebook.settings.autolock" aria-label="Lock again after" @change="saveSettings({ autolock: Number($event.target.value) })">
+          <option v-for="[v, l] in AFTER" :key="v" :value="v">{{ l }}</option>
+        </select>
+      </div>
+      <label v-if="vault.bio.can && has" class="srow tog"><span class="lbl"><b>Unlock with fingerprint</b><small class="wrap">On this phone, instead of typing your Notes password.</small></span>
+        <input type="checkbox" :checked="vault.bio.on" @change="$event.target.checked ? turnOnFingerprint() : bioForget()" /></label>
+      <div class="srow col">
+        <span class="lbl"><small class="wrap">A folder or a note can be locked too: from its menu, or in a folder's settings. With your Notes password, or with a password of its own.</small></span>
+        <button v-if="has" class="btn tonal sm sec-go" @click="lockNow(notebook.settings.lock === 'app')"><Icon name="lock" :size="16" />Lock now</button>
+      </div>
+    </div>
+  </section>
+</template>
+
+<style>
+.sec-go { justify-self: start; gap: 6px; }
+.sec-ok { color: var(--ok-fg); vertical-align: -2px; margin-inline-end: 4px; }
+.sec-btns { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.sec-sel { width: auto; min-width: 150px; }
+.danger-t { color: var(--down-fg); }
+</style>

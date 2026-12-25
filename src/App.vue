@@ -18,6 +18,9 @@ import SettingsPage from "./components/app/SettingsPage.vue";
 import Toasts from "./components/app/Toasts.vue";
 import WindowButtons from "./components/app/WindowButtons.vue";
 import { desktopApp } from "./core/desktopApp.js";
+import LockScreen from "./components/app/LockScreen.vue";
+import RecoveryCode from "./components/app/RecoveryCode.vue";
+import { vault } from "./core/vault.js";
 
 // The whole app: the notes, full screen. Before it: where the notes are kept (the apps' first start) and the sign-in.
 // Over it: Settings, the menus, the "are you sure?" window and the pop-ups.
@@ -81,6 +84,8 @@ onUnmounted(() => removeEventListener("keydown", down));
     </div>
     <SettingsPage v-if="settings !== null" :tab="settings" @close="closeSettings" />
   </div>
+  <LockScreen v-if="vault.appLocked && session.status !== 'unknown' && !gated() && !choosing()" />
+  <RecoveryCode />
   <ContextMenu />
   <AskDialog />
   <Toasts />

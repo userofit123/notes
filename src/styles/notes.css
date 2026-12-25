@@ -258,3 +258,12 @@ select.fld-in:disabled { opacity: .6; }
 .nb-recent i { position: absolute; top: 4px; inset-inline-end: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--acc); color: var(--onacc, #fff); font-size: 10px; font-style: normal; font-weight: var(--fw-bold); line-height: 16px; text-align: center; }
 /* a note in a window of its own */
 .nb.solo .n-read { flex: 1; }
+
+/* ----- locked ----- */
+.nb-lk { flex: none; color: var(--tx2); vertical-align: -2px; margin-inline: 0 5px; }
+.n-box .nb-lk { margin-inline: 4px 0; }
+.nb-tile-n .nb-lk, .nb-subrow .n-title .nb-lk { margin-inline: 6px 0; }
+.n-title .nb-lk:first-child { margin-inline: 0 5px; }
+.nb-sealed { display: flex; align-items: center; gap: 8px; margin: 8px 12px 0; padding: 8px 8px 8px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 12%, transparent); font-size: var(--fs-small); }
+.nb-sealed span { flex: 1; }
+.nb-sealed .icon { flex: none; color: var(--acc); }

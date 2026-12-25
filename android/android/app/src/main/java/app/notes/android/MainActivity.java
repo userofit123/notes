@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NotesBarsPlugin.class);
         registerPlugin(NotesFilesPlugin.class);
         registerPlugin(NotesUpdaterPlugin.class);
+        registerPlugin(NotesBiometricPlugin.class);
         super.onCreate(savedInstanceState);
         fastestRefresh();
     }
