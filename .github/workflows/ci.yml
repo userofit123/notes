@@ -68,5 +68,5 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/notes.jks"
           export NOTES_KEYSTORE="$RUNNER_TEMP/notes.jks"
           ./gradlew assembleRelease
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | head -3
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk | head -3
           rm -f "$RUNNER_TEMP/notes.jks"
