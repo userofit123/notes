@@ -1,0 +1,146 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { createNotebook, pictureIds as serverIds, pictureType } from "../server/notebook.js";
+import { findNotes, losesWords, nameOf, pictureIds, plainText, safeLink, safePicture, settle, snippet, typedLink } from "../src/lib/notebook.js";
+import { throughRich } from "../src/lib/noteFormat.js";
+
+const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(20)]);
+function make(opts = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notes-test-"));
+  const said = [];
+  const n = createNotebook(dir, { broadcast: (...a) => said.push(a), ...opts });
+  const ask = async (user, route, body, query = "") => {
+    const req = Readable.from(body === undefined ? [] : [Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body))]);
+    Object.assign(req, { user: { id: user }, headers: { "content-type": "application/json" } });
+    let out;
+    const res = { writeHead: (status, headers) => { out = { status, headers }; }, on() { return this; }, once() { return this; }, emit() {}, write() { return true; }, end() {}, destroy() {} };
+    await n[route](req, res, new URL("http://x/" + query), (r, status, data) => { out = { status, data }; });
+    return out;
+  };
+  return { dir, n, ask, said };
+}
+const note = (over = {}) => ({ id: id(1), title: "One", body: "Hello", type: "rich", folder: null, pinned: false, at: 5, created: 5, ...over });
+
+test("a note is kept as a Markdown file and read back; a second person never sees it", async () => {
+  const { ask, dir, said } = make();
+  assert.deepEqual((await ask("me", "PUT /api/notebook/note", { note: note(), base: 0, from: "p" })).data, { rev: 1, missing: [] });
+  assert.equal(fs.readFileSync(path.join(dir, "notebook/me/n", id(1) + ".md"), "utf8"), "Hello");
+  assert.equal((await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0].body, "Hello");
+  assert.deepEqual(said[0], ["notebook", { from: "p", id: id(1) }, "me"]);
+  assert.deepEqual((await ask("eve", "GET /api/notebook")).data, { folders: [], notes: [] });
+  assert.deepEqual((await ask("eve", "POST /api/notebook/read", { ids: [id(1)] })).data.notes, []);
+  await ask("eve", "POST /api/notebook/delete", { id: id(1), base: 1 });
+  assert.equal((await ask("me", "GET /api/notebook")).data.notes.length, 1);
+});
+
+test("a change from an old version is answered with the note as it is; the same change twice is fine", async () => {
+  const { ask } = make();
+  await ask("me", "PUT /api/notebook/note", { note: note(), base: 0 });
+  await ask("me", "PUT /api/notebook/note", { note: note({ body: "Two" }), base: 1 });
+  const r = await ask("me", "PUT /api/notebook/note", { note: note({ body: "Three" }), base: 1 });
+  assert.equal(r.status, 409); assert.equal(r.data.note.body, "Two"); assert.equal(r.data.note.rev, 2);
+  assert.equal((await ask("me", "PUT /api/notebook/note", { note: note({ body: "Two" }), base: 1 })).data.rev, 2);
+  assert.equal((await ask("me", "POST /api/notebook/delete", { id: id(1), base: 1 })).status, 409, "written in since: it stays");
+  assert.equal((await ask("me", "POST /api/notebook/delete", { id: id(1), base: 2 })).status, 200);
+  assert.equal((await ask("me", "PUT /api/notebook/note", { note: note(), base: 2 })).data.note, null, "gone: the device sends it as a new one");
+});
+
+test("input is limited and checked", async () => {
+  const { ask } = make();
+  for (const bad of ["../../etc", "__proto__", "", null]) assert.equal((await ask("me", "PUT /api/notebook/note", { note: note({ id: bad }), base: 0 })).status, 400);
+  assert.equal((await ask("me", "PUT /api/notebook/note", { note: note({ body: "x".repeat(1_000_001) }), base: 0 })).status, 413);
+  await ask("me", "PUT /api/notebook/note", { note: note({ title: "t".repeat(500), type: "evil", folder: "__proto__" }), base: 0 });
+  const n = (await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0];
+  assert.deepEqual([n.title.length, n.type, n.folder], [200, "rich", null]);
+  const closed = make({ ownPage: () => false, sameOrigin: () => false });
+  assert.equal((await closed.ask("me", "PUT /api/notebook/note", { note: note(), base: 0 })).status, 403);
+  assert.equal((await closed.ask("me", "POST /api/notebook/picture", PNG, "?id=" + id(9))).status, 403);
+});
+
+test("a deleted folder leaves its notes", async () => {
+  const { ask } = make();
+  await ask("me", "PUT /api/notebook/folder", { id: id(7), name: " Work " });
+  await ask("me", "PUT /api/notebook/note", { note: note({ folder: id(7) }), base: 0 });
+  assert.deepEqual((await ask("me", "GET /api/notebook")).data.folders, [{ id: id(7), name: "Work" }]);
+  await ask("me", "POST /api/notebook/folder/delete", { id: id(7) });
+  const n = (await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0];
+  assert.deepEqual([n.folder, n.rev], [null, 2]);
+});
+
+test("pictures: only real ones, only their owner's, and gone a day after the last note that used them", async () => {
+  let t = 1e12;
+  const { ask, n, dir } = make({ now: () => t });
+  const file = path.join(dir, "notebook/me/p", id(9));
+  assert.equal((await ask("me", "POST /api/notebook/picture", Buffer.from("<svg onload=alert(1)>"), "?id=" + id(9))).status, 415);
+  assert.equal((await ask("me", "POST /api/notebook/picture", PNG, "?id=../x")).status, 400);
+  assert.equal((await ask("me", "POST /api/notebook/picture", PNG, "?id=" + id(9))).status, 200);
+  const body = `![a](note-image:${id(9)}) ![b](note-image:${id(8)})`;
+  assert.deepEqual((await ask("me", "PUT /api/notebook/note", { note: note({ body }), base: 0 })).data.missing, [id(8)]);
+  assert.equal((await ask("eve", "GET /api/notebook/picture", undefined, "?id=" + id(9))).status, 404);
+  const got = await ask("me", "GET /api/notebook/picture", undefined, "?id=" + id(9));
+  assert.deepEqual([got.status, got.headers["content-type"], got.headers["x-content-type-options"]], [200, "image/png", "nosniff"]);
+  t += 3 * 86_400_000; n.tidy(); assert.ok(fs.existsSync(file), "in use: stays");
+  await ask("me", "PUT /api/notebook/note", { note: note({ body: "" }), base: 1 });
+  t += 3_600_000; n.tidy(); assert.ok(fs.existsSync(file), "an hour later an undo still finds it");
+  t += 86_400_000; n.tidy(); assert.ok(!fs.existsSync(file));
+  assert.equal(pictureType(Buffer.from("GIF89a....")), "image/gif");
+});
+
+test("a removed person's notes go; an unreadable list is never written over", async () => {
+  const { ask, n, dir } = make();
+  await ask("me", "PUT /api/notebook/note", { note: note(), base: 0 });
+  n.removeUser("me");
+  assert.ok(!fs.existsSync(path.join(dir, "notebook/me")));
+  fs.mkdirSync(path.join(dir, "notebook/you"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "notebook/you/index.json"), "{broken");
+  await assert.rejects(ask("you", "PUT /api/notebook/note", { note: note(), base: 0 }));
+  assert.equal(fs.readFileSync(path.join(dir, "notebook/you/index.json"), "utf8"), "{broken");
+});
+
+test("rich notes keep their Markdown", () => {
+  for (const md of ["# A\n\nB **bold** *it* ~~no~~ `c` [l](https://a.b)", "- [ ] one\n- [x] two\n  - [ ] sub", "1. a\n2. b\n   - c", "> quote", "```js\nlet a = `x` < 2;\n```",
+    `![p](note-image:${id(1)})\n\nend`, "\\# not a heading", "\\- not a list", "1\\. May", "a\n\n\n\nb", "line one\nline two", "مرحبا **بالعالم**"]) {
+    assert.equal(throughRich(md), md);
+    assert.equal(losesWords(md, throughRich(md)), false);
+  }
+  assert.match(throughRich("| a | b |\n|---|---|\n| 1 | 2 |"), /\| 1 +\| 2 +\|/);
+  assert.ok(losesWords("a <b>word</b> b", "a b"), "said before switching");
+  assert.ok(!losesWords("1. a\n1. b", "1. a\n2. b"));
+});
+
+test("addresses that could run something are no links and no pictures", () => {
+  for (const x of ["javascript:alert(1)", " java\nscript:alert(1)", "\u0001javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<script>", "vbscript:x", "file:///etc/passwd", ""]) {
+    assert.equal(safeLink(x), null); assert.equal(safePicture(x), null); if (x.trim() && !x.includes("\n")) assert.equal(typedLink(x), null);
+  }
+  assert.equal(safePicture("note-image:../../x"), null);
+  assert.equal(typedLink("example.com/a"), "https://example.com/a");
+  assert.equal(typedLink("a@b.com"), "mailto:a@b.com");
+  assert.equal(typedLink("localhost:8080"), "https://localhost:8080");
+});
+
+test("the list: names, first lines and search read words, not Markdown", () => {
+  assert.equal(plainText("## Hi **you**\n- [x] done\n[a link](https://x.y)"), "Hi you\ndone\na link");
+  assert.equal(nameOf({ title: "", body: "\n# First\nmore" }), "First");
+  assert.equal(nameOf({ title: "", body: "" }), "New note");
+  assert.equal(snippet({ body: "a\n\n- b" }), "a b");
+  assert.equal(findNotes([{ title: "Soup", body: "**leek** and potato" }, { title: "x", body: "" }], "potato soup").length, 1);
+  const md = `![a](note-image:${id(1)}) note-image:nope`;
+  assert.deepEqual(pictureIds(md), serverIds(md));
+});
+
+test("the same note changed on two devices loses nothing", () => {
+  const base = { title: "T", body: "a", type: "rich", folder: null, pinned: false };
+  const a = settle(base, { ...base, body: "mine" }, { ...base, pinned: true });
+  assert.deepEqual([a.note.body, a.note.pinned, a.copy], ["mine", true, null]);
+  const b = settle(base, { ...base, folder: "f" }, { ...base, body: "theirs" });
+  assert.deepEqual([b.note.body, b.note.folder, b.copy], ["theirs", "f", null]);
+  const c = settle(base, { ...base, body: "mine" }, { ...base, body: "theirs" });
+  assert.equal(c.note.body, "mine"); assert.equal(c.copy.body, "theirs"); assert.match(c.copy.title, /^T \(from another device\)$/);
+  const d = settle(base, { ...base, title: "New" }, { ...base, body: "theirs" });
+  assert.deepEqual([d.note.title, d.note.body, d.copy], ["New", "theirs", null]);
+});

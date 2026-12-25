@@ -1,0 +1,60 @@
+// Where this device keeps the notes and pictures: a database of its own (IndexedDB), because pictures
+// don't fit in localStorage. One per account and person, so switching accounts or signing in as someone else never mixes
+// them. With no server (a phone's own account) it is the only copy; with one, notes open and can be written offline.
+const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+export const notebookPrefix = (account = read("notes:accounts")?.active ?? "here") => `notes-notebook:${account}:`;
+const nameNow = () => notebookPrefix() + (localStorage.getItem("notes:user") ?? "local");
+
+const STORES = ["notes", "folders", "pictures"];
+const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+function open(name) {
+  const r = indexedDB.open(name, 1);
+  r.onupgradeneeded = () => STORES.forEach((s) => r.result.createObjectStore(s, { keyPath: "id" }));
+  return ask(r);
+}
+
+// kept: false when this browser gives no database (some private windows): notes then live only until the page closes.
+export async function openNotebookDb() {
+  const name = nameNow();
+  let db = null;
+  try { db = await open(name); db.onversionchange = () => db.close(); } catch { /* none: kept in memory */ }
+  const mem = Object.fromEntries(STORES.map((s) => [s, new Map()]));
+  const run = (store, mode, fn) => new Promise((ok, no) => {
+    const t = db.transaction(store, mode), r = fn(t.objectStore(store));
+    t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error);
+  });
+  return {
+    name, kept: !!db,
+    all: (s) => (db ? run(s, "readonly", (o) => o.getAll()) : Promise.resolve([...mem[s].values()])),
+    get: (s, id) => (db ? run(s, "readonly", (o) => o.get(id)) : Promise.resolve(mem[s].get(id))),
+    put: (s, v) => (db ? run(s, "readwrite", (o) => void o.put(v)) : Promise.resolve(void mem[s].set(v.id, v))),
+    remove: (s, id) => (db ? run(s, "readwrite", (o) => void o.delete(id)) : Promise.resolve(void mem[s].delete(id))),
+  };
+}
+
+// Does this database hold something that never reached its server?
+async function unsentIn(name) {
+  const db = await open(name);
+  const t = db.transaction(["notes", "folders"], "readonly");
+  const [n, f] = await Promise.all([ask(t.objectStore("notes").getAll()), ask(t.objectStore("folders").getAll())]);
+  db.close();
+  return [...n, ...f].some((x) => x.dirty);
+}
+// The same for the person signed in now, without making a database for someone who has none.
+export async function hasUnsent() {
+  const name = nameNow();
+  try { return (await indexedDB.databases()).some((d) => d.name === name) && await unsentIn(name); } catch { return false; }
+}
+
+// Removes the databases whose name fits: after signing out (session.js), or an account taken off this device
+// (accounts.js). One holding something that never reached its server is kept, unless unsent is true: it belongs to that
+// person alone, and goes out when they sign in again.
+export async function clearNotebooks(fits, { unsent = false } = {}) {
+  try {
+    for (const { name } of await indexedDB.databases()) {
+      if (!name?.startsWith("notes-notebook:") || !fits(name)) continue;
+      if (!unsent && await unsentIn(name)) continue;
+      indexedDB.deleteDatabase(name);
+    }
+  } catch { /* no databases here */ }
+}

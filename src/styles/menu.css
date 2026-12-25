@@ -1,0 +1,59 @@
+/* ===== The menu (right click, long press on a phone, or a ⋯ button): ContextMenu.vue, core/menu.js ===== */
+/* right-click menu: grows from the corner at the pointer (a ⋯ button's menu: from the button), no spring */
+/* as wide as its longest row (up to its max-width), wherever it opens; a longer row ends in "…" (.ctx-l) */
+.menu-catch { position: fixed; inset: 0; z-index: var(--z-menu); touch-action: none; } /* nothing behind it scrolls while a menu is open */
+.ctx { position: fixed; min-width: 210px; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px - var(--st, 0px) - var(--sb, 0px)); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: var(--r-md); display: grid; grid-template-columns: minmax(0, 1fr); width: max-content;
+  transform-origin: var(--menu-origin, top left); animation: menu-in var(--dur-1) var(--ease-out); }
+@keyframes menu-in { from { opacity: 0; transform: scale(var(--zoom)); } }
+.menu-leave-active { pointer-events: none; transition: opacity calc(var(--dur-1) * .8) var(--ease-out); }
+.menu-leave-to { opacity: 0; }
+.ctx button { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 12px; border: 0; border-radius: max(2px, calc(var(--r-md) - 6px)); background: none;
+  cursor: pointer; text-align: start; font-size: var(--fs-body); color: inherit; transition: background-color var(--d-xs) ease; }
+.ctx:focus, .ctx button:focus { outline: none; }
+.ctx button:focus-visible, .ctx button.open { background: color-mix(in srgb, var(--acc) 16%, transparent); }
+@media (hover: hover) and (pointer: fine) { .ctx button:hover { background: color-mix(in srgb, var(--acc) 16%, transparent); } }
+.ctx .ctx-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx button .icon { color: var(--tx2); flex: none; }
+.ctx .ctx-more { margin-inline-end: -4px; }
+[dir=rtl] .ctx .ctx-more { transform: scaleX(-1); }
+.ctx button.danger, .ctx button.danger .icon { color: var(--down-fg); }
+.ctx button.danger:focus-visible { background: color-mix(in srgb, var(--down) 12%, transparent); }
+@media (hover: hover) and (pointer: fine) { .ctx button.danger:hover { background: color-mix(in srgb, var(--down) 12%, transparent); } }
+.ctx .ctx-noic { width: 17px; height: 17px; }
+/* phones: rows big enough for a finger */
+html.phone .ctx button { min-height: 44px; }
+/* phones: the menu is centred across the screen (ContextMenu.vue placePhone), as wide as its longest row, at least a
+   comfortable width and never closer than 16px to either edge. A submenu takes its place, its rows sliding in. */
+html.phone .ctx { min-width: min(272px, calc(100vw - 32px)); max-width: min(400px, calc(100vw - 32px)); }
+html.phone .ctx.ctx-slide-in > *, html.phone .ctx.ctx-slide-out > * { animation: ctx-slide var(--dur-1) var(--ease-out); }
+html.phone .ctx.ctx-slide-out > * { --ctx-from: -14px; }
+html.phone[dir=rtl] .ctx.ctx-slide-in > * { --ctx-from: -14px; }
+html.phone[dir=rtl] .ctx.ctx-slide-out > * { --ctx-from: 14px; }
+@keyframes ctx-slide { from { opacity: 0; transform: translateX(var(--ctx-from, 14px)); } }
+@media (prefers-reduced-motion: reduce) { html.phone .ctx > * { animation: none !important; } }
+/* a group's heading in a menu (groups(), menu.js): small and quiet, lined up with the rows' words below it */
+.ctx .ctx-head { padding: 8px 12px 4px; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); line-height: 1.2; letter-spacing: .01em; }
+.ctx .ctx-head:first-child { padding-top: 6px; }
+/* a row of choices side by side in a menu (Small · Medium · Large): its name on its own line above, a small
+   heading lined up with the rows' words, then the choices across the menu's width on a light track, the chosen one
+   raised. Each choice gets a third (or a half) of the width, so a word like Medium never runs into its neighbour. */
+.ctx .ctx-segrow { display: grid; gap: 6px; padding: 8px 4px 6px; }
+.ctx .ctx-cap { padding-inline: 8px; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); line-height: 1.2; }
+.ctx .ctx-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); gap: 2px; padding: 3px; border-radius: 999px;
+  background: color-mix(in srgb, var(--tx) 6%, transparent); }
+.ctx .ctx-seg button { justify-content: center; min-height: 32px; padding: 0 12px; border-radius: 999px; color: var(--tx2); font-size: var(--fs-small); font-weight: var(--fw-medium);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .ctx .ctx-seg button:not(.on):hover { background: color-mix(in srgb, var(--tx) 7%, transparent); color: var(--tx); } }
+.ctx .ctx-seg button.on { background: color-mix(in srgb, var(--tx) 14%, transparent); color: var(--tx); }
+.ctx .ctx-seg button:active { transform: scale(.97); }
+html.phone .ctx .ctx-seg button { min-height: 38px; }
+.ctx .ctx-segrow + .ctx-segrow { margin-top: 2px; }
+.ctx button .icon.ctx-on { color: var(--acc); margin-inline-end: -2px; }
+.ctx .ctx-back { color: var(--tx2); }
+/* on a phone the page behind an open menu dims, so the menu (and the thing it's about) stand out */
+html.phone .menu-catch { background: var(--scrim, color-mix(in srgb, #000 30%, transparent)); transition: background-color var(--dur-2) var(--ease-out); }
+html.phone .menu-enter-from.menu-catch, html.phone .menu-leave-to.menu-catch { background: transparent; }
+.ctx hr { border: 0; border-top: 1px solid var(--ol); margin: 5px 4px; }
+/* an item's shortcut, quiet at the end of the row */
+.ctx .ctx-k { flex: none; margin-inline-start: 12px; font: var(--fw-regular) var(--fs-label)/1 var(--font); color: var(--tx2); letter-spacing: .02em; }

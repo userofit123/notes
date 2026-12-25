@@ -1,0 +1,181 @@
+// Notes server: serves the app, keeps the owner's notes, folders and pictures (notebook.js), and tells every open page
+// about a change straight away, so a note written on one device shows on the others.
+import http from "node:http";
+import https from "node:https";
+import fs from "node:fs";
+import crypto from "node:crypto";
+import zlib from "node:zlib";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createAuth } from "./auth.js";
+import { createNotebook } from "./notebook.js";
+import { createRelease } from "./release.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT ?? 8080);
+const WEB = path.resolve(process.env.WEB_DIR ?? path.join(here, "..", "dist"));
+const DATA = path.resolve(process.env.DATA_DIR ?? path.join(here, "..", "data"));
+fs.mkdirSync(DATA, { recursive: true });
+
+// Sign-ins, wrong passwords and account changes go to the server's log (docker compose logs notes).
+const authLog = (e) => (e.level === "warn" ? console.warn : console.log)(`Notes: ${e.what}${e.user ? ` (${e.user})` : ""}${e.ip ? ` from ${e.ip}` : ""}`);
+const auth = createAuth(DATA, { log: authLog });
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
+  ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
+
+// Live updates: every open page keeps one of these open. Each one belongs to a person; a change to someone's
+// notes goes only to them.
+const listeners = new Set();
+function broadcast(type, data, user = null) {
+  const msg = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of listeners) if (!user || res.user === user) res.write(msg);
+}
+setInterval(() => { for (const res of listeners) res.write(": still here\n\n"); }, 25_000);
+
+// The newest release, so the apps can say there is a newer version (Settings → About).
+const VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
+const release = createRelease(DATA, { current: VERSION, isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });
+
+// Other apps and the Android app ask from another origin, so every answer says it may be read. A browser never sends
+// cookies with "*", and with sign-in on only a real key gets in.
+const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization, x-notes-device", "access-control-allow-methods": "GET,PUT,PATCH,POST,DELETE" };
+// With sign-in off, anyone who can reach the server may use it, but another website open in the same browser must not
+// read or change it for them. So the API then answers only this app: its own page (the browser says so with
+// Sec-Fetch-Site, or names the page asking and that is this server), the desktop app (its page is a file, and Electron
+// sends no Origin), the Android app (its page is https://localhost; http://localhost before) or a script (no browser, no Origin).
+const APP_ORIGINS = new Set(["http://localhost", "https://localhost"]);
+const fromApp = (req) => !req.headers.origin || APP_ORIGINS.has(req.headers.origin) || req.headers["sec-fetch-site"] === "same-origin" ||
+  (() => { try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; } })();
+// Changing notes only from Notes' own page: JSON (which a plain form on another site can't send), and, when the browser
+// names the page asking, this server's own. A request with a key (the apps, a browser switched here from another Notes
+// server) can't be forged, but only a key that really signed someone in counts: any website can send a made-up one.
+// With sign-in off nobody has a key, so the rule is the one for everything then (fromApp).
+const signedInByKey = (req) => /^bearer /i.test(req.headers.authorization ?? "") && auth.who(req, new URL(req.url, "http://x"))?.via === "password";
+const sameOrigin = (req) => !req.headers.origin || signedInByKey(req) || (() => { try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; } })();
+const ownPage = (req) => /^application\/json\b/i.test(req.headers["content-type"] ?? "") && (auth.off ? fromApp(req) : sameOrigin(req));
+// The notes, folders and pictures (notebook.js). A change made on one device is told to the person's other pages.
+const notebook = createNotebook(DATA, { broadcast, ownPage, sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
+
+// Sent smaller when the asker takes it (brotli, else gzip): a list of events is a fifteenth of its size that way, which
+// counts on a phone's mobile data. A GET answer carries a tag of its content, so a look that would
+// bring back the same (the 2-minute look) is answered "not modified" with nothing in it, and the asker's own copy used.
+// (`at`, the moment it was sent, isn't part of the tag: it differs every time and says nothing new.)
+const packed = (req) => { const a = String(req?.headers["accept-encoding"] ?? ""); return /\bbr\b/.test(a) ? "br" : /\bgzip\b/.test(a) ? "gzip" : null; };
+function pack(how, buf) {
+  return how === "br" ? zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } })
+    : zlib.gzipSync(buf, { level: 6 });
+}
+function send(res, code, data) {
+  const req = res.req, body = Buffer.from(JSON.stringify(data));
+  const head = { "content-type": "application/json", "cache-control": "no-store", vary: "accept-encoding", ...CORS };
+  if (code === 200 && req?.method === "GET" && body.length > 1024) {
+    const plain = data && typeof data === "object" && !Array.isArray(data) && "at" in data ? JSON.stringify({ ...data, at: 0 }) : body;
+    const tag = `"${crypto.createHash("sha1").update(plain).digest("base64url").slice(0, 22)}"`;
+    // (kept by the asker, but asked about each time: no-cache, not no-store, or there is nothing to tag)
+    Object.assign(head, { etag: tag, "cache-control": "private, no-cache" });
+    if (req.headers["if-none-match"] === tag) { delete head["content-type"]; res.writeHead(304, head); return res.end(); }
+  }
+  const how = body.length > 1024 ? packed(req) : null;
+  if (how) { head["content-encoding"] = how; res.writeHead(code, head); return res.end(pack(how, body)); }
+  res.writeHead(code, head);
+  res.end(body);
+}
+// The app's own files, packed once each (by their name and when they last changed) and kept: they are built once and
+// sent many times (the script: 433 KB as it is, 129 KB packed).
+const PACKS = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"]);
+const filePacks = new Map();
+function packedFile(file, how) {
+  const st = fs.statSync(file), k = `${how}:${file}:${st.mtimeMs}:${st.size}`;
+  let buf = filePacks.get(k);
+  if (!buf) {
+    const raw = fs.readFileSync(file);
+    buf = how === "br" ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }) : zlib.gzipSync(raw, { level: 9 });
+    for (const old of filePacks.keys()) if (old.startsWith(`${how}:${file}:`)) filePacks.delete(old);
+    filePacks.set(k, buf);
+  }
+  return buf;
+}
+
+const routes = {
+  // Your own wallpaper photo (Settings → Wallpaper): sent already made smaller by the app; named after its content, so
+  // it can be kept long. The 40 newest are kept.
+  "POST /api/wallpaper": async (req, res) => {
+    const parts = []; let n = 0;
+    for await (const d of req) { n += d.length; if (n > 12_000_000) return send(res, 413, { error: "too-big" }); parts.push(d); }
+    const buf = Buffer.concat(parts);
+    const kind = buf[0] === 0xff && buf[1] === 0xd8 ? "jpg" : buf.subarray(0, 4).toString("hex") === "89504e47" ? "png" : buf.subarray(8, 12).toString() === "WEBP" ? "webp" : null;
+    if (!kind) return send(res, 415, { error: "not-a-picture" });
+    const name = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 20) + "." + kind;
+    const dir = path.join(DATA, "wallpapers");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, name), buf);
+    send(res, 200, { photo: "server:" + name });
+    try {
+      const old = fs.readdirSync(dir).map((f) => [f, fs.statSync(path.join(dir, f)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(40);
+      for (const [f] of old) fs.rmSync(path.join(dir, f), { force: true });
+    } catch {}
+  },
+  "GET /api/wallpaper": (req, res, url) => {
+    const f = url.searchParams.get("f") ?? "";
+    if (!/^[a-f0-9]{20}\.(jpg|png|webp)$/.test(f) || !fs.existsSync(path.join(DATA, "wallpapers", f))) return send(res, 404, { error: "not-found" });
+    res.writeHead(200, { "content-type": `image/${f.endsWith("jpg") ? "jpeg" : f.split(".").pop()}`, "cache-control": "private, max-age=31536000, immutable", ...CORS });
+    fs.createReadStream(path.join(DATA, "wallpapers", f)).pipe(res);
+  },
+  "GET /api/events": (req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", ...CORS });
+    res.write("event: hello\ndata: {}\n\n");
+    res.user = req.user.id;
+    listeners.add(res);
+    req.on("close", () => listeners.delete(res));
+  },
+};
+
+// What the page itself may load and run: its own scripts only (nothing inline, no eval). The server it talks to can be
+// another one (the desktop app, the Android app). index.html carries the same list.
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; " +
+  "font-src 'self' data:; connect-src 'self' http: https:; frame-src 'none'; worker-src 'self'; " +
+  "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
+
+// HTTPS of its own: TLS_CERT and TLS_KEY name a certificate and its key (PEM files), for a server that isn't behind a
+// reverse proxy doing HTTPS. Passwords and sign-in keys then never cross the network as plain text.
+const TLS = process.env.TLS_CERT && process.env.TLS_KEY ? { cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) } : null;
+const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" }, h) : (h) => http.createServer(h))(async (req, res) => {
+  const url = new URL(req.url, "http://x");
+  // Requests from another origin with a key are checked first (preflight), remembered for 2 hours.
+  if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
+  const key = `${req.method} ${url.pathname}`;
+  if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req)) return send(res, 403, { error: "not-from-app" });
+  const route = routes[key] ?? notebook[key] ?? release[key] ?? auth.routes[key];
+  if (route) {
+    // Everything needs a signed-in person, except signing in itself.
+    req.user = auth.who(req, url);
+    if (!req.user && !auth.routes[key]) return send(res, 401, { error: "sign-in" });
+    try { await route(req, res, url, send); }
+    catch (e) { if (!res.headersSent) send(res, e.status === 413 ? 413 : 503, e.status === 413 ? { error: "too-big" } : { error: "failed", detail: e.message }); }
+    return;
+  }
+  if (url.pathname.startsWith("/api/")) return send(res, 404, { error: "not-found" });
+  // The app's files, with index.html for anything else
+  let rel;
+  try { rel = decodeURIComponent(url.pathname); } catch { rel = "/"; }
+  let file = path.join(WEB, path.normalize(rel).replace(/^(\.\.[/\\])+/, ""));
+  if (!file.startsWith(WEB + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(WEB, "index.html");
+  if (!fs.existsSync(file)) {
+    res.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
+    return res.end("The app isn't built yet. Run `npm run build` (or use `npm run dev` while working on it).");
+  }
+  const html = file.endsWith(".html");
+  const how = PACKS.has(path.extname(file)) && fs.statSync(file).size > 1024 ? packed(req) : null;
+  res.writeHead(200, { ...(how ? { "content-encoding": how, vary: "accept-encoding" } : {}), "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "x-content-type-options": "nosniff",
+    ...(html ? { "content-security-policy": CSP + "; frame-ancestors 'none'", "referrer-policy": "same-origin" } : {}),
+    ...(TLS ? { "strict-transport-security": "max-age=31536000" } : {}),
+    // the page itself must never be cached, or a new version never arrives; built files have hashed names
+    "cache-control": html || file.endsWith("sw.js") ? "no-cache" : url.pathname.includes("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600" });
+  if (how) { try { return res.end(packedFile(file, how)); } catch { return res.destroy(); } }
+  fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+});
+// LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
+server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`));
+// Sign-in on, plain http, and open to other computers: passwords would cross the network as plain text.
+if (!TLS && !auth.off && !/^(127\.|::1$|localhost$)/.test(process.env.LISTEN_HOST ?? "") && !process.env.BEHIND_HTTPS_PROXY)
+  console.warn("Notes: this server talks plain http. Put it behind a reverse proxy with HTTPS, or set TLS_CERT and TLS_KEY (see the README).");

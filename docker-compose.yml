@@ -1,0 +1,28 @@
+services:
+  notes:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Open on your network at http://<server>:8080. Behind a login proxy (AUTH_HEADER below), publish it on this
+      # computer only ("127.0.0.1:8080:8080") so that it can only be reached through the proxy.
+      - "8080:8080"
+    environment:
+      DATA_DIR: /data
+      # The first person to sign up becomes the owner. If others can reach this server before you make your account,
+      # set a code that the first account must give:
+      # NOTES_SETUP_CODE: a-code-only-you-know
+      # Behind a login proxy, take the person's name from its header, but only from the proxy's own address:
+      # AUTH_HEADER: Remote-User
+      # TRUSTED_PROXIES: 172.30.0.10
+      # Or turn sign-in off (only if something else already protects Notes):
+      # AUTH: "off"
+      # HTTPS (see the README): behind a reverse proxy that does HTTPS, say so:
+      # BEHIND_HTTPS_PROXY: "1"
+      # or serve HTTPS here with your own certificate (mount it under ./certs):
+      # TLS_CERT: /certs/cert.pem
+      # TLS_KEY: /certs/key.pem
+      # Update notices while the repository is private: a read-only GitHub token (see the README).
+      # RELEASE_TOKEN: github_pat_...
+    volumes:
+      - ./data:/data   # the account, your notes and their pictures
+      # - ./certs:/certs:ro   # with TLS_CERT and TLS_KEY above

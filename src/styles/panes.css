@@ -1,0 +1,229 @@
+/* ===== The panes: folders, the list of notes, the open note (NotesApp.vue) =====
+   One pane at a time on a phone or a narrow window, side by side on a wide one. */
+.panes { display: flex; min-height: 0; min-width: 0; outline: none; }
+.panes > * { min-width: 0; min-height: 0; overflow: auto; }
+/* inside each pane the parts keep their own height and the pane scrolls; nothing is squeezed under the next part */
+:is(.n-nav, .n-list, .n-read) > * { flex-shrink: 0; }
+.panes h2 { font-size: var(--fs-h2); font-weight: var(--fw-bold); letter-spacing: -.02em; }
+.panes kbd { display: inline-block; min-width: 1.6em; padding: 1px 5px; border: 1px solid var(--ol); border-bottom-width: 2px; border-radius: var(--r-xs);
+  font: var(--fw-medium) var(--fs-label)/1.3 var(--font); text-align: center; color: var(--tx2); }
+
+/* ----- folders ----- */
+.n-nav { overflow-x: hidden; width: 288px; flex: none; display: flex; flex-direction: column; gap: 4px; padding: 14px 10px 24px; border-inline-end: 1px solid var(--ol); }
+.panes.stack .n-nav { width: auto; }
+/* headers that fit any width: when there isn't room, the buttons move under the title instead of squeezing it */
+.n-navhead { display: flex; align-items: center; padding: 0 2px 6px 4px; }
+.n-navhead h2:not(.w-sr) { flex: 1 0 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.n-navhead .ib { width: 38px; height: 38px; }
+.n-navhead .btn { white-space: nowrap; }
+.n-navbtns { flex: 1; display: flex; align-items: center; gap: 2px; min-width: 0; }
+/* New folder leads the row */
+.n-navbtns .n-addbtn { margin-inline-end: auto; }
+.spin svg { animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.n-boxes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--ol); }
+.n-box { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 4px 6px 4px 10px; border: 0; border-radius: var(--r-sm); background: none;
+  cursor: pointer; text-align: start; font-weight: var(--fw-regular); transition: background-color var(--d-hover) ease; }
+.n-box:focus-visible { outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .n-box:hover { background: color-mix(in srgb, var(--tx) 7%, transparent); } }
+.n-box.on { background: var(--accc); color: var(--onc); font-weight: var(--fw-medium); }
+.n-box.sub { padding-inline-start: 22px; }
+.n-bi { display: grid; place-items: center; width: 20px; color: var(--acc); }
+.n-box.on .n-bi { color: inherit; }
+.n-bn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+/* counts are quiet numbers; only the chosen row's count is a filled pill, so the selection is the one loud thing */
+.n-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; font-size: var(--fs-label); font-weight: var(--fw-medium); text-align: center; font-variant-numeric: tabular-nums; }
+.n-nav .n-count { color: var(--tx2); }
+.n-nav .n-box.on .n-count { background: var(--acc); color: var(--on); }
+.n-dim, .n-chev { color: var(--tx2); flex: none; }
+/* --chev is the room a row's end takes in one pane at a time: the chevron, or the ⋯ that sits in the same place */
+.panes { --chev: 32px; }
+.panes.is-phone { --chev: 44px; }
+.n-chev { width: var(--chev); }
+/* A folder's row is its own button with its ⋯ button beside it (siblings, so Tab reaches them). They take no
+   room until they're wanted: on hover or keyboard focus they appear over the row's end and its count steps aside, so
+   names and counts run to the edge like every other row. In one pane at a time (stack), where there is no hover, ⋯
+   stays over the row's end, in the chevron's place, so the counts of both kinds of row share a column. */
+.n-src { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
+.n-src .n-more { position: absolute; inset-block-start: 50%; inset-inline-end: 6px; translate: 0 -50%; width: 32px; height: 32px; }
+.panes.stack .n-src .n-more { width: var(--chev); height: var(--chev); }
+.panes.stack .n-src > .n-box { padding-inline-end: calc(var(--chev) + 16px); }
+/* the row keeps its hover tint while the pointer is on one of its buttons, and they take the chosen row's ink */
+@media (hover: hover) and (pointer: fine) { .n-src:hover > .n-box:not(.on) { background: color-mix(in srgb, var(--tx) 7%, transparent); } }
+.n-src:has(> .n-box.on) .n-more { color: var(--onc); }
+.panes:not(.stack) .n-src .n-more { opacity: 0; pointer-events: none; transition: opacity var(--dur-1) var(--ease-out), background-color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
+.panes:not(.stack) .n-src:is(:hover, :has(:focus-visible)) .n-more { opacity: 1; pointer-events: auto; }
+.panes:not(.stack) .n-src:is(:hover, :has(:focus-visible)) .n-bn { padding-inline-end: 70px; }
+
+/* ----- the list of notes ----- */
+.n-list { flex: 1; display: flex; flex-direction: column; overflow-x: hidden; container-type: inline-size; }
+/* The list gets the room the folders leave, but its rows keep a readable width: on a wide window they make a centred
+   column (the frosted header still runs edge to edge). --rpad is the empty space on each side of it. */
+.n-list { --rpad: max(0px, (100cqi - 860px) / 2); }
+.n-lhead { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-block: 14px 10px; padding-inline: calc(24px + var(--rpad)) calc(16px + var(--rpad));
+  background: var(--bar-bg); -webkit-backdrop-filter: var(--bar-fx); backdrop-filter: var(--bar-fx); border-bottom: 1px solid var(--ol); }
+.n-ltitle { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; row-gap: 6px; min-width: 0; }
+.n-ltitle h2 { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-ltools { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; flex: none; }
+.n-ltools .seg { flex: none; }
+.n-ltools .seg button { height: 34px; padding: 0 11px; font-size: var(--fs-small); white-space: nowrap; }
+.n-search { position: relative; display: flex; align-items: center; min-width: 0; }
+.n-search svg { position: absolute; inset-inline-start: 11px; color: var(--tx2); pointer-events: none; }
+.n-search input { width: 100%; min-width: 0; height: 38px; padding-inline-start: 34px; border-radius: 999px; }
+.n-items { list-style: none; margin: 0; padding: 6px calc(6px + var(--rpad)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.n-items li { position: relative; display: flex; gap: 10px; align-items: flex-start; min-width: 0; border-radius: var(--r-md); transition: background-color var(--d-hover) ease; }
+@media (hover: hover) and (pointer: fine) { .n-items li:hover { background: color-mix(in srgb, var(--tx) 5%, transparent); } }
+.n-items .n-more-row { height: 1px; }
+.n-item { position: relative; flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 10px; padding-inline-start: 18px; border: 0; border-radius: var(--r-md); background: none; text-align: start; cursor: pointer; }
+.n-item:focus-visible { outline-offset: -2px; }
+/* the open note's row */
+.n-items li:has(.n-item.on) { background: color-mix(in srgb, var(--acc) 14%, transparent); }
+.n-meta { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: var(--fs-small); color: var(--tx2); overflow: hidden; white-space: nowrap; }
+.n-meta bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.n-meta .n-when { flex: none; }
+.n-title { font-weight: var(--fw-regular); line-height: 1.35; color: var(--tx2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.n-item.unread .n-title { font-weight: var(--fw-medium); color: var(--tx); }
+.n-item.on .n-title { color: var(--tx); }
+.n-sum { font-size: var(--fs-small); color: var(--tx2); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.n-host { -webkit-line-clamp: 1; }
+/* with room to spare, the rows get a little more air */
+@container (min-width: 560px) {
+  .n-item { padding: 12px; padding-inline-start: 20px; }
+  .n-lhead { padding-inline: calc(26px + var(--rpad)) calc(18px + var(--rpad)); }
+}
+.n-wait { display: grid; gap: 8px; padding-block: 12px; padding-inline: calc(24px + var(--rpad)) calc(16px + var(--rpad)); }
+.n-wait.w-loading .sk { height: 72px; border-radius: var(--r-md); }
+.n-empty { display: grid; justify-items: center; gap: 10px; padding: 56px 24px; color: var(--tx2); text-align: center; line-height: 1.5; }
+.n-empty svg { color: var(--tx3, var(--tx2)); }
+
+/* ----- the open note ----- */
+.n-read { flex: 1; display: flex; flex-direction: column; overflow-x: hidden; }
+.n-rbar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; row-gap: 4px; padding: 8px 12px;
+  border-bottom: 1px solid var(--ol); isolation: isolate; }
+/* The bar's frosted glass is a layer behind it that reaches 80px further up and down, cut back to the bar by a mask: a blur
+   only sees what is inside its own box, so text just under the bar's lower edge would otherwise show through it
+   almost sharp. Its ground is denser than other bars (92%) so the note never reads through it, even where the blur has nothing to mix with (its top edge). */
+.n-rbar::before { content: ""; position: absolute; inset: -80px 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(color-mix(in srgb, var(--bg) 92%, transparent), color-mix(in srgb, var(--bg) 92%, transparent)) 0 78px / 100% calc(100% - 158px) no-repeat;
+  -webkit-backdrop-filter: var(--bar-fx); backdrop-filter: var(--bar-fx);
+  -webkit-mask-image: linear-gradient(transparent 78px, #000 78px, #000 calc(100% - 80px), transparent calc(100% - 80px)); mask-image: linear-gradient(transparent 78px, #000 78px, #000 calc(100% - 80px), transparent calc(100% - 80px)); }
+@media (prefers-reduced-transparency: reduce) { .n-rbar::before { background: var(--bg) 0 78px / 100% calc(100% - 158px) no-repeat; } }
+.n-rbar .grow { flex: 1; }
+.n-rbar .s-back { min-width: 0; max-width: 40%; margin: 0; margin-inline-start: -4px; }
+.n-rbar .s-back span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-read:focus { outline: none; } /* it takes focus only so the keys scroll it; the page itself is the focus */
+.n-rbar .btn { text-decoration: none; margin-inline-start: 4px; }
+/* on: accent ink, outline kept */
+.ib.act, .ib.n-on { color: var(--acc); }
+/* a reading column of about 65–70 characters, whatever the window width */
+.n-read { --read-fs: var(--fs-read); --read-lh: 1.7; --read-font: var(--font); }
+.n-page { width: 100%; max-width: calc(58ch + 56px); margin: 0 auto; padding: 28px 28px 72px; font-size: var(--read-fs); }
+.n-page > .n-meta { font-size: var(--fs-small); flex-wrap: wrap; white-space: normal; row-gap: 2px; }
+.n-page h1 { margin: 10px 0 24px; font-size: var(--fs-h1); line-height: 1.2; font-weight: var(--fw-bold); letter-spacing: -.025em; text-wrap: balance; overflow-wrap: anywhere; }
+.n-body { font-family: var(--read-font); line-height: var(--read-lh); overflow-wrap: break-word; text-wrap: pretty; }
+.n-body > * + * { margin-top: 1em; }
+.n-body h2, .n-body h3, .n-body h4 { margin-top: 1.6em; line-height: 1.3; letter-spacing: -.01em; font-weight: var(--fw-bold); text-wrap: balance; }
+.n-body h2 { font-size: 1.3em; }
+.n-body h3 { font-size: 1.12em; }
+.n-body h4 { font-size: 1em; }
+.n-body h2 + *, .n-body h3 + *, .n-body h4 + * { margin-top: .5em; }
+/* Pictures: at most the column's width and never larger than they are, so a small one isn't stretched into a
+   page-wide block. */
+.n-body img, .n-body video { display: block; max-width: 100%; max-height: min(75vh, 720px); height: auto; object-fit: contain; margin-inline: auto; border-radius: var(--r-md); background: color-mix(in srgb, var(--tx) 5%, transparent); }
+.n-body video { width: auto; }
+.n-body figure { margin: 1.6em 0; }
+.n-body figure img { margin-inline: auto; }
+.n-body::after { content: ""; display: block; clear: both; }
+/* a list of pictures */
+.n-body li:has(img) { display: flow-root; }
+.n-body ul:has(> li img) { list-style: none; padding-inline-start: 0; }
+.n-body ul:has(> li img) > li + li { margin-top: .9em; }
+.n-body .n-center { text-align: center; }
+.n-body figcaption { margin-top: 8px; font-family: var(--font); font-size: var(--fs-small); line-height: 1.45; color: var(--tx2); text-align: center; }
+.n-body a { color: var(--acc); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+.n-body a:hover { text-decoration-thickness: 2px; }
+.n-body blockquote { margin-inline: 0; padding: 2px 0; padding-inline-start: 18px; border-inline-start: 2px solid color-mix(in srgb, var(--acc) 60%, transparent); color: var(--tx2); }
+.n-body pre { overflow: auto; padding: 14px; border-radius: var(--r-sm); background: var(--s2); font-size: .88em; line-height: 1.5; }
+.n-body pre { direction: ltr; text-align: left; } /* code reads left to right in a right-to-left note too */
+.n-body kbd { padding: 1px 5px; border: 1px solid var(--ol); border-radius: var(--r-xs); font-size: .88em; }
+.n-body code { font-size: .88em; }
+.n-body :not(pre) > code { padding: 1px 5px; border-radius: var(--r-xs); background: var(--s2); overflow-wrap: anywhere; }
+.n-body hr { border: 0; border-top: 1px solid var(--ol); margin-block: 2em; }
+.n-body table { display: block; overflow: auto; border-collapse: collapse; font-family: var(--font); font-size: .88em; }
+.n-body td, .n-body th { padding: 6px 10px; border: 1px solid var(--ol); }
+.n-body ul, .n-body ol { padding-inline-start: 1.4em; }
+.n-body li + li { margin-top: .35em; }
+.n-note { margin-top: 28px; font-size: var(--fs-small); }
+.n-loading { display: grid; gap: 14px; padding-top: 6px; }
+.n-loading span { height: 14px; border-radius: 999px; background: var(--s2); animation: pulse 1.2s ease-in-out infinite; }
+.n-loading span:nth-child(2) { width: 92%; }
+.n-loading span:nth-child(3) { width: 84%; }
+.n-loading span:nth-child(4) { width: 58%; }
+@keyframes pulse { 50% { opacity: .45; } }
+
+/* On a computer the page reads a step larger, with more air above the title. The column stays in ch, so it grows with the type. */
+.panes:not(.stack) .n-page { padding-top: 40px; }
+.panes:not(.is-phone) .n-page h1 { font-size: var(--fs-xl); }
+.panes:not(.stack) .n-page h1 { margin-bottom: 28px; }
+
+/* Wide window, list ⇄ page: the panes swap at once (nothing waits on an animation, so it's never in the way);
+   the page arriving rises a few pixels into place and the list coming back fades in. Starting styles, so a quick
+   second press simply picks up from where it is. */
+.panes:not(.stack) :is(.n-nav, .n-list, .n-read) { transition: opacity calc(var(--dur-2) * .8) var(--ease-out); }
+.panes:not(.stack) .n-read { transition-property: opacity, translate; transition-duration: calc(var(--dur-2) * .8), var(--dur-2); }
+@starting-style {
+  .panes:not(.stack) .n-read { opacity: 0; translate: 0 var(--move); }
+  .panes:not(.stack) :is(.n-nav, .n-list) { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panes:not(.stack) .n-read { transition-property: opacity; }
+}
+
+/* ----- the first time: one welcome in the middle ----- */
+.n-first { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 40px 24px 12vh; text-align: center; overflow: auto; }
+.n-first-ic { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 4px; border-radius: var(--r-md); background: var(--accc); color: var(--onc); }
+.panes .n-first h2 { font-size: var(--fs-h1); letter-spacing: -.02em; text-wrap: balance; }
+.n-first-help { max-width: 42ch; color: var(--tx2); line-height: 1.5; text-wrap: pretty; }
+.n-first .err { max-width: 460px; }
+
+/* ----- narrow window or phone: one pane at a time ----- */
+.panes.stack > * { flex: 1; width: auto; border: 0; }
+.panes.stack .s-back { margin: 0; margin-inline-start: -6px; }
+.panes.stack .n-lhead .s-back { justify-self: start; }
+.panes.is-phone .n-nav { padding: 12px 12px 40px; }
+.panes.is-phone .n-box { min-height: 46px; }
+.panes.is-phone .n-page { padding: 20px 20px 64px; }
+.panes.is-phone .n-page h1 { font-size: var(--fs-h1); }
+/* The push: going deeper, the new pane slides in from the edge over the old one, which drifts a quarter
+   back and fades; going back is the same, reversed and a little quicker. Reduced motion keeps only the fades (motion.css). */
+.panes.stack .m-push-fwd-enter-active { transition: transform var(--dur-3) var(--ease-drawer), opacity var(--dur-2) var(--ease-out); z-index: 2; }
+.panes.stack .m-push-fwd-leave-active { transition: transform var(--dur-3) var(--ease-drawer), opacity calc(var(--dur-2) * .8) var(--ease-out); z-index: 1; }
+.panes.stack .m-push-fwd-enter-from { transform: translateX(100%); opacity: 1; }
+.panes.stack .m-push-fwd-leave-to { transform: translateX(-25%); opacity: 0; }
+.panes.stack .m-push-back-enter-active { transition: transform calc(var(--dur-3) * .8) var(--ease-drawer), opacity calc(var(--dur-2) * .8) var(--ease-out); z-index: 1; }
+.panes.stack .m-push-back-leave-active { transition: transform calc(var(--dur-3) * .8) var(--ease-drawer), opacity calc(var(--dur-2) * .8) var(--ease-out); z-index: 2; }
+.panes.stack .m-push-back-enter-from { transform: translateX(-25%); opacity: 0; }
+.panes.stack .m-push-back-leave-to { transform: translateX(100%); opacity: 1; }
+:root[dir=rtl] .panes.stack :is(.m-push-fwd-enter-from, .m-push-back-leave-to) { transform: translateX(-100%); }
+:root[dir=rtl] .panes.stack :is(.m-push-fwd-leave-to, .m-push-back-enter-from) { transform: translateX(25%); }
+@media (prefers-reduced-motion: reduce) {
+  .panes.stack :is(.m-push-fwd-enter-from, .m-push-fwd-leave-to, .m-push-back-enter-from, .m-push-back-leave-to) { transform: none; }
+  .panes.stack :is(.m-push-fwd-enter-from, .m-push-back-enter-from) { opacity: 0; }
+}
+/* the pane on top is opaque while it moves, so the two never show through each other */
+.panes.stack :is(.m-push-fwd-enter-active, .m-push-fwd-leave-active, .m-push-back-enter-active, .m-push-back-leave-active):is(.n-nav, .n-list, .n-read) { background: var(--bg); }
+
+/* ----- motion (tokens: --dur-*, --move, --ease-*) ----- */
+.n-items { position: relative; }
+/* new rows (another folder, a search) fade up into place */
+.n-row-enter-active, .n-swap-enter-active { transition: opacity var(--dur-2, 200ms) var(--ease-out), transform var(--dur-2, 200ms) var(--ease-out); }
+.n-row-enter-from, .n-swap-enter-from { opacity: 0; transform: translateY(calc(var(--move, 12px) / 2)); }
+/* a row that goes slides away, and the rows under it close the gap */
+.n-row-leave-active { position: absolute; inset-inline: calc(6px + var(--rpad)); transition: opacity var(--dur-2, 200ms) var(--ease-out), transform var(--dur-2, 200ms) var(--ease-out); pointer-events: none; }
+.n-row-leave-to { opacity: 0; transform: translateX(calc(var(--move, 12px) * -1)); }
+.n-row-move { transition: transform var(--dur-3, 320ms) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .n-row-enter-from, .n-swap-enter-from, .n-row-leave-to { transform: none; }
+  .n-row-move { transition: none; }
+}

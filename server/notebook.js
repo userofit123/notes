@@ -1,0 +1,172 @@
+// The notes, folders and the pictures in them, under DATA_DIR/notebook/<person>/.
+//   index.json   folders, and what is known of each note (name, folder, version…), without its text
+//   n/<id>.md    a note's text, as Markdown
+//   p/<id>       a picture, as it was sent
+// Each note has a version (rev). A change says which version it started from (base); if another device saved in between,
+// the answer is 409 with the note as it is here, and the device settles the two (src/lib/notebook.js settle).
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { bodyJson } from "./net.js";
+
+export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000 };
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const DAY = 86_400_000;
+// The pictures a text uses. The same as src/lib/notebook.js (the server ships without src; test/notebook.test.js keeps them alike).
+export const pictureIds = (md) => [...new Set([...md.matchAll(/note-image:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g)].map((m) => m[1]))];
+
+// What a picture really is, by its first bytes, not by what the sender calls it. SVG isn't one: it can run script.
+export function pictureType(b) {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
+  if (/^GIF8[79]a$/.test(b.subarray(0, 6).toString("latin1"))) return "image/gif";
+  if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";
+  return null;
+}
+
+export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => true, sameOrigin = () => true, now = Date.now } = {}) {
+  const root = path.join(dataDir, "notebook");
+  const dirOf = (user) => path.join(root, /^[\w-]{1,64}$/.test(user) ? user : crypto.createHash("sha1").update(String(user)).digest("hex"));
+  const books = new Map();
+  function book(user) {
+    if (books.has(user)) return books.get(user);
+    const dir = dirOf(user), file = path.join(dir, "index.json");
+    let db = { folders: {}, notes: {}, pictures: {} };
+    // A list that can't be read is an error, not an empty one: saving over it would lose every note.
+    if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) };
+    const b = {
+      dir, db,
+      text: (id) => { try { return fs.readFileSync(path.join(dir, "n", id + ".md"), "utf8"); } catch { return ""; } },
+      full: (id) => (db.notes[id] ? { id, ...db.notes[id], body: b.text(id) } : null),
+      // written beside, then swapped in, so a crash never leaves half a file
+      write(f, data) { const to = path.join(dir, f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to + ".tmp", data, { mode: 0o600 }); fs.renameSync(to + ".tmp", to); },
+      save: () => b.write("index.json", JSON.stringify(db)),
+    };
+    books.set(user, b);
+    return b;
+  }
+
+  // Pictures in no note any more are removed a day later, so undoing (here or on a device that was offline) still finds them.
+  function tidy(b) {
+    const used = new Set(Object.values(b.db.notes).flatMap((n) => n.pictures ?? []));
+    let changed = false;
+    for (const [id, p] of Object.entries(b.db.pictures)) {
+      if (used.has(id)) { if (p.free) { delete p.free; changed = true; } continue; }
+      if (!p.free) { p.free = now(); changed = true; }
+      else if (now() - p.free > DAY) { fs.rmSync(path.join(b.dir, "p", id), { force: true }); delete b.db.pictures[id]; changed = true; }
+    }
+    return changed;
+  }
+  function tidyAll() {
+    let users = [];
+    try { users = fs.readdirSync(root); } catch { return; } // no notes yet
+    for (const u of users) { try { const b = book(u); if (tidy(b)) b.save(); } catch { /* unreadable: left alone */ } }
+  }
+  setInterval(tidyAll, 6 * 3_600_000).unref();
+
+  const told = (user, what) => broadcast("notebook", what, user);
+  const folderIn = (b, id) => (typeof id === "string" && Object.hasOwn(b.db.folders, id) ? id : null);
+  const time = (v) => (Number.isFinite(v) && v > 0 ? Math.min(v, now() + 60_000) : now());
+  // Changes only from Notes' own page (index.js ownPage).
+  const change = (fn) => async (req, res, url, send) => {
+    if (!ownPage(req)) return send(res, 403, { error: "not-from-app" });
+    const b = await bodyJson(req, LIMITS.text * 4 + 100_000);
+    return fn(book(req.user.id), b, (code, data) => send(res, code, data), req.user.id);
+  };
+
+  const routes = {
+    "GET /api/notebook": (req, res, url, send) => {
+      const { db } = book(req.user.id);
+      send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name })), notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })) });
+    },
+    // Several notes with their text: as many of those asked for as fit in one answer (the device asks again for the rest).
+    "POST /api/notebook/read": change((b, { ids }, reply) => {
+      const notes = [];
+      let size = 0;
+      for (const id of Array.isArray(ids) ? ids.slice(0, 200) : []) {
+        if (!ID.test(id) || !Object.hasOwn(b.db.notes, id)) continue;
+        const n = b.full(id);
+        if (notes.length && size + n.body.length > 4_000_000) break;
+        size += n.body.length; notes.push(n);
+      }
+      reply(200, { notes });
+    }),
+    "PUT /api/notebook/note": change((b, { note: n, base, from }, reply, user) => {
+      if (!n || !ID.test(n.id) || typeof n.body !== "string") return reply(400, { error: "bad-request" });
+      if (n.body.length > LIMITS.text) return reply(413, { error: "too-big" });
+      const old = Object.hasOwn(b.db.notes, n.id) ? b.db.notes[n.id] : null;
+      if (!old && Object.keys(b.db.notes).length >= LIMITS.notes) return reply(409, { error: "too-many" });
+      const next = { title: String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: n.type === "plain" ? "plain" : "rich", folder: folderIn(b, n.folder),
+        pinned: !!n.pinned, at: time(n.at), created: old?.created ?? time(n.created) };
+      const missing = () => pictureIds(n.body).filter((p) => !Object.hasOwn(b.db.pictures, p));
+      if ((old?.rev ?? 0) !== (Number(base) || 0)) {
+        // the very same change again (its answer got lost on the way): nothing to settle
+        if (old && ["title", "type", "folder", "pinned"].every((k) => old[k] === next[k]) && b.text(n.id) === n.body) return reply(200, { rev: old.rev, missing: missing() });
+        return reply(409, { error: "changed", note: b.full(n.id) });
+      }
+      next.pictures = pictureIds(n.body);
+      next.rev = (old?.rev ?? 0) + 1;
+      b.write(`n/${n.id}.md`, n.body);
+      b.db.notes[n.id] = next;
+      tidy(b); b.save();
+      told(user, { from, id: n.id });
+      reply(200, { rev: next.rev, missing: missing() });
+    }),
+    "POST /api/notebook/delete": change((b, { id, base, from }, reply, user) => {
+      const old = typeof id === "string" && Object.hasOwn(b.db.notes, id) ? b.db.notes[id] : null;
+      if (!old) return reply(200, { ok: true });
+      // written in on another device since: it stays
+      if (old.rev !== base) return reply(409, { error: "changed", note: b.full(id) });
+      delete b.db.notes[id];
+      tidy(b); b.save();
+      fs.rmSync(path.join(b.dir, "n", id + ".md"), { force: true });
+      told(user, { from, id });
+      reply(200, { ok: true });
+    }),
+    "PUT /api/notebook/folder": change((b, { id, name, from }, reply, user) => {
+      name = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+      if (!ID.test(id) || !name) return reply(400, { error: "bad-request" });
+      if (!Object.hasOwn(b.db.folders, id) && Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
+      b.db.folders[id] = { name }; b.save();
+      told(user, { from });
+      reply(200, { ok: true });
+    }),
+    // The folder goes; the notes in it stay, in no folder.
+    "POST /api/notebook/folder/delete": change((b, { id, from }, reply, user) => {
+      if (typeof id === "string" && Object.hasOwn(b.db.folders, id)) {
+        delete b.db.folders[id];
+        for (const n of Object.values(b.db.notes)) if (n.folder === id) { n.folder = null; n.rev++; }
+        b.save();
+        told(user, { from });
+      }
+      reply(200, { ok: true });
+    }),
+    // The device names the picture (a random id), so a note written without a connection already points to it.
+    "POST /api/notebook/picture": async (req, res, url, send) => {
+      const id = url.searchParams.get("id") ?? "";
+      if (!sameOrigin(req)) return send(res, 403, { error: "not-from-app" });
+      if (!ID.test(id)) return send(res, 400, { error: "bad-request" });
+      const parts = []; let n = 0;
+      for await (const d of req) { n += d.length; if (n > LIMITS.picture) return send(res, 413, { error: "too-big" }); parts.push(d); }
+      const buf = Buffer.concat(parts), type = pictureType(buf), b = book(req.user.id);
+      if (!type) return send(res, 415, { error: "not-a-picture" });
+      if (Object.hasOwn(b.db.pictures, id)) return send(res, 200, { ok: true }); // sent twice: a picture never changes
+      if (Object.values(b.db.pictures).reduce((s, p) => s + p.size, 0) + n > LIMITS.pictures) return send(res, 413, { error: "pictures-full" });
+      b.write("p/" + id, buf);
+      b.db.pictures[id] = { type, size: n };
+      tidy(b); b.save();
+      send(res, 200, { ok: true });
+    },
+    "GET /api/notebook/picture": (req, res, url, send) => {
+      const id = url.searchParams.get("id") ?? "", b = book(req.user.id);
+      const file = path.join(b.dir, "p", id);
+      if (!ID.test(id) || !Object.hasOwn(b.db.pictures, id) || !fs.existsSync(file)) return send(res, 404, { error: "not-found" });
+      res.writeHead(200, { "content-type": b.db.pictures[id].type, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox", "access-control-allow-origin": "*" });
+      fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+    },
+  };
+  Object.defineProperty(routes, "removeUser", { value: (id) => { books.delete(id); fs.rmSync(dirOf(id), { recursive: true, force: true }); } });
+  Object.defineProperty(routes, "tidy", { value: tidyAll });
+  return routes;
+}

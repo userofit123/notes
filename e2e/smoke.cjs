@@ -1,0 +1,74 @@
+// A first look at Notes in a real browser, on a computer and on a phone, against a fresh server with AUTH=off:
+// the first-note welcome, a rich note and a Markdown note written and saved on the server, a folder, a menu,
+// Settings, and on the phone the panes one at a time with Back. Fails (exit 1) on any failed check or page error.
+//   NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs [screenshot dir]
+const { chromium, devices } = require("playwright");
+const URL = process.env.NOTES_URL ?? "http://localhost:8099/";
+const out = process.argv[2];
+const results = {}, errs = [];
+const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.stringify(got ?? null); };
+const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
+
+(async () => {
+  const b = await chromium.launch();
+  const page = async (opts) => {
+    const c = await b.newContext(opts), p = await c.newPage();
+    p.setDefaultTimeout(8000);
+    p.on("pageerror", (e) => errs.push(e.message));
+    p.on("console", (m) => m.type() === "error" && !/Failed to load resource|ERR_/.test(m.text()) && errs.push("console: " + m.text().slice(0, 300)));
+    return p;
+  };
+  const onServer = (p) => p.evaluate(async () => (await (await fetch("api/notebook")).json()));
+  const saved = (p) => p.waitForFunction(() => document.querySelector(".nb-state")?.textContent.trim() === "Saved", null, { timeout: 8000 });
+
+  // ---- a computer ----
+  const d = await page({ viewport: { width: 1280, height: 800 } });
+  await d.goto(URL); await d.waitForSelector(".nb");
+  check("welcome for the first note", await d.locator(".n-first").isVisible());
+  await shot(d, "desk-first");
+  await d.getByText("New rich note").click();
+  await d.locator(".nb-title").fill("Shopping list");
+  await d.keyboard.press("Enter");
+  await d.keyboard.type("Milk and **bread**");
+  await saved(d);
+  let s = await onServer(d);
+  check("the rich note is on the server", s.notes.length === 1, s);
+  await d.click(".n-addbtn");
+  await d.locator(".ask-catch input").fill("Recipes"); await d.keyboard.press("Enter");
+  await d.waitForTimeout(600);
+  s = await onServer(d);
+  check("the folder is on the server", s.folders.some((f) => f.name === "Recipes"), s.folders);
+  await d.locator(".n-ltools .ib[aria-label='Choose the kind of note']").click();
+  await d.getByText("Markdown note", { exact: true }).click();
+  await d.locator(".nb-title").fill("Ideas");
+  await d.locator(".nb-plain").fill("# Plans\n\n- one\n- two");
+  await saved(d);
+  await d.getByRole("button", { name: "Preview" }).click();
+  check("a Markdown note shows as it looks", await d.locator(".nb-body h1, .ProseMirror h1").first().isVisible());
+  await d.locator(".n-rbar .ib[aria-label='More for this note']").click();
+  check("the note's menu opens", await d.locator(".ctx").isVisible());
+  await shot(d, "desk-menu");
+  await d.keyboard.press("Escape");
+  await d.keyboard.press("Control+,");
+  check("Settings open", await d.locator(".set").isVisible());
+  await shot(d, "desk-settings");
+
+  // ---- a phone ----
+  const ph = await page({ ...devices["Pixel 7"] });
+  await ph.goto(URL); await ph.waitForSelector(".nb.is-phone");
+  check("the phone shows one pane", (await ph.locator(".n-list:visible, .n-read:visible, .n-nav:visible").count()) === 1);
+  await ph.locator(".n-items .n-item").first().tap();
+  check("a note opens full screen", await ph.locator(".n-read .nb-title").isVisible());
+  await shot(ph, "phone-note");
+  await ph.locator(".n-rbar .s-back").tap(); await ph.waitForTimeout(500);
+  await ph.locator(".n-lhead .s-back").tap(); await ph.waitForTimeout(500);
+  check("Back reaches the folders", await ph.locator(".n-nav").isVisible());
+  const wide = await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  check("nothing runs off the phone's screen", wide);
+  await shot(ph, "phone-folders");
+
+  await b.close();
+  const failed = Object.entries(results).filter(([, v]) => v !== "ok");
+  console.log(JSON.stringify({ results, errs }, null, 1));
+  process.exit(failed.length || errs.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

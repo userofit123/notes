@@ -1,0 +1,71 @@
+// Small rules of the Notes app, shared by its store, its editor and the tests.
+
+// A picture in a note is written as ![name](note-image:<id>): the note's text stays small, the picture is kept beside it.
+export const PICTURE = "note-image:";
+const PICTURE_RE = /note-image:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
+export const pictureIds = (md) => [...new Set([...String(md ?? "").matchAll(PICTURE_RE)].map((m) => m[1]))];
+export const pictureId = (src) => pictureIds(src)[0] ?? null;
+
+// Addresses a note may point to. Anything else ("javascript:", "data:") is no link and no picture.
+// Spaces and control characters go first: browsers ignore them, so "java\nscript:" would otherwise pass for harmless.
+const clean = (s) => String(s ?? "").replace(/[\p{C}\p{Z}\s]/gu, "");
+export const safeLink = (href) => (/^(https?:\/\/|mailto:|tel:)/i.test(clean(href)) ? String(href).trim() : null);
+export const safePicture = (src) => (new RegExp(`^${PICTURE}[0-9a-f-]{36}$`).test(clean(src)) || /^https?:\/\//i.test(clean(src)) ? String(src).trim() : null);
+// What someone types in the link box: "example.com" means https://example.com, "a@b.com" an email address.
+export function typedLink(v) {
+  const s = String(v ?? "").trim();
+  if (!s) return null;
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(clean(s))) return safeLink(s);
+  return safeLink(/^[^\s/@]+@[^\s/@]+\.[^\s/@]+$/.test(s) ? "mailto:" + s : "https://" + s);
+}
+
+// Markdown as plain words, for a note's line in the list and for search.
+export function plainText(md) {
+  return String(md ?? "")
+    .replace(/^\s*(```|~~~).*$/gm, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s?)+/gm, "").replace(/^\s*(?:[-*_]\s*){3,}$/gm, "")
+    .replace(/(\*\*|__|~~|`)/g, "").replace(/(^|[^\w*])[*_](\S(?:.*?\S)?)[*_](?![\w*])/g, "$1$2")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, "$1");
+}
+const firstLines = (md) => plainText(md).split("\n").map((l) => l.trim()).filter(Boolean);
+export const snippet = (n) => firstLines(String(n.body ?? "").slice(0, 2000)).slice(0, 3).join(" ").slice(0, 160);
+// A note without a name goes by its first line.
+export const nameOf = (n) => n.title?.trim() || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
+
+// Pinned first, then the last edited.
+export const byEdited = (a, b) => (!!b.pinned - !!a.pinned) || (b.at ?? 0) - (a.at ?? 0) || (a.id < b.id ? -1 : 1);
+export function findNotes(list, raw) {
+  const words = String(raw ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return list;
+  return list.filter((n) => { const t = `${n.title ?? ""}\n${plainText(n.body)}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+}
+
+// Would showing this Markdown as rich text lose words (raw HTML, a comment)? Every word of the text before must still be
+// there after, as often as it was. List numbers are left out: "1. 1. 1." comes back as "1. 2. 3.".
+function wordCount(md) {
+  const n = new Map();
+  for (const w of String(md ?? "").replace(/^[\s>]*\d+[.)]\s/gm, "").replace(/&(nbsp|lt|gt|amp|quot);/g, " ").match(/[\p{L}\p{N}]+/gu) ?? []) n.set(w, (n.get(w) ?? 0) + 1);
+  return n;
+}
+export function losesWords(before, after) {
+  const now = wordCount(after);
+  return [...wordCount(before)].some(([w, n]) => (now.get(w) ?? 0) < n);
+}
+
+// The same note changed here and on another device. base: the copy both started from. One side only: that side wins.
+// Both changed the text: both are kept, the other device's as a note of its own ({ mine, copy }).
+export function settle(base, mine, theirs) {
+  const pick = (k) => ((mine[k] ?? null) !== (base?.[k] ?? null) ? mine[k] : theirs[k]);
+  const meta = { folder: pick("folder") ?? null, pinned: !!pick("pinned"), type: pick("type") };
+  const same = mine.body === theirs.body && (mine.title ?? "") === (theirs.title ?? "");
+  const here = !base || mine.body !== base.body || (mine.title ?? "") !== (base.title ?? "");
+  const there = !base || theirs.body !== base.body || (theirs.title ?? "") !== (base.title ?? "");
+  if (same || !here) return { note: { ...mine, ...meta, title: theirs.title, body: theirs.body, at: Math.max(mine.at ?? 0, theirs.at ?? 0) }, copy: null };
+  if (!there) return { note: { ...mine, ...meta }, copy: null };
+  // only one of the two changed the name, the other the text: both fit in one note
+  if (base && mine.body === base.body) return { note: { ...mine, ...meta, body: theirs.body }, copy: null };
+  if (base && theirs.body === base.body && (mine.title ?? "") === (base.title ?? "")) return { note: { ...mine, ...meta, title: theirs.title }, copy: null };
+  return { note: { ...mine, ...meta }, copy: { title: `${nameOf(theirs)} (from another device)`, body: theirs.body, folder: theirs.folder ?? null, type: theirs.type, pinned: false } };
+}

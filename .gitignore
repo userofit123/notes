@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-android/
+data
+.env
+desktop/node_modules
+desktop/dist
+desktop/build
+android/node_modules
+android/www

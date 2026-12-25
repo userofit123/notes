@@ -1,0 +1,95 @@
+<script setup>
+import { onMounted, ref } from "vue";
+import { desktopApp, desk } from "../../core/desktopApp.js";
+import { noServer } from "../../core/server.js";
+import { update, checkUpdate, appBehind, serverBehind, openRelease, setReleaseToken, self, getUpdate, installUpdate, lookForUpdate, auto, setAuto } from "../../core/update.js";
+import Icon from "../Icon.vue";
+
+// Settings > About: what Notes is, the versions of this app and the server, whether a newer Notes is out, and
+// where it comes from (its repository, releases and license).
+const inApp = !!(window.notesApp?.desktop || window.notesApp?.android);
+const REPO = "https://github.com/userofit123/notes";
+const isAndroid = !!window.notesApp?.android;
+onMounted(() => (inApp ? lookForUpdate(true) : checkUpdate()));
+const check = () => (inApp ? lookForUpdate(true) : checkUpdate(true));
+const pct = () => (self.pct >= 0 ? ` ${Math.round(self.pct * 100)}%` : "");
+const token = ref(""), tokenErr = ref("");
+async function saveToken() {
+  tokenErr.value = "";
+  try { await setReleaseToken(token.value); token.value = ""; } catch { tokenErr.value = "That doesn't look like a GitHub token."; }
+}
+const ERR = { private: "Notes' releases can't be read without a GitHub token.", token: "GitHub refused the token.", unreachable: "GitHub isn't answering just now." };
+</script>
+
+<template>
+  <div class="set-tab">
+    <section class="set-sec" aria-labelledby="ab-cal">
+      <h3 id="ab-cal">Notes</h3>
+      <p class="muted set-note">Notes for your own server: rich or Markdown notes with pictures, in folders, the same on all your devices. They work offline too.</p>
+      <p class="set-row">{{ inApp ? "This app" : "Notes" }} <b>{{ update.app || desk.version }}</b></p>
+      <p v-if="update.server && (inApp || update.server !== update.app)" class="set-row">The server <b>{{ update.server }}</b></p>
+    </section>
+    <section class="set-sec" aria-labelledby="set-ver">
+      <h3 id="set-ver">Updates</h3>
+      <template v-if="inApp">
+        <label class="set-row">Auto check for updates
+          <input type="checkbox" class="switch" :checked="auto.check" @change="setAuto('check', $event.target.checked)" />
+        </label>
+        <label v-if="self.can" class="set-row">Auto download updates
+          <input type="checkbox" class="switch" :checked="auto.download" @change="setAuto('download', $event.target.checked)" />
+        </label>
+        <label class="set-row">Use mobile data for updates
+          <input type="checkbox" class="switch" :checked="auto.data" @change="setAuto('data', $event.target.checked)" />
+        </label>
+        <p class="muted set-note">Off: Notes checks and downloads by itself only on Wi-Fi. Check now always works.</p>
+      </template>
+      <template v-if="!noServer() || isAndroid">
+        <template v-if="self.can">
+          <p v-if="self.state === 'ready'" class="set-warn"><Icon name="download" :size="16" /><span><b>Notes {{ self.version }} is ready.</b> {{ desktopApp ? "The app restarts to finish; your notes and settings stay." : "Android asks you to confirm; your notes and settings stay." }}</span></p>
+          <p v-else-if="self.state === 'downloading'" class="muted set-note">Downloading Notes {{ self.version }}…{{ pct() }}</p>
+          <p v-else-if="self.state === 'checking'" class="muted set-note">Checking for a newer version…</p>
+          <p v-else-if="self.state === 'failed'" class="muted set-note">The update didn't download: {{ self.error }}</p>
+          <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Notes {{ update.latest }} is out.</b> It downloads automatically, or now with Download.</span></p>
+        </template>
+        <p v-else-if="appBehind()" class="set-warn"><Icon name="download" :size="16" /><span><b>Notes {{ update.latest }} is out.</b> Download it from the release page and install it over this one; your settings stay.</span></p>
+        <p v-if="serverBehind()" class="muted set-note">The server can be updated to {{ update.latest }}: in its folder, run <code>git pull</code> and <code>docker compose up -d --build</code>.</p>
+        <p v-else-if="(self.current || (update.latest && !appBehind())) && !['ready', 'downloading', 'checking', 'installing'].includes(self.state)" class="muted set-note">You're up to date ({{ update.app || update.latest }}).</p>
+        <p v-if="update.error" class="muted set-note">{{ ERR[update.error] }}</p>
+        <div class="set-acts">
+          <button v-if="self.state === 'ready'" class="btn filled sm" @click="installUpdate"><Icon name="download" :size="15" />{{ desktopApp ? "Restart to update" : "Install" }}</button>
+          <button v-else-if="self.can && appBehind() && (self.state === '' || self.state === 'failed')" class="btn tonal sm" @click="getUpdate"><Icon name="download" :size="15" />{{ self.state === "failed" ? "Try again" : "Download" }}</button>
+          <button v-if="update.url && ((appBehind() && !self.can) || serverBehind())" class="btn tonal sm" @click="openRelease"><Icon name="external" :size="15" />Release page</button>
+          <button class="btn ghost sm" :disabled="update.busy || ['checking', 'downloading'].includes(self.state)" @click="check"><Icon name="refresh" :size="15" />{{ update.busy || self.state === "checking" ? "Checking…" : "Check now" }}</button>
+        </div>
+        <form v-if="update.canSetToken && (update.error === 'private' || update.error === 'token' || update.token)" class="set-form" @submit.prevent="saveToken">
+          <label class="fld">GitHub token (admins)
+            <input v-model="token" type="password" autocomplete="off" spellcheck="false" :placeholder="update.token ? 'A token is set' : 'github_pat_…'" />
+            <small>A fine-grained token that can only read this repository's contents. It stays on the server.</small>
+          </label>
+          <p v-if="tokenErr" class="err" role="alert">{{ tokenErr }}</p>
+          <div class="set-btns">
+            <button v-if="update.token" type="button" class="btn ghost sm" @click="token = ''; saveToken()">Remove</button>
+            <button class="btn filled sm" :disabled="!token">Save</button>
+          </div>
+        </form>
+      </template>
+    </section>
+    <section class="set-sec" aria-labelledby="ab-src">
+      <h3 id="ab-src">Source and license</h3>
+      <ul class="ab-links">
+        <li><a :href="REPO" target="_blank" rel="noopener"><Icon name="external" :size="15" />The code on GitHub</a><small>userofit123/notes</small></li>
+        <li><a :href="update.url || REPO + '/releases'" target="_blank" rel="noopener"><Icon name="external" :size="15" />What's new</a><small>Release notes for every version</small></li>
+        <li><a :href="REPO + '/blob/main/LICENSE'" target="_blank" rel="noopener"><Icon name="external" :size="15" />License</a><small>PolyForm Noncommercial 1.0.0: free to use, change and share, not to sell</small></li>
+      </ul>
+    </section>
+  </div>
+</template>
+
+<style>
+.ab-links { list-style: none; margin: 0; padding: 0; display: grid; }
+.ab-links li { display: grid; gap: 1px; padding: 10px 0; }
+.ab-links li + li { border-top: 1px solid var(--ol); }
+.ab-links a { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--acc); font-weight: var(--fw-medium); text-decoration: none; }
+.ab-links a:hover { text-decoration: underline; }
+.ab-links small { color: var(--tx2); font-size: var(--fs-small); padding-inline-start: 23px; }
+</style>
