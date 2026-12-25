@@ -117,12 +117,13 @@ html.phone .s-back { height: 44px; }
 
 /* The installed desktop app (no system title bar, app.css: html.frameless): the panes' top bars move the window when
    dragged, and the window buttons sit over the end of the last pane's bar, which keeps room for them. */
-html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar) { -webkit-app-region: drag; user-select: none; }
-html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar) :is(button, input, label, a, [role=group]) { -webkit-app-region: no-drag; }
-html.frameless .nb:not(.stack) .n-rbar, html.frameless .nb.stack :is(.n-navhead, .n-lhead, .n-rbar) { padding-inline-end: calc(var(--winbtns-w) + 8px); }
+html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar, .nb-top) { -webkit-app-region: drag; user-select: none; }
+html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar, .nb-top) :is(button, input, label, a, [role=group], [role=tablist]) { -webkit-app-region: no-drag; }
+html.frameless .nb.desk :is(.n-lhead, .n-rbar) { -webkit-app-region: no-drag; } /* on a computer only the top bar moves the window */
+html.frameless .nb.solo .n-rbar, html.frameless .nb.stack :is(.n-navhead, .n-lhead, .n-rbar) { padding-inline-end: calc(var(--winbtns-w) + 8px); }
 html.frameless .nb.stack .n-lhead { padding-top: 18px; }
 /* (with a menu open, a press on a bar must reach the menu's catch, not move the window) */
-html.frameless body:has(.menu-catch) .nb :is(.n-navhead, .n-lhead, .n-rbar) { -webkit-app-region: no-drag; }
+html.frameless body:has(.menu-catch, .set-catch) .nb :is(.n-navhead, .n-lhead, .n-rbar, .nb-top) { -webkit-app-region: no-drag; }
 .nb { position: relative; }
 .nb .n-nav .nb-upd { margin-top: auto; }
 /* a phone's note bar keeps to one line: whether it's saved is its icon alone (the words are its tip and for screen
@@ -396,3 +397,143 @@ html.phone .ctx .ctx-l { white-space: normal; line-height: 1.3; padding-block: 6
 .nb.stack .n-lhead { padding-block: 8px; gap: 6px; }
 .nb.stack .n-search { margin-top: 4px; }
 .nb.stack .nb-tiles { padding-inline: 14px; padding-top: 12px; gap: 10px; }
+/* ===== A computer (NotesApp.vue: .desk): one top bar across the window, as in Calendar, then the folders, the list
+   of notes (its edge drags) and the open note. Every pane's first row is the same height, so their lines meet. ===== */
+.nb.desk { display: grid; --nb-top: 56px; --nb-bar: 44px; --nb-navw: 240px;
+  grid-template-rows: var(--nb-top) minmax(0, 1fr) auto; grid-template-columns: auto auto auto minmax(0, 1fr) auto; }
+.nb.desk.split { grid-template-columns: auto auto auto minmax(0, 1fr) minmax(0, 1fr); }
+.nb.desk > .nb-top { grid-area: 1 / 1 / 2 / -1; }
+.nb.desk > .n-nav { grid-area: 2 / 1; width: var(--nb-navw); }
+.nb.desk > .n-list { grid-area: 2 / 2; width: var(--nb-listw, clamp(280px, 16vw + 100px, 400px)); }
+.nb.desk > .nb-resize { grid-area: 2 / 3; }
+.nb.desk > .n-read:not(.nb-side) { grid-area: 2 / 4; }
+.nb.desk > .nb-side { grid-area: 2 / 5; }
+.nb.desk > .upd { grid-area: 3 / 1 / 4 / -1; }
+/* the tiles take the whole room until a note opens beside them */
+.nb.desk.browse:not(.reading) > .n-list { grid-column: 2 / -1; width: auto; border-inline-end: 0; }
+.nb.desk.browse.reading > .n-list { width: clamp(340px, 30vw + 40px, 620px); }
+
+/* ----- the top bar ----- */
+.nb-top { position: relative; z-index: 3; overflow: visible !important; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(200px, 440px) minmax(max-content, 1fr);
+  align-items: center; gap: 10px; padding-inline: 10px 12px; border-bottom: 1px solid var(--ol); background: var(--bar-bg); -webkit-backdrop-filter: var(--bar-fx); backdrop-filter: var(--bar-fx); }
+html.frameless .nb-top { padding-inline-end: calc(var(--winbtns-w) + 14px); }
+/* a narrower window: the search gives way first, so where you are stays readable */
+.nb.desk.float .nb-top { grid-template-columns: auto minmax(0, 1fr) minmax(160px, 300px) max-content; }
+.nb-top .ib { width: 36px; height: 36px; }
+.nb-here { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.nb-here-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-h2); font-weight: var(--fw-bold); letter-spacing: -.02em; padding-inline: 4px; }
+.nb-here-b { flex: 0 1 auto; min-width: 3em; max-width: 16ch; height: 30px; padding: 0 6px; border: 0; border-radius: var(--r-sm); background: none; color: var(--tx2); font: inherit; font-size: var(--fs-row); cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: background-color var(--d-hover) ease, color var(--d-hover) ease; }
+@media (hover: hover) and (pointer: fine) { .nb-here-b:hover { background: var(--hover); color: var(--tx); } }
+.nb-here-sep { flex: none; color: var(--tx2); opacity: .6; }
+:root[dir=rtl] .nb-here-sep { rotate: 180deg; }
+.nb-here .nb-fmore { margin-inline-start: 2px; width: 30px; height: 30px; }
+.nb-top-search { width: 100%; }
+.nb-top-search input { height: 36px; padding-inline-end: 64px; }
+.nb-top-search kbd { position: absolute; inset-inline-end: 10px; pointer-events: none; opacity: .8; transition: opacity var(--d-hover) ease; }
+.nb-top-search:focus-within kbd, .nb-top-search:has(input:not(:placeholder-shown)) kbd { opacity: 0; }
+.nb-top-acts { justify-self: end; display: flex; align-items: center; gap: 4px; }
+.nb-viewseg { padding: 2px; }
+.nb-viewseg button { width: 34px; height: 30px; padding: 0; color: var(--tx2); }
+.nb-viewseg button.on { color: var(--tx); }
+.nb-newbtn { display: flex; margin-inline-start: 6px; }
+.nb-newbtn .btn { height: 36px; white-space: nowrap; }
+.nb-newbtn .btn:first-child { padding-inline: 12px 14px; border-start-end-radius: 0; border-end-end-radius: 0; }
+.nb-newbtn .nb-newmore { width: 34px; padding: 0; justify-content: center; border-start-start-radius: 0; border-end-start-radius: 0; margin-inline-start: 1px; }
+.nb-top .btn.filled:active { transform: scale(.97); }
+
+/* ----- the folders ----- */
+.nb.desk .n-nav { padding: 0 8px 8px; gap: 1px; }
+.nb.desk .nb-where-d { flex: none; height: var(--nb-bar); margin: 0 -8px 6px; padding: 0 14px; gap: 10px; border-bottom: 1px solid var(--ol); }
+.nb.desk .nb-where-d .nb-where-ic { width: 28px; height: 28px; border-radius: 9px; }
+.nb.desk .nb-where-d .nb-where-t { display: flex; align-items: baseline; gap: 5px; }
+.nb.desk .nb-where-d .nb-where-t small { flex: none; }
+.nb.desk .n-boxes { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.nb.desk .n-box { min-height: 36px; }
+.nb-navsec { display: flex; align-items: center; justify-content: space-between; padding: 14px 2px 4px 10px; color: var(--tx2);
+  font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; }
+.nb-navsec .ib { width: 28px; height: 28px; color: var(--tx2); }
+/* every row lines up: with a folder that has folders in it, every row keeps the small gutter for its arrow */
+.nb.desk .n-nav.twisty .n-box { padding-inline-start: 32px; }
+.nb.desk .n-nav.twisty .nb-fold.sub .n-box { padding-inline-start: 62px; }
+.nb.desk .n-nav:not(.twisty) .nb-fold.sub .n-box { padding-inline-start: 40px; }
+.nb.desk .n-nav.twisty .nb-navsec { padding-inline-start: 32px; }
+/* a folder's ⋯ takes the count's place on hover or keyboard focus, never sits on top of it */
+.nb.desk .n-src:is(:hover, :has(:focus-visible)) .n-bn { padding-inline-end: 0; }
+.nb.desk .n-src:is(:hover, :has(:focus-visible)) > .n-box { padding-inline-end: 40px; }
+.nb.desk .n-src:is(:hover, :has(:focus-visible)) .n-count { display: none; }
+.nb.desk .n-src .n-more { inset-inline-end: 4px; width: 30px; height: 30px; }
+.nb-navend { margin-top: auto; display: grid; gap: 1px; padding-top: 8px; }
+.nb-navend .nb-upd { margin: 0 0 6px; }
+.nb-navend .n-box kbd { margin-inline-start: auto; opacity: 0; transition: opacity var(--d-hover) ease; }
+@media (hover: hover) and (pointer: fine) { .nb-navend .n-box:hover kbd { opacity: 1; } }
+/* under 1200px the folders slide over the notes, under the top bar */
+.nb.desk .nb-scrim { inset: var(--nb-top) 0 0 0; background: color-mix(in srgb, #000 22%, transparent); }
+.nb.desk .n-nav.nb-drawer { top: var(--nb-top); width: 272px; padding: 0 8px 10px; padding-inline-start: 8px; border-start-end-radius: 0; border-end-end-radius: 16px;
+  box-shadow: 12px 0 32px -12px color-mix(in srgb, #000 28%, transparent); }
+
+/* ----- the list of notes ----- */
+.nb.desk .n-list { border-inline-end: 1px solid var(--ol); }
+.nb.desk .nb-lhead-d { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: var(--nb-bar); padding: 0 8px 0 16px; }
+.nb-count { color: var(--tx2); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.nb-sortbtn { display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--tx2); font: inherit; font-size: var(--fs-small); cursor: pointer;
+  transition: background-color var(--d-hover) ease, color var(--d-hover) ease; }
+@media (hover: hover) and (pointer: fine) { .nb-sortbtn:hover { background: var(--hover); color: var(--tx); } }
+.nb.desk .nb-sechead:first-child { padding-top: 8px; }
+/* the list's edge: drag it (or arrow keys on it) to make the list wider or narrower; a double click puts it back */
+.nb-resize { position: relative; z-index: 2; width: 9px; margin-inline: -5px -4px; cursor: col-resize; overflow: visible !important; touch-action: none; outline: none; }
+.nb-resize::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 1px; background: transparent; transition: background-color var(--d-hover) ease, width var(--d-hover) ease; }
+.nb-resize:is(:hover, .on, :focus-visible)::after { width: 2px; inset-inline-start: 3px; background: var(--acc); }
+body:has(.nb-resize.on) { cursor: col-resize; user-select: none; }
+
+/* ----- the open note ----- */
+.nb.desk .n-rbar { height: var(--nb-bar); gap: 2px; padding-inline: 10px 8px; }
+.nb.desk .n-rbar .ib { width: 34px; height: 34px; }
+.nb.desk .n-rbar .seg button { height: 28px; padding-inline: 12px; font-size: var(--fs-small); }
+.nb.desk .n-rbar .nb-state { margin-inline: 6px 4px; }
+.nb.desk .n-rbar > :not(.nb-tabs, .grow) { flex-shrink: 0; }
+.nb.desk .n-rbar .nb-tabs { flex: 0 1 auto; min-width: 0; display: flex; gap: 2px; padding: 0; border: 0; overflow-x: auto; }
+.nb.desk .nb-tab { flex: 0 1 180px; min-width: 88px; height: 30px; border-radius: var(--r-sm); box-shadow: none; background: none; }
+.nb.desk .nb-tab.on { background: color-mix(in srgb, var(--acc) 13%, transparent); color: var(--tx); box-shadow: none; }
+.nb.desk .nb-tab-b { padding-inline: 10px 2px; }
+.nb.desk .nb-tab-x { width: 22px; height: 22px; margin-inline-end: 4px; }
+/* a reading column of up to 720px, in the middle; title, info, tools and text share its left edge */
+.nb.desk .nb-page { max-width: 776px; padding: 28px 28px 0; }
+.nb.desk:not(.stack) .nb-tools.nb-tools { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; row-gap: 0; scrollbar-width: none; }
+.nb.desk .nb-side .nb-page { padding-inline: 24px; }
+/* no note open */
+.nb-hello { margin: auto; display: grid; justify-items: center; gap: 6px; width: min(420px, 100%); padding: 40px 24px; text-align: center; }
+.nb-hello-ic { color: var(--acc); margin-bottom: 6px; }
+.nb-hello-t { font-size: var(--fs-h2); font-weight: var(--fw-bold); letter-spacing: -.01em; }
+.nb-hello-s { color: var(--tx2); }
+.nb-hello-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.nb-hello-k { margin-top: 10px; color: var(--tx2); font-size: var(--fs-small); }
+.nb-hello-k kbd { margin-inline: 2px; }
+.nb-lately { width: 100%; display: grid; gap: 2px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--ol); text-align: start; }
+.nb-lately > p { padding: 0 10px 4px; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-bold); letter-spacing: .06em; text-transform: uppercase; }
+.nb-lately-b { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--d-hover) ease; }
+.nb-lately-b .icon { flex: none; color: var(--tx2); }
+.nb-lately-b bdi { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-lately-b span { flex: none; color: var(--tx2); font-size: var(--fs-small); }
+@media (hover: hover) and (pointer: fine) { .nb-lately-b:hover { background: var(--hover); } }
+
+/* ----- a folder's settings: a panel from the right, so the folder stays in view ----- */
+.nb.desk .set-catch:has(> .nb-fset) { inset: var(--nb-top) 0 0 auto; width: min(420px, 100vw); padding: 0; background: none; place-items: stretch; }
+.nb.desk .set-catch > .nb-fset { width: 100%; height: 100%; max-height: none; border-radius: 0; border-inline-start: 1px solid var(--ol);
+  box-shadow: -16px 0 36px -18px color-mix(in srgb, #000 30%, transparent); animation: nb-panel-in var(--dur-3) var(--ease-out); }
+@keyframes nb-panel-in { from { translate: 28px 0; opacity: 0; } }
+:root[dir=rtl] .nb.desk .set-catch > .nb-fset { animation-name: nb-panel-in-rtl; }
+@keyframes nb-panel-in-rtl { from { translate: -28px 0; opacity: 0; } }
+/* ----- Files: a place in the window, where the notes are, not a box over everything ----- */
+.nb.desk .set-catch:has(> .fb) { inset: var(--nb-top) 0 0 0; padding: 0; background: var(--bg); place-items: stretch; animation: nb-fade-in var(--dur-2) var(--ease-out); }
+.nb.desk:not(.side-off):not(.float) .set-catch:has(> .fb) { inset-inline-start: calc(var(--nb-navw) + 1px); }
+.nb.desk .set-catch > .fb { width: 100%; height: 100%; max-height: none; border-radius: 0; box-shadow: none; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.nb.desk .set-catch > .fb > * { width: 100%; max-width: 860px; margin-inline: auto; }
+@keyframes nb-fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .nb.desk .set-catch > .nb-fset { animation: nb-fade-in var(--dur-2) ease-out; } }
+/* the folders sliding over the notes: their slide wins over the panes' own fade */
+.nb.desk .n-nav.nb-drawer-enter-active { transition: translate var(--dur-3) var(--ease-drawer); }
+.nb.desk .n-nav.nb-drawer-leave-active { transition: translate calc(var(--dur-3) * .7) var(--ease-drawer); }
+@media (prefers-reduced-motion: reduce) {
+  .nb.desk .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: opacity 160ms ease-out; }
+}

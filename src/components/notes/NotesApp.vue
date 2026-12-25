@@ -60,7 +60,20 @@ onMounted(() => {
 onUnmounted(() => { ro?.disconnect(); clearInterval(tick); if (win.nitem) dropEmpty(win.nitem); });
 
 const stack = computed(() => phone.value || width.value < 720);
-const slim = computed(() => !stack.value && width.value < 980);
+// A computer: one top bar across the window (where you are, search, the view, Settings, New note, the window's
+// buttons), the folders down the side, then the notes and the open note. Under 1200px the folders slide over the
+// notes from the top bar's ☰ instead of taking room beside them; wider, ☰ shows or hides them (this device remembers).
+const desk = computed(() => !stack.value && !props.solo);
+const float = computed(() => desk.value && width.value < 1200);
+const overlay = computed(() => stack.value || float.value);
+const SIDE = "notes:side";
+const sideHidden = ref(localStorage.getItem(SIDE) === "hidden");
+function toggleSide() {
+  if (overlay.value) { drawer.value = !drawer.value; return; }
+  sideHidden.value = !sideHidden.value; localStorage.setItem(SIDE, sideHidden.value ? "hidden" : "shown");
+}
+// the folders aren't beside the notes (a phone, a narrower window, or hidden): a folder's subfolders show above its notes
+const slim = computed(() => desk.value && (float.value || sideHidden.value));
 // The view, this device's own: the folders down the side ("panel"), or folders and notes as tiles, one folder at a time
 // ("browse", like a file browser), with the path to it along the top.
 const VIEW = "notes:view";
@@ -72,19 +85,21 @@ const note = computed(() => noteById(win.nitem));
 // On a phone the folders are a sidebar that slides over the notes (the button at the top left), not a page of their own.
 const drawer = ref(false);
 const lvl = computed(() => { const l = win.nlevel === 2 && !note.value ? 1 : win.nlevel; return browse.value || stack.value ? Math.max(1, l) : l; });
-const shows = (lv) => (props.solo ? lv === 2 : stack.value && lv === 0 ? drawer.value : browse.value && lv === 0 ? false : stack.value ? lvl.value === lv : lv > 0 || !slim.value);
+const shows = (lv) => (props.solo ? lv === 2 : lv === 0 ? (overlay.value ? drawer.value : !sideHidden.value) : stack.value ? lvl.value === lv
+  // the tiles fill the room until a note is opened beside them
+  : lv === 2 && browse.value ? !!note.value : true);
 const dir = ref("fwd");
 watch(() => win.nlevel, (n, o) => (dir.value = n > o ? "fwd" : "back"));
 const push = computed(() => (stack.value ? (dir.value === "fwd" ? "m-push-fwd" : "m-push-back") : "n-none"));
 const paneClass = (lv) => stack.value && lv > 0 && { "m-push-top": lvl.value === lv, "m-push-under": lvl.value === lv + 1 };
-watch(stack, (on) => { if (!on) drawer.value = false; });
+watch(overlay, (on) => { if (!on) drawer.value = false; });
 watch(() => [lvl.value, win.nbox], () => { drawer.value = false; });
 useBack(() => drawer.value, () => { drawer.value = false; });
-const navEl = ref(null), sideBtn = ref(null);
+const navEl = ref(null), sideBtn = ref(null), topSideBtn = ref(null);
 watch(drawer, async (on) => {
   await nextTick();
   if (on) navEl.value?.querySelector(".n-box[aria-current], .n-box")?.focus({ preventScroll: true });
-  else if (stack.value && navEl.value?.contains(document.activeElement)) sideBtn.value?.focus({ preventScroll: true });
+  else if (overlay.value && navEl.value?.contains(document.activeElement)) (stack.value ? sideBtn : topSideBtn).value?.focus({ preventScroll: true });
 });
 // A flick or a drag toward its own edge closes the sidebar; it follows the finger meanwhile.
 let swipe = null;
@@ -378,6 +393,8 @@ async function openFiles() {
   if (ids.length) open(ids[0]);
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
+// on a computer it's a place in the window: going to a folder or a note leaves it
+watch(() => [win.nbox, win.nitem, view.value], () => { if (desk.value) browsing.value = false; });
 // files dropped on the list: the same
 const dropping = ref(false);
 function onListDrop(e) {
@@ -513,6 +530,55 @@ const hasPictures = (d) => [...(d?.files ?? [])].some((f) => f.type.startsWith("
 function onPaste(e) { if (hasPictures(e.clipboardData) && !e.clipboardData.getData("text/plain")) { e.preventDefault(); insertPictures(e.clipboardData.files); } }
 function onDrop(e) { if (hasPictures(e.dataTransfer)) { e.preventDefault(); insertPictures(e.dataTransfer.files); } }
 
+// ---- the computer's frame ----
+// Where you are, along the top bar: All notes, Pinned, or Work › Projects (the folder above it a way back to it). The
+// tiles start from "Notes", the notes in no folder.
+const here = computed(() => {
+  if (browse.value) return crumbs.value;
+  if (!inFolder.value) return [{ id: pinnedBox.value ? "pinned" : null, name: boxName.value }];
+  return [parentOf(inFolder.value), inFolder.value].filter((x) => x && folderOf(x)).map((id) => ({ id, name: folderName(id) }));
+});
+// The list of notes is as wide as the window allows (wider on a big screen), or as wide as it was dragged to.
+const LISTW = "notes:listw";
+const listW = ref(Number(localStorage.getItem(LISTW)) || 0);
+const listStyle = computed(() => (desk.value && listW.value && !browse.value ? { "--nb-listw": `${listW.value}px` } : null));
+let sizing = null;
+function sizeStart(e) {
+  if (e.button !== 0) return;
+  const list = root.value.querySelector(".n-list");
+  sizing = { x: e.clientX, w: list.getBoundingClientRect().width, rtl: getComputedStyle(root.value).direction === "rtl" };
+  e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.classList.add("on");
+}
+function sizeMove(e) {
+  if (!sizing) return;
+  listW.value = Math.round(Math.min(560, Math.max(260, sizing.w + (e.clientX - sizing.x) * (sizing.rtl ? -1 : 1))));
+}
+function sizeEnd(e) { if (!sizing) return; sizing = null; e.currentTarget.classList.remove("on"); localStorage.setItem(LISTW, String(listW.value)); }
+function sizeKey(e) {
+  const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const now = listW.value || root.value.querySelector(".n-list").getBoundingClientRect().width;
+  listW.value = Math.round(Math.min(560, Math.max(260, now + step))); localStorage.setItem(LISTW, String(listW.value));
+}
+const sizeReset = () => { listW.value = 0; localStorage.removeItem(LISTW); };
+// the list's own small header: how many, and in what order
+const countText = computed(() => { const n = list.value.length; return q.value.trim() ? `${n} found` : `${n} ${n === 1 ? "note" : "notes"}`; });
+const sortMenu = (e) => openMenu(e, Object.entries(sortLabel).map(([k, l]) => ({ label: l, icon: sortBy.value === k ? "check" : "blank",
+  run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })), below(e));
+// No note open: a few notes to go back to
+const lately = computed(() => [...visible.value].filter((n) => !shut(n)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 5));
+const refreshing = computed(() => pull.value.held);
+// Ctrl+K (or /) finds, Ctrl+\ shows or hides the folders: anywhere in the window, unless a dialog or menu is in front
+function deskKeys(e) {
+  if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !root.value?.offsetParent) return;
+  if (document.querySelector(".menu-catch, .set-catch, .ask-catch")) return;
+  if (e.key === "k" || e.key === "K") { e.preventDefault(); searchEl.value?.focus(); searchEl.value?.select(); }
+  else if (e.key === "\\") { e.preventDefault(); toggleSide(); }
+}
+onMounted(() => addEventListener("keydown", deskKeys));
+onUnmounted(() => removeEventListener("keydown", deskKeys));
+
 function onKey(e) {
   if (!forApp(root.value, e)) return;
   if (e.key === "n") add();
@@ -523,17 +589,41 @@ function onKey(e) {
 </script>
 
 <template>
-  <div ref="root" class="panes nb" :class="{ stack, 'm-push': stack, 'is-phone': phone, slim, browse, solo: !!solo, split: !!beside }" tabindex="-1" @keydown="onKey">
-    <Transition name="nb-fade"><div v-if="stack && drawer" class="nb-scrim" aria-hidden="true" @click="drawer = false" /></Transition>
-    <Transition name="nb-drawer" :css="stack">
-    <nav v-show="shows(0)" ref="navEl" class="n-nav" :class="{ twisty: tops.some((t) => subsOf(t.id).length), 'nb-drawer': stack }" aria-label="Folders"
-         :role="stack ? 'dialog' : undefined" :aria-modal="stack ? 'true' : undefined"
-         @pointerdown="stack && swipeStart($event)" @pointermove="stack && swipeMove($event)" @pointerup="stack && swipeEnd($event)" @pointercancel="stack && swipeEnd($event)">
-      <div v-if="!stack" class="n-navhead"><div class="n-navbtns">
-        <button class="btn tonal sm n-addbtn" @click="newFolder(null)"><Icon name="plus" :size="16" />New folder</button>
-        <button v-if="!stack" class="ib" aria-label="Show as tiles, like a file browser" data-tip="Browser view" @click="setView('browse')"><Icon name="grid" :size="19" /></button>
-        <button class="ib" aria-label="Settings" data-tip="Settings · Ctrl+," @click="drawer = false; emit('settings')"><Icon name="settings" :size="20" /></button>
-      </div></div>
+  <div ref="root" class="panes nb" :class="{ stack, 'm-push': stack, 'is-phone': phone, desk, float, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
+    <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
+    <header v-if="desk" class="nb-top">
+      <button ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the folders' : 'Show the folders'" :aria-expanded="shows(0)" data-tip="Folders · Ctrl+\" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
+      <nav class="nb-here" aria-label="Where you are">
+        <template v-for="(c, i) in here" :key="c.id ?? 'top'">
+          <Icon v-if="i" name="chevron" :size="14" class="nb-here-sep" />
+          <button v-if="i < here.length - 1" class="nb-here-b" @click="pick(c.id)"><bdi>{{ c.name }}</bdi></button>
+          <h2 v-else class="nb-here-t" aria-current="page"><bdi>{{ c.name }}</bdi></h2>
+        </template>
+        <button v-if="inFolder" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
+      </nav>
+      <label class="n-search nb-top-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /><kbd aria-hidden="true">Ctrl K</kbd></label>
+      <div class="nb-top-acts">
+        <button class="ib" :class="{ spin: refreshing }" aria-label="Refresh, and look for a newer Notes" data-tip="Refresh" @click="holdPull"><Icon name="refresh" :size="18" /></button>
+        <div class="seg nb-viewseg" role="group" aria-label="View">
+          <button :class="{ on: !browse }" :aria-pressed="!browse" aria-label="List" data-tip="List" @click="setView('panel')"><Icon name="list" :size="17" /></button>
+          <button :class="{ on: browse }" :aria-pressed="browse" aria-label="Tiles" data-tip="Tiles, like a file browser" @click="setView('browse')"><Icon name="grid" :size="17" /></button>
+        </div>
+        <button class="ib" aria-label="Settings" data-tip="Settings · Ctrl+," @click="emit('settings')"><Icon name="settings" :size="19" /></button>
+        <div class="nb-newbtn">
+          <button class="btn filled sm" data-tip="New note · N" @click="add()"><Icon name="plus" :size="16" />New note</button>
+          <button class="btn filled sm nb-newmore" aria-label="More things to make" data-tip="Markdown note, folder or files" aria-haspopup="menu" @click="kinds"><Icon name="chevron" :size="15" class="nb-down" /></button>
+        </div>
+      </div>
+    </header>
+    <Transition name="nb-fade"><div v-if="overlay && drawer" class="nb-scrim" aria-hidden="true" @click="drawer = false" /></Transition>
+    <Transition name="nb-drawer" :css="overlay">
+    <nav v-show="shows(0)" ref="navEl" class="n-nav" :class="{ twisty: tops.some((t) => subsOf(t.id).length), 'nb-drawer': overlay }" aria-label="Folders"
+         :role="overlay ? 'dialog' : undefined" :aria-modal="overlay ? 'true' : undefined"
+         @pointerdown="overlay && swipeStart($event)" @pointermove="overlay && swipeMove($event)" @pointerup="overlay && swipeEnd($event)" @pointercancel="overlay && swipeEnd($event)">
+      <div v-if="!stack" class="nb-where nb-where-d">
+        <span class="nb-where-ic"><Icon :name="noServer() ? 'devices' : 'server'" :size="16" /></span>
+        <span class="nb-where-t"><small>Notes on</small><b dir="auto">{{ whereName }}</b></span>
+      </div>
       <div class="n-boxes">
         <button class="n-box" :class="{ on: !inFolder && !pinnedBox }" :aria-current="!inFolder && !pinnedBox ? 'true' : undefined" @click="pick(null)">
           <span class="n-bi"><Icon name="inbox" :size="18" /></span><span class="n-bn">All notes</span><span v-if="all.length" class="n-count">{{ all.length }}</span>
@@ -542,6 +632,7 @@ function onKey(e) {
           <span class="n-bi"><Icon name="pin" :size="18" /></span><span class="n-bn">Pinned</span><span class="n-count">{{ pinnedCount }}</span>
         </button>
       </div>
+      <div v-if="!stack" class="nb-navsec"><span>Folders</span><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></div>
       <template v-for="t in tops" :key="t.id">
         <template v-for="f in [t, ...(closed.has(t.id) ? [] : subsOf(t.id))]" :key="f.id">
           <div class="n-src nb-fold" :class="{ sub: f.parent }" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
@@ -563,7 +654,13 @@ function onKey(e) {
         <button class="nb-drawact" @click="drawer = false; emit('settings')"><Icon name="settings" :size="19" /><span>Settings</span></button>
       </div>
       <!-- a newer Notes, in the apps: here at the foot of the folders, or a bar along the bottom where they're hidden -->
-      <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
+      <UpdateNotice v-if="stack" class="nb-upd" @settings="emit('settings', 'about')" />
+      <!-- a computer: Files and Settings at the foot, as in Calendar -->
+      <div v-else class="nb-navend">
+        <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
+        <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="drawer = false; browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
+        <button class="n-box" @click="drawer = false; emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">Ctrl ,</kbd></button>
+      </div>
     </nav>
     </Transition>
 
@@ -573,7 +670,11 @@ function onKey(e) {
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop">
       <div v-if="stack" class="nb-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <div ref="pullBody" class="nb-pullbody" :style="bodyShift">
-      <div class="n-lhead">
+      <div v-if="!stack" class="n-lhead nb-lhead-d">
+        <span class="nb-count" aria-live="polite">{{ countText }}</span>
+        <button v-if="!q.trim() && !pinnedBox" class="nb-sortbtn" aria-haspopup="menu" :aria-label="`Sort: ${sortLabel[sortBy] ?? 'Last edited'}`" @click="sortMenu">{{ sortLabel[sortBy] ?? "Last edited" }}<Icon name="chevron" :size="13" class="nb-down" /></button>
+      </div>
+      <div v-else class="n-lhead">
         <!-- the browser: where you are, each step a way back to it -->
         <nav v-if="browse && !stack && inFolder" class="nb-crumbs" aria-label="Where you are">
           <template v-for="(c, i) in crumbs" :key="c.id ?? 'top'">
@@ -597,7 +698,7 @@ function onKey(e) {
             <button v-if="slim || browse" class="ib sm" aria-label="Settings" data-tip="Settings · Ctrl+," @click="emit('settings')"><Icon name="settings" :size="18" /></button>
           </div>
         </div>
-        <label v-show="!stack || searching" class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
+        <label v-if="stack" v-show="searching" class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
       </div>
       <!-- encrypted notes from another device, and this one doesn't have the key yet -->
       <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
@@ -644,19 +745,21 @@ function onKey(e) {
       <button v-if="stack && !solo && !pinnedBox" class="nb-fab" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
     </section>
     </Transition>
+    <div v-if="desk && shows(1) && !browse" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
+         @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @pointercancel="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
     <Transition :name="push" :css="stack">
     <section v-show="shows(2)" class="n-read" :class="paneClass(2)" :aria-label="note ? nameOf(note) : 'Note'">
-      <!-- the notes open in tabs, when there are two or more -->
-      <div v-if="tabs.length > 1 && !stack && !solo" class="nb-tabs" role="tablist" aria-label="Open notes">
-        <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem }" @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="noteMenu($event, noteById(t))">
-          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
-          <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
-        </div>
-      </div>
       <template v-if="note">
         <div class="n-rbar">
           <button v-if="stack && !solo" class="s-back" @click="win.nlevel = 1"><Icon name="chevron" :size="18" class="flip" /><span>{{ boxName }}</span></button>
+          <!-- a computer: the notes open in tabs, in the note's own bar, when there are two or more -->
+          <div v-if="tabs.length > 1 && desk" class="nb-tabs" role="tablist" aria-label="Open notes">
+            <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem }" @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="noteMenu($event, noteById(t))">
+              <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
+              <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
+            </div>
+          </div>
           <span v-if="note.link" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
           <span v-else-if="notebook.state === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else class="nb-state" :class="notebook.state" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
@@ -696,7 +799,18 @@ function onKey(e) {
       </template>
       <template v-else>
         <div class="n-rbar nb-emptybar" aria-hidden="true"></div>
-        <div class="n-empty nb-none"><Icon name="edit" :size="28" /><p>Choose a note, or start a new one.</p></div>
+        <div v-if="!desk" class="n-empty nb-none"><Icon name="edit" :size="28" /><p>Choose a note, or start a new one.</p></div>
+        <div v-else class="nb-hello">
+          <Icon name="edit" :size="26" class="nb-hello-ic" />
+          <p class="nb-hello-t">No note open</p>
+          <p class="nb-hello-s">Pick one from the list, or start a new one.</p>
+          <div class="nb-hello-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button class="btn ghost sm" @click="add('plain')"><Icon name="code" :size="16" />Markdown note</button></div>
+          <p class="nb-hello-k"><kbd>N</kbd> new note <span aria-hidden="true">·</span> <kbd>Ctrl K</kbd> search <span aria-hidden="true">·</span> <kbd>Ctrl \</kbd> folders</p>
+          <div v-if="lately.length && width >= 1100" class="nb-lately">
+            <p>Lately</p>
+            <button v-for="n in lately" :key="n.id" class="nb-lately-b" @click="open(n.id)"><Icon name="file" :size="15" /><bdi>{{ titleOf(n) }}</bdi><span>{{ ago(n.at, nowAt) }}</span></button>
+          </div>
+        </div>
       </template>
     </section>
     </Transition>

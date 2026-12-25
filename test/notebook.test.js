@@ -127,7 +127,8 @@ test("the list: names, first lines and search read words, not Markdown", () => {
   assert.equal(plainText("## Hi **you**\n- [x] done\n[a link](https://x.y)"), "Hi you\ndone\na link");
   assert.equal(nameOf({ title: "", body: "\n# First\nmore" }), "First");
   assert.equal(nameOf({ title: "", body: "" }), "New note");
-  assert.equal(snippet({ body: "a\n\n- b" }), "a b");
+  assert.equal(snippet({ body: "a\n\n- b" }), "a · b");
+  assert.equal(snippet({ body: "One.\nTwo" }), "One. Two");
   assert.equal(findNotes([{ title: "Soup", body: "**leek** and potato" }, { title: "x", body: "" }], "potato soup").length, 1);
   const md = `![a](note-image:${id(1)}) note-image:nope`;
   assert.deepEqual(pictureIds(md), serverIds(md));

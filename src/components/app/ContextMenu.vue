@@ -22,16 +22,16 @@ const inset = (k) => parseFloat(getComputedStyle(document.documentElement).getPr
 const phone = () => document.documentElement.classList.contains("phone");
 
 // Open where the pointer is, growing from that corner; flipped to the other side of the pointer when it wouldn't
-// fit. With an anchor (a ⋯ button, or the thing held on a phone), above it and centred, growing from its middle; below
-// it when there's no room above, and at the pointer when there's room on neither side.
+// fit. With an anchor (a ⋯ button), below it and centred, growing from its middle, as menus open on a computer; above
+// it when there's no room below, and at the pointer when there's room on neither side.
 function place(r, x, y, anchor) {
   if (phone()) return { left: 0, top: 0, origin: "50% 100%" }; // a bottom sheet (menu.css): its place is set there
   const M = 8, T = M, B = innerHeight - M;
   if (anchor) {
     const left = Math.max(M, Math.min(anchor.left + anchor.width / 2 - r.width / 2, innerWidth - r.width - M));
     const ox = `${anchor.left + anchor.width / 2 - left}px`;
-    if (anchor.top - r.height - 8 >= T) return { left, top: anchor.top - r.height - 8, origin: `${ox} bottom` };
     if (anchor.bottom + 8 + r.height <= B) return { left, top: anchor.bottom + 8, origin: `${ox} top` };
+    if (anchor.top - r.height - 8 >= T) return { left, top: anchor.top - r.height - 8, origin: `${ox} bottom` };
     return { left, top: Math.max(T, anchor.top - r.height - 8), origin: `${ox} bottom` };
   }
   const fx = x + r.width > innerWidth - M && x - r.width >= M, fy = y + r.height > B && y - r.height >= T;

@@ -205,26 +205,20 @@ const tableMenu = (e) => pick(e, inTable() ? [
 const inList = () => ed()?.isActive("listItem") || ed()?.isActive("taskItem");
 const indent = (more) => { const t = ed()?.isActive("taskItem") ? "taskItem" : "listItem"; go((c) => (more ? c.sinkListItem(t) : c.liftListItem(t)))(); };
 // [icon, name, keys, run, mark, attrs] for a button; { menu } for a list (label: its text shown, when it has one)
+// A computer's formatting bar: one row. The text style shows by name; font, size, alignment and the rarer marks are
+// under Aa, and quote, code, table, line, link and picture under +, so nothing wraps onto a second row.
 const TOOLS = doc ? [
-  [{ menu: styleMenu, name: "Text style", text: styleNow, wide: true }, { menu: fontMenu, name: "Font", text: fontNow }, { menu: sizeMenu, name: "Size", text: sizeNow }],
+  [{ menu: styleMenu, name: "Text style", text: styleNow, wide: true }, { menu: (e) => lookMenu(e), name: "Font, size, alignment and more", icon: "font" }],
   [["bold", "Bold", "Ctrl+B", go((c) => c.toggleBold()), "bold"],
     ["italic", "Italic", "Ctrl+I", go((c) => c.toggleItalic()), "italic"],
     ["underline", "Underline", "Ctrl+U", go((c) => c.toggleUnderline()), "underline"],
-    ["strike", "Strikethrough", "Ctrl+Shift+S", go((c) => c.toggleStrike()), "strike"],
-    ["sub", "Subscript", "Ctrl+,", go((c) => c.toggleSubscript()), "subscript"],
-    ["sup", "Superscript", "Ctrl+.", go((c) => c.toggleSuperscript()), "superscript"]],
-  [{ menu: colorMenu, name: "Text colour", icon: "textcolor", bar: colorNow }, { menu: markMenu, name: "Highlight", icon: "highlight", bar: () => ed()?.getAttributes("highlight").color ?? null }, { menu: alignMenu, name: "Alignment", icon: alignNow }],
+    ["strike", "Strikethrough", "Ctrl+Shift+S", go((c) => c.toggleStrike()), "strike"]],
+  [{ menu: colorMenu, name: "Text colour", icon: "textcolor", bar: colorNow }, { menu: markMenu, name: "Highlight", icon: "highlight", bar: () => ed()?.getAttributes("highlight").color ?? null }],
   [["list", "Bulleted list", "Ctrl+Shift+8", go((c) => c.toggleBulletList()), "bulletList"],
     ["listnum", "Numbered list", "Ctrl+Shift+7", go((c) => c.toggleOrderedList()), "orderedList"],
-    ["checklist", "Checklist", "Ctrl+Shift+9", go((c) => c.toggleTaskList()), "taskList"],
-    ["outdent", "Less indent", "Shift+Tab", () => indent(false), null, null, () => !inList()],
-    ["indent", "More indent", "Tab", () => indent(true), null, null, () => !inList()]],
-  [["quote", "Quote", "Ctrl+Shift+B", go((c) => c.toggleBlockquote()), "blockquote"],
-    ["code", "Code", "Ctrl+E", go((c) => c.toggleCode()), "code"],
-    { menu: tableMenu, name: "Table", icon: "table", on: inTable },
-    ["hr", "Line across", "", go((c) => c.setHorizontalRule())]],
-  [["link", "Link", "", changeLink, "link"], ...(props.pictures ? [["image", "Add a picture", "", () => picker.value.click()]] : [])],
-  [["unformat", "Clear formatting", "", go((c) => c.unsetAllMarks().clearNodes())], ["undo", "Undo", "Ctrl+Z", go((c) => c.undo())], ["redo", "Redo", "Ctrl+Shift+Z", go((c) => c.redo())]],
+    ["checklist", "Checklist", "Ctrl+Shift+9", go((c) => c.toggleTaskList()), "taskList"]],
+  [{ menu: (e) => insertMenu(e), name: "Add: quote, code, table, line, link, picture", icon: "plus", on: inTable }],
+  [["undo", "Undo", "Ctrl+Z", go((c) => c.undo())], ["redo", "Redo", "Ctrl+Shift+Z", go((c) => c.redo())]],
 ] : [];
 // The phone's bar: the eight things used most, in reach of the thumb. Aa holds the text's look (style, alignment, font,
 // size, colour, highlight and the rest); + holds what goes into the note (lists, table, quote, code, line, link, picture).

@@ -36,7 +36,8 @@ export function plainText(md) {
     .replace(/\\([\\`*_{}[\]()#+\-.!>~|])/g, "$1");
 }
 const firstLines = (md) => plainText(md).split("\n").map((l) => l.trim()).filter(Boolean);
-export const snippet = (n) => firstLines(String(n.body ?? "").slice(0, 2000)).slice(0, 3).join(" ").slice(0, 160);
+// (its lines kept apart: "This week · Finish the report", not "This week Finish the report")
+export const snippet = (n) => firstLines(String(n.body ?? "").slice(0, 2000)).slice(0, 3).reduce((t, l) => (t ? t + (/[.!?:;,]$/.test(t) ? " " : " · ") + l : l), "").slice(0, 160);
 // A note without a name goes by its first line.
 export const nameOf = (n) => n.title?.trim() || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
 
