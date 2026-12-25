@@ -1,0 +1,177 @@
+import { reactive } from "vue";
+import { api, call, token, noServer, deviceId } from "./server.js";
+import { notebook, noteById, addNote, saveFolder } from "../stores/notebook.js";
+import { toast } from "../stores/notes.js";
+import { blobBase64, base64Bytes } from "../lib/saveFile.js";
+import { ask } from "./ask.js";
+
+// Files that stay where they are, shown in Notes (a linked note or folder): on the server (its NOTES_FILES folders) or
+// on this device (files and folders the person picked: the desktop app, or the Android app). A linked note keeps only
+// where its file is; its words are read from the file when it's opened, and saved back to it as they change, in the
+// file's own kind (Markdown, Word…). PDF and old Word files are only shown. A file on a device opens only on that device.
+// state: per note, "reading" | "saved" | "saving" | "readonly" | "changed" (the file changed elsewhere) | "failed" | "away"
+export const linked = reactive({ state: {}, why: {} });
+const android = () => (window.notesApp?.android ? window.Capacitor?.Plugins?.NotesFiles ?? null : null);
+const desktop = () => window.notesApp?.files ?? null;
+export const deviceName = () => (window.notesApp?.android ? "your phone" : window.notesApp?.desktop ? "your computer" : "this browser");
+export const canLinkHere = () => !!(android() || desktop());
+const here = (l) => l.where === "server" || l.device === deviceId;
+
+// ---- the places ----
+export async function serverRoots() { if (noServer()) return []; try { return (await call("files")).roots; } catch { return []; } }
+export async function deviceRoots() {
+  if (desktop()) return (await desktop().roots()).map((r) => ({ name: r.name, root: r.path, path: "" }));
+  return JSON.parse(localStorage.getItem("notes:device-folders") ?? "[]");
+}
+// What's in a folder: [{ name, dir, path (to give back to list/read), size, mtime }]
+export async function list(where, root, path = "") {
+  if (where === "server") {
+    const r = await call(`files/list?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`);
+    return r.items.map((x) => ({ ...x, path: path ? `${path}/${x.name}` : x.name }));
+  }
+  if (desktop()) return ((await desktop().list(path || root)) ?? []).map((x) => ({ ...x, path: x.path }));
+  if (android()) return (await android().list({ uri: root, ...(path ? { doc: path } : {}) })).items.map((x) => ({ ...x, path: x.dir ? x.doc : x.uri }));
+  return [];
+}
+// The person picks files (or a folder) on this device: [{ name, root, path, size, mtime, dir }]
+export async function pickOnDevice(folder = false) {
+  if (desktop()) return (await desktop().pick({ folder })).map((x) => ({ name: x.name, root: folder ? x.path : "", path: folder ? "" : x.path, dir: folder, size: x.size, mtime: x.mtime }));
+  if (android()) {
+    const got = (await android().pick({ folder })).items.map((x) => ({ name: x.name, root: folder ? x.uri : "", path: folder ? "" : x.uri, dir: folder, size: x.size, mtime: x.mtime }));
+    if (folder && got.length) localStorage.setItem("notes:device-folders", JSON.stringify([...JSON.parse(localStorage.getItem("notes:device-folders") ?? "[]").filter((r) => r.root !== got[0].root), { name: got[0].name, root: got[0].root, path: "" }]));
+    return got;
+  }
+  return [];
+}
+// A file's bytes and when it last changed
+export async function readFile(l) {
+  if (l.where === "server") {
+    const res = await fetch(api(`files/read?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}`), { headers: token() ? { authorization: "Bearer " + token() } : {} });
+    if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "The file isn't there any more." : "The server couldn't read the file."), { status: res.status });
+    return { bytes: new Uint8Array(await res.arrayBuffer()), mtime: Number(res.headers.get("x-mtime")) || 0 };
+  }
+  if (desktop()) { const r = await desktop().read(l.path); if (!r) throw new Error("Notes isn't allowed to open this file any more. Link it again."); return { bytes: r.bytes, mtime: r.mtime }; }
+  if (android()) { const r = await android().read({ uri: l.path }); return { bytes: base64Bytes(r.base64), mtime: r.mtime ?? 0 }; }
+  throw new Error("This file is on another device.");
+}
+// Saves the bytes back: { ok, mtime } or { ok: false, changed: true } (it changed since it was read)
+async function writeFile(l, blob, mtime) {
+  if (l.where === "server") {
+    try { const r = await call(`files/write?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}&mtime=${mtime || 0}`, { method: "PUT", body: blob }); return { ok: true, mtime: r.mtime }; }
+    catch (e) { return e.status === 409 ? { ok: false, changed: true } : { ok: false, error: e.status === 403 ? "This server folder is read only." : "The server couldn't save the file." }; }
+  }
+  if (desktop()) { const r = await desktop().write(l.path, new Uint8Array(await blob.arrayBuffer()), mtime); return r.ok ? r : { ok: false, changed: r.error === "changed", error: r.error }; }
+  if (android()) { const r = await android().write({ uri: l.path, base64: await blobBase64(blob), mtime }); return r.ok ? r : { ok: false, changed: r.error === "changed", error: r.error }; }
+  return { ok: false, error: "This file is on another device." };
+}
+
+// ---- linking ----
+const formatOf = async (name) => (await import("../lib/docFiles.js")).formatOf(name);
+const typeOf = (f) => (f === "md" || f === "txt" || f === "doc" ? "plain" : "rich");
+// A file as a linked note in a folder (or none). Gives its id.
+export async function linkFile(where, item, { folder = null, root = item.root } = {}) {
+  const format = await formatOf(item.name);
+  const link = { where, root, path: item.path, device: where === "device" ? deviceId : "", name: item.name, mtime: item.mtime ?? 0 };
+  const have = notebook.notes.find((n) => !n.gone && n.link && n.link.where === where && n.link.root === root && n.link.path === item.path && n.link.device === link.device);
+  if (have) return have.id;
+  return addNote({ title: item.name.replace(/\.[^.]+$/, ""), body: "", type: typeOf(format), folder, link });
+}
+// A folder as a linked folder: its files show in it, as linked notes, each time it's opened
+export async function linkFolder(where, item, { parent = null } = {}) {
+  const dev = where === "device" ? deviceId : "";
+  const have = notebook.folders.find((f) => !f.gone && f.link && f.link.where === where && f.link.root === item.root && f.link.path === (item.path ?? "") && f.link.device === dev);
+  if (have) { await refreshFolder(have.id); return have.id; }
+  const id = saveFolder(item.name.slice(0, 80), undefined, { parent, link: { where, root: item.root, path: item.path ?? "", device: where === "device" ? deviceId : "", name: item.name, mtime: 0 } });
+  await refreshFolder(id);
+  return id;
+}
+// A linked folder opened: new files in it become linked notes (its own folders, one level, become subfolders)
+export async function refreshFolder(id) {
+  const f = notebook.folders.find((x) => x.id === id);
+  if (!f?.link || !here(f.link)) return;
+  let items;
+  try { items = await list(f.link.where, f.link.root, f.link.path); } catch { return; }
+  const { canOpen } = await import("../lib/docFiles.js");
+  for (const it of items) {
+    if (!it.dir && canOpen(it.name)) await linkFile(f.link.where, it, { folder: f.id, root: f.link.root });
+    else if (it.dir && !f.parent && !notebook.folders.some((x) => !x.gone && x.parent === f.id && x.link?.path === it.path)) {
+      saveFolder(it.name.slice(0, 80), undefined, { parent: f.id, link: { ...f.link, path: it.path, name: it.name } });
+    }
+  }
+  const there = new Set(items.map((x) => x.path));
+  for (const n of notebook.notes) if (!n.gone && n.link && n.folder === f.id) n.missing = !there.has(n.link.path);
+}
+
+// ---- opening and saving ----
+const mtimes = new Map(), timers = new Map(), formats = new Map();
+// Reads a linked note's file into it (on opening it). false: it can't be read here (and why, in linked.why).
+export async function openLinked(id, { again = false } = {}) {
+  const n = noteById(id);
+  if (!n?.link) return true;
+  if (!here(n.link)) { linked.state[id] = "away"; linked.why[id] = n.link.where === "device" ? "This file is on another device. It opens there." : ""; return false; }
+  if (!again && !n.thin && mtimes.has(id)) return true;
+  linked.state[id] = "reading";
+  try {
+    const { read, FORMATS, formatOf: fmt } = await import("../lib/docFiles.js");
+    const { addPicture } = await import("../stores/notebook.js");
+    const { bytes, mtime } = await readFile(n.link);
+    const got = await read(bytes, { name: n.link.name, picture: async (blob, nm) => addPicture(new File([blob], nm || "Picture", { type: blob.type || "image/png" })) });
+    const format = fmt(n.link.name);
+    formats.set(id, format); mtimes.set(id, mtime);
+    Object.assign(n, { body: got.body, type: got.type, thin: false, readonly: got.readonly || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root)) });
+    linked.state[id] = n.readonly ? "readonly" : "saved";
+    delete linked.why[id];
+    return true;
+  } catch (e) { linked.state[id] = "failed"; linked.why[id] = e?.message ?? "The file couldn't be read."; return false; }
+}
+const roRoots = new Map();
+async function serverReadOnly(root) {
+  if (!roRoots.has(root)) roRoots.set(root, !(await serverRoots()).find((r) => r.name === root)?.rw);
+  return roRoots.get(root);
+}
+// A change in a linked note: saved back to its file a moment later
+addEventListener("notes:linked-edit", (e) => {
+  const id = e.detail, n = noteById(id);
+  if (!n?.link || n.readonly) return;
+  linked.state[id] = "saving";
+  clearTimeout(timers.get(id));
+  timers.set(id, setTimeout(() => saveLinked(id), 1200));
+});
+// Word, OpenDocument and RTF files are written back in a simpler form than other apps make them (pictures, page
+// layout and some styles don't come back): asked once per file before the first save.
+const OKAY = "notes:linked-ok";
+const okayed = () => new Set(JSON.parse(localStorage.getItem(OKAY) ?? "[]"));
+const asking = new Set();
+async function okToRewrite(n, format) {
+  if (!["docx", "odt", "rtf"].includes(format) || okayed().has(n.id)) return true;
+  if (asking.has(n.id)) return false;
+  asking.add(n.id);
+  const yes = await ask(`Save your changes to “${n.link.name}”?`, "Notes writes the file again in a simpler form: its words, headings, lists, tables and basic formatting stay, but pictures, page layout and some styles are dropped. To keep the file exactly as it is, choose Keep a copy and make your changes in a note of its own.", "Save to the file", { danger: false });
+  asking.delete(n.id);
+  if (yes) localStorage.setItem(OKAY, JSON.stringify([...okayed(), n.id].slice(-500)));
+  else { linked.state[n.id] = "failed"; linked.why[n.id] = "Not saved to the file. Use Copy into Notes to keep your changes as a note."; }
+  return yes;
+}
+export async function saveLinked(id, { force = false } = {}) {
+  const n = noteById(id);
+  if (!n?.link || n.readonly) return;
+  if (!(await okToRewrite(n, formats.get(id) ?? (await formatOf(n.link.name))))) return;
+  const { write } = await import("../lib/docFiles.js");
+  const blob = await write(n, formats.get(id) ?? (await formatOf(n.link.name)));
+  const r = await writeFile(n.link, blob, force ? 0 : mtimes.get(id));
+  if (r.ok) { mtimes.set(id, r.mtime); linked.state[id] = "saved"; return; }
+  if (r.changed) {
+    linked.state[id] = "changed";
+    linked.why[id] = "The file was changed somewhere else since Notes opened it.";
+    toast("The file changed somewhere else", { message: `${n.link.name} was changed outside Notes. Keep yours, or read the file again.`, level: "warn", life: 20000,
+      action: { label: "Keep mine", run: () => saveLinked(id, { force: true }) } });
+    return;
+  }
+  linked.state[id] = "failed"; linked.why[id] = r.error || "The file couldn't be saved.";
+}
+// A linked note as a note of its own (a copy, kept with the rest: the file stays as it is)
+export function copyIntoNotes(id) {
+  const n = noteById(id);
+  if (!n) return null;
+  return addNote({ title: n.title, body: n.body, type: n.type, folder: n.folder });
+}

@@ -1,6 +1,6 @@
 /* ===== Notes =====
    The panes, rows, heads and reading type are in panes.css: here is only what a note has of its own. */
-.nb .n-nav { width: 224px; }
+.nb .n-nav { width: 244px; }
 .nb .n-src { flex: none; }
 .nb:not(.stack) .n-src:is(:hover, :has(:focus-visible)) .n-bn { padding-inline-end: 34px; }
 .nb-hint { padding: 4px 10px; color: var(--tx2); font-size: var(--fs-small); line-height: 1.5; }
@@ -157,7 +157,7 @@ html[data-mode="dark"] :is(.nb, .set) { --fc0: #ff6369; --fc1: #ff8b3e; --fc2: #
 .nb:not(.stack) .nb-fold:is(:hover, :has(:focus-visible)) .n-bn { padding-inline-end: 34px; }
 /* the open folder's own menu, beside its name */
 .nb-fmore { flex: none; color: var(--tx2); margin-inline-start: -4px; }
-.nb .n-ltitle h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb .n-ltitle h2 { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; line-height: 1.2; }
 /* a folder in the list, where the side doesn't show it */
 .nb .nb-subrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 2px 10px; }
 .nb .nb-subrow .n-title { grid-column: 2; }
@@ -267,3 +267,18 @@ select.fld-in:disabled { opacity: .6; }
 .nb-sealed { display: flex; align-items: center; gap: 8px; margin: 8px 12px 0; padding: 8px 8px 8px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 12%, transparent); font-size: var(--fs-small); }
 .nb-sealed span { flex: 1; }
 .nb-sealed .icon { flex: none; color: var(--acc); }
+
+/* files dragged over the list: they become notes here */
+.nb .n-list.dropping { box-shadow: inset 0 0 0 2px var(--acc); background: color-mix(in srgb, var(--acc) 6%, transparent); }
+/* printing a note (or saving it as PDF): the note alone */
+@media print {
+  body * { visibility: hidden !important; }
+  .nb .n-read:not(.nb-side) .nb-page, .nb .n-read:not(.nb-side) .nb-page * { visibility: visible !important; }
+  .nb .n-read:not(.nb-side) .nb-page { position: absolute; inset: 0 auto auto 0; width: 100%; padding: 0; color: #000; }
+  .nb-tools, .nb-tabs, .n-rbar { display: none !important; }
+  html, body { background: #fff !important; }
+}
+/* a linked note: its file's state, and a file that's gone */
+.nb-linkstate .icon { color: var(--acc); }
+.nb-linkstate.changed, .nb-linkstate.failed { color: var(--down-fg); }
+.nb-missing { color: var(--down-fg); }

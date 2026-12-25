@@ -1,6 +1,6 @@
 // The desktop app (Linux, Windows, Mac): Notes in a window of its own. It can keep its notes on this computer (its own
 // server, local-server.js) or connect to a Notes server elsewhere; the page decides (src/core/accounts.js).
-const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen, Notification, Tray, nativeImage, globalShortcut } = require("electron");
+const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen, Notification, Tray, nativeImage, globalShortcut, dialog } = require("electron");
 const QUICK_KEY = "CommandOrControl+Alt+N"; // a new note from anywhere (below)
 const path = require("path");
 const fs = require("fs");
@@ -102,6 +102,60 @@ function openNoteWindow(id) {
   w.loadFile(INDEX, { hash: "note=" + id });
 }
 ipcMain.on("note-window", (e, id) => { if (fromApp(e) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(id))) openNoteWindow(id); });
+
+// ----- files on this computer, shown in Notes without moving them (src/core/linked.js) -----
+// Notes only ever reads or writes what the person picked: files they chose, and what's inside folders they chose. Those
+// are kept in settings.json (linkedFiles, linkedFolders), so a linked note still opens after a restart.
+const FILE_EXT = /\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)$/i;
+const FILE_MAX = 30_000_000;
+const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
+function allowed(p) {
+  const r = typeof p === "string" && path.isAbsolute(p) ? real(p) : null;
+  if (!r) return null;
+  const s = settings();
+  if ((s.linkedFiles ?? []).includes(r)) return r;
+  return (s.linkedFolders ?? []).some((d) => r === d || r.startsWith(d + path.sep)) ? r : null;
+}
+const statOf = (p) => { const st = fs.statSync(p); return { size: st.size, mtime: Math.round(st.mtimeMs) }; };
+const remember = (key, list) => saveSettings({ [key]: [...new Set([...(settings()[key] ?? []), ...list])].slice(-500) });
+ipcMain.handle("files-pick", async (e, { folder = false } = {}) => {
+  if (!fromApp(e)) return [];
+  const w = BrowserWindow.fromWebContents(e.sender);
+  const r = await dialog.showOpenDialog(w, folder ? { properties: ["openDirectory"] } : { properties: ["openFile", "multiSelections"],
+    filters: [{ name: "Notes and documents", extensions: ["md", "markdown", "txt", "text", "html", "htm", "docx", "odt", "rtf", "pdf", "doc", "log", "csv", "json", "xml", "yaml", "yml"] }] });
+  if (r.canceled) return [];
+  const picked = r.filePaths.map(real).filter(Boolean);
+  remember(folder ? "linkedFolders" : "linkedFiles", picked);
+  return picked.map((p) => ({ path: p, name: path.basename(p), dir: folder, ...(folder ? {} : statOf(p)) }));
+});
+ipcMain.handle("files-roots", (e) => (fromApp(e) ? (settings().linkedFolders ?? []).filter((d) => real(d)).map((d) => ({ path: d, name: path.basename(d) || d })) : []));
+ipcMain.handle("files-list", (e, dir) => {
+  const d = fromApp(e) ? allowed(dir) : null;
+  if (!d) return null;
+  const items = [];
+  for (const x of fs.readdirSync(d, { withFileTypes: true })) {
+    if (x.name.startsWith(".")) continue;
+    const p = path.join(d, x.name);
+    try { const st = fs.statSync(p); if (st.isDirectory()) items.push({ path: p, name: x.name, dir: true }); else if (st.isFile() && FILE_EXT.test(x.name)) items.push({ path: p, name: x.name, dir: false, size: st.size, mtime: Math.round(st.mtimeMs) }); } catch {}
+  }
+  return items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true })).slice(0, 2000);
+});
+ipcMain.handle("files-read", (e, p) => {
+  const f = fromApp(e) ? allowed(p) : null;
+  if (!f) return null;
+  const st = statOf(f);
+  if (st.size > FILE_MAX) throw new Error("It's larger than 30 MB.");
+  return { bytes: new Uint8Array(fs.readFileSync(f)), ...st };
+});
+ipcMain.handle("files-write", (e, p, bytes, mtime) => {
+  const f = fromApp(e) ? allowed(p) : null;
+  if (!f || !(bytes instanceof Uint8Array) || bytes.length > FILE_MAX) return { ok: false, error: "not-allowed" };
+  const now = statOf(f);
+  if (mtime && Math.abs(now.mtime - mtime) > 1) return { ok: false, error: "changed", mtime: now.mtime };
+  const tmp = f + ".notes-tmp";
+  try { fs.writeFileSync(tmp, Buffer.from(bytes)); fs.renameSync(tmp, f); } catch (err) { fs.rmSync(tmp, { force: true }); return { ok: false, error: String(err.message) }; }
+  return { ok: true, ...statOf(f) };
+});
 
 // Start with the computer. Windows and Mac: the system's login items. Linux: a file in ~/.config/autostart.
 const linuxAutostart = path.join(os.homedir(), ".config", "autostart", "notes.desktop");

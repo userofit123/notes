@@ -15,7 +15,8 @@ import { openMenu } from "../../core/menu.js";
 // ("# ", "- ", "**bold**") formats as you go. Loaded only when a note is opened, as the editor (Tiptap) is large. Also
 // shows a Markdown note's preview (readonly, Markdown in): nothing in a note is ever put in the page as raw HTML, only
 // what the editor's pieces make of it.
-const props = defineProps({ id: String, body: { type: String, default: "" }, readonly: Boolean, label: { type: String, default: "Note" } });
+// pictures: false for a linked file's note (its file keeps no pictures of Notes')
+const props = defineProps({ id: String, body: { type: String, default: "" }, readonly: Boolean, label: { type: String, default: "Note" }, pictures: { type: Boolean, default: true } });
 const emit = defineEmits(["change", "ready"]);
 
 // A picture's address in the note is only its id: the picture itself comes from this device or the server.
@@ -207,7 +208,7 @@ const TOOLS = doc ? [
     ["code", "Code", "Ctrl+E", go((c) => c.toggleCode()), "code"],
     { menu: tableMenu, name: "Table", icon: "table", on: inTable },
     ["hr", "Line across", "", go((c) => c.setHorizontalRule())]],
-  [["link", "Link", "", changeLink, "link"], ["image", "Add a picture", "", () => picker.value.click()]],
+  [["link", "Link", "", changeLink, "link"], ...(props.pictures ? [["image", "Add a picture", "", () => picker.value.click()]] : [])],
   [["unformat", "Clear formatting", "", go((c) => c.unsetAllMarks().clearNodes())], ["undo", "Undo", "Ctrl+Z", go((c) => c.undo())], ["redo", "Redo", "Ctrl+Shift+Z", go((c) => c.redo())]],
 ] : [];
 const NOOP_WHY = { outdent: "Put the cursor in a list to change its indent.", indent: "Put the cursor in a list to change its indent." };

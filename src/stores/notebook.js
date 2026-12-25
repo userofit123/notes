@@ -17,7 +17,7 @@ import { toast } from "./notes.js";
 // "Keep offline" is off): its text is read from the server when it's opened, and isn't kept here.
 export const notebook = reactive({ loaded: false, notes: [], folders: [], state: "saved", settings: cleanAccount({}), settingsDirty: false, vault: null });
 const UNSENT = "notes:notebook-unsent";
-const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock"];
+const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock", "link"];
 const plain = (n) => JSON.parse(JSON.stringify(n));
 const copyOf = (n) => Object.fromEntries(FIELDS.map((k) => [k, k === "set" ? { ...(n.set ?? {}) } : n[k] ?? null]));
 const sameVal = (a, b) => (a && typeof a === "object") || (b && typeof b === "object") ? JSON.stringify(a ?? {}) === JSON.stringify(b ?? {}) : (a ?? null) === (b ?? null);
@@ -108,7 +108,8 @@ function keep(n) {
   clearTimeout(waiting.get(n.id));
   waiting.delete(n.id);
   // a note this device doesn't keep: only what the list needs (its name stays, its text goes)
-  const v = keptHere(n) || n.thin ? plain(n) : { ...plain(n), body: "", thin: true };
+  // (a linked note: its file is the copy; this device keeps only where it is)
+  const v = n.link ? { ...plain(n), body: "", thin: true } : keptHere(n) || n.thin ? plain(n) : { ...plain(n), body: "", thin: true };
   if (v.thin) { v.body = ""; if (v.base) v.base = { ...v.base, body: "" }; }
   writes = writes.then(async () => {
     // one with a password of its own is kept locked here too (its words only ever on the page, while it's unlocked)
@@ -147,7 +148,9 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 // ---- changing ----
 export function editNote(id, patch, { touch = true } = {}) {
   const n = noteById(id);
-  if (!n || n.thin || n.sealed || Object.keys(patch).every((k) => sameVal(n[k], patch[k]))) return;
+  if (!n || (n.thin && !n.link) || n.sealed || Object.keys(patch).every((k) => sameVal(n[k], patch[k]))) return;
+  // a linked note's words go to its file (src/core/linked.js), not to the server
+  if (n.link && "body" in patch) { n.body = patch.body; dispatchEvent(new CustomEvent("notes:linked-edit", { detail: n.id })); delete patch.body; if (!Object.keys(patch).length) return; }
   Object.assign(n, patch, { dirty: true }, touch ? { at: Date.now() } : {});
   changed(n);
 }
@@ -258,9 +261,9 @@ export async function putPicture(id, blob) {
   await db.put("pictures", { id, blob, at: Date.now(), sent: false });
 }
 // A note put back or added from a file: a new note with these words, kept and sent like one written here.
-export function addNote({ title = "", body = "", type = "plain", folder = null, pinned = false, at = Date.now(), created = at } = {}) {
+export function addNote({ title = "", body = "", type = "plain", folder = null, pinned = false, at = Date.now(), created = at, link = null } = {}) {
   const id = newNote({ type, folder }), n = noteById(id);
-  Object.assign(n, { title: String(title).slice(0, 200), body: String(body), pinned: !!pinned, at, created, dirty: true });
+  Object.assign(n, { title: String(title).slice(0, 200), body: String(body), pinned: !!pinned, at, created, dirty: true }, link ? { link, thin: true } : {});
   changed(n);
   return id;
 }
@@ -364,13 +367,13 @@ async function push() {
   }
   // top folders first: a subfolder's folder must be there before it
   for (const f of notebook.folders.filter((x) => x.dirty).sort((a, b) => !!a.parent - !!b.parent)) {
-    const name = f.name, was = JSON.stringify([f.name, f.parent, f.set, f.lock]);
+    const name = f.name, was = JSON.stringify([f.name, f.parent, f.set, f.lock, f.link]);
     if (f.gone) {
       await call("notebook/folder/delete", { method: "POST", body: { id: f.id, from: page } });
       notebook.folders = notebook.folders.filter((x) => x.id !== f.id);
       await db.remove("folders", f.id).catch(() => {});
     } else {
-      try { await call("notebook/folder", { method: "PUT", body: { id: f.id, name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, from: page } }); }
+      try { await call("notebook/folder", { method: "PUT", body: { id: f.id, name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, from: page } }); }
       catch (e) {
         if (e.status !== 409 || e.data?.error !== "too-many") throw e;
         // it stays here and is tried again each round; the notes go out without it
@@ -381,7 +384,7 @@ async function push() {
       }
       // the server has its notes in no folder: they are sent again, now that it knows the folder
       if (f.stuck) { delete f.stuck; for (const n of notebook.notes) if (n.folder === f.id && !n.gone) { n.dirty = true; keep(n); } }
-      if (JSON.stringify([f.name, f.parent, f.set, f.lock]) === was && !f.gone) f.dirty = false;
+      if (JSON.stringify([f.name, f.parent, f.set, f.lock, f.link]) === was && !f.gone) f.dirty = false;
       keepFolder(f);
     }
   }
@@ -401,10 +404,12 @@ async function sendNote(n) {
         await db.remove("notes", n.id).catch(() => {});
         return;
       }
-      const enc = encOf(n), key = keyOf(n, enc), pics = pictureIds(n.body);
+      const enc = n.link ? 0 : encOf(n), key = keyOf(n, enc), pics = n.link ? [] : pictureIds(n.body);
       for (const id of pics) await sendPicture(id, false, key);
       // locked: the title and text go as one locked piece (a note with a password of its own: as kept here)
       let out = { ...sent, id: n.id, at, created: n.created, enc };
+      // a linked note's words are its file's (src/core/linked.js): the server only keeps where the file is
+      if (n.link) out = { ...out, body: "", enc: 0 };
       if (enc) {
         const cipher = enc === 2 && (!key || n.sealed) ? n.cipher : await sealWith(key, JSON.stringify({ t: sent.title ?? "", b: sent.body ?? "" }));
         if (enc === 2) n.cipher = cipher;
@@ -453,8 +458,8 @@ async function pull() {
   let moved = false;
   for (const f of folders) {
     const have = notebook.folders.find((x) => x.id === f.id);
-    const next = { name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null };
-    if (have?.dirty || (have && JSON.stringify([have.name, have.parent ?? null, have.set ?? {}, have.lock ?? null]) === JSON.stringify(Object.values(next)))) continue;
+    const next = { name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null };
+    if (have?.dirty || (have && JSON.stringify([have.name, have.parent ?? null, have.set ?? {}, have.lock ?? null, have.link ?? null]) === JSON.stringify(Object.values(next)))) continue;
     moved = true;
     if (have) Object.assign(have, next); else notebook.folders.push({ id: f.id, ...next });
     keepFolder(notebook.folders.find((x) => x.id === f.id));
@@ -469,7 +474,7 @@ async function pull() {
     db.remove("notes", n.id).catch(() => {});
   }
   // a note changed here meanwhile is left alone: sending it settles the two. One not kept here is read for this visit.
-  let want = notes.filter((n) => { const have = notebook.notes.find((x) => x.id === n.id); return !have || (!have.dirty && (have.rev !== n.rev || have.thin)); }).map((n) => n.id);
+  let want = notes.filter((n) => { const have = notebook.notes.find((x) => x.id === n.id); return !have || (!have.dirty && (have.rev !== n.rev || (have.thin && !have.link))); }).map((n) => n.id);
   while (want.length) {
     const got = (await call("notebook/read", { method: "POST", body: { ids: want.slice(0, 200) } })).notes;
     if (!got.length) break;
@@ -480,9 +485,10 @@ async function pull() {
         const opened = await unsealed({ ...raw, cipher: raw.body });
         n = opened ? { ...raw, ...opened, cipher: raw.enc === 2 ? raw.body : undefined, sealed: false } : { ...raw, title: "", body: "", cipher: raw.body, sealed: true };
       }
-      const next = { set: {}, ...n, base: n.sealed ? null : copyOf(n), dirty: false, thin: false };
+      const next = { set: {}, ...n, base: n.sealed ? null : copyOf(n), dirty: false, thin: !!n.link };
       const have = notebook.notes.find((x) => x.id === n.id);
       if (have?.dirty) continue;
+      if (have?.link && next.link) { next.body = have.body; next.thin = have.thin; } // its words are its file's, read here
       if (have) Object.assign(have, next); else notebook.notes.push(next);
       keep(next);
     }

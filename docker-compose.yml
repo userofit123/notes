@@ -21,8 +21,9 @@ services:
       # or serve HTTPS here with your own certificate (mount it under ./certs):
       # TLS_CERT: /certs/cert.pem
       # TLS_KEY: /certs/key.pem
-      # Update notices while the repository is private: a read-only GitHub token (see the README).
-      # RELEASE_TOKEN: github_pat_...
+      # Folders on the server that Notes may show, without moving them (see Server folders in the README):
+      # NOTES_FILES: "Documents=/files/documents:rw"
     volumes:
       - ./data:/data   # the account, your notes and their pictures
       # - ./certs:/certs:ro   # with TLS_CERT and TLS_KEY above
+      # - /path/on/the/server/documents:/files/documents   # with NOTES_FILES above

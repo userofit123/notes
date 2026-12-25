@@ -17,9 +17,13 @@ import { noServer } from "../../core/server.js";
 import { effective } from "../../lib/settings.js";
 import FolderSettings from "./FolderSettings.vue";
 import NoteSide from "./NoteSide.vue";
+import FileBrowser from "./FileBrowser.vue";
+import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
 import { isShut, lockOf } from "../../stores/notebook.js";
 import { vault } from "../../core/vault.js";
 import { openLock, setLock, needKey } from "../../core/locks.js";
+import { importFiles, pickFiles } from "../../core/importFiles.js";
+import { saveFile, fileName } from "../../lib/saveFile.js";
 
 // The notes: folders, the notes in the chosen one, and the open note (the panes: panes.css, the n- classes). Wide
 // window: all three side by side; narrower: the folders step into a menu; a phone or a small window: one at a time,
@@ -97,6 +101,7 @@ const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
 async function pick(id) {
   if (id && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
   win.nbox = id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && parentOf(id) && closed.value.has(parentOf(id))) toggleOpen(parentOf(id));
+  if (id && folderOf(id)?.link) refreshFolder(id);
 }
 // locked again (Notes was away): a locked folder that's open goes back to All notes, a locked note closes
 addEventListener("notes:relock", () => { if (inFolder.value && folderShut(inFolder.value)) win.nbox = { kind: "all" }; });
@@ -180,6 +185,7 @@ async function open(id, opts = {}) {
   openNow(id, opts);
 }
 function openNow(id, { tab = false } = {}) {
+  if (noteById(id)?.link) openLinked(id);
   if (win.nitem && win.nitem !== id && !win.tabs.includes(win.nitem)) dropEmpty(win.nitem);
   if (!stack.value && !props.solo) {
     const tabs = win.tabs.filter((t) => noteById(t));
@@ -230,7 +236,37 @@ const kinds = (e) => openMenu(e, [
   { label: "Markdown note", icon: "code", run: () => add("plain") },
   "-",
   { label: browse.value && inFolder.value && !parentOf(inFolder.value) ? "Folder in here…" : "Folder…", icon: "folder", run: () => newFolder() },
+  "-",
+  { label: "Open files…", icon: "import", run: openFiles },
+  { label: "Browse files…", icon: "linkfile", run: () => (browsing.value = true) },
 ], below(e));
+// Files from this device as new notes, here (a copy: the files stay as they are)
+async function openFiles() {
+  const { ACCEPT } = await import("../../lib/docFiles.js");
+  const ids = await importFiles(await pickFiles(ACCEPT), { folder: inFolder.value });
+  if (ids.length) open(ids[0]);
+}
+const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
+// files dropped on the list: the same
+const dropping = ref(false);
+function onListDrop(e) {
+  dropping.value = false;
+  const files = [...(e.dataTransfer?.files ?? [])];
+  if (!files.length) return;
+  e.preventDefault();
+  importFiles(files, { folder: inFolder.value }).then((ids) => ids.length && open(ids[0]));
+}
+const hasFiles = (e) => e.dataTransfer?.types?.includes("Files");
+// Save as: a copy of the note as a file of the kind chosen
+async function saveAs(n, format) {
+  try {
+    const { write, FORMATS } = await import("../../lib/docFiles.js");
+    const blob = await write(n, format), f = FORMATS[format];
+    await saveFile(fileName(nameOf(n), f.ext), blob, f.mime);
+  } catch (e) { toast("The file wasn't saved", { message: e?.message ?? "", level: "error" }); }
+}
+// Print, or save as PDF from the print window: only the note is printed
+function printNote(n) { if (win.nitem !== n.id) open(n.id); setTimeout(() => window.print(), 300); }
 watch(() => win.nnew, (v) => { if (v) { win.nnew = false; add(); } }, { immediate: true });
 
 // ---- the open note ----
@@ -240,6 +276,7 @@ const save = (patch) => editNote(note.value.id, patch);
 const STATE = { saving: ["sync", "Saving…"], saved: ["check", "Saved"], here: ["sync", "Saved on this device", "It goes to the server when the server can be reached"],
   failed: ["info", "Not saved", "This device has no room or doesn't let Notes keep notes. Copy the text to keep it."] };
 const state = computed(() => STATE[notebook.state]);
+const LINKSTATE = { reading: "Opening the file…", saved: "Saved to the file", saving: "Saving to the file…", readonly: "Read only", changed: "Changed elsewhere", failed: "Not saved", away: "On another device" };
 // a rich note's HTML, as Markdown (only when it's asked for: the converter comes with the editor)
 const asMarkdown = async (n) => (n.type === "rich" ? (await import("../../lib/noteFormat.js")).htmlToMarkdown(n.body) : n.body);
 const sourceText = ref("");
@@ -294,13 +331,24 @@ const noteMenu = (e, n, opts) => openMenu(e, [
   !stack.value && !props.solo && { label: "Open in a new tab", icon: "tabs", hint: "Ctrl+click", run: () => open(n.id, { tab: true }) },
   besideRoom.value && n.id !== win.nitem && win.nitem && { label: "Open beside", icon: "split", run: () => openBeside(n.id) },
   !props.solo && !phone.value && { label: "Open in a new window", icon: "window", run: () => openWindow(n.id) },
+  n.link && { label: "Copy into Notes", icon: "copy", run: () => { const id = copyIntoNotes(n.id); if (id) open(id); } },
+  n.link && { label: "Read the file again", icon: "refresh", run: () => openLinked(n.id, { again: true }) },
   "-",
   { label: "Copy as Markdown", icon: "copy", run: () => copyMarkdown(n) },
+  !shut(n) && !n.thin && { label: "Save as", icon: "download", items: [
+    { label: "Word (.docx)", icon: "file", run: () => saveAs(n, "docx") },
+    { label: "OpenDocument (.odt)", icon: "file", run: () => saveAs(n, "odt") },
+    { label: "Markdown (.md)", icon: "code", run: () => saveAs(n, "md") },
+    { label: "Web page (.html)", icon: "file", run: () => saveAs(n, "html") },
+    { label: "Rich Text (.rtf)", icon: "file", run: () => saveAs(n, "rtf") },
+    { label: "Text (.txt)", icon: "file", run: () => saveAs(n, "txt") },
+    !window.notesApp?.android && { label: "PDF (print)…", icon: "file", run: () => printNote(n) },
+  ].filter(Boolean) },
   n.id === win.nitem && n.type === "rich" && { label: source.value ? "Back to the note" : "Show the Markdown", icon: "code", run: () => (source.value = !source.value) },
   { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
   "-",
   { label: "Delete note", icon: "trash", danger: true, run: () => remove(n) },
-].filter(Boolean), opts);
+].filter(Boolean).filter((x, i, a) => x !== "-" || (i > 0 && a[i - 1] !== "-")), opts);
 let wanted = false; // Enter in the title before the editor was there
 // The title wraps over several lines but is one line of text: Enter goes on to the note, pasted line breaks become spaces.
 function titleKey(e) { if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); toBody(); } }
@@ -369,6 +417,7 @@ function onKey(e) {
             <button class="n-box" :class="{ on: !stack && inFolder === f.id }" :aria-current="!stack && inFolder === f.id ? 'true' : undefined" @click="pick(f.id)">
               <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-bn" dir="auto">{{ f.name }}</span>
               <Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" :aria-label="folderShut(f.id) ? 'Locked' : 'Unlocked'" />
+              <Icon v-if="f.link" name="linkfile" :size="13" class="nb-lk" :aria-label="`Linked folder: ${f.link.name}`" />
               <span v-if="countIn(f.id) && !folderShut(f.id)" class="n-count">{{ countIn(f.id) }}</span>
               <Icon v-if="stack" name="chevron" :size="16" class="n-chev" />
             </button>
@@ -384,7 +433,8 @@ function onKey(e) {
     </Transition>
 
     <Transition :name="push" :css="stack">
-    <section v-show="shows(1)" class="n-list" :class="paneClass(1)" :aria-label="boxName">
+    <section v-show="shows(1)" class="n-list" :class="[paneClass(1), { dropping }]" :aria-label="boxName"
+             @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop">
       <div class="n-lhead">
         <button v-if="stack && !browse" class="s-back" @click="win.nlevel = 0"><Icon name="chevron" :size="18" class="flip" />Folders</button>
         <button v-else-if="stack && browse && inFolder" class="s-back" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="18" class="flip" />{{ folderName(parentOf(inFolder)) ?? "Notes" }}</button>
@@ -438,7 +488,7 @@ function onKey(e) {
           <button class="n-item unread" :class="{ on: !stack && n.id === win.nitem }" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
             <span class="n-title"><Icon v-if="shut(n)" name="lock" :size="13" class="nb-lk" /><bdi>{{ titleOf(n) }}</bdi></span>
             <span v-if="!n.thin && !shut(n) && snippet(n) && snippet(n) !== nameOf(n)" class="n-sum" dir="auto">{{ snippet(n) }}</span>
-            <span class="n-meta"><Icon v-if="n.pinned" name="pin" :size="12" aria-label="Pinned" /><Icon v-if="!offlineOf(n).value && !noServer()" name="cloud" :size="12" aria-label="Not kept on this device" /><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="(!inFolder || q) && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template></span>
+            <span class="n-meta"><Icon v-if="n.pinned" name="pin" :size="12" aria-label="Pinned" /><Icon v-if="n.link" name="linkfile" :size="12" :aria-label="`Linked: ${n.link.name}`" /><Icon v-else-if="!offlineOf(n).value && !noServer()" name="cloud" :size="12" aria-label="Not kept on this device" /><span v-if="n.missing" class="nb-missing">File missing</span><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="(!inFolder || q) && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template></span>
           </button>
         </li>
       </ul>
@@ -459,14 +509,15 @@ function onKey(e) {
       <template v-if="note">
         <div class="n-rbar">
           <button v-if="stack && !solo" class="s-back" @click="win.nlevel = 1"><Icon name="chevron" :size="18" class="flip" /><span>{{ boxName }}</span></button>
-          <span v-if="notebook.state === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
+          <span v-if="note.link" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
+          <span v-else-if="notebook.state === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else class="nb-state" :class="notebook.state" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
           <span class="grow" />
           <div v-if="note.type === 'plain'" class="seg" role="group" aria-label="Write or preview">
             <button :class="{ on: !preview }" :aria-pressed="!preview" @click="preview = false">Write</button>
             <button :class="{ on: preview }" :aria-pressed="preview" @click="preview = true">Preview</button>
           </div>
-          <button v-if="note.type === 'plain' && !preview" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
+          <button v-if="note.type === 'plain' && !preview && !note.link" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
           <button v-if="source" class="btn tonal sm" @click="source = false">Back to the note</button>
           <button v-if="stack && !solo && recentCount" class="ib nb-recent" :aria-label="`Notes opened lately (${recentCount})`" data-tip="Opened lately" aria-haspopup="menu" @click="recentMenu"><Icon name="tabs" :size="18" /><i>{{ recentCount }}</i></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
@@ -474,14 +525,17 @@ function onKey(e) {
         </div>
         <div v-if="shut(note)" class="n-empty nb-thin"><Icon name="lock" :size="28" /><p><b>This note is locked.</b></p>
           <button class="btn tonal sm" @click="open(note.id)"><Icon name="unlock" :size="15" />Unlock</button></div>
+        <div v-else-if="note.link && note.thin" class="n-empty nb-thin"><Icon :name="linked.state[note.id] === 'reading' ? 'linkfile' : 'info'" :size="28" />
+          <p><b>{{ note.link.name }}</b></p><p>{{ linked.state[note.id] === "reading" ? "Opening it…" : linked.why[note.id] || "It opens from where it's kept." }}</p>
+          <button v-if="linked.state[note.id] === 'failed'" class="btn tonal sm" @click="openLinked(note.id, { again: true })">Try again</button></div>
         <div v-else-if="note.thin" class="n-empty nb-thin"><Icon name="cloud" :size="28" /><p><b>{{ nameOf(note) }}</b> isn't kept on this device.</p><p>It opens when the server can be reached. To have it here without a connection, turn on Keep offline for it or its folder.</p></div>
         <div v-else class="nb-page">
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"
                     @beforeinput="titleKey" @input="onTitle" />
-          <textarea v-if="note.type === 'plain' && !preview" ref="area" class="nb-plain" :value="note.body" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" spellcheck="true"
+          <textarea v-if="note.type === 'plain' && !preview" ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" spellcheck="true"
                     @input="save({ body: $event.target.value })" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" />
           <textarea v-else-if="source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
-          <NoteEditor v-else :key="note.id + note.type" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain'" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
+          <NoteEditor v-else :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
         </div>
       </template>
       <template v-else>
@@ -494,5 +548,6 @@ function onKey(e) {
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     </template>
     <FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" />
+    <FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" />
   </div>
 </template>

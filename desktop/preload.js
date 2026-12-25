@@ -11,6 +11,14 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   win: (a) => ipcRenderer.send("win", a),
   // a note in a window of its own
   noteWindow: (id) => ipcRenderer.send("note-window", id),
+  // files on this computer, picked by the person (src/core/linked.js)
+  files: {
+    pick: (opts) => ipcRenderer.invoke("files-pick", opts),
+    roots: () => ipcRenderer.invoke("files-roots"),
+    list: (dir) => ipcRenderer.invoke("files-list", dir),
+    read: (p) => ipcRenderer.invoke("files-read", p),
+    write: (p, bytes, mtime) => ipcRenderer.invoke("files-write", p, bytes, mtime),
+  },
   winState: () => ipcRenderer.sendSync("win-state"),
   // The local account's server on this computer: { url, token }, or null (src/core/accounts.js).
   local: ipcRenderer.sendSync("local-server"),

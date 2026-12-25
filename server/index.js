@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { createAuth } from "./auth.js";
 import { createNotebook } from "./notebook.js";
 import { createRelease } from "./release.js";
+import { createFiles } from "./files.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
@@ -55,6 +56,8 @@ const sameOrigin = (req) => !req.headers.origin || signedInByKey(req) || (() => 
 const ownPage = (req) => /^application\/json\b/i.test(req.headers["content-type"] ?? "") && (auth.off ? fromApp(req) : sameOrigin(req));
 // The notes, folders and pictures (notebook.js). A change made on one device is told to the person's other pages.
 const notebook = createNotebook(DATA, { broadcast, ownPage, sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
+// Files already on the server, shown without moving them (files.js, NOTES_FILES)
+const files = createFiles(process.env.NOTES_FILES ?? "", { sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
 
 // Sent smaller when the asker takes it (brotli, else gzip): a list of events is a fifteenth of its size that way, which
 // counts on a phone's mobile data. A GET answer carries a tag of its content, so a look that would
@@ -145,7 +148,7 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
   if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req)) return send(res, 403, { error: "not-from-app" });
-  const route = routes[key] ?? notebook[key] ?? release[key] ?? auth.routes[key];
+  const route = routes[key] ?? notebook[key] ?? files[key] ?? release[key] ?? auth.routes[key];
   if (route) {
     // Everything needs a signed-in person, except signing in itself.
     req.user = auth.who(req, url);

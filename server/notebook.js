@@ -21,6 +21,13 @@ const pickFrom = (allowed, s) => Object.fromEntries(Object.entries(allowed).filt
 // The encryption's keys, as the devices made them (src/core/vault.js): only wrapped (locked with the password or the
 // recovery key), never one the server could use. Kept as given, within these sizes.
 const b64 = (v, max) => typeof v === "string" && v.length <= max && /^[A-Za-z0-9+/=_-]*$/.test(v);
+// A note or folder that stands for a file somewhere else (src/core/linked.js): on this server (where "server": one of
+// files.js's folders) or on one device (where "device", which one, and the place it knows it by). Nothing else is kept.
+export function cleanLink(l) {
+  if (!l || typeof l !== "object" || !["server", "device"].includes(l.where)) return null;
+  const s = (v, max) => (typeof v === "string" && v.length <= max ? v : "");
+  return { where: l.where, root: s(l.root, 200), path: s(l.path, 2000), device: s(l.device, 64), name: s(l.name, 200), mtime: Number.isFinite(l.mtime) ? l.mtime : 0 };
+}
 export function cleanVault(v) {
   if (!v || typeof v !== "object") return null;
   const ok = b64(v.salt, 64) && Number.isInteger(v.iter) && v.iter >= 100_000 && v.iter <= 10_000_000 && b64(v.key, 400) && b64(v.recovery, 400) && b64(v.check, 400);
@@ -100,7 +107,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   const routes = {
     "GET /api/notebook": (req, res, url, send) => {
       const { db } = book(req.user.id);
-      send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null })),
+      send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null })),
         notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, vault: db.vault ?? null });
     },
     // Several notes with their text: as many of those asked for as fit in one answer (the device asks again for the rest).
@@ -124,7 +131,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const enc = n.enc === 1 || n.enc === 2 ? n.enc : 0;
       const next = { title: enc ? "" : String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: ["plain", "rich"].includes(n.type) ? n.type : "rich", folder: folderIn(b, n.folder),
         pinned: !!n.pinned, at: time(n.at), created: old?.created ?? time(n.created), set: pickFrom(SETTINGS.note, n.set), enc,
-        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null };
+        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link) };
       const missing = () => (enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)) : []) : pictureIds(n.body)).filter((p) => !Object.hasOwn(b.db.pictures, p));
       if ((old?.rev ?? 0) !== (Number(base) || 0)) {
         // the very same change again (its answer got lost on the way): nothing to settle
@@ -153,11 +160,11 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     }),
     // A folder: its name, the folder it's in (a subfolder) and its own settings (src/lib/settings.js). lock: a folder
     // with a password of its own keeps that password's check here, locked (src/core/vault.js), never the password.
-    "PUT /api/notebook/folder": change((b, { id, name, parent, set, lock, from }, reply, user) => {
+    "PUT /api/notebook/folder": change((b, { id, name, parent, set, lock, link, from }, reply, user) => {
       name = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!ID.test(id) || !name) return reply(400, { error: "bad-request" });
       if (!Object.hasOwn(b.db.folders, id) && Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
-      b.db.folders[id] = { name, parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, 400) ? lock : null }; b.save();
+      b.db.folders[id] = { name, parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, 400) ? lock : null, link: cleanLink(link) }; b.save();
       told(user, { from });
       reply(200, { ok: true });
     }),

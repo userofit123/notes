@@ -66,7 +66,7 @@ test("a deleted folder leaves its notes", async () => {
   const { ask } = make();
   await ask("me", "PUT /api/notebook/folder", { id: id(7), name: " Work " });
   await ask("me", "PUT /api/notebook/note", { note: note({ folder: id(7) }), base: 0 });
-  assert.deepEqual((await ask("me", "GET /api/notebook")).data.folders, [{ id: id(7), name: "Work", parent: null, set: {}, lock: null }]);
+  assert.deepEqual((await ask("me", "GET /api/notebook")).data.folders, [{ id: id(7), name: "Work", parent: null, set: {}, lock: null, link: null }]);
   await ask("me", "POST /api/notebook/folder/delete", { id: id(7) });
   const n = (await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0];
   assert.deepEqual([n.folder, n.rev], [null, 2]);
@@ -169,4 +169,30 @@ test("the account's settings keep only what's known; a locked note's text is kep
   await ask("me", "PUT /api/notebook/note", { note: note({ id: id(30), title: "secret", body: "QUJDRA==", enc: 1, pictures: [id(31), "x"] }), base: 0 });
   const n = (await ask("me", "POST /api/notebook/read", { ids: [id(30)] })).data.notes[0];
   assert.deepEqual([n.title, n.body, n.enc, n.pictures], ["", "QUJDRA==", 1, [id(31)]]);
+});
+
+test("server folders: listed and read, never outside them; saved back only in an rw folder and only if unchanged", async () => {
+  const { createFiles } = await import("../server/files.js");
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "notes-files-"));
+  fs.mkdirSync(path.join(base, "rw", "sub"), { recursive: true }); fs.mkdirSync(path.join(base, "ro"));
+  fs.writeFileSync(path.join(base, "rw", "a.md"), "# A"); fs.writeFileSync(path.join(base, "rw", ".hidden.md"), "x"); fs.writeFileSync(path.join(base, "rw", "b.exe"), "x");
+  fs.writeFileSync(path.join(base, "ro", "c.txt"), "C"); fs.writeFileSync(path.join(base, "secret.txt"), "no");
+  fs.symlinkSync(path.join(base, "secret.txt"), path.join(base, "rw", "link.txt"));
+  const routes = createFiles(`Mine=${path.join(base, "rw")}:rw, Shared=${path.join(base, "ro")}`);
+  const go = async (route, query, body) => {
+    const req = Readable.from(body ? [Buffer.from(body)] : []); req.headers = {};
+    let out = {}, chunks = [];
+    const res = { writeHead: (status, headers) => { out = { status, headers }; }, on() { return this; }, once() { return this; }, emit() { return true; }, write(c) { chunks.push(c); return true; }, end(c) { if (c) chunks.push(c); }, destroy() {} };
+    await routes[route](req, res, new URL("http://x/?" + query), (r, status, data) => { out = { status, data }; });
+    return out;
+  };
+  assert.deepEqual((await go("GET /api/files", "")).data.roots, [{ name: "Mine", rw: true }, { name: "Shared", rw: false }]);
+  assert.deepEqual((await go("GET /api/files/list", "root=Mine&path=")).data.items.map((x) => x.name), ["sub", "a.md"]);
+  assert.equal((await go("GET /api/files/list", "root=Mine&path=../ro")).status, 404);
+  assert.equal((await go("GET /api/files/read", "root=Mine&path=link.txt")).status, 404);
+  assert.equal((await go("PUT /api/files/write", "root=Shared&path=c.txt", "x")).status, 403);
+  assert.equal((await go("PUT /api/files/write", "root=Mine&path=a.md&mtime=1", "x")).status, 409);
+  const mt = Math.round(fs.statSync(path.join(base, "rw", "a.md")).mtimeMs);
+  assert.equal((await go("PUT /api/files/write", `root=Mine&path=a.md&mtime=${mt}`, "# B")).status, 200);
+  assert.equal(fs.readFileSync(path.join(base, "rw", "a.md"), "utf8"), "# B");
 });

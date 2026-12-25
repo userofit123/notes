@@ -8,18 +8,30 @@ a web app you can install from the browser, desktop apps for Linux, Windows and 
 
 ## Features
 
-- **Rich or Markdown:** a rich note has a toolbar (headings, lists, checklists, quotes, code, links, tables) and
-  pictures; a Markdown note is plain text with a preview. Switch a note between the two at any time. Every note is kept
-  as Markdown.
-- **Pictures:** pick, paste or drop them into a note. Phone photos are made smaller first.
-- **Folders, pins and search:** keep notes together in folders, pin the ones you need at the top, and search every note.
-- **Works offline:** each change is saved on the device first and sent to the server a moment later. Without a
-  connection it waits and goes out by itself.
+- **A full document editor, or Markdown:** a rich note has fonts, sizes, colours, highlight, underline, sub- and
+  superscript, alignment, lists, checklists, indents, tables, quotes, code, links and pictures. A Markdown note is plain
+  text with a preview. Switch a note between the two at any time.
+- **Folders and subfolders,** with colours: one level of subfolders, shown down the side or as tiles in a file-browser
+  view, with the path to where you are.
+- **Several notes open:** tabs, a second note beside the first, and a note in a window of its own (desktop app).
+- **Settings in layers:** the account sets the defaults (keep offline, encrypt, lock, new note type, sort); a folder,
+  subfolder or note can set its own, and the closest one wins.
+- **Works offline:** each change is saved on the device first and sent to the server a moment later. Each folder (or
+  note) can choose whether it's kept on the device.
+- **Encryption:** with a Notes password, notes are encrypted on the device before they reach the server, which only keeps
+  scrambled copies. On by default once the password is made; a folder can turn it off. A recovery code is shown once.
+- **Locks:** lock Notes itself, or any folder or note, with the Notes password, a password of its own, or a fingerprint
+  on Android. Locked again when Notes has been away a while.
+- **Every kind of note file:** open Markdown, text, HTML, Word (.docx), OpenDocument (.odt), RTF and PDF files, and
+  save a note as any of them (PDF through printing). Old Word (.doc) and PDF files are read only.
+- **Files that stay where they are:** browse folders on the server (see Server folders below) or on your device, and
+  either copy a file in as a note or link it: a linked file stays in its place, Notes shows it, and your changes are
+  saved back to it. A whole folder can be linked.
 - **Nothing is lost:** a note changed on two devices at once keeps both versions.
 - **Built for phones too:** one pane at a time with Back, menus on a long press.
 - **Light and dark,** colours, wallpapers and motion of your choice.
-- **Backups:** every note, folder and picture in one file that can be put back, and Markdown files added as notes.
-- **Private by design:** one account only.
+- **Backups:** every note, folder and picture in one file that can be put back.
+- **Updates itself:** the desktop and Android apps check for a newer version, download it and install it when you say.
 - **No server needed on the desktop and Android apps:** they can keep your notes on the device itself.
 
 ## Run the server with Docker
@@ -63,6 +75,23 @@ themselves: they download the new version in the background (Android only on Wi-
 instead.
 
 To update the server: in its folder, `git pull` and `docker compose up -d --build`.
+
+## Server folders
+
+Notes can show files that are already on the server without moving them. Mount the folders into the container and name
+them in `NOTES_FILES`: a name, the folder inside the container, and `:rw` to let Notes save linked files back (without
+it, a folder is read only).
+
+```yaml
+    environment:
+      NOTES_FILES: "Documents=/files/documents:rw, Archive=/files/archive"
+    volumes:
+      - /path/on/the/server/documents:/files/documents
+      - /path/on/the/server/archive:/files/archive:ro
+```
+
+In Notes, choose **Browse files** (the arrow beside New note). Hidden files and anything outside these folders are never
+shown.
 
 ## Install it on your devices
 
