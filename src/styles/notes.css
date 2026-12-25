@@ -23,7 +23,6 @@
 .nb-pick h2 { flex: 0 1 auto; }
 .nb-pick .icon { flex: none; color: var(--tx2); }
 @media (hover: hover) and (pointer: fine) { .nb-pick:hover { background: var(--hover); } }
-.nb-first-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
 
 /* ----- the note ----- */
 .nb { --nb-bar: 56px; } /* the note's bar, which the tools stick under */
@@ -111,9 +110,6 @@ html.phone .s-back { height: 44px; }
 [dir=rtl] .flip { transform: none; }
 .nb .n-navhead .ib { flex: none; }
 /* the first note's welcome keeps Settings in reach, in its corner */
-.nb-firstset { position: absolute; top: 12px; inset-inline-end: 12px; }
-.nb .n-first { position: relative; }
-html.frameless .nb-firstset { inset-inline-end: calc(var(--winbtns-w) + 8px); }
 /* the note pane's bar with no note open: the same height, so the panes' tops line up */
 .nb-emptybar { flex: none; }
 
@@ -121,8 +117,6 @@ html.frameless .nb-firstset { inset-inline-end: calc(var(--winbtns-w) + 8px); }
    dragged, and the window buttons sit over the end of the last pane's bar, which keeps room for them. */
 html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar) { -webkit-app-region: drag; user-select: none; }
 html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar) :is(button, input, label, a, [role=group]) { -webkit-app-region: no-drag; }
-html.frameless .nb .n-first { -webkit-app-region: drag; }
-html.frameless .nb .n-first :is(button, a) { -webkit-app-region: no-drag; }
 html.frameless .nb:not(.stack) .n-rbar, html.frameless .nb.stack :is(.n-navhead, .n-lhead, .n-rbar) { padding-inline-end: calc(var(--winbtns-w) + 8px); }
 html.frameless .nb.stack .n-lhead { padding-top: 18px; }
 /* (with a menu open, a press on a bar must reach the menu's catch, not move the window) */

@@ -24,9 +24,9 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   // ---- a computer ----
   const d = await page({ viewport: { width: 1280, height: 800 } });
   await d.goto(URL); await d.waitForSelector(".nb");
-  check("welcome for the first note", await d.locator(".n-first").isVisible());
+  check("the whole app shows before the first note", await d.locator(".n-nav").isVisible() && await d.locator(".n-addbtn").isVisible());
   await shot(d, "desk-first");
-  await d.getByText("New rich note").click();
+  await d.locator(".n-empty-go button", { hasText: "New note" }).click();
   await d.locator(".nb-title").fill("Shopping list");
   await d.keyboard.press("Enter");
   await d.keyboard.type("Milk and **bread**");

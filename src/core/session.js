@@ -1,4 +1,4 @@
-import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup } from "./server.js";
+import { api, call, token, setToken, session, setServerBase, serverBase, noServer } from "./server.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
@@ -53,7 +53,7 @@ export async function checkSession() {
       localStorage.setItem(LAST, s.user.id);
       Object.assign(session, { status: "in", user: s.user });
     } else if (!s.setup && (await healLocal())) return checkSession();
-    else { session.status = s.setup ? "setup" : "out"; setup.needed = !!s.code; }
+    else { session.status = s.setup ? "setup" : "out"; }
   } catch {
     // No server answers (offline, or the preview): work with what this device already has,
     // and keep asking, so everything comes back by itself when the server does.
@@ -68,6 +68,8 @@ addEventListener("online", () => { if (session.status === "away") checkSession()
 export async function signIn(name, password, { first = false, server } = {}) {
   if (server !== undefined) setServerBase(server);
   try {
+    // A server with no account yet: this name and password make it, instead of a sign-in that can't work.
+    if (!first && server !== undefined) first = !!(await call("auth/status").catch(() => null))?.setup;
     const r = await call(first ? "auth/setup" : "auth/login", { method: "POST", body: { name, password } });
     setToken(r.token);
     const last = localStorage.getItem(LAST);

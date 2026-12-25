@@ -60,7 +60,6 @@ export async function ensurePassword(dir, name, password) {
 export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
   log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m),
-  setupCode = process.env.NOTES_SETUP_CODE,
 } = {}) {
   const file = (n) => path.join(dir, n);
   const read = (n, def) => { try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
@@ -141,7 +140,6 @@ export function createAuth(dir, {
     if (!u) {
       u = { id: "me", name, admin: true, proxy: true };
       users.push(u); write("users.json", users);
-      code = null; fs.rmSync(codeFile, { force: true }); // the account is made: no setup code any more
       log({ user: u.name, what: "Signed in for the first time through the login service" });
     }
     return u;
@@ -192,15 +190,9 @@ export function createAuth(dir, {
   const goodPw = (p) => typeof p === "string" && p.length >= 8;
   let settingUp = false;
 
-  // On a brand-new server the first person to sign up becomes the owner. To keep anyone else on the network from
-  // doing that first, set NOTES_SETUP_CODE: the first account then needs that code.
-  const codeFile = file("setup-code.txt");
-  try { fs.rmSync(codeFile, { force: true }); } catch {} // left by older versions, which always made a code
-  let code = !off && !users.length ? String(setupCode ?? "").trim() || null : null;
-  if (!off && !users.length) say(code ? "Notes: no account yet. The first account needs the setup code from NOTES_SETUP_CODE." : "Notes: no account yet. Open Notes to make yours.");
-  // Dashes, spaces and small letters don't matter when it's typed.
-  const norm = (c) => Buffer.from(String(c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
-  const codeOk = (c) => { if (!code) return true; const a = norm(c), b = norm(code); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+  // On a brand-new server the first person to open Notes makes the account and becomes its owner. No setup code.
+  try { fs.rmSync(file("setup-code.txt"), { force: true }); } catch {} // left by older versions
+  if (!off && !users.length) say("Notes: no account yet. Open Notes to make yours.");
 
   // Attempts in progress, per address and per name: a flood sent all at once is turned away, not raced past the count.
   const busy = new Map();
@@ -221,7 +213,7 @@ export function createAuth(dir, {
     // What the sign-in screen needs to know. Open to everyone.
     "GET /api/auth/status": (req, res, url, send) => {
       const user = who(req, url);
-      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, code: !off && !users.length && !!code, user: user && { ...pub(user), via: user.via }, via: user?.via ?? null });
+      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, user: user && { ...pub(user), via: user.via }, via: user?.via ?? null });
     },
     // The very first account (only while there is none). Two people trying at once: only the first one wins.
     "POST /api/auth/setup": async (req, res, url, send) => {
@@ -231,17 +223,11 @@ export function createAuth(dir, {
       settingUp = true;
       try {
         const b = await body(req);
-        if (!codeOk(b.code)) {
-          failed("ip:" + ip, 8, 60_000);
-          log({ kind: "signin", user: shownName(b.name), what: "Wrong setup code", ip, device: deviceOf(req), level: "warn" });
-          return send(res, 403, { error: "setup-code" });
-        }
         if (!goodName(b.name) || !goodPw(b.password)) return send(res, 400, { error: "weak" });
         const salt = crypto.randomBytes(16).toString("hex");
         const u = { id: "me", name: b.name.trim(), salt, hash: await hashOf(b.password, salt), admin: true };
         if (users.length) return send(res, 409, { error: "already-set-up" }); // a login-service account came first
         users.push(u); write("users.json", users);
-        code = null; fs.rmSync(codeFile, { force: true });
         log({ user: u.name, what: "Created the first account" });
         send(res, 200, { token: newSession(u, req), user: pub(u) });
       } finally { settingUp = false; }
@@ -300,7 +286,7 @@ export function createAuth(dir, {
     },
   };
   return {
-    routes, who, off, ipOf, setupCode: () => code, devOf,
+    routes, who, off, ipOf, devOf,
     // A person's sign-ins, for Settings > Devices: { key (the token's fingerprint, never the token), made, at, ua, dev }.
     sessionsOf: (uid) => Object.entries(sessions).filter(([, s]) => s.user === uid).map(([key, s]) => ({ key, made: s.made, at: s.at, ua: s.device, dev: s.dev ?? null })),
     // Sign out the sign-ins a test picks (a device's, or one by its key): they stop working at once.

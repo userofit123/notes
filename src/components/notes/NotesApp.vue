@@ -173,7 +173,6 @@ const list = computed(() => {
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
 const subList = computed(() => (q.value.trim() ? [] : browse.value ? subsOf(inFolder.value) : (slim.value || stack.value) && inFolder.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
-const firstRun = computed(() => notebook.loaded && !all.value.length && !folders.value.length);
 // Kept on this device or not: the note's own choice, else its folder's, else the account's (Settings, Notes)
 const offlineOf = (n) => effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings });
 const setOffline = (n, v) => { const set = { ...(n.set ?? {}) }; if (v === null) delete set.offline; else set.offline = v; editNote(n.id, { set }, { touch: false }); };
@@ -385,19 +384,6 @@ function onKey(e) {
 
 <template>
   <div ref="root" class="panes nb" :class="{ stack, 'm-push': stack, 'is-phone': phone, slim, browse, solo: !!solo, split: !!beside }" tabindex="-1" @keydown="onKey">
-    <section v-if="firstRun && !solo" class="n-first">
-      <span class="n-first-ic"><Icon name="edit" :size="28" /></span>
-      <h2>Write your first note</h2>
-      <p class="n-first-help">A rich note has formatting buttons and pictures. A Markdown note is plain text with a preview. You can switch later.</p>
-      <div class="nb-first-go">
-        <button class="btn filled" @click="add('rich')">New rich note</button>
-        <button class="btn tonal" @click="add('plain')">New Markdown note</button>
-      </div>
-      <button class="ib nb-firstset" aria-label="Settings" data-tip="Settings" @click="emit('settings')"><Icon name="settings" :size="20" /></button>
-      <UpdateNotice bar @settings="emit('settings', 'about')" />
-    </section>
-
-    <template v-else>
     <Transition :name="push" :css="stack">
     <nav v-show="shows(0)" class="n-nav" :class="[paneClass(0), { twisty: tops.some((t) => subsOf(t.id).length) }]" aria-label="Folders">
       <div class="n-navhead"><div class="n-navbtns">
@@ -493,7 +479,7 @@ function onKey(e) {
         </li>
       </ul>
       <div v-else class="n-empty"><Icon :name="q ? 'search' : 'file'" :size="28" /><p v-if="q">No notes with “{{ q.trim() }}”.</p><p v-else>{{ inFolder ? "This folder is empty." : browse ? "No notes here yet." : "No notes yet." }}</p>
-        <button v-if="!q" class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button></div>
+        <div v-if="!q" class="n-empty-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button v-if="!inFolder" class="btn tonal sm" @click="newFolder(null)"><Icon name="folder" :size="16" />New folder</button></div></div>
     </section>
     </Transition>
 
@@ -546,7 +532,6 @@ function onKey(e) {
     </Transition>
     <NoteSide v-if="beside" :id="beside" @close="win.split = null" @main="swapBeside" />
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
-    </template>
     <FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" />
     <FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" />
   </div>

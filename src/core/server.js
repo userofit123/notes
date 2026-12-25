@@ -30,13 +30,9 @@ export const apiWithKey = (p) => new URL(api(p), location.href).href + (token() 
 export const session = reactive({ status: "unknown", user: null, mode: null, via: null });
 // via: how the person got in: "password", "header" (a login service in front of Notes) or "off" (sign-in turned off).
 
-// The setup code a brand-new server asks for with the first account, only when its owner set NOTES_SETUP_CODE.
-// needed: the server asks for one. wrong: the server said it doesn't match.
-export const setup = reactive({ code: "", needed: false, wrong: false });
 
 export async function call(p, opts = {}) {
   if (noServer()) throw Object.assign(new Error("no server"), { status: 0 });
-  if (p === "auth/setup" && opts.body) { opts = { ...opts, body: { ...opts.body, code: setup.code } }; setup.wrong = false; }
   // (the device's own id: Settings > Devices, and this device's own reminder settings)
   const headers = { ...(opts.body !== undefined && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : {}), ...(token() ? { authorization: "Bearer " + token() } : {}), "x-notes-device": deviceId };
   const res = await fetch(api(p), {
@@ -45,7 +41,6 @@ export async function call(p, opts = {}) {
     body: opts.body === undefined ? undefined : opts.body instanceof Blob ? opts.body : JSON.stringify(opts.body),
   });
   if (res.status === 401 && !p.startsWith("auth/")) { session.status = "out"; session.user = null; }
-  if (res.status === 403 && p === "auth/setup") setup.wrong = true;
   if (!res.ok) {
     const err = new Error(`server said ${res.status}`);
     err.status = res.status;

@@ -45,9 +45,8 @@ docker compose up -d --build
 Open `http://<server>:8080` and choose a name and password: the first account is the owner's. Your notes are kept in
 `./data`.
 
-Options are in [`docker-compose.yml`](docker-compose.yml): a setup code the first account must give
-(`NOTES_SETUP_CODE`, for a server others can reach before you sign up), and sign-in through a login proxy (`AUTH_HEADER`
-with `TRUSTED_PROXIES`).
+Options are in [`docker-compose.yml`](docker-compose.yml), like sign-in through a login proxy (`AUTH_HEADER` with
+`TRUSTED_PROXIES`).
 
 ### HTTPS
 

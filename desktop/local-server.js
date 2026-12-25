@@ -34,7 +34,6 @@ async function start() {
   creds.password ??= crypto.randomBytes(24).toString("base64url");
   // The same port as last time when it's free (the page asks for it on every start).
   const port = await freePort(creds.port);
-  const code = crypto.randomBytes(12).toString("base64url");
   const base = app.isPackaged ? path.join(process.resourcesPath, "server") : path.join(__dirname, "..");
   const web = app.isPackaged ? path.join(process.resourcesPath, "web") : path.join(__dirname, "..", "dist");
   // The person already there (a lost or changed account.json): their password is set to the one kept here, through
@@ -54,7 +53,7 @@ async function start() {
     // that exists, so it never looks for Docker.
     env: { ...pick(["PATH", "HOME", "USER", "LOGNAME", "TZ", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"]),
       NODE_ENV: "production", PORT: String(port), LISTEN_HOST: "127.0.0.1", DATA_DIR: path.join(dir, "data"), WEB_DIR: web,
-      AUTH: "on", NOTES_SETUP_CODE: code, DOCKER_HOST: path.join(dir, "no-docker"), NOTES_IN_CONTAINER: "0" },
+      AUTH: "on", DOCKER_HOST: path.join(dir, "no-docker"), NOTES_IN_CONTAINER: "0" },
   });
   child.stdout?.pipe(log);
   child.stderr?.pipe(log);
@@ -80,7 +79,7 @@ async function start() {
   creds.port = port;
   if (status.user) { save(creds); return { url, token: creds.token }; }
   if (status.setup) {
-    const r = await ask("auth/setup", { method: "POST", body: JSON.stringify({ name: creds.name, password: creds.password, code }) });
+    const r = await ask("auth/setup", { method: "POST", body: JSON.stringify({ name: creds.name, password: creds.password }) });
     creds.token = r.token;
     save(creds);
     return { url, token: creds.token };

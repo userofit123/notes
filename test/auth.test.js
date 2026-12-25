@@ -9,8 +9,6 @@ import { createAuth } from "../server/auth.js";
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "hd-auth-"));
 function caller(auth) {
   return (key, { body, token, query = "" } = {}) => new Promise((resolve) => {
-    // a setup code, when the test set one
-    if (key === "POST /api/auth/setup" && body && auth.setupCode()) body = { code: auth.setupCode(), ...body };
     const req = Readable.from(body ? [JSON.stringify(body)] : []);
     req.headers = token ? { authorization: "Bearer " + token } : {};
     req.socket = { remoteAddress: "10.0.0.9" };
@@ -75,17 +73,13 @@ test("a data folder with more than one account: only the owner signs in", async 
 });
 
 
-test("the first account needs no code, unless NOTES_SETUP_CODE is set", async () => {
-  const open = createAuth(dir(), { mode: "on", setupCode: "", say: () => {} });
-  const status = (await caller(open)("GET /api/auth/status")).data;
-  assert.equal(status.setup, true);
-  assert.equal(status.code, false);
-  assert.equal((await caller(open)("POST /api/auth/setup", { body: { name: "Dana", password: "a long secret", code: "" } })).code, 200);
-
-  const guarded = createAuth(dir(), { mode: "on", setupCode: "only-me", say: () => {} });
-  const call = caller(guarded);
-  assert.equal((await call("GET /api/auth/status")).data.code, true);
-  assert.equal((await call("POST /api/auth/setup", { body: { code: "wrong", name: "Eve", password: "a long secret" } })).code, 403);
-  assert.equal((await call("POST /api/auth/setup", { body: { code: "ONLY ME", name: "Dana", password: "a long secret" } })).code, 200);
-  assert.equal((await call("GET /api/auth/status")).data.code, false, "no code once the account is made");
+test("the first account needs no setup code, even with NOTES_SETUP_CODE set", async () => {
+  process.env.NOTES_SETUP_CODE = "only-me";
+  try {
+    const open = createAuth(dir(), { mode: "on", say: () => {} });
+    const status = (await caller(open)("GET /api/auth/status")).data;
+    assert.equal(status.setup, true);
+    assert.equal(status.code, undefined);
+    assert.equal((await caller(open)("POST /api/auth/setup", { body: { name: "Dana", password: "a long secret" } })).code, 200);
+  } finally { delete process.env.NOTES_SETUP_CODE; }
 });
