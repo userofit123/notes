@@ -7,11 +7,15 @@ import { phone } from "../../core/device.js";
 import { lazy } from "../../core/stale.js";
 import { useBack } from "../../core/back.js";
 import { ask, askText } from "../../core/ask.js";
-import { longPress, openMenu } from "../../core/menu.js";
+import { longPress, openMenu, groups } from "../../core/menu.js";
 import { forApp } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
 import { findNotes, losesWords, nameOf, snippet } from "../../lib/notebook.js";
 import { toast } from "../../stores/notes.js";
+import { saveSettings } from "../../stores/notebook.js";
+import { refreshUpdate } from "../../core/update.js";
+import { activeAccount, thisDevice } from "../../core/accounts.js";
+import { animate, moves, EASE } from "../../core/motion.js";
 import { notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { effective } from "../../lib/settings.js";
@@ -123,7 +127,8 @@ const tops = computed(() => folders.value.filter((f) => !f.parent || !folderOf(f
 // "Work › Clients": a subfolder named with its folder
 const pathName = (id) => { const f = folderOf(id); return f ? (f.parent && folderOf(f.parent) ? `${folderOf(f.parent).name} › ${f.name}` : f.name) : null; };
 const inFolder = computed(() => (win.nbox.kind === "folder" && folderOf(win.nbox.id) ? win.nbox.id : null));
-const boxName = computed(() => folderName(inFolder.value) ?? (browse.value ? "Notes" : "All notes"));
+const pinnedBox = computed(() => win.nbox.kind === "pinned");
+const boxName = computed(() => folderName(inFolder.value) ?? (pinnedBox.value ? "Pinned" : browse.value ? "Notes" : "All notes"));
 // the path along the top of the browser: Notes › Work › Clients
 const crumbs = computed(() => [{ id: null, name: "Notes" }, ...[parentOf(inFolder.value), inFolder.value].filter((x) => x && folderOf(x)).map((id) => ({ id, name: folderName(id) }))]);
 const all = computed(() => liveNotes());
@@ -138,9 +143,9 @@ const folderLock = (id) => lockOf({ folder: id, set: {} });
 const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !vault.own.has(l.owner)); };
 const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
 async function pick(id) {
-  if (id && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
-  win.nbox = id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && parentOf(id) && closed.value.has(parentOf(id))) toggleOpen(parentOf(id));
-  if (id && folderOf(id)?.link) refreshFolder(id);
+  if (id && id !== "pinned" && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
+  win.nbox = id === "pinned" ? { kind: "pinned" } : id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && id !== "pinned" && parentOf(id) && closed.value.has(parentOf(id))) toggleOpen(parentOf(id));
+  if (id && id !== "pinned" && folderOf(id)?.link) refreshFolder(id);
 }
 // locked again (Notes was away): a locked folder that's open goes back to All notes, a locked note closes
 addEventListener("notes:relock", () => { if (inFolder.value && folderShut(inFolder.value)) win.nbox = { kind: "all" }; });
@@ -206,9 +211,84 @@ const sealedCount = computed(() => notebook.notes.filter((n) => n.sealed && n.en
 const visible = computed(() => all.value.filter((n) => !(n.folder && folderShut(n.folder))));
 const list = computed(() => {
   if (q.value.trim()) return findNotes(visible.value.filter((n) => !shut(n)), q.value);
-  const mine = browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
+  const mine = pinnedBox.value ? (x) => x.pinned : browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
   return visible.value.filter(mine).sort(SORTS[sortBy.value] ?? SORTS.edited);
 });
+// Pinned notes come first under their own heading, so pinning is something you can see; the rest under "Notes".
+const pinnedCount = computed(() => all.value.filter((n) => n.pinned).length);
+const sections = computed(() => {
+  if (q.value.trim() || pinnedBox.value) return [{ head: null, notes: list.value }];
+  const pin = list.value.filter((n) => n.pinned), rest = list.value.filter((n) => !n.pinned);
+  return pin.length ? [{ head: "Pinned", notes: pin }, { head: "Notes", notes: rest }].filter((x) => x.notes.length) : [{ head: null, notes: rest }];
+});
+// What a note is, at a glance: small marks after its time (each with words for screen readers)
+function marks(n) {
+  const out = [];
+  if (n.type === "plain") out.push({ text: "MD", label: "Markdown" });
+  if (lockOf(n).value !== "none") out.push({ icon: shut(n) ? "lock" : "unlock", label: shut(n) ? "Locked" : "Lock open" });
+  else if (n.enc) out.push({ icon: "shield", label: "Encrypted" });
+  if (n.link) out.push({ icon: "linkfile", label: `Linked: ${n.link.name}` });
+  else if (!offlineOf(n).value && !noServer()) out.push({ icon: "cloud", label: "Not kept on this device" });
+  return out;
+}
+// Pull to refresh (phone, as in Calendar): a pull down from the top of the list draws it down after the finger, with the
+// refresh icon turning in the room above; let go far enough and the list springs back while the icon spins until the
+// notes are fetched again and a newer Notes has been looked for (and taken, when there is one).
+const listEl = ref(null), pullBody = ref(null);
+const PULL_AT = 64;
+const pull = ref({ y: 0, on: false, held: false, turn: 0 });
+let pullFrom = null;
+function pullStart(e) {
+  pullFrom = null;
+  if (!stack.value || e.touches.length !== 1 || drawer.value) return;
+  const sc = listEl.value;
+  if (sc && sc.scrollTop > 0) return;
+  pullFrom = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}
+function pullMove(e) {
+  if (!pullFrom) return;
+  const t = e.touches[0], dx = t.clientX - pullFrom.x, dy = t.clientY - pullFrom.y;
+  if (!pull.value.on) {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+    if (dy <= 0 || dy < Math.abs(dx) * 1.2 || (listEl.value?.scrollTop ?? 0) > 0) { pullFrom = null; return; }
+    pull.value = { ...pull.value, on: true }; pullFrom.y = t.clientY; return;
+  }
+  e.preventDefault();
+  const d = Math.max(0, t.clientY - pullFrom.y);
+  pull.value = { ...pull.value, y: Math.round(d < PULL_AT * 1.5 ? d * 0.55 : PULL_AT * 0.825 + (d - PULL_AT * 1.5) * 0.25) };
+}
+function pullEnd() {
+  if (!pull.value.on) { pullFrom = null; return; }
+  const from = pull.value.y, go = from >= PULL_AT * 0.75;
+  pull.value = { y: 0, on: false, held: pull.value.held, turn: Math.round(from * 4) };
+  pullFrom = null;
+  if (moves() && pullBody.value) animate(pullBody.value, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });
+  if (go) holdPull();
+}
+async function holdPull() {
+  if (pull.value.held) return;
+  pull.value = { ...pull.value, held: true };
+  const t0 = Date.now();
+  try { refreshUpdate().catch(() => {}); await syncNotebook(); }
+  catch { toast("Couldn't refresh your notes", { message: "The server isn't answering. You're seeing the notes kept on this device.", level: "warn" }); }
+  finally { setTimeout(() => (pull.value = { ...pull.value, held: false }), Math.max(0, 700 - (Date.now() - t0))); }
+}
+const pullStyle = computed(() => {
+  const p = pull.value, k = Math.min(1, p.y / (PULL_AT * 0.75));
+  if (p.on) return { opacity: k, transform: `translate(-50%, ${p.y / 2 - 19}px) rotate(${Math.round(p.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
+  return p.held ? { opacity: 1, transform: `translate(-50%, 14px) rotate(${p.turn}deg)` } : { opacity: 0, transform: `translate(-50%, -19px) rotate(${p.turn}deg) scale(.6)` };
+});
+const bodyShift = computed(() => (pull.value.y ? { transform: `translateY(${pull.value.y}px)` } : null));
+const sortLabel = { edited: "Last edited", created: "Created", name: "Name" };
+// The list's ⋮: how it looks and in what order, and the open folder's own things
+const listMenu = (e) => openMenu(e, [
+  { label: "View", seg: [{ label: "List", on: !browse.value, run: () => setView("panel") }, { label: "Tiles", on: browse.value, run: () => setView("browse") }] },
+  { label: "Sort by", seg: Object.entries(sortLabel).map(([k, l]) => ({ label: l, on: sortBy.value === k, run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })) },
+  ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
+    { label: "New folder inside…", icon: "folderplus", run: () => newFolder(inFolder.value) }].filter((x) => x === "-" || !(x.icon === "folderplus" && parentOf(inFolder.value))) : []),
+  "-",
+  { label: "Settings", icon: "settings", run: () => emit("settings") },
+], { at: e.currentTarget?.getBoundingClientRect?.() });
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
 const subList = computed(() => (q.value.trim() ? [] : browse.value ? subsOf(inFolder.value) : (slim.value || stack.value) && inFolder.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
@@ -269,13 +349,15 @@ async function add(type = "rich") {
   await nextTick();
   titleEl.value?.focus({ preventScroll: true });
 }
+// Where this list's notes are kept, named at the top of the phone's sidebar
+const whereName = computed(() => { const a = activeAccount(); return noServer() ? thisDevice : a?.name || "Your server"; });
 const kinds = (e) => openMenu(e, [
   { label: "Rich note", icon: "bold", run: () => add("rich") },
   { label: "Markdown note", icon: "code", run: () => add("plain") },
   "-",
   { label: browse.value && inFolder.value && !parentOf(inFolder.value) ? "Folder in here…" : "Folder…", icon: "folder", run: () => newFolder() },
   "-",
-  { label: "Open files…", icon: "import", run: openFiles },
+  { label: "Import files…", icon: "import", run: openFiles },
   { label: "Browse files…", icon: "linkfile", run: () => (browsing.value = true) },
 ], below(e));
 // Files from this device as new notes, here (a copy: the files stay as they are)
@@ -340,13 +422,17 @@ function remove(n) {
   if (was.title.trim() || was.body.trim()) toast(`Deleted “${name}”`, { action: { label: "Undo", run: () => undelete(was) } });
 }
 const move = (n, folder) => editNote(n.id, { folder }, { touch: false });
-const noteMenu = (e, n, opts) => openMenu(e, [
+// The note's ⋮, in groups: where it lives, what's kept and locked, opening, sharing, its kind, and Delete last.
+const noteMenu = (e, n, opts) => openMenu(e, groups(
+  ["Organise", [
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
   { label: "Move to", icon: "folder", items: [
     { label: "No folder", icon: n.folder && folderName(n.folder) ? "blank" : "check", run: () => move(n, null) },
     ...tops.value.flatMap((f) => [f, ...subsOf(f.id)]).map((f) => ({ label: f.parent ? `   ${f.name}` : f.name, icon: n.folder === f.id ? "check" : "blank", run: () => move(n, f.id) })),
     { label: "New folder…", icon: "plus", run: async () => { const id = await addFolder(); if (id) move(n, id); } },
   ] },
+  ]],
+  ["Keep", [
   !noServer() && { label: "Offline", icon: "download", items: (() => {
     const own = n.set && Object.hasOwn(n.set, "offline"), up = effective("offline", { folder: n.folder, folders: notebook.folders, account: notebook.settings });
     return [
@@ -365,13 +451,15 @@ const noteMenu = (e, n, opts) => openMenu(e, [
       { label: "No lock", icon: own === "none" ? "check" : "blank", run: () => own !== "none" && setLock(n, "note", "none") },
     ];
   })() },
-  "-",
+  ]],
+  ["Open", [
   !stack.value && !props.solo && { label: "Open in a new tab", icon: "tabs", hint: "Ctrl+click", run: () => open(n.id, { tab: true }) },
   besideRoom.value && n.id !== win.nitem && win.nitem && { label: "Open beside", icon: "split", run: () => openBeside(n.id) },
   !props.solo && !phone.value && { label: "Open in a new window", icon: "window", run: () => openWindow(n.id) },
   n.link && { label: "Copy into Notes", icon: "copy", run: () => { const id = copyIntoNotes(n.id); if (id) open(id); } },
   n.link && { label: "Read the file again", icon: "refresh", run: () => openLinked(n.id, { again: true }) },
-  "-",
+  ]],
+  ["Share", [
   { label: "Copy as Markdown", icon: "copy", run: () => copyMarkdown(n) },
   !shut(n) && !n.thin && { label: "Save as", icon: "download", items: [
     { label: "Word (.docx)", icon: "file", run: () => saveAs(n, "docx") },
@@ -382,11 +470,13 @@ const noteMenu = (e, n, opts) => openMenu(e, [
     { label: "Text (.txt)", icon: "file", run: () => saveAs(n, "txt") },
     !window.notesApp?.android && { label: "PDF (print)…", icon: "file", run: () => printNote(n) },
   ].filter(Boolean) },
+  ]],
+  ["Kind", [
   n.id === win.nitem && n.type === "rich" && { label: source.value ? "Back to the note" : "Show the Markdown", icon: "code", run: () => (source.value = !source.value) },
   { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
-  "-",
-  { label: "Delete note", icon: "trash", danger: true, run: () => remove(n) },
-].filter(Boolean).filter((x, i, a) => x !== "-" || (i > 0 && a[i - 1] !== "-")), opts);
+  ]],
+  [null, [{ label: "Delete note", icon: "trash", danger: true, run: () => remove(n) }]],
+), opts);
 let wanted = false; // Enter in the title before the editor was there
 // The title wraps over several lines but is one line of text: Enter goes on to the note, pasted line breaks become spaces.
 function titleKey(e) { if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); toBody(); } }
@@ -428,15 +518,22 @@ function onKey(e) {
     <nav v-show="shows(0)" ref="navEl" class="n-nav" :class="{ twisty: tops.some((t) => subsOf(t.id).length), 'nb-drawer': stack }" aria-label="Folders"
          :role="stack ? 'dialog' : undefined" :aria-modal="stack ? 'true' : undefined"
          @pointerdown="stack && swipeStart($event)" @pointermove="stack && swipeMove($event)" @pointerup="stack && swipeEnd($event)" @pointercancel="stack && swipeEnd($event)">
-      <div class="n-navhead"><div class="n-navbtns">
+      <div v-if="stack" class="nb-where">
+        <span class="nb-where-ic"><Icon :name="noServer() ? 'phone' : 'server'" :size="18" /></span>
+        <span class="nb-where-t"><small>Notes on</small><b dir="auto">{{ whereName }}</b></span>
+        <button class="ib" aria-label="Settings" @click="drawer = false; emit('settings')"><Icon name="settings" :size="20" /></button>
+      </div>
+      <div v-else class="n-navhead"><div class="n-navbtns">
         <button class="btn tonal sm n-addbtn" @click="newFolder(null)"><Icon name="plus" :size="16" />New folder</button>
         <button v-if="!stack" class="ib" aria-label="Show as tiles, like a file browser" data-tip="Browser view" @click="setView('browse')"><Icon name="grid" :size="19" /></button>
         <button class="ib" aria-label="Settings" data-tip="Settings · Ctrl+," @click="drawer = false; emit('settings')"><Icon name="settings" :size="20" /></button>
-        <button v-if="stack" class="ib" aria-label="Close the folders" @click="drawer = false"><Icon name="close" :size="20" /></button>
       </div></div>
       <div class="n-boxes">
-        <button class="n-box" :class="{ on: !inFolder }" :aria-current="!inFolder ? 'true' : undefined" @click="pick(null)">
+        <button class="n-box" :class="{ on: !inFolder && !pinnedBox }" :aria-current="!inFolder && !pinnedBox ? 'true' : undefined" @click="pick(null)">
           <span class="n-bi"><Icon name="inbox" :size="18" /></span><span class="n-bn">All notes</span><span v-if="all.length" class="n-count">{{ all.length }}</span>
+        </button>
+        <button v-if="pinnedCount" class="n-box" :class="{ on: pinnedBox }" :aria-current="pinnedBox ? 'true' : undefined" @click="pick('pinned')">
+          <span class="n-bi"><Icon name="pin" :size="18" /></span><span class="n-bn">Pinned</span><span class="n-count">{{ pinnedCount }}</span>
         </button>
       </div>
       <template v-for="t in tops" :key="t.id">
@@ -454,14 +551,21 @@ function onKey(e) {
         </template>
       </template>
       <p v-if="!folders.length" class="nb-hint">Folders keep notes together, like Recipes or Work.</p>
+      <div v-if="stack" class="nb-drawfoot">
+        <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
+        <button class="nb-drawact" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>Files on your server or phone</span></button>
+      </div>
       <!-- a newer Notes, in the apps: here at the foot of the folders, or a bar along the bottom where they're hidden -->
       <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
     </nav>
     </Transition>
 
     <Transition :name="push" :css="stack">
-    <section v-show="shows(1)" class="n-list" :class="[paneClass(1), { dropping }]" :aria-label="boxName"
+    <section v-show="shows(1)" ref="listEl" class="n-list" :class="[paneClass(1), { dropping }]" :aria-label="boxName"
+             @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd"
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop">
+      <div v-if="stack" class="nb-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
+      <div ref="pullBody" class="nb-pullbody" :style="bodyShift">
       <div class="n-lhead">
         <button v-if="stack && browse && inFolder" class="s-back" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="18" class="flip" />{{ folderName(parentOf(inFolder)) ?? "Notes" }}</button>
         <!-- the browser: where you are, each step a way back to it -->
@@ -476,8 +580,9 @@ function onKey(e) {
           <button v-if="stack" ref="sideBtn" class="ib nb-side-btn" aria-label="Folders" :aria-expanded="drawer" data-tip="Folders" @click="drawer = true"><Icon name="sidebar" :size="20" /></button>
           <button v-if="slim && !browse" class="nb-pick" aria-haspopup="menu" @click="pickMenu"><h2 dir="auto">{{ boxName }}</h2><Icon name="chevron" :size="16" class="nb-down" /></button>
           <h2 v-else dir="auto">{{ boxName }}</h2>
-          <button v-if="inFolder" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
-          <div class="n-ltools nb-new">
+          <button v-if="inFolder && !stack" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
+          <button v-if="stack" class="ib nb-listmore" :aria-label="`View, sort and more for ${boxName}`" aria-haspopup="menu" @click="listMenu"><Icon name="more" :size="20" /></button>
+          <div v-else class="n-ltools nb-new">
             <button class="btn tonal sm" data-tip="New note · N" @click="add()"><Icon name="plus" :size="16" />New note</button>
             <button class="ib sm" aria-label="More things to make" data-tip="Rich or Markdown note, or a folder" aria-haspopup="menu" @click="kinds"><Icon name="chevron" :size="16" class="nb-down" /></button>
             <button v-if="browse || slim || stack" class="ib sm" :aria-label="browse ? 'Show folders down the side' : 'Show as tiles, like a file browser'" :data-tip="browse ? 'Side view' : 'Browser view'" @click="setView(browse ? 'panel' : 'browse')"><Icon :name="browse ? 'list' : 'grid'" :size="18" /></button>
@@ -499,9 +604,10 @@ function onKey(e) {
         </div>
         <div v-for="n in list" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
-            <span class="nb-tile-n"><Icon v-if="shut(n)" name="lock" :size="14" class="nb-lk" /><bdi>{{ titleOf(n) }}</bdi></span>
+            <span class="nb-tile-n"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span class="nb-tile-b" dir="auto">{{ n.thin || shut(n) ? "" : snippet(n) }}</span>
-            <span class="n-meta"><Icon v-if="n.pinned" name="pin" :size="12" aria-label="Pinned" /><Icon v-if="!offlineOf(n).value && !noServer()" name="cloud" :size="12" aria-label="Not kept on this device" /><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="q && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template></span>
+            <span class="n-meta"><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="q && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template>
+              <span v-if="marks(n).length" class="nb-marks"><template v-for="m in marks(n)" :key="m.label"><span v-if="m.text" class="nb-mark-t" :aria-label="m.label">{{ m.text }}</span><Icon v-else :name="m.icon" :size="13" :aria-label="m.label" /></template></span></span>
           </button>
         </div>
       </div>
@@ -511,16 +617,26 @@ function onKey(e) {
             <span class="nb-subrow-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-title"><bdi>{{ f.name }}</bdi><Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="n-meta">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span><Icon name="chevron" :size="16" class="n-chev" />
           </button>
         </li>
-        <li v-for="n in list" :key="n.id" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
+        <template v-for="sec in sections" :key="sec.head ?? 'all'">
+        <li v-if="sec.head" class="nb-sechead" role="presentation"><Icon v-if="sec.head === 'Pinned'" name="pin" :size="13" />{{ sec.head }}</li>
+        <li v-for="n in sec.notes" :key="n.id" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="n-item unread" :class="{ on: !stack && n.id === win.nitem }" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
-            <span class="n-title"><Icon v-if="shut(n)" name="lock" :size="13" class="nb-lk" /><bdi>{{ titleOf(n) }}</bdi></span>
+            <span class="n-title"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span v-if="!n.thin && !shut(n) && snippet(n) && snippet(n) !== nameOf(n)" class="n-sum" dir="auto">{{ snippet(n) }}</span>
-            <span class="n-meta"><Icon v-if="n.pinned" name="pin" :size="12" aria-label="Pinned" /><Icon v-if="n.link" name="linkfile" :size="12" :aria-label="`Linked: ${n.link.name}`" /><Icon v-else-if="!offlineOf(n).value && !noServer()" name="cloud" :size="12" aria-label="Not kept on this device" /><span v-if="n.missing" class="nb-missing">File missing</span><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="(!inFolder || q) && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template></span>
+            <span class="n-meta"><span class="n-when">{{ ago(n.at, nowAt) }}</span><template v-if="(!inFolder || q) && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template><span v-if="n.missing" class="nb-missing">File missing</span>
+              <span v-if="marks(n).length" class="nb-marks"><template v-for="m in marks(n)" :key="m.label"><span v-if="m.text" class="nb-mark-t" :aria-label="m.label">{{ m.text }}</span><Icon v-else :name="m.icon" :size="13" :aria-label="m.label" /></template></span></span>
           </button>
         </li>
+        </template>
       </ul>
       <div v-else class="n-empty"><Icon :name="q ? 'search' : 'file'" :size="28" /><p v-if="q">No notes with “{{ q.trim() }}”.</p><p v-else>{{ inFolder ? "This folder is empty." : browse ? "No notes here yet." : "No notes yet." }}</p>
         <div v-if="!q" class="n-empty-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button v-if="!inFolder" class="btn tonal sm" @click="newFolder(null)"><Icon name="folder" :size="16" />New folder</button></div></div>
+      </div>
+      <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
+      <div v-if="stack && !solo && !pinnedBox" class="nb-fab" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))">
+        <button class="nb-fab-main" @click="add()"><Icon name="plus" :size="22" /><span>New note</span></button>
+        <button class="nb-fab-more" aria-label="Markdown note, folder or files" aria-haspopup="menu" @click="kinds"><Icon name="chevron" :size="18" class="nb-up" /></button>
+      </div>
     </section>
     </Transition>
 
@@ -546,6 +662,7 @@ function onKey(e) {
           </div>
           <button v-if="note.type === 'plain' && !preview && !note.link" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
           <button v-if="source" class="btn tonal sm" @click="source = false">Back to the note</button>
+          <button v-if="!source" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
           <button v-if="stack && !solo && recentCount" class="ib nb-recent" :aria-label="`Notes opened lately (${recentCount})`" data-tip="Opened lately" aria-haspopup="menu" @click="recentMenu"><Icon name="tabs" :size="18" /><i>{{ recentCount }}</i></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
@@ -559,6 +676,13 @@ function onKey(e) {
         <div v-else class="nb-page">
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"
                     @beforeinput="titleKey" @input="onTitle" />
+          <div class="nb-info"><bdi>{{ folderName(note.folder) ?? "No folder" }}</bdi><span aria-hidden="true">·</span><span>Edited {{ ago(note.at, nowAt) }}</span>
+            <span v-if="note.pinned" class="nb-chip on"><Icon name="pin" :size="12" />Pinned</span>
+            <span v-if="lockOf(note).value !== 'none'" class="nb-chip"><Icon name="lock" :size="12" />Locked</span>
+            <span v-else-if="note.enc" class="nb-chip"><Icon name="shield" :size="12" />Encrypted</span>
+            <span v-if="note.link" class="nb-chip"><Icon name="linkfile" :size="12" />Linked file</span>
+            <span v-else-if="!noServer()" class="nb-chip"><Icon :name="offlineOf(note).value ? 'download' : 'cloud'" :size="12" />{{ offlineOf(note).value ? "On this device" : "Not on this device" }}</span>
+          </div>
           <textarea v-if="note.type === 'plain' && !preview" ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" spellcheck="true"
                     @input="save({ body: $event.target.value })" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" />
           <textarea v-else-if="source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />

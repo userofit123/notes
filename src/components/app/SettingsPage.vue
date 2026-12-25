@@ -68,6 +68,10 @@ onMounted(() => { headWatch = new MutationObserver(readHeads); if (body.value) h
 onBeforeUnmount(() => headWatch?.disconnect());
 
 useBack(() => true, () => emit("close"));
+// A phone shows the pages as a list first (each with its name and what it holds), and a page on its own with Back.
+const home = ref(phone.value && !props.tab);
+useBack(() => phone.value && !home.value, () => (home.value = true));
+function openPage(id) { pick(id); home.value = false; }
 // Back goes to the tab you were on before, then closes Settings.
 useBackTrail(() => tab.value, () => tab.value, (t) => pick(t));
 const box = ref(null), body = ref(null);
@@ -99,11 +103,20 @@ function navKey(e) {
   <div class="set-catch" @pointerdown.self="emit('close')">
     <section ref="box" class="set set-wide glass-pop" role="dialog" aria-modal="true" aria-labelledby="set-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
-        <h2 id="set-t">Settings</h2>
+        <button v-if="phone && !home" class="s-back set-back" @click="home = true"><Icon name="chevron" :size="18" class="flip" />Settings</button>
+        <h2 v-else id="set-t">Settings</h2>
         <button class="ib sm" aria-label="Close settings" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
-      <div class="set-split">
-        <nav v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey" @wheel="navWheel">
+      <!-- the phone's list of pages -->
+      <nav v-if="phone && home" class="set-list" aria-label="Settings">
+        <button v-for="t in TABS" :key="t.id" type="button" class="set-row" @click="openPage(t.id)">
+          <span class="set-row-ic"><Icon :name="t.icon" :size="19" /></span>
+          <span class="set-row-t"><b>{{ t.label }}</b><small>{{ t.about }}</small></span>
+          <Icon name="chevron" :size="16" class="set-row-c" />
+        </button>
+      </nav>
+      <div v-else class="set-split">
+        <nav v-if="!phone" v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey" @wheel="navWheel">
           <template v-for="t in TABS" :key="t.id">
             <button :id="`set-tab-${t.id}`" role="tab" type="button" class="set-navb" :class="{ on: tab === t.id }"
               :aria-selected="tab === t.id" :aria-controls="`set-pane-${t.id}`" :tabindex="tab === t.id ? 0 : -1" @click="pick(t.id)">

@@ -6,6 +6,7 @@ import { noServer } from "../../core/server.js";
 import { notebook, saveFolder } from "../../stores/notebook.js";
 import { effective } from "../../lib/settings.js";
 import FolderSecurity from "./FolderSecurity.vue";
+import { openMenu } from "../../core/menu.js";
 
 // A folder's own settings: its name, the folder it's in, its colour, and what it does differently from its parent
 // ("Same as …" shows what it gets from there, and from where). Every change counts at once.
@@ -31,6 +32,16 @@ const COLORS = [0, 1, 2, 3, 4, 5, 6, 7];
 const onOff = (v) => (v ? "On" : "Off");
 const TYPES = { rich: "Rich", plain: "Markdown" };
 const SORTS = { edited: "Last edited", created: "Created", name: "Name" };
+// Each choice is a row that says what it is now ("Same as Notes settings · On", or this folder's own); a tap lists the
+// choices, the one in use ticked. Easier to read at a glance than three buttons side by side.
+const CHOICES = { offline: [[true, "On"], [false, "Off"]], type: Object.entries(TYPES), sort: Object.entries(SORTS) };
+const SHOW = { offline: onOff, type: (v) => TYPES[v], sort: (v) => SORTS[v] };
+const valueOf = (k) => (own(k) === null ? sameLabel(k, SHOW[k]).replace(/^Default · /, "Same as your settings · ") : SHOW[k](own(k)));
+const choose = (e, k) => openMenu(e, [
+  { label: sameLabel(k, SHOW[k]).replace(/^Default · /, "Same as your settings · "), icon: own(k) === null ? "check" : "blank", run: () => setKey(k, null) },
+  "-",
+  ...CHOICES[k].map(([v, l]) => ({ label: l, icon: own(k) === v ? "check" : "blank", run: () => setKey(k, v) })),
+], { at: e.currentTarget.getBoundingClientRect() });
 </script>
 
 <template>
@@ -64,28 +75,15 @@ const SORTS = { edited: "Last edited", created: "Created", name: "Name" };
         <section class="grp">
           <h3>What this folder does</h3>
           <div class="sbox">
-            <div v-if="!noServer()" class="srow col">
-              <span class="lbl"><b>Keep offline</b><small class="wrap">Kept on this device, to open without a connection. Off: the notes open only when the server can be reached.</small></span>
-              <div class="seg wrap" role="radiogroup" aria-label="Keep offline">
-                <button role="radio" :class="{ on: own('offline') === null }" :aria-checked="own('offline') === null" @click="setKey('offline', null)">{{ sameLabel("offline", onOff) }}</button>
-                <button role="radio" :class="{ on: own('offline') === true }" :aria-checked="own('offline') === true" @click="setKey('offline', true)">On</button>
-                <button role="radio" :class="{ on: own('offline') === false }" :aria-checked="own('offline') === false" @click="setKey('offline', false)">Off</button>
-              </div>
-            </div>
-            <div class="srow col">
-              <span class="lbl"><b>New notes are</b></span>
-              <div class="seg wrap" role="radiogroup" aria-label="New notes are">
-                <button role="radio" :class="{ on: own('type') === null }" :aria-checked="own('type') === null" @click="setKey('type', null)">{{ sameLabel("type", (v) => TYPES[v]) }}</button>
-                <button v-for="(l, v) in TYPES" :key="v" role="radio" :class="{ on: own('type') === v }" :aria-checked="own('type') === v" @click="setKey('type', v)">{{ l }}</button>
-              </div>
-            </div>
-            <div class="srow col">
-              <span class="lbl"><b>Sort notes by</b></span>
-              <div class="seg wrap" role="radiogroup" aria-label="Sort notes by">
-                <button role="radio" :class="{ on: own('sort') === null }" :aria-checked="own('sort') === null" @click="setKey('sort', null)">{{ sameLabel("sort", (v) => SORTS[v]) }}</button>
-                <button v-for="(l, v) in SORTS" :key="v" role="radio" :class="{ on: own('sort') === v }" :aria-checked="own('sort') === v" @click="setKey('sort', v)">{{ l }}</button>
-              </div>
-            </div>
+            <button v-if="!noServer()" type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'offline')">
+              <span class="lbl"><b>Keep offline</b><small class="wrap">Kept on this device, to open without a connection. Off: the notes open only when the server can be reached.</small><small class="nb-pickv">{{ valueOf("offline") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
+            </button>
+            <button type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'type')">
+              <span class="lbl"><b>New notes are</b><small class="nb-pickv">{{ valueOf("type") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
+            </button>
+            <button type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'sort')">
+              <span class="lbl"><b>Sort notes by</b><small class="nb-pickv">{{ valueOf("sort") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
+            </button>
           </div>
         </section>
         <FolderSecurity :id="f.id" />

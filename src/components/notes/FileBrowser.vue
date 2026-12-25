@@ -6,6 +6,7 @@ import { noServer } from "../../core/server.js";
 import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, canLinkHere, deviceName, readFile } from "../../core/linked.js";
 import { importFiles, pickFiles } from "../../core/importFiles.js";
 import { toast } from "../../stores/notes.js";
+import { openMenu } from "../../core/menu.js";
 
 // Files on the server and on this device, to bring into Notes: Copy (a note of its own; the file stays as it is) or
 // Link (it stays where it is, Notes shows it and saves changes back to it). A whole folder can be linked too.
@@ -29,6 +30,12 @@ const into = (it) => go(at.value.where, at.value.root, at.value.name, [...at.val
 const up = (k) => (k < 0 ? (at.value = null) : go(at.value.where, at.value.root, at.value.name, at.value.trail.slice(0, k + 1)));
 const size = (b) => (b == null ? "" : b < 1024 ? `${b} B` : b < 1_048_576 ? `${Math.round(b / 1024)} KB` : `${(b / 1_048_576).toFixed(1)} MB`);
 
+// A file: a tap asks what to do with it, and says what each choice means
+const fileMenu = (e, it) => openMenu(e, [
+  { head: it.name },
+  { label: "Copy into Notes: a note of its own, the file stays as it is", icon: "copy", run: () => copy(it) },
+  (at.value?.where === "server" || canLinkHere()) && { label: "Link: stays where it is, your edits are saved back to it", icon: "linkfile", run: () => link(it) },
+].filter(Boolean), { at: e.currentTarget.getBoundingClientRect() });
 async function copy(it) {
   busy.value = true;
   try {
@@ -117,9 +124,7 @@ async function pickFolder() {
           <ul v-else class="fb-list">
             <li v-for="it in items" :key="it.path">
               <button v-if="it.dir" class="fb-row" @click="into(it)"><Icon name="folder" :size="18" class="fb-ic" /><span class="fb-n">{{ it.name }}</span><Icon name="chevron" :size="15" /></button>
-              <div v-else class="fb-row file"><Icon name="file" :size="18" class="fb-ic" /><span class="fb-n">{{ it.name }}</span><span class="fb-m">{{ size(it.size) }}</span>
-                <button class="btn ghost sm" :disabled="busy" @click="copy(it)">Copy</button>
-                <button v-if="at.where === 'server' || canLinkHere()" class="btn tonal sm" :disabled="busy" @click="link(it)">Link</button></div>
+              <button v-else class="fb-row file" :disabled="busy" aria-haspopup="menu" @click="fileMenu($event, it)"><Icon name="file" :size="18" class="fb-ic" /><span class="fb-n">{{ it.name }}</span><span class="fb-m">{{ size(it.size) }}</span><Icon name="more" :size="16" /></button>
             </li>
           </ul>
         </template>

@@ -8,7 +8,8 @@ import { formatting, documentFormatting, Picture, isHtml, FONTS, SIZES, COLORS, 
 import { pictureId, safeLink, safePicture, typedLink } from "../../lib/notebook.js";
 import { addPicture, pictureUrl } from "../../stores/notebook.js";
 import { askText } from "../../core/ask.js";
-import { openMenu } from "../../core/menu.js";
+import { openMenu, groups } from "../../core/menu.js";
+import { phone } from "../../core/device.js";
 
 // A rich note: a full document, as it looks, with a toolbar of its own (fonts, sizes, colours, highlight, underline,
 // alignment, lists, tables…). It's kept as HTML; one from before that is Markdown is read as Markdown. Typing Markdown
@@ -79,7 +80,21 @@ const MARKDOWN = /^(#{1,6} |[-*+] |\d+\. |> |```|\|.+\|\s*$)|\*\*\S[^*]*\*\*|\[[
 
 // Above useEditor, which takes the editor down when leaving: what is still waiting is read out of it first.
 onBeforeUnmount(() => { if (timer) send(); });
+// The phone's formatting bar sits just above the keyboard, and only while you write (the keyboard's height comes from
+// the visible part of the page: the space it takes at the bottom).
+const editing = ref(false);
+function kbInset() {
+  const v = window.visualViewport;
+  document.documentElement.style.setProperty("--kb", `${v ? Math.max(0, Math.round(innerHeight - v.height - v.offsetTop)) : 0}px`);
+}
+window.visualViewport?.addEventListener("resize", kbInset);
+window.visualViewport?.addEventListener("scroll", kbInset);
+onBeforeUnmount(() => { window.visualViewport?.removeEventListener("resize", kbInset); window.visualViewport?.removeEventListener("scroll", kbInset); });
+let blurT = 0;
 const editor = useEditor({
+  onFocus: () => { clearTimeout(blurT); editing.value = true; kbInset(); },
+  // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
+  onBlur: () => { clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown }) : formatting({ picture: Shown })), Placeholder.configure({ placeholder: "Write something…" })],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly,
@@ -211,6 +226,52 @@ const TOOLS = doc ? [
   [["link", "Link", "", changeLink, "link"], ...(props.pictures ? [["image", "Add a picture", "", () => picker.value.click()]] : [])],
   [["unformat", "Clear formatting", "", go((c) => c.unsetAllMarks().clearNodes())], ["undo", "Undo", "Ctrl+Z", go((c) => c.undo())], ["redo", "Redo", "Ctrl+Shift+Z", go((c) => c.redo())]],
 ] : [];
+// The phone's bar: the eight things used most, in reach of the thumb. Aa holds the text's look (style, alignment, font,
+// size, colour, highlight and the rest); + holds what goes into the note (lists, table, quote, code, line, link, picture).
+const lookMenu = (e) => pick(e, groups(
+  [null, [
+    { label: "Style", seg: [["Text", (c) => c.setParagraph(), () => styleNow() === "Text"], ...[1, 2, 3].map((l) => [`H${l}`, (c) => c.toggleHeading({ level: l }), () => styleNow() === `Heading ${l}`])].map(([label, fn, on]) => ({ label, on: on(), run: go(fn) })) },
+    { label: "Align", seg: ALIGNS.map(([a, l]) => ({ label: { left: "Left", center: "Centre", right: "Right", justify: "Full" }[a], on: !!ed()?.isActive({ textAlign: a }), run: go((c) => c.setTextAlign(a)) })) },
+  ]],
+  ["Text", [
+    { label: `Font: ${fontNow()}`, icon: "font", items: Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: fontNow() === n ? "check" : "blank", run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) })) },
+    { label: `Size: ${sizeNow() === "Size" ? "Default" : sizeNow()}`, icon: "font", items: [{ label: "Default size", icon: sizeNow() === "Size" ? "check" : "blank", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: ed()?.getAttributes("textStyle").fontSize === z ? "check" : "blank", run: go((c) => c.setFontSize(z)) }))] },
+    { label: "Colour", icon: "textcolor", items: [{ label: "Default colour", icon: "close", run: go((c) => c.unsetColor()) }, ...Object.entries(COLORS).map(([n, v]) => ({ label: n, swatch: v, run: go((c) => c.setColor(v)) }))] },
+    { label: "Highlight", icon: "highlight", items: [{ label: "No highlight", icon: "close", run: go((c) => c.unsetHighlight()) }, ...Object.entries(MARKS).map(([n, v]) => ({ label: n, swatch: v, run: go((c) => c.setHighlight({ color: v })) }))] },
+  ]],
+  ["More", [
+    { label: "Strikethrough", icon: "strike", checked: !!ed()?.isActive("strike"), run: go((c) => c.toggleStrike()) },
+    { label: "Subscript", icon: "sub", checked: !!ed()?.isActive("subscript"), run: go((c) => c.toggleSubscript()) },
+    { label: "Superscript", icon: "sup", checked: !!ed()?.isActive("superscript"), run: go((c) => c.toggleSuperscript()) },
+    { label: "Inline code", icon: "code", checked: !!ed()?.isActive("code"), run: go((c) => c.toggleCode()) },
+    { label: "Clear formatting", icon: "unformat", run: go((c) => c.unsetAllMarks().clearNodes()) },
+  ]],
+));
+const insertMenu = (e) => pick(e, groups(
+  ["Lists", [
+    { label: "Numbered list", icon: "listnum", checked: !!ed()?.isActive("orderedList"), run: go((c) => c.toggleOrderedList()) },
+    inList() && { label: "More indent", icon: "indent", run: () => indent(true) },
+    inList() && { label: "Less indent", icon: "outdent", run: () => indent(false) },
+  ]],
+  ["Add", [
+    { label: "Quote", icon: "quote", checked: !!ed()?.isActive("blockquote"), run: go((c) => c.toggleBlockquote()) },
+    { label: "Code block", icon: "codeblock", checked: !!ed()?.isActive("codeBlock"), run: go((c) => c.toggleCodeBlock()) },
+    { label: inTable() ? "Table" : "Table…", icon: "table", items: inTable() ? null : [2, 3, 4].map((n) => ({ label: `${n} columns`, icon: "table", run: go((c) => c.insertTable({ rows: 3, cols: n, withHeaderRow: true })) })), run: inTable() ? (() => tableMenu({ currentTarget: e.currentTarget, preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0 })) : undefined },
+    { label: "Line across", icon: "hr", run: go((c) => c.setHorizontalRule()) },
+    { label: "Link…", icon: "link", run: changeLink },
+    props.pictures && { label: "Picture…", icon: "image", run: () => picker.value.click() },
+  ]],
+));
+const PHONE_TOOLS = doc ? [[
+  { menu: lookMenu, name: "Text look: style, font, size, colour", icon: "font" },
+  ["bold", "Bold", "", go((c) => c.toggleBold()), "bold"],
+  ["italic", "Italic", "", go((c) => c.toggleItalic()), "italic"],
+  ["underline", "Underline", "", go((c) => c.toggleUnderline()), "underline"],
+  ["list", "Bulleted list", "", go((c) => c.toggleBulletList()), "bulletList"],
+  ["checklist", "Checklist", "", go((c) => c.toggleTaskList()), "taskList"],
+  { menu: insertMenu, name: "Add: list, table, quote, link, picture", icon: "plus" },
+  ["undo", "Undo", "", go((c) => c.undo())],
+]] : [];
 const NOOP_WHY = { outdent: "Put the cursor in a list to change its indent.", indent: "Put the cursor in a list to change its indent." };
 const NOTHING = { undo: "Nothing to undo yet.", redo: "Nothing to redo: you have not undone anything." };
 const why = (icon, offIf) => ((icon === "undo" || icon === "redo") && !editor.value?.can()[icon]() ? NOTHING[icon] : offIf?.() ? NOOP_WHY[icon] ?? "" : "");
@@ -222,8 +283,8 @@ defineExpose({ focus });
 
 <template>
   <div class="nb-edit">
-    <div v-if="!readonly" class="nb-tools" role="toolbar" aria-label="Formatting">
-      <div v-for="(group, i) in TOOLS" :key="i" class="nb-tgroup">
+    <div v-if="!readonly" v-show="!phone || editing" class="nb-tools" :class="{ docked: phone }" role="toolbar" aria-label="Formatting">
+      <div v-for="(group, i) in (phone ? PHONE_TOOLS : TOOLS)" :key="i" class="nb-tgroup">
         <template v-for="(t, j) in group" :key="j">
           <!-- a list: the text shown now (Heading 1, Serif, 16) or an icon, and a small arrow -->
           <button v-if="t.menu" type="button" class="nb-tool nb-tsel" :class="{ ib: !t.text, wide: t.wide, on: t.on?.() }" aria-haspopup="menu" :aria-label="t.text ? `${t.name}: ${t.text()}` : t.name" :data-tip="t.name"

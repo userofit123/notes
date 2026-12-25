@@ -127,7 +127,7 @@ html.frameless body:has(.menu-catch) .nb :is(.n-navhead, .n-lhead, .n-rbar) { -w
 .nb .n-nav .nb-upd { margin-top: auto; }
 /* a phone's note bar keeps to one line: whether it's saved is its icon alone (the words are its tip and for screen
    readers), so Back keeps room for the folder's name */
-.nb.is-phone .nb-state:not(.failed) .nb-state-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* the phone shows the word too (Saved, Saving…): a lone mark was too easy to miss */
 .nb.is-phone .n-rbar .s-back { max-width: 55%; }
 .nb.is-phone .n-rbar { gap: 2px; padding-inline: 12px 4px; }
 /* a narrower window, the folders in a menu: the list is a little wider, and a long folder name moves the buttons
@@ -308,3 +308,84 @@ select.fld-in:disabled { opacity: .6; }
 .nb.is-phone .ib::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: max(100%, 44px); height: max(100%, 44px); translate: -50% -50%; border-radius: 999px; }
 .nb.is-phone .n-search input { height: 44px; }
 .nb.is-phone .nb-side-btn { width: 44px; height: 44px; }
+
+/* ---- the notes list ---- */
+.nb .nb-pullbody { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 100%; }
+/* Pinned and Notes: small headings over the two groups */
+.nb .nb-sechead { display: flex; align-items: center; gap: 6px; padding: 14px 16px 6px; padding-inline-start: calc(var(--rpad, 0px) + 16px);
+  color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); letter-spacing: .02em; list-style: none; }
+.nb .nb-sechead .icon { color: var(--acc); }
+.nb .nb-pinmark { flex: none; margin-inline-start: 6px; color: var(--acc); vertical-align: -2px; }
+/* what a note is (Markdown, locked, encrypted, linked, not on this device), after its time */
+.nb .nb-marks { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding-inline-start: 8px; color: var(--tx2); }
+.nb .nb-mark-t { padding: 1px 5px; border-radius: 5px; font-size: 10.5px; font-weight: var(--fw-medium); letter-spacing: .04em; line-height: 1.4;
+  background: color-mix(in srgb, var(--tx) 8%, transparent); color: var(--tx2); }
+.nb .n-meta { display: flex; align-items: center; gap: 5px; }
+/* the phone's top bar: ☰, the name, ⋮ */
+.nb.stack .n-ltitle { gap: 4px; }
+.nb.stack .n-ltitle h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb .nb-listmore { flex: none; margin-inline-end: -8px; width: 44px; height: 44px; }
+/* the phone's New note: a wide round button at the bottom, in reach of the thumb; its arrow offers the other kinds */
+.nb .nb-fab { position: fixed; z-index: 30; inset-inline-end: calc(var(--sr, 0px) + 16px); bottom: calc(var(--sb, 0px) + 18px);
+  display: flex; align-items: stretch; height: 56px; border-radius: 18px; overflow: hidden;
+  background: var(--accc, var(--acc)); color: var(--onc, #fff); box-shadow: 0 6px 20px -4px color-mix(in srgb, #000 30%, transparent), 0 2px 6px -2px color-mix(in srgb, #000 20%, transparent); }
+.nb .nb-fab button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; transition: background-color var(--d-hover, 120ms) ease, transform 160ms var(--ease-out); -webkit-tap-highlight-color: transparent; }
+.nb .nb-fab button:active { background: color-mix(in srgb, currentColor 12%, transparent); }
+.nb .nb-fab-main { display: flex; align-items: center; gap: 8px; padding-inline: 18px 14px; font-size: 16px; font-weight: var(--fw-medium); }
+.nb .nb-fab-more { width: 44px; display: grid; place-items: center; border-inline-start: 1px solid color-mix(in srgb, currentColor 22%, transparent) !important; }
+.nb .nb-fab .nb-up { rotate: -90deg; }
+.nb .nb-fab:active { transform: scale(.98); }
+.nb.stack .n-items, .nb.stack .nb-tiles { padding-bottom: calc(var(--sb, 0px) + 96px); }
+/* pull to refresh (as in Calendar): the list follows the finger down, the icon turns in the room it leaves */
+.nb .nb-pull { position: absolute; top: 0; left: 50%; z-index: 6; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
+  background: color-mix(in srgb, var(--acc) 12%, var(--bg)); color: var(--acc); box-shadow: 0 0 0 1px var(--ol), 0 6px 18px -6px #0007; pointer-events: none;
+  transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-drawer); }
+.nb .nb-pull.spin .icon { animation: spin .9s linear infinite; }
+.nb.stack .n-list { position: relative; }
+
+/* ---- the phone's sidebar: where the notes are kept on top, folders, then New folder and Files at the foot ---- */
+.nb .nb-where { display: flex; align-items: center; gap: 12px; padding: 4px 4px 12px 6px; margin-bottom: 4px; border-bottom: 1px solid var(--ol); }
+.nb .nb-where-ic { display: grid; place-items: center; width: 38px; height: 38px; flex: none; border-radius: 12px; background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--acc); }
+.nb .nb-where-t { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
+.nb .nb-where-t small { color: var(--tx2); font-size: var(--fs-label); }
+.nb .nb-where-t b { font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb .nb-drawfoot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--ol); display: grid; gap: 2px; }
+.nb .nb-drawact { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; font-size: 15px; text-align: start; cursor: pointer; }
+.nb .nb-drawact .icon { color: var(--tx2); flex: none; }
+.nb .nb-drawact:active { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+.nb .nb-drawer .n-box { min-height: 48px; }
+
+/* ---- a note ---- */
+/* the pin in the note's bar: filled with the accent while the note is pinned */
+.nb .nb-pinbtn.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+/* under the title: where it lives, when it changed, and what it is */
+.nb .nb-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: -2px 0 14px; color: var(--tx2); font-size: var(--fs-small); }
+.nb .nb-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--tx) 7%, transparent); color: var(--tx2); font-size: var(--fs-label); }
+.nb .nb-chip.on { background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--acc); }
+/* the phone's formatting bar: docked just above the keyboard while writing, eight buttons spread across */
+.nb .nb-tools.docked { position: fixed; left: 0; right: 0; top: auto; bottom: var(--kb, 0px); z-index: 35; margin: 0; padding: 4px max(8px, var(--sl, 0px)) calc(4px + (var(--kb, 0px) > 0px ? 0px : var(--sb, 0px)));
+  padding-bottom: 4px; border-bottom: 0; border-top: 1px solid var(--ol); background: color-mix(in srgb, var(--bg) 96%, transparent); }
+.nb .nb-tools.docked .nb-tgroup { flex: 1; justify-content: space-between; }
+.nb .nb-tools.docked .nb-tool { width: 44px; height: 44px; }
+.nb.is-phone .nb-page { padding-bottom: 72px; }
+html.phone .ctx { bottom: var(--kb, 0px); }
+
+/* ---- the phone's settings: a list of pages, then a page on its own with Back ---- */
+.set .set-list { display: grid; gap: 4px; padding: 4px 12px calc(var(--sb, 0px) + 20px); overflow-y: auto; }
+.set .set-row { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 12px; border: 0; border-radius: 14px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.set .set-row:active { background: color-mix(in srgb, var(--acc) 10%, transparent); }
+.set .set-row-ic { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 12px; background: color-mix(in srgb, var(--acc) 13%, transparent); color: var(--acc); }
+.set .set-row-t { flex: 1; min-width: 0; display: grid; gap: 2px; line-height: 1.3; }
+.set .set-row-t b { font-weight: var(--fw-medium); }
+.set .set-row-t small { color: var(--tx2); font-size: var(--fs-small); }
+.set .set-row-c { color: var(--tx2); flex: none; }
+[dir=rtl] .set .set-row-c { transform: scaleX(-1); }
+.set .set-back { margin-inline-start: -6px; }
+html.phone .set .set-split { display: block; }
+/* a folder setting as a row: its name, what it is now, and a tap to change it */
+.srow.nb-pickrow, .nb-pickrow { width: 100%; display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 12px; }
+.nb-pickrow .lbl { flex: 1 1 0; min-width: 0; }
+.nb-pickrow .nb-pickv { display: block; margin-top: 2px; color: var(--acc); font-weight: var(--fw-medium); }
+.nb-pickrow .nb-pickc { flex: none; color: var(--tx2); }
+.nb-pickrow:active { background: color-mix(in srgb, var(--acc) 8%, transparent); }
+html.phone .ctx .ctx-l { white-space: normal; line-height: 1.3; padding-block: 6px; }

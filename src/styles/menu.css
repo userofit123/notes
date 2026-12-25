@@ -58,3 +58,21 @@ html.phone .menu-enter-from.menu-catch, html.phone .menu-leave-to.menu-catch { b
 .ctx hr { border: 0; border-top: 1px solid var(--ol); margin: 5px 4px; }
 /* an item's shortcut, quiet at the end of the row */
 .ctx .ctx-k { flex: none; margin-inline-start: 12px; font: var(--fw-regular) var(--fs-label)/1 var(--font); color: var(--tx2); letter-spacing: .02em; }
+
+/* ---- phones: every menu is a bottom sheet across the screen, with a grabber; swipe it down to close ---- */
+html.phone .ctx { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; min-width: 0; max-width: none;
+  max-height: calc(100dvh - var(--st, 0px) - 48px); padding: 22px 10px calc(var(--sb, 0px) + 10px);
+  border-radius: 22px 22px 0 0; transform-origin: 50% 100%; animation: sheet-in var(--dur-3) var(--ease-drawer); touch-action: pan-y; }
+html.phone .ctx::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px;
+  background: color-mix(in srgb, var(--tx) 22%, transparent); }
+html.phone .ctx.dragging { animation: none; transition: none; }
+html.phone .ctx button { min-height: 50px; padding: 0 14px; gap: 14px; border-radius: 12px; font-size: 16px; }
+html.phone .ctx button .icon { width: 20px; height: 20px; }
+html.phone .ctx .ctx-head { padding: 12px 14px 4px; }
+html.phone .ctx hr { margin: 6px 8px; }
+@keyframes sheet-in { from { transform: translateY(100%); } }
+html.phone .menu-leave-active .ctx { transition: transform calc(var(--dur-3) * .7) var(--ease-drawer); }
+html.phone .menu-leave-to .ctx { transform: translateY(100%); }
+html.phone .menu-leave-to { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { html.phone .ctx { animation: menu-fade var(--dur-1) ease-out; } html.phone .menu-leave-to .ctx { transform: none; opacity: 0; } }
+@keyframes menu-fade { from { opacity: 0; } }

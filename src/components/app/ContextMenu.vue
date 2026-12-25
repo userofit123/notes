@@ -21,28 +21,11 @@ const size = (x) => ({ width: x.offsetWidth, height: x.offsetHeight }); // its l
 const inset = (k) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(k)) || 0;
 const phone = () => document.documentElement.classList.contains("phone");
 
-// On a phone the menu sits across the middle of the screen, never off to one side: centred, near where the finger
-// pressed. A small thing held keeps its menu just above it, or below it, so it stays in
-// sight; otherwise the menu opens just below the finger, or above it when there is no room below; when it fits
-// neither way it is held on the screen (and scrolls inside when taller than the screen). It grows from the finger.
-// Its margins keep clear of the notch and the gesture area.
-function placePhone(r, x, y, anchor) {
-  const T = 8 + inset("--st"), B = innerHeight - 8 - inset("--sb"), G = 12;
-  const left = Math.max(8, Math.round((innerWidth - r.width) / 2));
-  let top, oy;
-  if (anchor && anchor.top - r.height - G >= T) { top = anchor.top - r.height - G; oy = "bottom"; }
-  else if (anchor && anchor.bottom + G + r.height <= B) { top = anchor.bottom + G; oy = "top"; }
-  else if (y + G + r.height <= B) { top = y + G; oy = "top"; }
-  else if (y - G - r.height >= T) { top = y - G - r.height; oy = "bottom"; }
-  else { top = Math.max(T, Math.min(y - r.height / 2, B - r.height)); oy = `${Math.round(Math.max(0, Math.min(y - top, r.height)))}px`; }
-  const ox = `${Math.round(Math.max(0, Math.min(x - left, r.width)))}px`;
-  return { left, top, origin: `${ox} ${oy}` };
-}
 // Open where the pointer is, growing from that corner; flipped to the other side of the pointer when it wouldn't
 // fit. With an anchor (a ⋯ button, or the thing held on a phone), above it and centred, growing from its middle; below
 // it when there's no room above, and at the pointer when there's room on neither side.
 function place(r, x, y, anchor) {
-  if (phone()) return placePhone(r, x, y, anchor);
+  if (phone()) return { left: 0, top: 0, origin: "50% 100%" }; // a bottom sheet (menu.css): its place is set there
   const M = 8, T = M, B = innerHeight - M;
   if (anchor) {
     const left = Math.max(M, Math.min(anchor.left + anchor.width / 2 - r.width / 2, innerWidth - r.width - M));
@@ -85,18 +68,16 @@ async function backOut(k) {
   slide.value = "out";
   sub.value = null;
   await nextTick();
-  if (el.value && was) pos.value = { ...stay(size(el.value), was), origin: pos.value.origin };
+  if (el.value && was && !phone()) pos.value = { ...stay(size(el.value), was), origin: pos.value.origin };
   el.value?.querySelector(`[data-n="${k}"]`)?.focus({ preventScroll: true });
 }
 const inPlace = computed(() => !!sub.value?.inPlace);
 async function openSub(n, btn, focus = false) {
   const it = menu.items[n];
   if (phone()) {
-    const was = el.value && { top: pos.value.top, bottom: pos.value.top + el.value.offsetHeight };
     slide.value = "in";
     sub.value = { n, items: it.items, inPlace: true };
     await nextTick();
-    if (el.value && was) pos.value = { ...stay(size(el.value), was), origin: pos.value.origin };
     el.value?.querySelector("button")?.focus({ preventScroll: true });
     return;
   }
@@ -186,6 +167,31 @@ function keys(e, inSub) {
   }
 }
 const outsideMenu = () => { if (!justOpened()) closeMenu(); };
+// Phone: the sheet follows a finger dragging it down (only from its top, or when its list is scrolled to the top),
+// and closes on a flick or past a third of its height.
+let drag = null;
+function sheetDown(e) {
+  if (!phone() || drag || (e.pointerType === "mouse")) return;
+  drag = { id: e.pointerId, y: e.clientY, t: performance.now(), dy: 0, on: false };
+}
+function sheetMove(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dy = e.clientY - drag.y;
+  if (!drag.on) {
+    if (dy < 8) { if (dy < -8) drag = null; return; }
+    if (el.value.scrollTop > 0) { drag = null; return; }
+    drag.on = true; el.value.classList.add("dragging"); el.value.setPointerCapture?.(e.pointerId);
+  }
+  drag.dy = Math.max(0, dy);
+  el.value.style.transform = `translateY(${drag.dy}px)`;
+}
+function sheetUp(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { dy, t, on } = drag; drag = null;
+  if (!on) return;
+  el.value.classList.remove("dragging"); el.value.style.transform = "";
+  if (dy > el.value.offsetHeight / 3 || dy / Math.max(1, performance.now() - t) > 0.11) closeMenu();
+}
 useBack(() => menu.open, closeMenu);
 </script>
 
@@ -193,7 +199,7 @@ useBack(() => menu.open, closeMenu);
   <Transition name="menu">
     <div v-if="menu.open" class="menu-catch" @pointerdown="downOutside = true" @click="clickOutside" @contextmenu.prevent="outsideMenu">
       <div ref="el" :key="menu.at" class="ctx glass-pop" :class="slide && 'ctx-slide-' + slide" :style="{ left: pos.left + 'px', top: pos.top + 'px', '--menu-origin': pos.origin }"
-           role="menu" tabindex="-1" aria-orientation="vertical" @pointerdown.stop="armed = true" @keydown="keys($event, false)">
+           role="menu" tabindex="-1" aria-orientation="vertical" @pointerdown.stop="armed = true; sheetDown($event)" @pointermove="sheetMove" @pointerup="sheetUp" @pointercancel="sheetUp" @keydown="keys($event, false)">
         <template v-for="(it, n) in inPlace ? [{ label: 'Back', back: true }, '-', ...sub.items] : menu.items" :key="(inPlace ? 's' : '') + n">
           <hr v-if="it === '-'" />
           <!-- a group's heading: what the rows under it act on -->
