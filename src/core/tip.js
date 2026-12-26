@@ -48,7 +48,10 @@ function place(t) {
   const r = t.getBoundingClientRect(), b = tip.getBoundingClientRect();
   const W = innerWidth, H = innerHeight;
   let side = "top";
-  if (r.top - b.height - GAP < EDGE) side = r.bottom + b.height + GAP <= H - EDGE ? "bottom"
+  // a tip under the app's top bar opens below its button rather than over the top bar's path and search
+  const bar = t.closest(".nb-top") ? null : document.querySelector(".nb.desk > .nb-top")?.getBoundingClientRect();
+  const ceiling = Math.max(EDGE, bar && r.top >= bar.bottom - 1 ? bar.bottom : EDGE);
+  if (r.top - b.height - GAP < ceiling) side = r.bottom + b.height + GAP <= H - EDGE ? "bottom"
     : r.right + b.width + GAP <= W - EDGE ? "right" : "left";
   let x, y;
   if (side === "top" || side === "bottom") {
@@ -133,7 +136,7 @@ addEventListener("pointerdown", (ev) => { held = ev.pointerType !== "touch"; if 
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => (held = false), true);
 // let go where this page doesn't hear it (outside the window, over an app's frame): the next move without a button says so
 addEventListener("pointermove", (ev) => { if (held && ev.buttons === 0) held = false; }, true);
-addEventListener("keydown", (ev) => { if (ev.key === "Escape" && target) hide(true, true); }, true);
+addEventListener("keydown", (ev) => { if (target && ev.key !== "Tab" && ev.key !== "Shift") hide(true, true); }, true); // a shortcut or typing: the tip goes (it hid the path above it)
 addEventListener("scroll", () => { if (target) hide(true); }, true);
 addEventListener("blur", () => { held = false; hide(true); });
 addEventListener("resize", () => hide(true));
