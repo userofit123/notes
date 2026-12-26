@@ -870,7 +870,6 @@ html.frameless .nb.desk:not(.float) .nb-here { margin-inline-end: max(8px, calc(
 /* R2: New note and its arrow are one control: one pill, one fill, a thin line between the two halves */
 .nb-top .nb-newbtn { display: inline-flex; align-items: stretch; height: 36px; border-radius: var(--r-ctl, 999px); overflow: hidden; background: var(--acc); box-shadow: var(--btn-sh, none); isolation: isolate; }
 .nb-top .nb-newbtn > .btn.filled { height: 100%; margin: 0; border-radius: 0 !important; box-shadow: none; background: transparent; }
-.nb-top .nb-newbtn > .btn.filled:hover { background: color-mix(in srgb, var(--on) 12%, transparent); }
 .nb-top .nb-newbtn > .nb-newmore { position: relative; margin: 0; width: 34px; }
 .nb-top .nb-newbtn > .nb-newmore::before { content: ""; position: absolute; inset-inline-start: 0; top: 9px; bottom: 9px; width: 1px; background: color-mix(in srgb, var(--on) 35%, transparent); }
 html[data-rad=soft] .nb-top .nb-newbtn, html[data-rad=sharp] .nb-top .nb-newbtn { border-radius: var(--r-ctl); }
@@ -983,3 +982,24 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .nb-trow .nb-tacts { transition: opacity 90ms var(--ease-out) 0ms; }
 .nb-trow:is(:hover, :has(:focus-visible)) .nb-tfold .n-count { visibility: visible; opacity: 0; transition-delay: 0ms; }
 .nb-trow:is(:hover, :has(:focus-visible)) .nb-tacts { transition-delay: 90ms; }
+/* N-1: no note open: the hello and its "Lately" list stay inside the note's pane (a long title is cut, the times show) */
+.nb-hello { grid-template-columns: minmax(0, 1fr); max-width: 100%; box-sizing: border-box; }
+.nb-lately { min-width: 0; max-width: 100%; justify-self: stretch; }
+.nb-lately-b { min-width: 0; max-width: 100%; }
+/* N-3: New note is one control on hover too: the whole pill takes one light tint (7%), both halves stay clear, the line
+   between them stays; a press darkens only the part pressed, a little */
+.nb-top .nb-newbtn { transition: background-color var(--d-hover) ease; }
+@media (hover: hover) and (pointer: fine) { .nb-top .nb-newbtn:hover { background: color-mix(in srgb, var(--acc) 93%, var(--on) 7%); } }
+.nb-top .nb-newbtn > .btn.filled, .nb-top .nb-newbtn > .btn.filled:hover, .nb-top .nb-newbtn > .btn.filled:focus-visible { background: transparent !important; filter: none !important; }
+.nb-top .nb-newbtn > .btn.filled:active { background: color-mix(in srgb, #000 8%, transparent) !important; transform: none; }
+.nb-top .nb-newbtn > .btn.filled:focus-visible { outline: 2px solid var(--on); outline-offset: -4px; }
+/* N-2: with the count under the name, the pair is as wide as the count at least: nothing in the row is drawn over it.
+   The explorer beside a note, still short of room (tightest): the way up and the sort go (the path above and its ⋮ have them) */
+.nb.desk .nb-lhead-d.tighter .nb-ltt { min-width: min-content; }
+.nb.desk .nb-lhead-d.tighter .nb-lname { min-width: 0; }
+.nb.desk.browse .nb-lhead-d.tightest :is(.nb-up, .nb-sortbtn) { display: none; }
+/* rows drawn in steps (N-4) come in as part of the list, not each with its own entrance */
+.n-items.ramp > *, .nb-tree.ramp > * { transition: none !important; animation: none !important; }
+/* a window just over the narrow size: the search box gives up a little width (it stays centred), so where you are
+   reads whole before any of its names is cut */
+.nb.desk:not(.float) .nb-top { grid-template-columns: auto minmax(0, 1fr) minmax(200px, min(440px, calc(100vw - 660px))) minmax(0, 1fr); }

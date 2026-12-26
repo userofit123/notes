@@ -146,6 +146,7 @@ const lvl = computed(() => { const l = win.nlevel === 2 && !note.value ? 1 : win
 // Explorer, one (the folders and notes as tiles, filling the room until a note is opened beside them). Hidden, the
 // whole sidebar goes. Search results always show beside it.
 const hideSide = computed(() => desk.value && !overlay.value && sideHidden.value);
+const listLive = computed(() => !desk.value || shows(1) || gliding.value);
 const shows = (lv) => (props.solo ? lv === 2 : stack.value ? (lv === 0 ? drawer.value : lvl.value === lv)
   : lv === 0 ? (overlay.value ? drawer.value : !hideSide.value && !browse.value)
   : lv === 1 ? (!!q.value.trim() || (tree.value ? false : !hideSide.value))
@@ -434,6 +435,8 @@ function folderMenu(e, f, opts) {
 }
 // the explorer's own ⋮ (when it's narrow beside a note): what its row has no room for
 const explorerMenu = (e) => openMenu(e, [
+  !q.value.trim() && !pinnedBox.value && { label: "Sort by", icon: "sort", items: Object.entries(sortLabel).map(([k, l]) => ({ label: l, icon: sortBy.value === k ? "check" : "blank",
+    run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })) },
   (!inFolder.value || canHold(inFolder.value)) && { label: inFolder.value ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder() },
   inFolder.value && { label: "This folder…", icon: "folder", items: [
     { label: "Move to…", icon: "folder", run: () => moveFolderTo(folderOf(inFolder.value)) },
@@ -500,20 +503,37 @@ const sections = computed(() => {
 // the sections as one flat list of rows, each with a key that stays the same whichever section it's in, so a search
 // moves rows rather than replacing them (TransitionGroup)
 const noteRowsAll = computed(() => sections.value.flatMap((sec) => [...(sec.head ? [{ key: "h-" + sec.head, head: sec.head }] : []), ...sec.notes.map((n) => ({ key: n.id, n, pinSec: sec.head === "Pinned" || pinnedBox.value }))]));
-// (D-1) a long list is drawn in steps: the first rows at once, more as it's scrolled near its end
-const STEP = 120;
-const shownRows = ref(STEP);
-watch(() => [boxKey.value, q.value], () => { shownRows.value = STEP; });
+// (D-1, N-4) Long lists (the list, the explorer's tiles, the tree) are drawn in steps: a screenful first, then the rest
+// up to STEP once the panes stop moving, then more as they're scrolled near their end (a marker row). So opening
+// a folder or switching views never makes one long frame, and the panes' glide stays smooth.
+const STEP = 120, FIRST = 24;
+function paged(reset) {
+  const shown = ref(STEP), more = ref(null), ramping = ref(false);
+  let raf = 0, seen = null;
+  const ramp = () => {
+    cancelAnimationFrame(raf);
+    shown.value = FIRST; ramping.value = true;
+    // the rest in one step once the panes have stopped moving: a list that moves its rows measures every row each
+    // time it's drawn, so drawing it again on each frame of the glide is what made the long frames
+    let calm = 0;
+    const go = () => { if (gliding.value) calm = 0; else if (++calm > 1) { shown.value = Math.min(STEP, shown.value + 32); if (shown.value >= STEP) { requestAnimationFrame(() => { ramping.value = false; }); return; } } raf = requestAnimationFrame(go); };
+    raf = requestAnimationFrame(go);
+  };
+  watch(reset, ramp);
+  watch(more, (el) => {
+    seen?.disconnect();
+    if (!el) return;
+    seen = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) shown.value += STEP; }, { rootMargin: "600px 0px" });
+    seen.observe(el);
+  });
+  onUnmounted(() => { seen?.disconnect(); cancelAnimationFrame(raf); });
+  return { shown, more, ramp, ramping };
+}
+const rowsPage = paged(() => [boxKey.value, q.value, view.value, listLive.value]);
+const shownRows = rowsPage.shown, moreEl = rowsPage.more, rowsRamping = rowsPage.ramping;
+const tilesPage = paged(() => [boxKey.value, q.value, view.value, listLive.value]);
+const tilesShown = tilesPage.shown, tilesMore = tilesPage.more;
 const noteRows = computed(() => noteRowsAll.value.slice(0, shownRows.value));
-const moreEl = ref(null);
-let moreSeen = null;
-watch(moreEl, (el) => {
-  moreSeen?.disconnect();
-  if (!el) return;
-  moreSeen = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) shownRows.value += STEP; }, { rootMargin: "600px 0px" });
-  moreSeen.observe(el);
-});
-onUnmounted(() => moreSeen?.disconnect());
 // What a note is, at a glance: small marks after its time (each with words for screen readers)
 function marks(n) {
   const out = [];
@@ -941,6 +961,8 @@ const treeRows = computed(() => {
   for (const n of notesIn(null)) out.push({ k: "n", id: n.id, n, lvl: 0 });
   return out;
 });
+const treePage = paged(() => [view.value, sideHidden.value]);
+const treeShown = treePage.shown, treeMore = treePage.more;
 async function treePick(f) {
   const was = inFolder.value === f.id;
   keepDrawer = drawer.value;
@@ -1093,7 +1115,7 @@ watch([lheadW, () => boxName.value, () => !!q.value.trim(), () => countText.valu
 watch([lheadLevel, lheadW, () => boxName.value, () => countText.value, () => view.value], () => {
   const el = lheadEl.value; if (!el) return;
   const over = el.scrollWidth > el.clientWidth + 1 || isCut(el.querySelector(".nb-lname"));
-  if (over && lheadLevel.value < 2) lheadLevel.value++;
+  if (over && lheadLevel.value < (browse.value ? 3 : 2)) lheadLevel.value++;
 }, { flush: "post" });
 watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(([e]) => { lheadW.value = Math.round(e.contentRect.width); }); lheadRo.observe(el); } });
 onUnmounted(() => lheadRo?.disconnect());
@@ -1172,8 +1194,8 @@ function onKey(e) {
       <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>{{ tree ? "Notes" : "Folders" }}</span>
         <span class="nb-navsec-acts"><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add('rich', null)"><Icon name="plus" :size="17" /></button><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></span></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
-      <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" role="tree" aria-label="Folders and notes">
-        <li v-for="r in treeRows" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
+      <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" :class="{ ramp: treePage.ramping.value }" role="tree" aria-label="Folders and notes">
+        <li v-for="r in treeRows.slice(0, treeShown)" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
           <button v-if="r.k === 'p'" class="nb-tpin" role="treeitem" :aria-level="1" :aria-expanded="r.open" :aria-label="`Pinned notes, ${pinnedCount}`" @click="treeToggle('pinned')">
             <span>Pinned</span><span class="nb-tpin-n">{{ pinnedCount }}</span><Icon name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
           </button>
@@ -1191,6 +1213,7 @@ function onKey(e) {
           <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @contextmenu="noteMenu($event, r.n)">
             <Icon :name="shut(r.n) ? 'lock' : 'file'" :size="15" /><bdi>{{ titleOf(r.n) }}</bdi><Icon v-if="r.n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="r.n.type === 'plain'" class="nb-mark-t">MD</span></button>
         </li>
+        <li v-if="treeRows.length > treeShown" key="tree-more" ref="treeMore" class="n-more-row" role="none" aria-hidden="true"></li>
       </TransitionGroup>
       <template v-for="{ f, lvl } in (tree ? [] : navRows)" :key="f.id">
           <div class="n-src nb-fold" :class="[{ sub: lvl }, rowCls(f.id)]" :style="{ '--lvl': lvl }" v-bind="{ ...dropProps(f.id, true), ...longPress((e) => folderMenu(e, f)) }" @contextmenu="folderMenu($event, f)">
@@ -1228,7 +1251,7 @@ function onKey(e) {
       <div v-if="stack" class="nb-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <div ref="pullBody" class="nb-pullbody" :style="bodyShift">
       <!-- a computer: the list's own row, plain text with its buttons: what it is, how many, the order, the folder's menu -->
-      <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadLevel >= 1, tighter: lheadLevel >= 2 }">
+      <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadLevel >= 1, tighter: lheadLevel >= 2, tightest: lheadLevel >= 3 }">
         <!-- the explorer is the whole sidebar: its own row has the view switch, a way up, and (at its end) Files and Settings -->
         <div v-if="browse" class="seg nb-viewseg nb-viewseg-x" role="radiogroup" aria-label="Sidebar">
           <button v-for="[v, ic, tip] in VIEWS" :key="v" role="radio" :class="{ on: view === v }" :aria-checked="view === v" :aria-label="tip.split(':')[0]" :data-tip="tip" @click="switchView(v)"><Icon :name="ic" :size="15" /></button>
@@ -1276,7 +1299,9 @@ function onKey(e) {
       </div>
       <!-- encrypted notes from another device, and this one doesn't have the key yet -->
       <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
-      <div v-if="!notebook.loaded || (notebook.firstPull && !list.length && !subList.length)" class="n-wait w-loading" aria-label="Loading notes" role="status"><span v-for="i in 4" :key="i" class="sk" /></div>
+      <!-- (N-4) the list's pane hidden: its rows aren't kept (they come back in steps when it shows again) -->
+      <div v-if="!listLive" class="nb-listgone" aria-hidden="true" />
+      <div v-else-if="!notebook.loaded || (notebook.firstPull && !list.length && !subList.length)" class="n-wait w-loading" aria-label="Loading notes" role="status"><span v-for="i in 4" :key="i" class="sk" /></div>
       <!-- the browser: the folders in here, then the notes, as tiles -->
       <div v-else-if="browse && (subList.length || list.length)" class="nb-tiles">
         <h3 v-if="subList.length" class="nb-tsec"><Icon name="folder" :size="13" />Folders</h3>
@@ -1287,7 +1312,7 @@ function onKey(e) {
           </button>
         </div>
         <h3 v-if="subList.length && list.length" class="nb-tsec"><Icon name="file" :size="13" />Notes</h3>
-        <div v-for="n in list" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
+        <div v-for="n in list.slice(0, tilesShown)" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
             <span class="nb-tile-n"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span class="nb-tile-b" dir="auto">{{ n.thin || shut(n) ? "" : snippet(n) }}</span>
@@ -1295,8 +1320,9 @@ function onKey(e) {
               <span v-if="marks(n).length" class="nb-marks"><template v-for="m in marks(n)" :key="m.label"><span v-if="m.text" class="nb-mark-t" :aria-label="m.label">{{ m.text }}</span><Icon v-else :name="m.icon" :size="13" :aria-label="m.label" /></template></span></span>
           </button>
         </div>
+        <div v-if="list.length > tilesShown" ref="tilesMore" class="nb-tile-more" aria-hidden="true" />
       </div>
-      <component :is="rowMotion ? TransitionGroup : 'ul'" v-else-if="list.length || subList.length" :key="boxKey" v-bind="rowMotion ? { tag: 'ul', name: rowMotion } : {}" class="n-items" :data-fdir="fdir">
+      <component :is="rowMotion ? TransitionGroup : 'ul'" v-else-if="list.length || subList.length" :key="boxKey" v-bind="rowMotion ? { tag: 'ul', name: rowMotion } : {}" class="n-items" :class="{ ramp: rowsRamping }" :data-fdir="fdir">
         <li v-if="subList.length" key="h-folders" class="nb-sechead" role="presentation"><Icon name="folder" :size="13" />Folders</li>
         <li v-for="f in subList" :key="f.id" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
           <button class="n-item nb-subrow" :class="rowCls(f.id)" v-bind="{ ...dropProps(f.id), ...dragProps(f) }" @click="pick(f.id)">
