@@ -112,3 +112,6 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
 .area-set { display: flex; flex: 1 1 260px; flex-wrap: wrap; gap: 6px; align-items: center; }
 .area-set input { flex: 1 1 10em; min-width: 0; }
 .area-err { flex: 1 1 100%; color: var(--tx2); font-size: var(--fs-small); }
+/* M-20: straight hairlines between rows (a border on a rounded row curved up at both ends) */
+.set .set-row + .set-row { border-top: 0; position: relative; }
+.set .set-row + .set-row::before { content: ""; position: absolute; inset-inline: 12px; top: 0; height: 1px; background: var(--ol); }

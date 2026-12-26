@@ -37,19 +37,24 @@ export const justOpened = () => Date.now() - menu.at < 700;
 // Long press (touch) opens the same menu as a right click, with a small tap of the phone's vibration.
 // A finger is never quite still: it may drift 10px before the press counts as a move instead.
 export function longPress(fn, ms = 500) {
-  let t, x = 0, y = 0;
+  // The timer, where the finger went down and whether the hold opened its menu are kept on the element: the page may
+  // draw this again during the hold, which makes new handlers (they'd lose a timer kept here)
   return {
     onTouchstart: (e) => {
+      const el = e.currentTarget;
       // a second finger (a pinch) is no hold: without this its timer would replace the first one's, which then
       // could no longer be stopped
-      clearTimeout(t);
+      clearTimeout(el._lpT); delete el.dataset.held;
       if (e.touches.length !== 1) return;
       const p = e.touches[0];
-      x = p.clientX; y = p.clientY;
-      const at = e.currentTarget?.getBoundingClientRect?.();
-      t = setTimeout(() => { haptic(); fn({ clientX: p.clientX, clientY: p.clientY, at, target: e.target, preventDefault() {}, stopPropagation() {} }); }, ms);
+      el._lpAt = [p.clientX, p.clientY];
+      const at = el.getBoundingClientRect?.();
+      el._lpT = setTimeout(() => { el.dataset.held = "1"; haptic(); fn({ clientX: p.clientX, clientY: p.clientY, at, target: e.target, preventDefault() {}, stopPropagation() {} }); }, ms);
     },
-    onTouchend: () => clearTimeout(t),
-    onTouchmove: (e) => { const p = e.touches[0]; if (Math.hypot(p.clientX - x, p.clientY - y) > 10) clearTimeout(t); },
+    // (M-13) a hold that opened its menu isn't also a tap when the finger lifts (the round + made a note then)
+    onTouchend: (e) => { const el = e.currentTarget; clearTimeout(el._lpT); if (el.dataset.held && e.cancelable) e.preventDefault(); },
+    onTouchcancel: (e) => clearTimeout(e.currentTarget._lpT),
+    onClickCapture: (e) => { const el = e.currentTarget; if (el.dataset.held) { delete el.dataset.held; e.preventDefault(); e.stopPropagation(); } },
+    onTouchmove: (e) => { const el = e.currentTarget, p = e.touches[0], [x, y] = el._lpAt ?? [p.clientX, p.clientY]; if (Math.hypot(p.clientX - x, p.clientY - y) > 10) clearTimeout(el._lpT); },
   };
 }

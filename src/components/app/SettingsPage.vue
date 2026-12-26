@@ -71,7 +71,13 @@ useBack(() => true, () => emit("close"));
 // A phone shows the pages as a list first (each with its name and what it holds), and a page on its own with Back.
 const home = ref(phone.value && !props.tab);
 useBack(() => phone.value && !home.value, () => (home.value = true));
-function openPage(id) { pick(id); home.value = false; }
+function openPage(id) { pick(id); moved.value = true; home.value = false; }
+// (M-3) on the phone a page pushes in from the right and Back slides the list in from the left, as a note does;
+// nothing slides when Settings itself opens (the sheet does that). Elsewhere a page change fades the new page in.
+const moved = ref(false);
+watch(home, () => { moved.value = true; });
+watch(tab, () => { if (phone.value) return; nextTick(() => body.value?.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+  { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 120 : 180 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 0), easing: "cubic-bezier(.23, 1, .32, 1)" })); });
 // Back goes to the tab you were on before, then closes Settings.
 useBackTrail(() => tab.value, () => tab.value, (t) => pick(t));
 const box = ref(null), body = ref(null);
@@ -108,14 +114,14 @@ function navKey(e) {
         <button class="ib sm" aria-label="Close settings" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
       <!-- the phone's list of pages -->
-      <nav v-if="phone && home" class="set-list" aria-label="Settings">
+      <nav v-if="phone && home" class="set-list" :class="{ 'set-back-in': moved }" aria-label="Settings">
         <button v-for="t in TABS" :key="t.id" type="button" class="set-row" @click="openPage(t.id)">
           <span class="set-row-ic"><Icon :name="t.icon" :size="19" /></span>
           <span class="set-row-t"><b>{{ t.label }}</b><small>{{ t.about }}</small></span>
           <Icon name="chevron" :size="16" class="set-row-c" />
         </button>
       </nav>
-      <div v-else class="set-split">
+      <div v-else class="set-split" :class="{ 'set-page-in': moved && phone }">
         <nav v-if="!phone" v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey" @wheel="navWheel">
           <template v-for="t in TABS" :key="t.id">
             <button :id="`set-tab-${t.id}`" role="tab" type="button" class="set-navb" :class="{ on: tab === t.id }"

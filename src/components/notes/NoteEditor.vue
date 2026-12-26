@@ -200,7 +200,9 @@ const markItems = () => [{ label: "No highlight", icon: "close", run: go((c) => 
 const markMenu = (e) => pick(e, markItems());
 const ALIGNS = [["left", "Align left", "alignleft", "Ctrl+Shift+L"], ["center", "Centre", "aligncenter", "Ctrl+Shift+E"], ["right", "Align right", "alignright", "Ctrl+Shift+R"], ["justify", "Justify", "alignjust", "Ctrl+Shift+J"]];
 const alignNow = () => ALIGNS.find(([a]) => ed()?.isActive({ textAlign: a }))?.[2] ?? "alignleft";
-const alignItems = () => ALIGNS.map(([a, l, i, k]) => ({ label: l, icon: i, hint: key(k), checked: ed()?.isActive({ textAlign: a }), run: go((c) => c.setTextAlign(a)) }));
+// (M-23) text with no alignment of its own reads as left-aligned, so Left is marked for it
+const alignSet = () => { const e = ed(); return ALIGNS.map(([a]) => a).find((a) => a !== "left" && e?.isActive({ textAlign: a })) ?? "left"; };
+const alignItems = () => { const now = alignSet(); return ALIGNS.map(([a, l, i, k]) => ({ label: l, icon: i, hint: key(k), checked: a === now, run: go((c) => c.setTextAlign(a)) })); };
 const alignMenu = (e) => pick(e, alignItems());
 const inTable = () => !!ed()?.isActive("table");
 const tableItems = () => (inTable() ? [
@@ -278,7 +280,7 @@ const moreMenu = (e) => pick(e, hidden.value.map((t) => (t.menu ? { label: t.nam
 const lookMenu = (e) => pick(e, groups(
   [null, [
     { label: "Style", seg: [["Text", (c) => c.setParagraph(), () => styleNow() === "Text"], ...[1, 2, 3].map((l) => [`H${l}`, (c) => c.toggleHeading({ level: l }), () => styleNow() === `Heading ${l}`])].map(([label, fn, on]) => ({ label, on: on(), run: go(fn) })) },
-    { label: "Align", seg: ALIGNS.map(([a, l]) => ({ label: { left: "Left", center: "Centre", right: "Right", justify: "Full" }[a], on: !!ed()?.isActive({ textAlign: a }), run: go((c) => c.setTextAlign(a)) })) },
+    { label: "Align", seg: ALIGNS.map(([a, l]) => ({ label: { left: "Left", center: "Centre", right: "Right", justify: "Full" }[a], on: alignSet() === a, run: go((c) => c.setTextAlign(a)) })) },
   ]],
   ["Text", [
     { label: `Font: ${fontNow()}`, icon: "font", items: Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: fontNow() === n ? "check" : "blank", run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) })) },

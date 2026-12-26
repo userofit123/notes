@@ -301,7 +301,7 @@ select.fld-in:disabled { opacity: .6; }
 .nb-fade-enter-from, .nb-fade-leave-to { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
   .nb-drawer-enter-from, .nb-drawer-leave-to, :root[dir=rtl] :is(.nb-drawer-enter-from, .nb-drawer-leave-to) { translate: 0 0; opacity: 0; }
-  .nb-drawer-enter-active, .nb-drawer-leave-active { transition: opacity 160ms ease-out; }
+  .nb-drawer-enter-active, .nb-drawer-leave-active { transition: opacity var(--d-s) var(--ease-out); }
 }
 
 /* Phone: every icon button is a 44px touch target; the drawn circle stays its size, the area around it takes the tap */
@@ -535,7 +535,7 @@ body:has(.nb-resize.on) { cursor: col-resize; user-select: none; }
 .nb.desk .n-nav.nb-drawer-enter-active { transition: translate var(--dur-3) var(--ease-drawer); }
 .nb.desk .n-nav.nb-drawer-leave-active { transition: translate calc(var(--dur-3) * .7) var(--ease-drawer); }
 @media (prefers-reduced-motion: reduce) {
-  .nb.desk .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: opacity 160ms ease-out; }
+  .nb.desk .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: opacity var(--d-s) var(--ease-out); }
 }
 /* The phone's update bar along the bottom (UpdateNotice.vue, which says its height as --upd-bar-h): New note moves up
    over it, so neither covers the other, and the list leaves room for both */
@@ -713,3 +713,67 @@ html.vt-side::view-transition-new(nb-nav) { animation: nb-nav-in calc(280ms * va
   .nbl-move, .nb-tab-move { transition: none; }
 }
 @keyframes nb-fade-in { from { opacity: 0; } }
+/* M-2: the dim behind the sidebar fades in and out with it (its own opacity, used while swiping, had won over the fade) */
+.nb .nb-scrim.nb-fade-enter-from, .nb .nb-scrim.nb-fade-leave-to { opacity: 0; }
+.nb .nb-scrim.nb-fade-enter-active { transition: opacity var(--dur-3) var(--ease-drawer); }
+.nb .nb-scrim.nb-fade-leave-active { transition: opacity calc(var(--dur-3) * .7) var(--ease-drawer); }
+
+/* ===== phone QA round 1 (mobile-tasks.md) ===== */
+/* M-9: the list keeps a pull to itself: the browser doesn't stretch or scroll the page under it */
+.nb.stack .n-list { overscroll-behavior-y: contain; }
+/* M-10: the list behind a note being opened dims as it's covered, and doesn't vanish before it is */
+.panes.stack.nb .m-push-fwd-leave-to { opacity: .4; }
+.panes.stack.nb .m-push-back-enter-from { opacity: .4; }
+/* M-11: a press shows at once on rows (notes, folders, the sidebar), only where a finger rests, not while scrolling */
+.nb :is(.n-item, .n-box, .nb-tfold, .nb-tnote) { transition: background-color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
+.nb :is(.n-item, .n-box, .nb-tfold, .nb-tnote):active { transform: scale(.985); }
+html.phone .nb :is(.n-item, .n-box):active { background: color-mix(in srgb, var(--acc) 10%, transparent); }
+/* M-12: one bar height on every phone screen (the list's bar was 5px taller than a note's) */
+.nb.is-phone .n-lhead { min-height: var(--nb-bar); padding-block: 0; align-content: center; }
+/* M-14: room between a note's title and the line under it */
+.nb .nb-info { margin-top: 8px; }
+/* M-15: section headings start where the rows' text starts */
+.nb .nb-sechead { padding-inline-start: calc(var(--rpad, 0px) + 10px); }
+.nb .nb-sechead .icon { margin-inline-start: 0; }
+/* M-16: no pin mark inside the Pinned section (the heading says it); elsewhere the mark stays visible however long the title */
+.nb .n-item .n-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nb .n-item .n-title bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb .n-item .n-title .nb-pinmark { flex: none; }
+.nb .n-items.in-pinned .nb-pinmark, .nb .n-item.in-pinned .nb-pinmark { display: none; }
+/* M-17: on a phone, one column for the counts; the ⋮ only on the folder that's open (a hold opens the menu on any) */
+.nb.stack .nb-fold:not(:has(> .n-box.on)) > .n-more { display: none; }
+.nb.stack .nb-fold > .n-box { padding-inline-end: calc(var(--chev) + 16px); }
+.nb.stack .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: calc(var(--chev) + 16px); }
+.nb.stack .nb-fold:has(> .nb-twist):has(> .n-box.on) > .n-box { padding-inline-end: calc(var(--chev) * 2 + 16px); }
+.nb.stack .nb-fold:not(:has(> .n-box.on)) > .nb-twist { inset-inline-end: 6px; }
+.nb.stack .n-boxes > .n-box { padding-inline-end: calc(var(--chev) + 16px); }
+.nb.stack .nb-drawact { padding-inline-start: 10px; }
+/* M-19: on a phone, sheets, menus, dialogs and notices are solid enough that nothing behind them can be read */
+html.phone { --pop: color-mix(in srgb, var(--bg) 97%, transparent); }
+html.phone .toast { background: color-mix(in srgb, var(--bg) 97%, transparent); }
+html.phone .ask-catch { background: color-mix(in srgb, #000 45%, transparent); }
+/* M-21: a folder in a folder reads as a folder, not as something switched off */
+.nb .nb-subrow .n-title { color: var(--tx); font-weight: var(--fw-medium); }
+/* M-22: one clear first step in an empty list */
+.nb .n-empty-go .btn.ghost .icon { color: inherit; }
+/* M-6: on the phone, a folder inside pushes in from the right and going back up slides in from the left (as a note
+   does); another folder from the sidebar comes in in place */
+@keyframes nb-fold-in { from { opacity: 0; transform: translateX(24%); } }
+@keyframes nb-fold-out { from { opacity: 0; transform: translateX(-12%); } }
+.nb.stack .n-list .n-items { animation: nb-list-in var(--d-m) var(--ease-out); }
+.nb.stack .n-list .n-items[data-fdir="in"] { animation: nb-fold-in var(--d-l) var(--ease-drawer); }
+.nb.stack .n-list .n-items[data-fdir="out"] { animation: nb-fold-out var(--d-l) var(--ease-drawer); }
+:root[dir=rtl] .nb.stack .n-list .n-items[data-fdir="in"] { animation-name: nb-fold-in-rtl; }
+@keyframes nb-fold-in-rtl { from { opacity: 0; transform: translateX(-24%); } }
+@media (prefers-reduced-motion: reduce) { .nb.stack .n-list .n-items, .nb.stack .n-list .n-items[data-fdir] { animation-name: nb-fade-in; } }
+/* M-7: the phone's List and Tiles cross-fade into each other */
+html.vt-fade::view-transition-old(root) { animation: nb-vt-out calc(160ms * var(--motion-scale, 1)) var(--ease-out) both; }
+html.vt-fade::view-transition-new(root) { animation: nb-vt-in calc(240ms * var(--motion-scale, 1)) var(--ease-out) both; }
+@keyframes nb-vt-out { to { opacity: 0; } }
+@keyframes nb-vt-in { from { opacity: 0; transform: scale(.985); } }
+/* M-8: the Pinned mark by a note's title comes and goes from 95%, not from nothing */
+.nb-chip-enter-active { transition: opacity var(--d-s) var(--ease-out), transform var(--d-s) var(--ease-out); }
+.nb-chip-leave-active { transition: opacity var(--d-xs) var(--ease-out), transform var(--d-xs) var(--ease-out); }
+.nb-chip-enter-from, .nb-chip-leave-to { opacity: 0; transform: scale(.95); }
+/* M-24: the words a search found */
+.nb .n-item mark { background: color-mix(in srgb, var(--acc) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }

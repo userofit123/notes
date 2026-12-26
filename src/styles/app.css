@@ -164,3 +164,10 @@ html.phone .set-enter-active > .set { transition: transform var(--dur-3) var(--e
 html.phone .set-leave-active > .set { transition: transform calc(var(--dur-3) * .7) var(--ease-drawer); }
 html.phone .set-enter-from > .set, html.phone .set-leave-to > .set { opacity: 1; transform: translateY(100%); }
 @media (prefers-reduced-motion: reduce) { .set-enter-from > .set, .set-leave-to > .set, html.phone .set-enter-from > .set, html.phone .set-leave-to > .set { transform: none; opacity: 0; } }
+/* M-3: the phone's Settings pages: a page pushes in from the right, Back brings the list in from the left */
+@keyframes set-page-in { from { transform: translateX(100%); } }
+@keyframes set-back-in { from { transform: translateX(-25%); opacity: .4; } }
+html.phone .set .set-page-in { animation: set-page-in var(--dur-3) var(--ease-drawer); }
+html.phone .set .set-back-in { animation: set-back-in calc(var(--dur-3) * .85) var(--ease-drawer); }
+@media (prefers-reduced-motion: reduce) { html.phone .set :is(.set-page-in, .set-back-in) { animation: set-fade-in var(--dur-2) var(--ease-out); } }
+@keyframes set-fade-in { from { opacity: 0; } }
