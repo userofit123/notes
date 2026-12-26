@@ -27,6 +27,7 @@ import FolderSettings from "./FolderSettings.vue";
 import NoteDetails from "./NoteDetails.vue";
 import NoteSide from "./NoteSide.vue";
 import FileBrowser from "./FileBrowser.vue";
+import RecentlyDeleted from "./RecentlyDeleted.vue";
 import NoteRow from "./NoteRow.vue";
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
 import { isShut, lockOf } from "../../stores/notebook.js";
@@ -357,7 +358,7 @@ async function removeFolder(f) {
   const where = f.parent && folderOf(f.parent) ? folderName(f.parent) : "All notes";
   const linkNote = linkedHere ? ` “${f.name}” is linked to a folder ${f.link?.where === "server" ? "on the server" : "on this device"}: only the link goes, and the files stay where they are.` : "";
   if (!what) {
-    if (!(await ask(`Delete the folder “${f.name}”?`, `It's empty.${linkNote}`, "Delete folder"))) return;
+    if (!(await ask(`Delete the folder “${f.name}”?`, `It's empty. You can put it back from Recently deleted for 30 days.${linkNote}`, "Delete folder"))) return;
     deleteFolder(f.id);
   } else {
     const places = [{ value: f.parent && folderOf(f.parent) ? f.parent : "", label: f.parent && folderOf(f.parent) ? pathName(f.parent) : "All notes (no folder)" },
@@ -779,6 +780,7 @@ async function openFiles() {
   if (ids.length) open(ids[0]);
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
+const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
 // on a computer it's a place in the window: going to a folder or a note leaves it
 watch(() => [win.nbox, win.nitem, view.value], () => { if (desk.value) browsing.value = false; });
 // typing a search shows the notes it finds, so Files makes way for them (R: "search isn't working" on the Files page)
@@ -902,7 +904,7 @@ function remove(n) {
   if (win.nitem === n.id) { win.nitem = null; if (win.nlevel === 2) win.nlevel = 1; }
   deleteNote(n.id);
   if (next && !win.nitem) open(next.id);
-  if (was.title.trim() || was.body.trim()) toast(`Deleted “${name}”`, { action: { label: "Undo", run: () => undelete(was) } });
+  if (was.title.trim() || was.body.trim()) toast(`Deleted “${name}”`, { message: "It waits in Recently deleted for 30 days.", action: { label: "Undo", run: () => undelete(was) } });
 }
 const move = (n, folder) => editNote(n.id, { folder }, { touch: false });
 // The note's ⋮, in groups: where it lives, what's kept and locked, opening, sharing, its kind, and Delete last.
@@ -1464,6 +1466,7 @@ function onKey(e) {
       <div v-if="stack" class="nb-drawfoot">
         <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
         <button class="nb-drawact" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>Files</span></button>
+        <button class="nb-drawact" @click="drawer = false; trashOpen = true"><Icon name="trash" :size="19" /><span>Recently deleted</span></button>
         <button class="nb-drawact" @click="drawer = false; emit('settings')"><Icon name="settings" :size="19" /><span>Settings</span></button>
       </div>
       <!-- a newer Notes, in the apps: here at the foot of the folders, or a bar along the bottom where they're hidden -->
@@ -1472,6 +1475,7 @@ function onKey(e) {
       <div v-else class="nb-navend">
         <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
         <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="drawer = false; browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
+        <button class="n-box" :class="{ on: trashOpen }" @click="drawer = false; trashOpen = true"><span class="n-bi"><Icon name="trash" :size="18" /></span><span class="n-bn">Recently deleted</span></button>
         <button class="n-box" @click="drawer = false; emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
       </div>
     </nav>
@@ -1574,6 +1578,7 @@ function onKey(e) {
       </div>
       <div v-if="browse && !stack" class="nb-navend nb-xend">
         <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
+        <button class="n-box" :class="{ on: trashOpen }" @click="trashOpen = true"><span class="n-bi"><Icon name="trash" :size="18" /></span><span class="n-bn">Recently deleted</span></button>
         <button class="n-box" @click="emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
       </div>
       <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
@@ -1673,6 +1678,7 @@ function onKey(e) {
     </Transition></Teleport>
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     <Transition name="nb-fset"><FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" /></Transition>
+    <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen" @close="trashOpen = false" /></Transition>
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
   </div>
 </template>

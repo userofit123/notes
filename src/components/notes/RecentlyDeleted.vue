@@ -8,7 +8,7 @@ import { useBack } from "../../core/back.js";
 import { ask } from "../../core/ask.js";
 import { trashList, restoreTrash, forgetTrash, KEEP_DELETED } from "../../stores/notebook.js";
 import { toast } from "../../stores/notes.js";
-import { useSheetSwipe } from "../../core/sheetSwipe.js";
+import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { phone } from "../../core/device.js";
 
 const emit = defineEmits(["close", "open"]);
@@ -55,7 +55,7 @@ async function emptyAll() {
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop rd" role="dialog" aria-modal="true" aria-labelledby="rd-t" tabindex="-1" @keydown.esc.stop="emit('close')" v-bind="swipe">
+    <section ref="box" class="set glass-pop rd" role="dialog" aria-modal="true" aria-labelledby="rd-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <h2 id="rd-t">Recently deleted</h2>
         <button class="ib sm" aria-label="Close" @click="emit('close')"><Icon name="close" :size="18" /></button>
@@ -94,6 +94,7 @@ async function emptyAll() {
 .rd-t small { color: var(--tx2); font-size: var(--fs-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rd-t small.rd-m { color: var(--tx3, var(--tx2)); }
 .rd-acts { flex: none; display: flex; align-items: center; gap: 4px; }
+.rd-acts .ib, .rd .set-head .ib { position: relative; } /* its 44px touch area (notes.css) stays around it */
 .rd-acts .btn { gap: 6px; }
 .rd-empty { display: grid; justify-items: center; gap: 4px; padding: 48px 16px; color: var(--tx2); text-align: center; }
 .rd-empty p { margin: 0; }
@@ -102,8 +103,10 @@ async function emptyAll() {
 .rd-wait i { display: block; height: 52px; border-radius: var(--r-md); background: color-mix(in srgb, var(--tx) 6%, transparent); animation: rd-pulse 1.2s ease-in-out infinite alternate; }
 @keyframes rd-pulse { to { opacity: .5; } }
 .rd-foot { display: flex; justify-content: flex-end; padding: 10px 16px calc(10px + var(--sb, 0px)); border-top: 1px solid var(--ol); }
-html.phone .rd-row { flex-wrap: wrap; }
-html.phone .rd-acts { margin-inline-start: 48px; }
+/* a phone: the name gets the whole width, the buttons go on a line under it, well apart */
+html.phone .rd-row { flex-wrap: wrap; row-gap: 6px; }
+html.phone .rd-t { flex: 1 1 calc(100% - 48px); }
+html.phone .rd-acts { flex: 1 1 100%; margin-inline-start: 48px; justify-content: space-between; gap: 16px; }
 html.phone .rd-acts .btn, html.phone .rd-acts .ib { min-height: 44px; }
 html.phone .rd-acts .ib { width: 44px; }
 @media (prefers-reduced-motion: reduce) { .rd-wait i { animation: none; } }
