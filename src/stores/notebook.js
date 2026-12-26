@@ -16,7 +16,7 @@ import { toast } from "./notes.js";
 // settings: the account's (src/lib/settings.js), sent like a note. A folder: { id, name, parent (the folder a subfolder is
 // in), set (its own settings) }. A note's own settings: set. thin: a note not kept on this device (its folder's
 // "Keep offline" is off): its text is read from the server when it's opened, and isn't kept here.
-export const notebook = reactive({ loaded: false, notes: [], folders: [], state: "saved", settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
+export const notebook = reactive({ loaded: false, firstPull: false, notes: [], folders: [], state: "saved", settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
 const UNSENT = "notes:notebook-unsent";
 const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock", "link"];
 const plain = (n) => JSON.parse(JSON.stringify(n));
@@ -91,7 +91,8 @@ export function ensureNotebook() {
     await loadKey(db.name);
     if (notebook.settings.lock === "app" && notebook.vault) vault.appLocked = true;
     if (!watching) { watching = true; watchAway(() => notebook.settings.autolock, () => notebook.settings.lock === "app" && !!notebook.vault); bioCheck(); }
-    Object.assign(notebook, { notes, folders, loaded: true });
+    // (R1-6) a device with nothing saved yet waits for the server's first answer before it says "No notes yet"
+    Object.assign(notebook, { notes, folders, loaded: true, firstPull: !notes.length && !folders.length && !noServer() && session.status !== "out" });
     unsealAll();
     if (notes.some((n) => n.dirty)) notebook.state = noServer() ? "saved" : "here";
     if (read) dropPictures(); // a list that couldn't be read says nothing about which pictures are used
@@ -349,7 +350,7 @@ export async function syncNotebook() {
       later(wait);
     }
   })();
-  try { await running; } finally { running = null; if (again) { again = false; later(50); } }
+  try { await running; } finally { running = null; notebook.firstPull = false; if (again) { again = false; later(50); } }
 }
 // After signing in, before the Notes app is opened: what waits here goes out. Signing out takes the mark (UNSENT) away but
 // keeps a database with something unsent, so the first time the database itself is asked.

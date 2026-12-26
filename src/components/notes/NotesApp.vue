@@ -717,6 +717,7 @@ function onDrop(e) { if (hasPictures(e.dataTransfer)) { e.preventDefault(); inse
 // It starts with the server's nickname (Settings › Account), which goes to the top; then the folders. With a note open
 // it's where that note lives, and when it was last edited; otherwise the folder (or Pinned) being looked at.
 const folderPath = (id) => chainUp(id).map((x) => ({ id: x, name: folderName(x) }));
+const hereEdited = computed(() => (note.value && !browse.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value).replace(/^Just/, "just")}` : ""));
 const here = computed(() => {
   const top = { id: null, name: whereName.value, top: true };
   if (note.value && !browse.value) return [top, ...folderPath(note.value.folder)];
@@ -724,8 +725,30 @@ const here = computed(() => {
   return [top, ...folderPath(inFolder.value)];
 });
 // (D-6) a deep place shows its first and last two steps, with the ones between behind "…"
-const hereShown = computed(() => (here.value.length > 4 ? [here.value[0], { more: here.value.slice(1, -2) }, ...here.value.slice(-2)] : here.value));
-const hereEdited = computed(() => (note.value && !browse.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value).replace(/^Just/, "just")}` : ""));
+// (R1-7) the steps that fit the room the bar gives them: middle steps fold into "…" before any is cut. After each
+// change the steps are measured; while one is cut, one more folds (all before the frame is drawn).
+const hereEl = ref(null), hereW = ref(0), hereFold = ref(0);
+let hereRo = null;
+const hereShown = computed(() => {
+  const all = here.value, n = all.length;
+  if (n <= 2) return all;
+  const k = Math.max(1, (n > 4 ? 2 : n - 1) - hereFold.value);
+  return [all[0], ...(k < n - 1 ? [{ more: all.slice(1, n - k) }] : []), ...all.slice(n - k)];
+});
+watch([here, hereW], () => { hereFold.value = 0; });
+watch([hereShown, hereW, () => hereEdited.value], () => {
+  const el = hereEl.value; if (!el) return;
+  const cut = [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some((b) => { const t = b.querySelector("bdi") ?? b; return t.scrollWidth > t.clientWidth + 1; });
+  const steps = here.value.length, k = hereShown.value.filter((c) => !c.more).length - 1;
+  if (cut && steps > 2 && k > 1) hereFold.value++;
+}, { flush: "post" });
+watch(hereEl, (el) => {
+  hereRo?.disconnect();
+  if (!el) return;
+  hereRo = new ResizeObserver(([e]) => { hereW.value = Math.round(e.contentRect.width); });
+  hereRo.observe(el);
+});
+onUnmounted(() => hereRo?.disconnect());
 // The tree (one-column sidebar): each folder opens to show its folders and notes; this device remembers which are open.
 const TREE = "notes:tree-open";
 const treeOpen = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(TREE)) ?? []; } catch { return []; } })()));
@@ -821,6 +844,24 @@ onUnmounted(() => removeEventListener("notes:prefs", fromServer));
 if (notebook.prefs) fromServer({ detail: notebook.prefs });
 // the list's own small header: how many, and in what order
 const countText = computed(() => { const n = list.value.length, f = browse.value ? subList.value.length : 0; return q.value.trim() ? `${n} found` : [f ? `${f} ${f === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); });
+// the list's header: hide the sort's words when the name, the count and the full sort button don't fit together
+const lheadEl = ref(null), lheadTight = ref(false);
+let lheadRo = null, sortWordsW = 0;
+function fitLhead() {
+  const el = lheadEl.value; if (!el) return;
+  const lbl = el.querySelector(".nb-sortlbl"), down = el.querySelector(".nb-down"), name = el.querySelector(".nb-lname");
+  if (!name) return;
+  if (lbl && getComputedStyle(lbl).display !== "none") sortWordsW = lbl.offsetWidth + (down?.offsetWidth ?? 0) + 10;
+  const cs = getComputedStyle(el), gap = parseFloat(cs.columnGap) || 8;
+  const kids = [...el.children].filter((k) => !k.classList.contains("grow") && k !== name);
+  let need = name.scrollWidth + parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd) + gap * kids.length;
+  for (const k of kids) need += k.offsetWidth;
+  if (!lheadTight.value) { if (name.scrollWidth > name.clientWidth + 1) lheadTight.value = true; return; }
+  if (need + sortWordsW + 16 <= el.clientWidth) { lheadTight.value = false; nextTick(fitLhead); }
+}
+watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(() => fitLhead()); lheadRo.observe(el); } });
+watch(() => [boxName.value, q.value.trim() ? 1 : 0, countText.value, sortBy.value], () => nextTick(fitLhead));
+onUnmounted(() => lheadRo?.disconnect());
 const VIEWS = [["tree", "list", "Tree: folders with their notes, in one column"], ["panel", "sidebar", "Panels: folders, then their notes beside them"], ["browse", "grid", "Tiles: folders and notes, like a file browser"]];
 const sortMenu = (e) => openMenu(e, Object.entries(sortLabel).map(([k, l]) => ({ label: l, icon: sortBy.value === k ? "check" : "blank",
   run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })), below(e));
@@ -852,7 +893,7 @@ function onKey(e) {
     <header v-if="desk" class="nb-top">
       <button ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the folders' : 'Show the folders'" :aria-expanded="shows(0)" :data-tip="`Folders · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
       <!-- where you are: the server's nickname (a click goes to the top), then the folders; with a note open, its own place and when it changed -->
-      <nav class="nb-here" aria-label="Where you are">
+      <nav ref="hereEl" class="nb-here" aria-label="Where you are">
         <template v-for="(c, i) in hereShown" :key="c.id ?? (c.more ? 'more' : 'top')">
           <Icon v-if="i" name="chevron" :size="14" class="nb-here-sep" />
           <button v-if="c.more" class="nb-here-b nb-here-more" :aria-label="`${c.more.length} more folders`" aria-haspopup="menu" @click="openMenu($event, c.more.map((m) => ({ label: m.name, icon: 'folder', run: () => pick(m.id) })), { at: $event.currentTarget.getBoundingClientRect() })">…</button>
@@ -944,7 +985,7 @@ function onKey(e) {
       <div v-if="stack" class="nb-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <div ref="pullBody" class="nb-pullbody" :style="bodyShift">
       <!-- a computer: the list's own row, plain text with its buttons: what it is, how many, the order, the folder's menu -->
-      <div v-if="!stack" class="n-lhead nb-lhead-d">
+      <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadTight }">
         <h2 class="nb-lname" dir="auto">{{ q.trim() ? "Search" : boxName }}</h2>
         <span class="nb-count" aria-live="polite">{{ countText }}</span>
         <span class="grow" />
@@ -979,7 +1020,7 @@ function onKey(e) {
       </div>
       <!-- encrypted notes from another device, and this one doesn't have the key yet -->
       <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
-      <div v-if="!notebook.loaded" class="n-wait w-loading"><span v-for="i in 4" :key="i" class="sk" /></div>
+      <div v-if="!notebook.loaded || (notebook.firstPull && !list.length && !subList.length)" class="n-wait w-loading" aria-label="Loading notes" role="status"><span v-for="i in 4" :key="i" class="sk" /></div>
       <!-- the browser: the folders in here, then the notes, as tiles -->
       <div v-else-if="browse && (subList.length || list.length)" class="nb-tiles">
         <div v-for="f in subList" :key="f.id" class="nb-tile-w" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">

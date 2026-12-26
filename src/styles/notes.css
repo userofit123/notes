@@ -145,8 +145,6 @@ html[data-mode="dark"] :is(.nb, .set) { --fc0: #ff6369; --fc1: #ff8b3e; --fc2: #
    for the arrow that shows or hides them, so the names stay in one line */
 .nb .nb-fold { position: relative; }
 .nb .n-nav.twisty .nb-fold .n-box { padding-inline-start: 32px; }
-.nb .n-nav.twisty .nb-fold.sub .n-box { padding-inline-start: 56px; }
-.nb .n-nav:not(.twisty) .nb-fold.sub .n-box { padding-inline-start: 34px; }
 .nb-twist { position: absolute; inset-inline-start: 2px; top: 50%; translate: 0 -50%; width: 22px; height: 22px; min-width: 0; padding: 0; color: var(--tx2); z-index: 1; border-radius: var(--r-xs); }
 .nb-twist .icon { rotate: 90deg; transition: rotate var(--d-m) var(--ease-out); }
 .nb-twist.shut .icon { rotate: 0deg; }
@@ -455,8 +453,6 @@ html.frameless .nb-top { padding-inline-end: calc(var(--winbtns-w) + 14px); }
 .nb-navsec .ib { width: 28px; height: 28px; color: var(--tx2); }
 /* every row lines up: with a folder that has folders in it, every row keeps the small gutter for its arrow */
 .nb.desk .n-nav.twisty .n-box { padding-inline-start: 32px; }
-.nb.desk .n-nav.twisty .nb-fold.sub .n-box { padding-inline-start: 62px; }
-.nb.desk .n-nav:not(.twisty) .nb-fold.sub .n-box { padding-inline-start: 40px; }
 .nb.desk .n-nav.twisty .nb-navsec { padding-inline-start: 32px; }
 /* a folder's ⋯ takes the count's place on hover or keyboard focus, never sits on top of it */
 .nb.desk .n-src:is(:hover, :has(:focus-visible)) .n-bn { padding-inline-end: 0; }
@@ -624,8 +620,6 @@ html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
    put it on the right and remove the left gap"): the open/close arrow sits at the row's end, after the count, and
    subfolders and the notes in a folder are the only rows set in ---- */
 .nb .nb-fold .n-box { padding-inline-start: 10px; }
-.nb .nb-fold.sub .n-box { padding-inline-start: 34px; }
-.nb.desk .nb-fold.sub .n-box { padding-inline-start: 36px; }
 .nb .nb-twist { inset-inline-start: auto; inset-inline-end: 6px; width: 26px; height: 26px; }
 .nb .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: 38px; }
 .nb.desk .nb-fold:has(> .nb-twist) > .n-more { inset-inline-end: 34px; }
@@ -836,3 +830,29 @@ html.frameless .nb.desk:not(.float) .nb-top-search { translate: calc((var(--winb
 /* D-23: a hidden ⋮ shows when it has the keyboard's focus, and its ring hugs it */
 .nb .n-src .n-more:focus-visible, .nb .nb-trow .n-more:focus-visible { opacity: 1; pointer-events: auto; outline-offset: -2px; }
 .nb .n-src:has(.n-more:focus-visible) .n-count, .nb .nb-trow:has(.n-more:focus-visible) .n-count { visibility: hidden; }
+
+/* R1-1: one indent rule for Panels folders at every level (old fixed paddings removed) */
+.nb .n-nav .nb-fold.sub > .n-box { padding-inline-start: calc(10px + var(--lvl, 0) * 22px); }
+/* R1-2: on a computer every sidebar row keeps the arrow's slot, so counts sit in one column */
+.nb.desk .n-boxes > .n-box, .nb.desk .nb-fold > .n-box { padding-inline-end: 38px; }
+.nb.desk .nb-fold > .n-more { inset-inline-end: 34px; }
+.nb.desk .nb-fold:is(:hover, :has(:focus-visible)) > .n-box { padding-inline-end: 70px; }
+/* R1-3: Tree rows never wider than the sidebar; long names end in "…" */
+.nb-tree, .nb-tree ul { grid-template-columns: minmax(0, 1fr); }
+.nb-tree li { min-width: 0; }
+.nb-tree .nb-tnote, .nb-tree .nb-tfold { min-width: 0; max-width: 100%; }
+.nb-tree bdi, .nb-tree .n-bn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb .n-nav { overflow-x: hidden; }
+
+/* R1-4: list rows move: the row's own background fade must not replace the list's motion */
+.n-items > .nbl-move { transition: transform var(--d-m) var(--ease-in-out), background-color var(--d-hover) ease; }
+.n-items > .nbl-enter-active { transition: opacity var(--d-m) var(--ease-out), transform var(--d-m) var(--ease-out), background-color var(--d-hover) ease; }
+.n-items > .nbl-leave-active { transition: opacity var(--d-s) var(--ease-out), transform var(--d-s) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .n-items > .nbl-move { transition: background-color var(--d-hover) ease; } .n-items > .nbl-enter-active, .n-items > .nbl-leave-active { transition: opacity var(--d-s) ease; } }
+/* R1-5: phone: the title row keeps its own 56px block; the search field opens under it without moving it */
+.nb.is-phone .n-lhead { align-content: start; row-gap: 0; }
+.nb.is-phone .n-lhead > .n-ltitle { min-height: var(--nb-bar); }
+.nb.is-phone .n-lhead > .n-search { margin-bottom: 8px; }
+/* R1-7: the sort's words go before the list's name is cut (tight is set when the name would not fit with them) */
+.nb.desk .nb-lhead-d.tight .nb-sortlbl, .nb.desk .nb-lhead-d.tight .nb-down { display: none; }
+.nb.desk .nb-lhead-d.tight .nb-sortbtn { padding-inline: 8px; }
