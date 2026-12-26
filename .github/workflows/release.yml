@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      # A server that builds Notes from main shows package.json's version in Settings › About, so main has to carry
+      # the version being released (raise it in package.json and desktop/package.json first).
+      - name: main carries this version
+        run: |
+          test "$(node -p 'require("./package.json").version')" = "${TAG#v}" || { echo "::error::package.json says $(node -p 'require("./package.json").version'), not ${TAG#v}. Raise it on main first."; exit 1; }
+          test "$(node -p 'require("./desktop/package.json").version')" = "${TAG#v}" || { echo "::error::desktop/package.json isn't ${TAG#v}."; exit 1; }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
       - name: Version from the tag

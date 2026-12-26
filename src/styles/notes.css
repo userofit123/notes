@@ -545,3 +545,78 @@ body:has(.nb-resize.on) { cursor: col-resize; user-select: none; }
 @media (prefers-reduced-motion: reduce) { .nb.stack .nb-fab { transition: transform 160ms var(--ease-out); } }
 /* the phone's notices come up above New note (and the update bar, when it shows), not over them */
 html.phone:has(.nb.stack .nb-fab) .toasts { bottom: calc(var(--sb, 0px) + 84px + var(--upd-bar-h, 0px)); }
+
+/* ===== 0.1.8: the computer, from R's notes ===== */
+/* the whole top bar moves the window (only its buttons, the search box and the menus don't): nothing from the note's
+   bar reaches up into it any more, and the folder path's own text moves the window too */
+.nb.desk .n-rbar::before { inset: 0 0 -80px; background: linear-gradient(color-mix(in srgb, var(--bg) 92%, transparent), color-mix(in srgb, var(--bg) 92%, transparent)) 0 0 / 100% calc(100% - 80px) no-repeat;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 80px), transparent calc(100% - 80px)); mask-image: linear-gradient(#000 calc(100% - 80px), transparent calc(100% - 80px)); }
+html.frameless .nb.desk .nb-top :is(.nb-here, .nb-here-when, .nb-top-acts) { -webkit-app-region: drag; }
+html.frameless .nb.desk .nb-top :is(.nb-here-b, .nb-top-acts button, .nb-top-search input) { -webkit-app-region: no-drag; }
+html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
+/* where you are: the server first (its nickname), then the folders, then when the open note last changed */
+.nb-here-b { display: inline-flex; align-items: center; gap: 6px; }
+.nb-here-b .icon { flex: none; color: var(--acc); }
+.nb-here-b.last { color: var(--tx); font-weight: var(--fw-bold); font-size: var(--fs-h2); letter-spacing: -.015em; max-width: 24ch; }
+.nb-here-b.top:not(.last) { color: var(--tx2); }
+.nb-here-when { flex: none; margin-inline-start: 6px; color: var(--tx2); font-size: var(--fs-small); white-space: nowrap; }
+/* the sidebar's first row: how it shows things (tree, panels, tiles) */
+.nb-navtop { flex: none; display: flex; align-items: center; height: var(--nb-bar); padding-inline: 2px; margin-bottom: 4px; }
+.nb-navtop .nb-viewseg { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
+.nb-navtop .nb-viewseg button { width: auto; height: 30px; }
+/* the list's own row: plain text where it is, no bar behind it, with its buttons */
+.nb.desk .nb-lhead-d { position: static; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; gap: 8px; padding-inline: 16px 8px; }
+.nb.desk .nb-lhead-d .grow { flex: 1; }
+.nb-lname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-row) !important; font-weight: var(--fw-bold); }
+.nb-sortbtn { gap: 5px; }
+/* dragging a note: the folder it would go into lights up */
+.nb.desk :is(.n-box, .nb-trow, .nb-tile, .nb-subrow).drop { background: color-mix(in srgb, var(--acc) 18%, transparent) !important; box-shadow: inset 0 0 0 2px var(--acc); }
+.nb.desk [draggable="true"] { -webkit-user-drag: element; }
+/* the tree: folders open to show their folders and notes */
+.nb-tree { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.nb-tree ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.nb-trow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); border-radius: var(--r-sm); }
+.nb-tfold, .nb-tnote { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 3px 8px 3px 6px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--d-hover) ease; }
+.nb-trow.sub .nb-tfold { padding-inline-start: 24px; }
+.nb-tnote { min-height: 32px; padding-inline-start: 42px; color: var(--tx2); font-size: var(--fs-row); }
+.nb-tnote.deep { padding-inline-start: 60px; }
+.nb-tnote.top { padding-inline-start: 28px; }
+.nb-tnote .icon { flex: none; color: var(--tx2); }
+.nb-tnote bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-tnote .nb-mark-t { margin-inline-start: auto; }
+.nb-tnote.on { background: var(--accc); color: var(--onc); font-weight: var(--fw-medium); }
+.nb-tnote.on .icon { color: inherit; }
+.nb-trow.on > .nb-tfold { background: color-mix(in srgb, var(--acc) 12%, transparent); }
+@media (hover: hover) and (pointer: fine) { .nb-tfold:hover, .nb-tnote:not(.on):hover { background: var(--hover); } }
+.nb-tchev { flex: none; color: var(--tx2); transition: rotate var(--d-m, 180ms) var(--ease-out); }
+.nb-tchev.open { rotate: 90deg; }
+:root[dir=rtl] .nb-tchev:not(.open) { rotate: 180deg; }
+.nb-trow .n-more { position: absolute; inset-inline-end: 4px; top: 50%; translate: 0 -50%; width: 28px; height: 28px; opacity: 0; pointer-events: none; transition: opacity var(--dur-1) var(--ease-out); }
+.nb-trow:is(:hover, :has(:focus-visible)) .n-more { opacity: 1; pointer-events: auto; }
+.nb-trow:is(:hover, :has(:focus-visible)) .n-count { visibility: hidden; }
+.nb-tfold .n-count { margin-inline-start: auto; color: var(--tx2); }
+/* the tree: no list beside it (except while searching); the note has the room */
+.nb.desk.tree:not(.side-off) { --nb-navw: 300px; }
+/* the note's bar: what the note is, as small chips beside its saved state */
+.nb.desk .n-rbar .nb-chip { flex: none; margin-inline-start: 6px; }
+/* ----- the formatting bar: a card in the app's own corners and surfaces, with every tool that fits ----- */
+.nb.desk:not(.stack) .nb-tools.nb-tools { position: sticky; top: calc(var(--nb-bar) + 8px); margin: 12px 0 4px; padding: 4px 6px; gap: 0;
+  border: var(--card-bd); border-radius: var(--r-md); background: var(--card); box-shadow: var(--card-sh); -webkit-backdrop-filter: var(--card-fx); backdrop-filter: var(--card-fx);
+  overflow: hidden; }
+.nb.desk .nb-tools .nb-tgroup.end { margin-inline-start: auto; }
+.nb-tool-aa { font-weight: var(--fw-bold); font-size: 15px; letter-spacing: -.02em; color: var(--tx2); }
+/* a narrow list (a smaller window, or dragged narrower): the folder's name keeps its room, the sort shows its icon only */
+.nb.desk .n-list { container: nlist / inline-size; }
+.nb.desk .nb-lhead-d > * { flex-shrink: 0; white-space: nowrap; }
+.nb.desk .nb-lhead-d .nb-lname { flex-shrink: 1; }
+@container nlist (max-width: 330px) {
+  .nb.desk .nb-lhead-d .nb-sortlbl, .nb.desk .nb-lhead-d .nb-down { display: none; }
+  .nb.desk .nb-lhead-d .nb-sortbtn { padding-inline: 8px; }
+}
+/* the view switch (switchView): the note slides to its new place as it is, nothing fades through anything else, and
+   the rest changes at once (a cross-fade of the whole window showed both layouts on top of each other) */
+.nb.desk .n-read { view-transition-name: nb-read; }
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(nb-read) { animation-duration: 220ms; animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
+::view-transition-old(nb-read) { display: none; }
+::view-transition-new(nb-read) { animation: none; width: auto; height: 100%; object-fit: none; object-position: left top; }

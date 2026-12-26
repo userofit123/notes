@@ -46,7 +46,7 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.getByRole("button", { name: "Preview" }).click();
   check("a Markdown note shows as it looks", await d.locator(".nb-body h1, .ProseMirror h1").first().isVisible());
   // the computer's top bar: the panes' first rows line up, and a second tab doesn't move the note
-  const rows = await d.evaluate(() => [".nb-where-d", ".nb-lhead-d", ".n-rbar"].map((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom)));
+  const rows = await d.evaluate(() => [".nb-navtop", ".nb-lhead-d", ".n-rbar"].map((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom)));
   check("the panes' first rows line up", new Set(rows).size === 1, rows);
   const top0 = await d.evaluate(() => document.querySelector(".nb-title").getBoundingClientRect().top);
   await d.locator(".n-nav .n-box", { hasText: "All notes" }).click(); await d.waitForTimeout(300);
@@ -58,6 +58,24 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   check("the note's menu opens", await d.locator(".ctx").isVisible());
   await shot(d, "desk-menu");
   await d.keyboard.press("Escape");
+  // the sidebar as one tree: the folder and its notes in one column, and a note dragged into a folder moves there
+  await d.locator(".nb-viewseg [aria-label='Tree']").click(); await d.waitForTimeout(400);
+  check("the tree shows the notes in the sidebar", await d.locator(".nb-tree .nb-tnote", { hasText: "Shopping list" }).isVisible());
+  await d.locator(".nb-tree .nb-tnote", { hasText: "Shopping list" }).dragTo(d.locator(".nb-tree .nb-tfold", { hasText: "Recipes" }));
+  await d.waitForTimeout(900);
+  await d.locator(".nb-viewseg [aria-label='Panels']").click(); await d.waitForTimeout(400);
+  await d.locator(".n-nav .n-box", { hasText: "Recipes" }).click(); await d.waitForTimeout(400);
+  check("a note dragged onto a folder moves into it", await d.locator(".n-list .n-item", { hasText: "Shopping list" }).isVisible());
+  // and in the panels view, from the list onto a folder in the sidebar
+  await d.locator(".n-list .n-item", { hasText: "Shopping list" }).dragTo(d.locator(".n-nav .n-box", { hasText: "All notes" }));
+  await d.waitForTimeout(700);
+  await d.locator(".n-nav .n-box", { hasText: "Recipes" }).click(); await d.waitForTimeout(400);
+  check("a note dragged from the list onto All notes leaves its folder", (await d.locator(".n-list .n-item", { hasText: "Shopping list" }).count()) === 0);
+  // a double-click on the sidebar's empty space makes a folder
+  const navBox = await d.locator(".n-nav").boundingBox();
+  await d.mouse.dblclick(navBox.x + navBox.width / 2, navBox.y + navBox.height - 90); await d.waitForTimeout(300);
+  check("a double-click on empty sidebar space asks for a folder name", await d.locator(".ask-catch input").isVisible());
+  await d.keyboard.press("Escape"); await d.waitForTimeout(200);
   await d.keyboard.press("Control+,");
   check("Settings open", await d.locator(".set").isVisible());
   await shot(d, "desk-settings");

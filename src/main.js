@@ -1,5 +1,6 @@
 import "./core/polyfills.js";
 import "./core/stale.js"; // a page left open across an update loads the new build
+import "./core/swUpdate.js"; // the web app shows a new build as soon as the server has it
 import "./core/androidApp.js"; // the Android app's bridge, before accounts.js looks for it
 import "./core/accounts.js"; // before anything reads this device's copy: puts the open account's things in place (apps only)
 import { createApp } from "vue";

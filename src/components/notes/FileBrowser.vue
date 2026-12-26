@@ -7,6 +7,7 @@ import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, can
 import { importFiles, pickFiles } from "../../core/importFiles.js";
 import { toast } from "../../stores/notes.js";
 import { openMenu } from "../../core/menu.js";
+import { phone } from "../../core/device.js";
 
 // Files on the server and on this device, to bring into Notes: Copy (a note of its own; the file stays as it is) or
 // Link (it stays where it is, Notes shows it and saves changes back to it). A whole folder can be linked too.
@@ -88,7 +89,21 @@ async function pickFolder() {
           <button v-if="!noServer()" role="tab" :class="{ on: tab === 'server' }" :aria-selected="tab === 'server'" @click="tab = 'server'"><Icon name="server" :size="16" />On the server</button>
           <button role="tab" :class="{ on: tab === 'device' }" :aria-selected="tab === 'device'" @click="tab = 'device'"><Icon name="devices" :size="16" />On {{ deviceName() }}</button>
         </div>
-        <p v-if="!at" class="muted fb-how"><b>Copy</b> makes a note of its own; the file stays as it is. <b>Link</b> leaves the file where it is: Notes shows it, and saves your changes back to it.</p>
+        <p v-if="!at && phone" class="muted fb-how"><b>Copy</b> makes a note of its own; the file stays as it is. <b>Link</b> leaves the file where it is: Notes shows it, and saves your changes back to it.</p>
+        <!-- a computer: what this place is, and the two ways a file comes into Notes, with what each one means -->
+        <div v-if="!at && !phone" class="fb-explain">
+          <p v-if="tab === 'server'">These are folders on your Notes server that whoever runs it has shared with Notes (with <code>NOTES_FILES</code>, see the README). Nothing here is moved or deleted by looking.</p>
+          <p v-else>Files on {{ deviceName() }}. Notes opens only the files and folders you pick, and never moves or deletes them.</p>
+          <div class="fb-ways">
+            <div class="fb-way"><b><Icon name="copy" :size="16" />Copy into Notes</b>
+              <p>Makes a new note from the file. The note syncs to your other devices like any note. The file itself stays exactly as it was.</p>
+              <small>Best for something you'll keep working on in Notes.</small></div>
+            <div class="fb-way"><b><Icon name="linkfile" :size="16" />Link</b>
+              <p>The file stays where it is. Notes shows it as a note, and saves your edits back into that same file, so other programs see them. If it was changed somewhere else, Notes tells you rather than saving over it.</p>
+              <small>Best for files other programs use too, like a shared Word document.</small></div>
+          </div>
+          <p class="muted fb-how">Opens Markdown, text, web pages, Word (.docx), OpenDocument (.odt) and RTF. PDF and old Word (.doc) files open to read only.</p>
+        </div>
 
         <!-- the places -->
         <template v-if="!at && tab === 'server'">
@@ -137,6 +152,14 @@ async function pickFolder() {
 .fb { width: min(620px, 100%); height: min(720px, 100%); }
 .fb-tabs button { gap: 6px; }
 .fb-how { font-size: var(--fs-small); line-height: 1.5; }
+.fb-explain { display: grid; gap: 12px; line-height: 1.5; }
+.fb-explain > p:first-child { color: var(--tx2); }
+.fb-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.fb-way { display: grid; gap: 4px; align-content: start; padding: 12px 14px; border-radius: var(--r-md); border: var(--card-bd); background: var(--card); box-shadow: var(--card-sh); }
+.fb-way b { display: flex; align-items: center; gap: 8px; }
+.fb-way b .icon { color: var(--acc); }
+.fb-way p { color: var(--tx); font-size: var(--fs-small); }
+.fb-way small { color: var(--tx2); font-size: var(--fs-label); }
 .fb-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .fb-acts .btn { gap: 6px; }
 .fb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }

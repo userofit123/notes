@@ -15,7 +15,7 @@ import { toast } from "./notes.js";
 // settings: the account's (src/lib/settings.js), sent like a note. A folder: { id, name, parent (the folder a subfolder is
 // in), set (its own settings) }. A note's own settings: set. thin: a note not kept on this device (its folder's
 // "Keep offline" is off): its text is read from the server when it's opened, and isn't kept here.
-export const notebook = reactive({ loaded: false, notes: [], folders: [], state: "saved", settings: cleanAccount({}), settingsDirty: false, vault: null });
+export const notebook = reactive({ loaded: false, notes: [], folders: [], state: "saved", settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
 const UNSENT = "notes:notebook-unsent";
 const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock", "link"];
 const plain = (n) => JSON.parse(JSON.stringify(n));
@@ -449,7 +449,9 @@ async function sendNote(n) {
 }
 
 async function pull() {
-  const { folders, notes, settings, vault } = await call("notebook");
+  const { folders, notes, settings, vault, prefs } = await call("notebook");
+  // how Notes looks and is laid out, the same on every device of this account (core/prefs.js); an older server has none
+  if (!notebook.prefsDirty) notebook.prefs = prefs && typeof prefs === "object" ? prefs : {};
   if (!notebook.settingsDirty && settings && JSON.stringify(cleanAccount(settings)) !== JSON.stringify(notebook.settings)) { notebook.settings = cleanAccount(settings); rekeep(); }
   notebook.vault = vault ?? null;
   keepSettings();

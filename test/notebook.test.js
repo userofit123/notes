@@ -32,7 +32,7 @@ test("a note is kept as a Markdown file and read back; a second person never see
   assert.equal(fs.readFileSync(path.join(dir, "notebook/me/n", id(1) + ".md"), "utf8"), "Hello");
   assert.equal((await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0].body, "Hello");
   assert.deepEqual(said[0], ["notebook", { from: "p", id: id(1) }, "me"]);
-  assert.deepEqual((await ask("eve", "GET /api/notebook")).data, { folders: [], notes: [], settings: {}, vault: null });
+  assert.deepEqual((await ask("eve", "GET /api/notebook")).data, { folders: [], notes: [], prefs: {}, settings: {}, vault: null });
   assert.deepEqual((await ask("eve", "POST /api/notebook/read", { ids: [id(1)] })).data.notes, []);
   await ask("eve", "POST /api/notebook/delete", { id: id(1), base: 1 });
   assert.equal((await ask("me", "GET /api/notebook")).data.notes.length, 1);
@@ -196,4 +196,16 @@ test("server folders: listed and read, never outside them; saved back only in an
   const mt = Math.round(fs.statSync(path.join(base, "rw", "a.md")).mtimeMs);
   assert.equal((await go("PUT /api/files/write", `root=Mine&path=a.md&mtime=${mt}`, "# B")).status, 200);
   assert.equal(fs.readFileSync(path.join(base, "rw", "a.md"), "utf8"), "# B");
+});
+
+test("layout choices kept on the server are only the known ones, within their limits", async () => {
+  const { cleanPrefs } = await import("../server/notebook.js");
+  const p = cleanPrefs({ view: "tree", side: "hidden", listw: 9999, nick: "x".repeat(80), evil: "<script>", look: { accent: "#f00", deep: { a: { b: { c: 1 } } } } });
+  assert.equal(p.view, "tree");
+  assert.equal(p.side, "hidden");
+  assert.equal(p.listw, undefined);
+  assert.equal(p.nick.length, 60);
+  assert.equal(p.evil, undefined);
+  assert.equal(p.look.accent, "#f00");
+  assert.equal(cleanPrefs({ view: "nope" }).view, undefined);
 });

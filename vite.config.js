@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => ({
     vue(),
     VitePWA({
       registerType: "autoUpdate",
+      injectRegister: false, // src/core/swUpdate.js registers it, and loads a new build as soon as it is there
       manifest: {
         name: "Notes",
         short_name: "Notes",
@@ -33,7 +34,7 @@ export default defineConfig(({ mode }) => ({
           { src: "icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
-      workbox: { globPatterns: ["**/*.{js,css,html,svg,png,woff2}"], navigateFallbackDenylist: [/^\/api\//] },
+      workbox: { globPatterns: ["**/*.{js,css,html,svg,png,woff2}"], navigateFallbackDenylist: [/^\/api\//], skipWaiting: true, clientsClaim: true },
     }),
   ],
 }));

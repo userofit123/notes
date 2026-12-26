@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useEditor, EditorContent } from "@tiptap/vue-3";
 import Placeholder from "@tiptap/extension-placeholder";
 import Icon from "../Icon.vue";
@@ -179,47 +179,98 @@ const go = (fn) => () => fn(editor.value.chain().focus()).run();
 const ed = () => editor.value;
 const pick = (e, items) => openMenu(e, items, { at: e.currentTarget.getBoundingClientRect() });
 const styleNow = () => { for (const l of [1, 2, 3]) if (ed()?.isActive("heading", { level: l })) return `Heading ${l}`; return ed()?.isActive("codeBlock") ? "Code" : "Text"; };
-const styleMenu = (e) => pick(e, [
+const styleItems = () => [
   { label: "Text", icon: "edit", checked: styleNow() === "Text", run: go((c) => c.setParagraph()) },
   ...[1, 2, 3].map((l) => ({ label: `Heading ${l}`, icon: "h" + l, hint: key("Ctrl+Alt+" + l), checked: styleNow() === `Heading ${l}`, run: go((c) => c.toggleHeading({ level: l })) })),
   { label: "Code", icon: "codeblock", checked: styleNow() === "Code", run: go((c) => c.toggleCodeBlock()) },
-]);
+];
+const styleMenu = (e) => pick(e, styleItems());
 const fontNow = () => Object.entries(FONTS).find(([, v]) => v && ed()?.getAttributes("textStyle").fontFamily === v)?.[0] ?? "Default";
-const fontMenu = (e) => pick(e, Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: "font", checked: fontNow() === n, run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) })));
+const fontItems = () => Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: "font", checked: fontNow() === n, run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) }));
+const fontMenu = (e) => pick(e, fontItems());
 const sizeNow = () => (ed()?.getAttributes("textStyle").fontSize ?? "").replace("px", "") || "Size";
-const sizeMenu = (e) => pick(e, [{ label: "Default size", icon: "font", checked: sizeNow() === "Size", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: null, checked: ed()?.getAttributes("textStyle").fontSize === z, run: go((c) => c.setFontSize(z)) }))]);
+const sizeItems = () => [{ label: "Default size", icon: "font", checked: sizeNow() === "Size", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: null, checked: ed()?.getAttributes("textStyle").fontSize === z, run: go((c) => c.setFontSize(z)) }))];
+const sizeMenu = (e) => pick(e, sizeItems());
 const colorNow = () => ed()?.getAttributes("textStyle").color ?? null;
-const colorMenu = (e) => pick(e, [{ label: "Default colour", icon: "close", run: go((c) => c.unsetColor()) }, ...Object.entries(COLORS).map(([n, v]) => ({ label: n, swatch: v, checked: colorNow() === v, run: go((c) => c.setColor(v)) }))]);
-const markMenu = (e) => pick(e, [{ label: "No highlight", icon: "close", run: go((c) => c.unsetHighlight()) }, ...Object.entries(MARKS).map(([n, v]) => ({ label: n, swatch: v, checked: ed()?.isActive("highlight", { color: v }), run: go((c) => c.setHighlight({ color: v })) }))]);
+const colorItems = () => [{ label: "Default colour", icon: "close", run: go((c) => c.unsetColor()) }, ...Object.entries(COLORS).map(([n, v]) => ({ label: n, swatch: v, checked: colorNow() === v, run: go((c) => c.setColor(v)) }))];
+const colorMenu = (e) => pick(e, colorItems());
+const markItems = () => [{ label: "No highlight", icon: "close", run: go((c) => c.unsetHighlight()) }, ...Object.entries(MARKS).map(([n, v]) => ({ label: n, swatch: v, checked: ed()?.isActive("highlight", { color: v }), run: go((c) => c.setHighlight({ color: v })) }))];
+const markMenu = (e) => pick(e, markItems());
 const ALIGNS = [["left", "Align left", "alignleft", "Ctrl+Shift+L"], ["center", "Centre", "aligncenter", "Ctrl+Shift+E"], ["right", "Align right", "alignright", "Ctrl+Shift+R"], ["justify", "Justify", "alignjust", "Ctrl+Shift+J"]];
 const alignNow = () => ALIGNS.find(([a]) => ed()?.isActive({ textAlign: a }))?.[2] ?? "alignleft";
-const alignMenu = (e) => pick(e, ALIGNS.map(([a, l, i, k]) => ({ label: l, icon: i, hint: key(k), checked: ed()?.isActive({ textAlign: a }), run: go((c) => c.setTextAlign(a)) })));
+const alignItems = () => ALIGNS.map(([a, l, i, k]) => ({ label: l, icon: i, hint: key(k), checked: ed()?.isActive({ textAlign: a }), run: go((c) => c.setTextAlign(a)) }));
+const alignMenu = (e) => pick(e, alignItems());
 const inTable = () => !!ed()?.isActive("table");
-const tableMenu = (e) => pick(e, inTable() ? [
+const tableItems = () => (inTable() ? [
   { label: "Row above", icon: "arrowup", run: go((c) => c.addRowBefore()) }, { label: "Row below", icon: "arrowdown", run: go((c) => c.addRowAfter()) },
   { label: "Column before", icon: "chevronl", run: go((c) => c.addColumnBefore()) }, { label: "Column after", icon: "chevron", run: go((c) => c.addColumnAfter()) },
   "-", { label: "Header row on or off", icon: "table", run: go((c) => c.toggleHeaderRow()) }, { label: "Merge or split cells", icon: "split", run: go((c) => c.mergeOrSplit()) },
   "-", { label: "Delete row", icon: "minus", danger: true, run: go((c) => c.deleteRow()) }, { label: "Delete column", icon: "minus", danger: true, run: go((c) => c.deleteColumn()) },
   { label: "Delete table", icon: "trash", danger: true, run: go((c) => c.deleteTable()) },
 ] : [2, 3, 4].map((n) => ({ label: `Table, ${n} columns`, icon: "table", run: go((c) => c.insertTable({ rows: 3, cols: n, withHeaderRow: true })) })));
+const tableMenu = (e) => pick(e, tableItems());
 const inList = () => ed()?.isActive("listItem") || ed()?.isActive("taskItem");
 const indent = (more) => { const t = ed()?.isActive("taskItem") ? "taskItem" : "listItem"; go((c) => (more ? c.sinkListItem(t) : c.liftListItem(t)))(); };
 // [icon, name, keys, run, mark, attrs] for a button; { menu } for a list (label: its text shown, when it has one)
-// A computer's formatting bar: one row. The text style shows by name; font, size, alignment and the rarer marks are
-// under Aa, and quote, code, table, line, link and picture under +, so nothing wraps onto a second row.
-const TOOLS = doc ? [
-  [{ menu: styleMenu, name: "Text style", text: styleNow, wide: true }, { menu: (e) => lookMenu(e), name: "Font, size, alignment and more", icon: "font" }],
-  [["bold", "Bold", "Ctrl+B", go((c) => c.toggleBold()), "bold"],
-    ["italic", "Italic", "Ctrl+I", go((c) => c.toggleItalic()), "italic"],
-    ["underline", "Underline", "Ctrl+U", go((c) => c.toggleUnderline()), "underline"],
-    ["strike", "Strikethrough", "Ctrl+Shift+S", go((c) => c.toggleStrike()), "strike"]],
-  [{ menu: colorMenu, name: "Text colour", icon: "textcolor", bar: colorNow }, { menu: markMenu, name: "Highlight", icon: "highlight", bar: () => ed()?.getAttributes("highlight").color ?? null }],
-  [["list", "Bulleted list", "Ctrl+Shift+8", go((c) => c.toggleBulletList()), "bulletList"],
-    ["listnum", "Numbered list", "Ctrl+Shift+7", go((c) => c.toggleOrderedList()), "orderedList"],
-    ["checklist", "Checklist", "Ctrl+Shift+9", go((c) => c.toggleTaskList()), "taskList"]],
-  [{ menu: (e) => insertMenu(e), name: "Add: quote, code, table, line, link, picture", icon: "plus", on: inTable }],
-  [["undo", "Undo", "Ctrl+Z", go((c) => c.undo())], ["redo", "Redo", "Ctrl+Shift+Z", go((c) => c.redo())]],
+// A computer's formatting bar: one row with every tool that fits, most used first. What doesn't fit goes under +
+// (fitted, below, from the bar's width); Undo and Redo always stay at its end.
+// A tool: [icon, name, shortcut, run, active mark, mark attrs, off when] — or a list: { menu, items, name, text | icon }.
+const btn = (icon, name, k, run, mark, attrs, offIf) => [icon, name, k, run, mark, attrs, offIf];
+const TOOL_LIST = doc ? [
+  { g: 0, w: 104, t: { menu: styleMenu, items: styleItems, name: "Text style", text: styleNow, wide: true } },
+  { g: 1, t: btn("bold", "Bold", "Ctrl+B", go((c) => c.toggleBold()), "bold") },
+  { g: 1, t: btn("italic", "Italic", "Ctrl+I", go((c) => c.toggleItalic()), "italic") },
+  { g: 1, t: btn("underline", "Underline", "Ctrl+U", go((c) => c.toggleUnderline()), "underline") },
+  { g: 1, t: btn("strike", "Strikethrough", "Ctrl+Shift+S", go((c) => c.toggleStrike()), "strike") },
+  { g: 2, t: { menu: colorMenu, items: colorItems, name: "Text colour", icon: "textcolor", bar: colorNow } },
+  { g: 2, t: { menu: markMenu, items: markItems, name: "Highlight", icon: "highlight", bar: () => ed()?.getAttributes("highlight").color ?? null } },
+  { g: 3, t: btn("list", "Bulleted list", "Ctrl+Shift+8", go((c) => c.toggleBulletList()), "bulletList") },
+  { g: 3, t: btn("listnum", "Numbered list", "Ctrl+Shift+7", go((c) => c.toggleOrderedList()), "orderedList") },
+  { g: 3, t: btn("checklist", "Checklist", "Ctrl+Shift+9", go((c) => c.toggleTaskList()), "taskList") },
+  { g: 4, t: btn("link", "Link", "", changeLink, "link") },
+  ...(props.pictures ? [{ g: 4, t: btn("image", "Add a picture", "", () => picker.value.click()) }] : []),
+  { g: 4, t: { menu: tableMenu, items: tableItems, name: "Table", icon: "table", on: inTable } },
+  { g: 5, t: { menu: alignMenu, items: alignItems, name: "Alignment", icon: alignNow } },
+  { g: 5, t: btn("quote", "Quote", "Ctrl+Shift+B", go((c) => c.toggleBlockquote()), "blockquote") },
+  { g: 5, t: btn("code", "Code", "Ctrl+E", go((c) => c.toggleCode()), "code") },
+  { g: 5, t: btn("codeblock", "Code block", "", go((c) => c.toggleCodeBlock()), "codeBlock") },
+  { g: 5, t: btn("hr", "Line across", "", go((c) => c.setHorizontalRule())) },
+  { g: 6, w: 76, t: { menu: fontMenu, items: fontItems, name: "Font", text: fontNow } },
+  { g: 6, w: 60, t: { menu: sizeMenu, items: sizeItems, name: "Size", text: sizeNow } },
+  { g: 7, t: btn("sub", "Subscript", "Ctrl+,", go((c) => c.toggleSubscript()), "subscript") },
+  { g: 7, t: btn("sup", "Superscript", "Ctrl+.", go((c) => c.toggleSuperscript()), "superscript") },
+  { g: 7, t: btn("outdent", "Less indent", "Shift+Tab", () => indent(false), null, null, () => !inList()) },
+  { g: 7, t: btn("indent", "More indent", "Tab", () => indent(true), null, null, () => !inList()) },
+  { g: 7, t: btn("unformat", "Clear formatting", "", go((c) => c.unsetAllMarks().clearNodes())) },
 ] : [];
+const ALWAYS = doc ? [btn("undo", "Undo", "Ctrl+Z", go((c) => c.undo())), btn("redo", "Redo", "Ctrl+Shift+Z", go((c) => c.redo()))] : [];
+const toolsEl = ref(null), toolsW = ref(0);
+let toolsRo = null;
+watch(toolsEl, (el) => { toolsRo?.disconnect(); if (!el || phone.value) return; toolsRo = new ResizeObserver(([x]) => (toolsW.value = x.contentRect.width)); toolsRo.observe(el); });
+onBeforeUnmount(() => toolsRo?.disconnect());
+// how many fit: each tool's width, a divider between groups, and room kept for + and Undo, Redo
+const fitted = computed(() => {
+  const room = toolsW.value;
+  if (!room) return TOOL_LIST.length;
+  const end = 32 * ALWAYS.length + 9;
+  let used = 0;
+  for (let i = 0; i < TOOL_LIST.length; i++) {
+    const w = (TOOL_LIST[i].w ?? 32) + (i && TOOL_LIST[i].g !== TOOL_LIST[i - 1].g ? 9 : 0);
+    const more = i < TOOL_LIST.length - 1 ? 32 + 9 : 0; // the + for the rest
+    if (used + w + more + end > room) return i;
+    used += w;
+  }
+  return TOOL_LIST.length;
+});
+const TOOLS = computed(() => {
+  const shown = TOOL_LIST.slice(0, fitted.value), out = [];
+  for (const x of shown) (out.length && out[out.length - 1].g === x.g ? out[out.length - 1].items : out[out.push({ g: x.g, items: [] }) - 1].items).push(x.t);
+  return out.map((x) => x.items);
+});
+const hidden = computed(() => TOOL_LIST.slice(fitted.value).map((x) => x.t));
+// + : the tools there's no room for, as a menu (the lists as their own submenus)
+const moreMenu = (e) => pick(e, hidden.value.map((t) => (t.menu ? { label: t.name, icon: typeof t.icon === "function" ? t.icon() : t.icon ?? "font", items: t.items() }
+  : { label: t[1], icon: t[0], hint: t[2] ? key(t[2]) : undefined, checked: t[4] ? !!editor.value?.isActive(t[4], t[5]) : undefined, run: t[3] })));
 // The phone's bar: the eight things used most, in reach of the thumb. Aa holds the text's look (style, alignment, font,
 // size, colour, highlight and the rest); + holds what goes into the note (lists, table, quote, code, line, link, picture).
 const lookMenu = (e) => pick(e, groups(
@@ -277,8 +328,8 @@ defineExpose({ focus });
 
 <template>
   <div class="nb-edit">
-    <div v-if="!readonly" v-show="!phone || editing" class="nb-tools" :class="{ docked: phone }" role="toolbar" aria-label="Formatting">
-      <div v-for="(group, i) in (phone ? PHONE_TOOLS : TOOLS)" :key="i" class="nb-tgroup">
+    <div v-if="!readonly" v-show="!phone || editing" ref="toolsEl" class="nb-tools" :class="{ docked: phone }" role="toolbar" aria-label="Formatting">
+      <div v-for="(group, i) in (phone ? PHONE_TOOLS : [...TOOLS, ...(hidden.length ? [[{ menu: moreMenu, name: `More tools (${hidden.length})`, icon: 'plus' }]] : []), ALWAYS])" :key="i" class="nb-tgroup" :class="{ end: !phone && i === TOOLS.length + (hidden.length ? 1 : 0) }">
         <template v-for="(t, j) in group" :key="j">
           <!-- a list: the text shown now (Heading 1, Serif, 16) or an icon, and a small arrow -->
           <button v-if="t.menu" type="button" class="nb-tool nb-tsel" :class="{ ib: !t.text, wide: t.wide, on: t.on?.() }" aria-haspopup="menu" :aria-label="t.text ? `${t.name}: ${t.text()}` : t.name" :data-tip="t.name"

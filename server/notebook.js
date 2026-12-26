@@ -12,6 +12,28 @@ import { bodyJson } from "./net.js";
 
 export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000 };
 // The settings' shapes, as src/lib/settings.js has them (test/settings.test.js keeps the two alike). Anything else is dropped.
+// prefs (PUT /api/notebook/prefs): only these, plain values, a few KB at most; anything else is dropped
+const plain = (v) => v === null || ["string", "number", "boolean"].includes(typeof v) && (typeof v !== "string" || v.length <= 200) && (typeof v !== "number" || Number.isFinite(v));
+const plainObj = (o, depth = 1) => {
+  if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(o).slice(0, 80)) {
+    if (!/^[\w-]{1,24}$/.test(k)) continue;
+    if (plain(v)) out[k] = v; else if (depth > 0 && v && typeof v === "object") { const x = plainObj(v, depth - 1); if (x) out[k] = x; }
+  }
+  return out;
+};
+export function cleanPrefs(p) {
+  if (!p || typeof p !== "object" || Array.isArray(p) || JSON.stringify(p).length > 16_000) return null;
+  const out = {};
+  const look = plainObj(p.look, 2);
+  if (look) out.look = look;
+  if (["panel", "browse", "tree"].includes(p.view)) out.view = p.view;
+  if (["shown", "hidden"].includes(p.side)) out.side = p.side;
+  if (Number.isInteger(p.listw) && (p.listw === 0 || (p.listw >= 260 && p.listw <= 560))) out.listw = p.listw;
+  if (typeof p.nick === "string" && p.nick.trim()) out.nick = p.nick.replace(/\s+/g, " ").trim().slice(0, 60);
+  return out;
+}
 export const SETTINGS = {
   folder: { offline: [true, false], type: ["rich", "plain"], sort: ["edited", "created", "name"], encrypt: [true, false], lock: ["none", "app", "own"], color: [0, 1, 2, 3, 4, 5, 6, 7] },
   note: { offline: [true, false], lock: ["none", "app", "own"] },
@@ -54,7 +76,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   function book(user) {
     if (books.has(user)) return books.get(user);
     const dir = dirOf(user), file = path.join(dir, "index.json");
-    let db = { folders: {}, notes: {}, pictures: {}, settings: {}, vault: null, locks: {} };
+    let db = { folders: {}, notes: {}, pictures: {}, settings: {}, prefs: {}, vault: null, locks: {} };
     // A list that can't be read is an error, not an empty one: saving over it would lose every note.
     if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) };
     const b = {
@@ -108,7 +130,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     "GET /api/notebook": (req, res, url, send) => {
       const { db } = book(req.user.id);
       send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null })),
-        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, vault: db.vault ?? null });
+        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null });
     },
     // Several notes with their text: as many of those asked for as fit in one answer (the device asks again for the rest).
     "POST /api/notebook/read": change((b, { ids }, reply) => {
@@ -183,6 +205,15 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     // The account's settings (the defaults for every folder and note).
     "PUT /api/notebook/settings": change((b, { settings, from }, reply, user) => {
       b.db.settings = pickFrom(SETTINGS.account, settings); b.save();
+      told(user, { from });
+      reply(200, { ok: true });
+    }),
+    // How Notes looks and is laid out (src/core/prefs.js), the same in the browser and the apps: the look, the
+    // computer's view and sidebar, the list's width, the server's nickname. Only those, small and plain.
+    "PUT /api/notebook/prefs": change((b, { prefs, from }, reply, user) => {
+      const clean = cleanPrefs(prefs);
+      if (!clean) return reply(400, { error: "bad-request" });
+      b.db.prefs = clean; b.save();
       told(user, { from });
       reply(200, { ok: true });
     }),

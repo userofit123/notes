@@ -2,7 +2,10 @@
 import { ref, nextTick } from "vue";
 import { session, call, plainHttp } from "../../core/server.js";
 import { signOut } from "../../core/session.js";
-import { accounts, inApp, isLocalApp, canAddLocal, thisDevice, addLocal, addServer, switchTo, removeAccount } from "../../core/accounts.js";
+import { accounts, inApp, isLocalApp, canAddLocal, thisDevice, addLocal, addServer, switchTo, removeAccount, renameAccount, activeAccount } from "../../core/accounts.js";
+import { setPref } from "../../core/prefs.js";
+import { notebook } from "../../stores/notebook.js";
+import { askText } from "../../core/ask.js";
 import { ask } from "../../core/ask.js";
 import { toast } from "../../stores/notes.js";
 import Icon from "../Icon.vue";
@@ -38,6 +41,16 @@ async function out(everywhere) {
   signOut(everywhere);
 }
 const phoneApp = !!window.notesApp?.android;
+// A nickname for where notes are kept ("Home server"), shown instead of its address: here, and first along the top bar.
+// The open server's nickname is kept on the server too, so the browser and every app show the same one.
+async function nickname(a) {
+  const open = !a || a.id === activeAccount()?.id;
+  const now = (open && notebook.prefs?.nick) || a?.name || "";
+  const name = await askText("Nickname", a?.url ? `For ${a.url}` : "What to call this server, first along the top bar", "Save", { value: now, placeholder: "Home server" });
+  if (!name?.trim()) return;
+  if (a) renameAccount(a.id, name.trim().slice(0, 40));
+  if (open) setPref("nick", name.trim().slice(0, 40));
+}
 const canPassword = () => session.status === "in" && session.via === "password" && !isLocalApp();
 </script>
 
@@ -48,6 +61,8 @@ const canPassword = () => session.status === "in" && session.via === "password" 
         <section v-if="session.status === 'in' && !isLocalApp()" class="set-sec" aria-labelledby="set-acc">
           <h3 id="set-acc">Your account</h3>
           <p class="set-who"><Icon name="user" :size="18" /><span>Signed in as <b dir="auto">{{ session.user?.name }}</b></span></p>
+          <p v-if="!inApp" class="set-who"><Icon name="server" :size="18" /><span>This server is called <b dir="auto">{{ notebook.prefs?.nick || "Your server" }}</b></span>
+            <button class="btn ghost sm" @click="nickname(null)"><Icon name="edit" :size="15" />Nickname</button></p>
           <template v-if="canPassword()">
             <button v-if="!pw" class="btn ghost sm" @click="openPw"><Icon name="key" :size="15" />Change password</button>
             <form v-else class="set-form" novalidate @submit.prevent="savePw">
@@ -71,6 +86,7 @@ const canPassword = () => session.status === "in" && session.via === "password" 
             <li v-for="a in accounts.list" :key="a.id" :class="{ on: a.id === accounts.active }">
               <Icon :name="a.kind === 'server' ? 'server' : a.kind === 'local' ? 'desks' : 'file'" :size="18" />
               <span class="set-aname"><b dir="auto">{{ a.name }}</b><small v-if="a.url">{{ a.url }}</small><small v-else-if="a.kind === 'local'">On {{ thisDevice.toLowerCase() }}, no server needed</small><small v-else>The server this page came from</small></span>
+              <button class="ib sm" :aria-label="`Give ${a.name} a nickname`" data-tip="Nickname" @click="nickname(a)"><Icon name="edit" :size="15" /></button>
               <span v-if="a.id === accounts.active" class="set-open">Open</span>
               <button v-else class="btn ghost sm" @click="switchTo(a.id)">Open</button>
               <!-- a phone's own notes are kept only in the app: they aren't offered for removal, so they can't be lost by a tap -->
