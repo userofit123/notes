@@ -91,7 +91,7 @@ html[data-bg="duo"] { --wall: var(--bg-duo); }
 html[data-bg="corners"] { --wall: var(--bg-corners); }
 html[data-bg="sweep"] { --wall: var(--bg-sweep); }
 html[data-bg="flat"] { --wall: var(--bg-flat); }
-html::before { content: ""; position: fixed; inset: 0; z-index: -3; pointer-events: none; background: var(--wall); transition: background .4s; }
+html::before { content: ""; position: fixed; inset: 0; z-index: -3; pointer-events: none; background: var(--wall); transition: background calc(400ms * var(--motion-scale, 1)) ease; }
 
 /* texture over the backdrop. --tsc is its density (1 = default, more = finer), --toa its strength (1 = default, 2 at most);
    both come from theme.js. The phone's Appearance preview (.lp-tex) draws the same layer. */

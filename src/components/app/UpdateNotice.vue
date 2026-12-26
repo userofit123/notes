@@ -36,7 +36,7 @@ onBeforeUnmount(() => { ro?.disconnect(); if (props.bar) setH(0); });
 <template>
   <div v-if="show" ref="el" class="upd" :class="{ bar }" role="status">
     <Icon name="download" :size="16" class="upd-i" />
-    <span class="upd-t">{{ text }}<i v-if="self.state === 'downloading'" class="upd-p"><i :style="{ width: Math.max(4, Math.round((self.pct >= 0 ? self.pct : 0.1) * 100)) + '%' }"></i></i></span>
+    <span class="upd-t">{{ text }}<i v-if="self.state === 'downloading'" class="upd-p"><i :style="{ transform: `scaleX(${Math.max(0.04, self.pct >= 0 ? self.pct : 0.1)})` }"></i></i></span>
     <button v-if="self.state === 'ready'" class="btn filled sm" @click="installUpdate">{{ desktopApp ? "Restart" : "Install" }}</button>
     <button v-else-if="self.can && self.state !== 'downloading' && self.state !== 'installing'" class="btn tonal sm" @click="getUpdate">{{ self.state === "failed" ? "Try again" : "Download" }}</button>
     <button v-else-if="!self.can" class="btn tonal sm" @click="openRelease">Get it</button>
@@ -50,7 +50,8 @@ onBeforeUnmount(() => { ro?.disconnect(); if (props.bar) setH(0); });
 .upd-i { flex: none; color: var(--acc); }
 .upd-t { flex: 1; min-width: 0; display: grid; gap: 5px; font-weight: var(--fw-medium); }
 .upd-p { display: block; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--tx) 12%, transparent); overflow: hidden; }
-.upd-p i { display: block; height: 100%; background: var(--acc); transition: width .3s ease; }
+.upd-p i { display: block; width: 100%; height: 100%; background: var(--acc); transform-origin: left; transition: transform var(--d-l) var(--ease-out); }
+:root[dir=rtl] .upd-p i { transform-origin: right; }
 .upd .btn.sm { flex: none; }
 /* the sidebar shut: a slim bar along the bottom of the window, over the notes */
 /* (its box, the notes, already ends above the phone's navigation bar: no second gap for it) */
