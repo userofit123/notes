@@ -65,6 +65,7 @@ export function cleanVault(v) {
 }
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DAY = 86_400_000;
+export const KEEP_DELETED = 30 * DAY;
 // The pictures a text uses. The same as src/lib/notebook.js (the server ships without src; test/notebook.test.js keeps them alike).
 export const pictureIds = (md) => [...new Set([...md.matchAll(/note-image:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g)].map((m) => m[1]))];
 
@@ -84,9 +85,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   function book(user) {
     if (books.has(user)) return books.get(user);
     const dir = dirOf(user), file = path.join(dir, "index.json");
-    let db = { folders: {}, notes: {}, pictures: {}, settings: {}, prefs: {}, vault: null, locks: {} };
+    let db = { folders: {}, notes: {}, pictures: {}, settings: {}, prefs: {}, vault: null, locks: {}, trash: { notes: {}, folders: {} } };
     // A list that can't be read is an error, not an empty one: saving over it would lose every note.
     if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) };
+    db.trash ??= { notes: {}, folders: {} }; db.trash.notes ??= {}; db.trash.folders ??= {};
     const b = {
       dir, db,
       text: (id) => { try { return fs.readFileSync(path.join(dir, "n", id + ".md"), "utf8"); } catch { return ""; } },
@@ -101,8 +103,12 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
 
   // Pictures in no note any more are removed a day later, so undoing (here or on a device that was offline) still finds them.
   function tidy(b) {
-    const used = new Set(Object.values(b.db.notes).flatMap((n) => n.pictures ?? []));
     let changed = false;
+    // (R) Recently deleted: a note or folder waits 30 days, then goes for good
+    for (const [id, n] of Object.entries(b.db.trash.notes)) if (now() - n.deleted > KEEP_DELETED) { delete b.db.trash.notes[id]; fs.rmSync(path.join(b.dir, "t", id + ".md"), { force: true }); changed = true; }
+    for (const [id, f] of Object.entries(b.db.trash.folders)) if (now() - f.deleted > KEEP_DELETED) { delete b.db.trash.folders[id]; changed = true; }
+    // a deleted note's pictures stay while it can still come back
+    const used = new Set([...Object.values(b.db.notes), ...Object.values(b.db.trash.notes)].flatMap((n) => n.pictures ?? []));
     for (const [id, p] of Object.entries(b.db.pictures)) {
       if (used.has(id)) { if (p.free) { delete p.free; changed = true; } continue; }
       if (!p.free) { p.free = now(); changed = true; }
@@ -173,6 +179,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       next.rev = (old?.rev ?? 0) + 1;
       b.write(`n/${n.id}.md`, n.body);
       b.db.notes[n.id] = next;
+      if (b.db.trash.notes[n.id]) { delete b.db.trash.notes[n.id]; fs.rmSync(path.join(b.dir, "t", n.id + ".md"), { force: true }); }
       tidy(b); b.save();
       told(user, { from, id: n.id });
       reply(200, { rev: next.rev, missing: missing() });
@@ -182,9 +189,11 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (!old) return reply(200, { ok: true });
       // written in on another device since: it stays
       if (old.rev !== base) return reply(409, { error: "changed", note: b.full(id) });
+      // (R) into Recently deleted for 30 days, with the name of the folder it was in (to put it back there)
+      b.db.trash.notes[id] = { ...old, deleted: now(), folderName: old.folder ? b.db.folders[old.folder]?.name ?? null : null };
       delete b.db.notes[id];
+      try { fs.mkdirSync(path.join(b.dir, "t"), { recursive: true }); fs.renameSync(path.join(b.dir, "n", id + ".md"), path.join(b.dir, "t", id + ".md")); } catch { /* no text */ }
       tidy(b); b.save();
-      fs.rmSync(path.join(b.dir, "n", id + ".md"), { force: true });
       told(user, { from, id });
       reply(200, { ok: true });
     }),
@@ -203,12 +212,61 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     "POST /api/notebook/folder/delete": change((b, { id, from }, reply, user) => {
       if (typeof id === "string" && Object.hasOwn(b.db.folders, id)) {
         const up = b.db.folders[id].parent ?? null;
+        // (R) Recently deleted keeps the folder, and which folders and notes were in it, to put them back
+        const kids = Object.entries(b.db.folders).filter(([, f]) => f.parent === id).map(([k]) => k);
+        const inside = Object.entries(b.db.notes).filter(([, n]) => n.folder === id).map(([k]) => k);
+        b.db.trash.folders[id] = { ...b.db.folders[id], deleted: now(), folders: kids, notes: inside };
         delete b.db.folders[id];
         for (const f of Object.values(b.db.folders)) if (f.parent === id) f.parent = up;
         for (const n of Object.values(b.db.notes)) if (n.folder === id) { n.folder = up; n.rev++; }
         b.save();
         told(user, { from });
       }
+      reply(200, { ok: true });
+    }),
+    // (R) Recently deleted: what was deleted in the last 30 days, newest first. A note's start shows unless it's locked.
+    "GET /api/notebook/trash": (req, res, url, send) => {
+      const b = book(req.user.id);
+      const start = (id) => { try { return fs.readFileSync(path.join(b.dir, "t", id + ".md"), "utf8").slice(0, 400); } catch { return ""; } };
+      send(res, 200, {
+        keep: KEEP_DELETED,
+        notes: Object.entries(b.db.trash.notes).map(([id, n]) => ({ id, title: n.title, type: n.type, enc: n.enc, folder: n.folder, folderName: n.folderName, deleted: n.deleted, at: n.at, start: n.enc ? "" : start(id) })).sort((a, z) => z.deleted - a.deleted),
+        folders: Object.entries(b.db.trash.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, deleted: f.deleted, notes: f.notes?.length ?? 0, folders: f.folders?.length ?? 0 })).sort((a, z) => z.deleted - a.deleted),
+      });
+    },
+    // Put back: a note (to its folder, if that folder is there) or a folder (with the folders and notes that were in it
+    // and are still where its deletion put them)
+    "POST /api/notebook/trash/restore": change((b, { id, kind, from }, reply, user) => {
+      if (kind === "folder") {
+        const f = b.db.trash.folders[id];
+        if (!f) return reply(404, { error: "gone" });
+        if (Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
+        const { deleted, folders: kids = [], notes: inside = [], ...rest } = f;
+        const parent = rest.parent && Object.hasOwn(b.db.folders, rest.parent) ? rest.parent : null;
+        b.db.folders[id] = { ...rest, parent };
+        for (const k of kids) if (b.db.folders[k] && (b.db.folders[k].parent ?? null) === parent) b.db.folders[k].parent = id;
+        for (const k of inside) if (b.db.notes[k] && (b.db.notes[k].folder ?? null) === parent) { b.db.notes[k].folder = id; b.db.notes[k].rev++; }
+        delete b.db.trash.folders[id];
+      } else {
+        const n = b.db.trash.notes[id];
+        if (!n) return reply(404, { error: "gone" });
+        if (Object.keys(b.db.notes).length >= LIMITS.notes) return reply(409, { error: "too-many" });
+        const { deleted, folderName, ...rest } = n;
+        b.db.notes[id] = { ...rest, folder: rest.folder && Object.hasOwn(b.db.folders, rest.folder) ? rest.folder : null, rev: (rest.rev ?? 0) + 1 };
+        try { fs.mkdirSync(path.join(b.dir, "n"), { recursive: true }); fs.renameSync(path.join(b.dir, "t", id + ".md"), path.join(b.dir, "n", id + ".md")); } catch { /* no text */ }
+        delete b.db.trash.notes[id];
+      }
+      tidy(b); b.save();
+      told(user, { from, id });
+      reply(200, { ok: true });
+    }),
+    // Gone for good now: one note or folder, or everything (all)
+    "POST /api/notebook/trash/empty": change((b, { id, kind, all, from }, reply, user) => {
+      const notes = all ? Object.keys(b.db.trash.notes) : kind === "note" && b.db.trash.notes[id] ? [id] : [];
+      for (const k of notes) { delete b.db.trash.notes[k]; fs.rmSync(path.join(b.dir, "t", k + ".md"), { force: true }); }
+      if (all) b.db.trash.folders = {}; else if (kind === "folder") delete b.db.trash.folders[id];
+      tidy(b); b.save();
+      told(user, { from });
       reply(200, { ok: true });
     }),
     // The account's settings (the defaults for every folder and note).

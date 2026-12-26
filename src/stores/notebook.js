@@ -180,14 +180,14 @@ export function deleteNote(id) {
   const n = noteById(id);
   if (!n) return;
   if (!n.rev && !n.dirty) { notebook.notes = notebook.notes.filter((x) => x !== n); return; }
-  // without a server there is nobody to tell: the row stays until the app is opened again, so Undo still works
-  Object.assign(n, { gone: true, dirty: true });
+  // without a server there is nobody to tell: the note stays here, deleted, for Recently deleted (30 days)
+  Object.assign(n, { gone: true, dirty: true, deleted: Date.now() });
   changed(n);
 }
 export function undelete(n) {
   const have = notebook.notes.find((x) => x.id === n.id);
   // the server has let go of it: it goes there as a new one
-  if (have) { Object.assign(have, { gone: false, dirty: true }); changed(have); }
+  if (have) { Object.assign(have, { gone: false, dirty: true }); delete have.deleted; changed(have); }
   else { const back = { ...n, gone: false, dirty: true, rev: 0, base: null }; notebook.notes.push(back); changed(notebook.notes.at(-1)); }
 }
 
@@ -238,13 +238,57 @@ export function deleteFolder(id) {
   const f = notebook.folders.find((x) => x.id === id);
   if (!f) return;
   const up = f.parent ?? null;
+  const movedUp = { folders: notebook.folders.filter((c) => c.parent === id).map((c) => c.id), notes: notebook.notes.filter((n) => n.folder === id && !n.gone).map((n) => n.id) };
   for (const c of notebook.folders) if (c.parent === id) { c.parent = up; keepFolder(c); }
   for (const n of notebook.notes) if (n.folder === id) { n.folder = up; if (n.base) n.base.folder = up; keep(n); }
   Object.assign(f, { gone: true, dirty: true });
-  if (noServer()) { notebook.folders = notebook.folders.filter((x) => x !== f); writes = writes.then(() => db.remove("folders", id)).catch(() => {}); return; }
+  if (noServer()) {
+    const was = localTrash(); was.unshift({ id, name: f.name, parent: up, set: f.set ?? {}, deleted: Date.now(), folders: notebook.folders.filter((c) => c.parent === up && movedUp.folders.includes(c.id)).map((c) => c.id), notes: movedUp.notes });
+    localStorage.setItem(TRASH_FOLDERS, JSON.stringify(was.filter((x) => Date.now() - x.deleted <= KEEP_DELETED).slice(0, 200))); notebook.folders = notebook.folders.filter((x) => x !== f); writes = writes.then(() => db.remove("folders", id)).catch(() => {}); return; }
   localStorage.setItem(UNSENT, "1");
   keepFolder(f);
   later(100);
+}
+
+// ---- (R) Recently deleted: deleted notes and folders wait 30 days and can be put back (the server keeps them; without
+// a server, this device does) ----
+export const KEEP_DELETED = 30 * 86_400_000;
+const TRASH_FOLDERS = "notes:trash-folders";
+const localTrash = () => { try { return JSON.parse(localStorage.getItem(TRASH_FOLDERS) ?? "[]").filter((x) => Date.now() - x.deleted <= KEEP_DELETED); } catch { return []; } };
+const startOf = (n) => String(n.body ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+export async function trashList() {
+  if (noServer()) {
+    const notes = notebook.notes.filter((n) => n.gone).map((n) => ({ id: n.id, title: n.title, type: n.type, enc: 0, folder: n.folder, folderName: notebook.folders.find((f) => f.id === n.folder)?.name ?? null, deleted: n.deleted ?? n.at, start: startOf(n) }));
+    return { notes: notes.sort((a, z) => z.deleted - a.deleted), folders: localTrash().map((f) => ({ ...f, notes: f.notes.length, folders: f.folders.length })) };
+  }
+  return call("notebook/trash");
+}
+export async function restoreTrash(item) {
+  if (noServer()) {
+    if (item.kind === "folder") {
+      const rec = localTrash().find((x) => x.id === item.id); if (!rec) return;
+      const parent = rec.parent && notebook.folders.some((f) => f.id === rec.parent && !f.gone) ? rec.parent : null;
+      notebook.folders.push({ id: rec.id, name: rec.name, parent, set: rec.set ?? {}, dirty: false }); keepFolder(notebook.folders.at(-1));
+      for (const c of notebook.folders) if (rec.folders.includes(c.id) && (c.parent ?? null) === parent) { c.parent = rec.id; keepFolder(c); }
+      for (const n of notebook.notes) if (rec.notes.includes(n.id) && (n.folder ?? null) === parent) { n.folder = rec.id; keep(n); }
+      localStorage.setItem(TRASH_FOLDERS, JSON.stringify(localTrash().filter((x) => x.id !== rec.id)));
+    } else {
+      const n = notebook.notes.find((x) => x.id === item.id && x.gone); if (!n) return;
+      Object.assign(n, { gone: false, folder: n.folder && notebook.folders.some((f) => f.id === n.folder) ? n.folder : null }); delete n.deleted; keep(n);
+    }
+    return;
+  }
+  await call("notebook/trash/restore", { method: "POST", body: { id: item.id, kind: item.kind, from: page } });
+  await syncNotebook();
+}
+export async function forgetTrash(item) {
+  if (noServer()) {
+    if (item === "all") { for (const n of notebook.notes.filter((x) => x.gone)) db.remove("notes", n.id).catch(() => {}); notebook.notes = notebook.notes.filter((x) => !x.gone); localStorage.removeItem(TRASH_FOLDERS); return; }
+    if (item.kind === "folder") localStorage.setItem(TRASH_FOLDERS, JSON.stringify(localTrash().filter((x) => x.id !== item.id)));
+    else { notebook.notes = notebook.notes.filter((x) => x.id !== item.id); db.remove("notes", item.id).catch(() => {}); }
+    return;
+  }
+  await call("notebook/trash/empty", { method: "POST", body: item === "all" ? { all: true, from: page } : { id: item.id, kind: item.kind, from: page } });
 }
 
 // ---- pictures ----
@@ -337,9 +381,10 @@ async function retryPictures() {
 }
 // Pictures in no note any more go a day later, when the app is next opened.
 async function dropPictures() {
-  const used = new Set(notebook.notes.filter((n) => !n.gone || !noServer()).flatMap((n) => pictureIds(n.body)));
+  // without a server, a deleted note waits here 30 days (Recently deleted), then goes with its pictures
+  if (noServer()) for (const n of notebook.notes.filter((x) => x.gone && Date.now() - (x.deleted ?? 0) > KEEP_DELETED)) { notebook.notes = notebook.notes.filter((x) => x !== n); db.remove("notes", n.id).catch(() => {}); }
+  const used = new Set(notebook.notes.filter((n) => !n.gone || noServer()).flatMap((n) => pictureIds(n.body)));
   for (const p of await db.all("pictures").catch(() => [])) if (!used.has(p.id) && Date.now() - p.at > 86_400_000) db.remove("pictures", p.id).catch(() => {});
-  if (noServer()) for (const n of notebook.notes.filter((x) => x.gone)) { notebook.notes = notebook.notes.filter((x) => x !== n); db.remove("notes", n.id).catch(() => {}); }
 }
 
 // ---- the server ----

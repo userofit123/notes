@@ -224,3 +224,35 @@ test("layout choices kept on the server are only the known ones, within their li
   assert.equal(p.look.accent, "#f00");
   assert.equal(cleanPrefs({ view: "nope" }).view, undefined);
 });
+
+test("Recently deleted: a deleted note and folder wait 30 days, come back where they were, then go for good", async () => {
+  let t = 1_000_000;
+  const { ask, dir } = make({ now: () => t });
+  const f = id(50);
+  assert.equal((await ask("me", "PUT /api/notebook/folder", { id: f, name: "Work" })).status, 200);
+  await ask("me", "PUT /api/notebook/note", { note: note({ id: id(51), title: "Plan", body: "The plan", folder: f }), base: 0 });
+  await ask("me", "PUT /api/notebook/note", { note: note({ id: id(52), title: "Other", folder: f }), base: 0 });
+  assert.equal((await ask("me", "POST /api/notebook/delete", { id: id(51), base: 1 })).status, 200);
+  let trash = (await ask("me", "GET /api/notebook/trash")).data;
+  assert.deepEqual(trash.notes.map((n) => [n.title, n.folderName, n.start]), [["Plan", "Work", "The plan"]]);
+  assert.equal((await ask("me", "GET /api/notebook")).data.notes.some((n) => n.id === id(51)), false);
+  // the folder goes too: Other moves to the top, and comes back with it
+  await ask("me", "POST /api/notebook/folder/delete", { id: f });
+  trash = (await ask("me", "GET /api/notebook/trash")).data;
+  assert.deepEqual(trash.folders.map((x) => [x.name, x.notes]), [["Work", 1]]);
+  assert.equal((await ask("me", "POST /api/notebook/trash/restore", { id: f, kind: "folder" })).status, 200);
+  assert.equal((await ask("me", "POST /api/notebook/trash/restore", { id: id(51), kind: "note" })).status, 200);
+  const back = (await ask("me", "POST /api/notebook/read", { ids: [id(51), id(52)] })).data.notes;
+  assert.deepEqual(back.map((n) => [n.title, n.folder, n.body]), [["Plan", f, "The plan"], ["Other", f, "Hello"]]);
+  // 30 days on, a deleted note is gone for good (and someone else never sees it)
+  await ask("me", "POST /api/notebook/delete", { id: id(52), base: (await ask("me", "GET /api/notebook")).data.notes.find((n) => n.id === id(52)).rev });
+  assert.equal((await ask("you", "GET /api/notebook/trash")).data.notes.length, 0);
+  t += 31 * 86_400_000;
+  await ask("me", "PUT /api/notebook/note", { note: note({ id: id(53) }), base: 0 }); // any change tidies
+  assert.equal((await ask("me", "GET /api/notebook/trash")).data.notes.length, 0);
+  assert.equal(fs.existsSync(path.join(dir, "notebook", "me", "t", id(52) + ".md")), false);
+  // empty: everything at once
+  await ask("me", "POST /api/notebook/delete", { id: id(53), base: 1 });
+  await ask("me", "POST /api/notebook/trash/empty", { all: true });
+  assert.equal((await ask("me", "GET /api/notebook/trash")).data.notes.length, 0);
+});
