@@ -883,7 +883,7 @@ function isCut(el) {
   if (!el) return false;
   const r = document.createRange(); r.selectNodeContents(el);
   const cs = getComputedStyle(el), box = el.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  return r.getBoundingClientRect().width > box + 0.01;
+  return r.getBoundingClientRect().width > box + 0.1; // (text drawn to 1/64 px: a hair over is not cut; 0.4px is)
 }
 const hereEl = ref(null), hereW = ref(0), hereFold = ref(0), hereTopIcon = ref(false);
 let hereRo = null;
@@ -1092,7 +1092,7 @@ const lheadTight = computed(() => lheadLevel.value >= 1);
 watch([lheadW, () => boxName.value, () => !!q.value.trim(), () => countText.value, () => sortBy.value, () => view.value], () => { lheadLevel.value = 0; });
 watch([lheadLevel, lheadW, () => boxName.value, () => countText.value, () => view.value], () => {
   const el = lheadEl.value; if (!el) return;
-  const over = el.scrollWidth > el.clientWidth + 1 || isCut(el.querySelector(".nb-lname")) || isCut(el.querySelector(".nb-count"));
+  const over = el.scrollWidth > el.clientWidth + 1 || isCut(el.querySelector(".nb-lname"));
   if (over && lheadLevel.value < 2) lheadLevel.value++;
 }, { flush: "post" });
 watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(([e]) => { lheadW.value = Math.round(e.contentRect.width); }); lheadRo.observe(el); } });
@@ -1234,8 +1234,9 @@ function onKey(e) {
           <button v-for="[v, ic, tip] in VIEWS" :key="v" role="radio" :class="{ on: view === v }" :aria-checked="view === v" :aria-label="tip.split(':')[0]" :data-tip="tip" @click="switchView(v)"><Icon :name="ic" :size="15" /></button>
         </div>
         <button v-if="browse && inFolder && !q.trim()" class="ib sm nb-up" :aria-label="`Up to ${folderName(parentOf(inFolder)) ?? 'the top'}`" :data-tip="`Up to ${folderName(parentOf(inFolder)) ?? 'the top'}`" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="16" class="flip" /></button>
-        <h2 class="nb-lname" dir="auto">{{ q.trim() ? "Search" : boxName }}</h2>
-        <span class="nb-count" aria-live="polite">{{ countText }}</span>
+        <!-- the name and its count: side by side, or (short of room) the count on a line under the name -->
+        <div class="nb-ltt"><h2 class="nb-lname" dir="auto">{{ q.trim() ? "Search" : boxName }}</h2>
+        <span class="nb-count" aria-live="polite">{{ countText }}</span></div>
         <span class="grow" />
         <button v-if="!q.trim()" class="ib sm nb-ladd" :aria-label="inFolder ? `New note in ${boxName}` : 'New note'" :data-tip="`New note · N`" @click="add()"><Icon name="plus" :size="17" /></button>
         <button v-if="browse && !q.trim() && (!inFolder || canHold(inFolder))" class="ib sm" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" data-tip="New folder" @click="newFolder()"><Icon name="folderplus" :size="17" /></button>

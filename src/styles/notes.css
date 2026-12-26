@@ -970,7 +970,16 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .nb.desk .nb-lhead-d .nb-xmore { color: var(--tx2); opacity: 1; }
 /* the list's header: the count sits right after the name and is never cut; short of room, it goes (tighter) */
 .nb.desk .nb-lhead-d .nb-count { flex: none; white-space: nowrap; }
-.nb.desk .nb-lhead-d.tighter .nb-count { display: none; }
 /* the tree's Pinned: its arrow at the end, in the same column as the folders' arrows */
 .nb-tpin { gap: 8px; }
 .nb-tpin .nb-tchev { width: 13px; flex: none; }
+/* the list's name and count: one line; short of room (tighter, measured), the count goes on a second line under the name */
+.nb.desk .nb-lhead-d .nb-ltt { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 0 1 auto; }
+.nb.desk .nb-lhead-d.tighter .nb-ltt { flex-direction: column; align-items: flex-start; gap: 1px; }
+.nb.desk .nb-lhead-d.tighter .nb-lname { max-width: 100%; line-height: 1.2; }
+.nb.desk .nb-lhead-d.tighter .nb-count { font-size: var(--fs-label); line-height: 1.2; }
+/* the tree on hover: the count and the + swap, one fading out before the other fades in, so they are never drawn together */
+.nb-trow .nb-tfold .n-count { transition: opacity 90ms var(--ease-out) 90ms; }
+.nb-trow .nb-tacts { transition: opacity 90ms var(--ease-out) 0ms; }
+.nb-trow:is(:hover, :has(:focus-visible)) .nb-tfold .n-count { visibility: visible; opacity: 0; transition-delay: 0ms; }
+.nb-trow:is(:hover, :has(:focus-visible)) .nb-tacts { transition-delay: 90ms; }
