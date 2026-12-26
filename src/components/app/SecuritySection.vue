@@ -5,6 +5,7 @@ import { notebook, saveSettings, relocked, encOf } from "../../stores/notebook.j
 import { vault, remembers, setRemember, bioCheck, bioForget, lockNow } from "../../core/vault.js";
 import { setUpPassword, changePassword, useRecoveryCode, turnOnFingerprint, needKey, turnOffPassword } from "../../core/locks.js";
 import { ref } from "vue";
+import { noServer } from "../../core/server.js";
 
 // Encryption (the Notes password, and which notes go to the server encrypted by default) and locks (Notes itself,
 // when it locks again, and the fingerprint on this phone).
@@ -19,25 +20,26 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
 
 <template>
   <section class="grp">
-    <h3>Encryption</h3>
+    <h3 v-if="noServer()">Notes password</h3><h3 v-else>Encryption</h3>
     <div class="sbox">
       <div v-if="!has" class="srow col">
-        <span class="lbl"><b>Encrypt your notes</b><small class="wrap">Make a Notes password, and your notes are encrypted on this device before they reach the server: the server only keeps scrambled copies. It also unlocks Notes and the folders you lock.</small></span>
+        <span v-if="noServer()" class="lbl"><b>Make a Notes password</b><small class="wrap">It locks Notes, and the folders and notes you choose to lock.</small></span>
+        <span v-else class="lbl"><b>Encrypt your notes</b><small class="wrap">Make a Notes password, and your notes are encrypted on this device before they reach the server: the server only keeps scrambled copies. It also unlocks Notes and the folders you lock.</small></span>
         <button class="btn filled sm sec-go" @click="setUpPassword"><Icon name="lock" :size="16" />Make a Notes password</button>
       </div>
       <template v-else>
         <div class="srow">
-          <span class="lbl"><b><Icon name="shield" :size="15" class="sec-ok" />Your Notes password is set</b><small class="wrap">{{ vault.key ? "This device has the key, so your encrypted notes open here." : "This device doesn't have the key yet." }}</small></span>
+          <span class="lbl"><b><Icon name="shield" :size="15" class="sec-ok" />Your Notes password is set</b><small class="wrap">{{ noServer() ? "It unlocks Notes and your locked folders and notes." : vault.key ? "This device has the key, so your encrypted notes open here." : "This device doesn't have the key yet." }}</small></span>
           <button v-if="!vault.key" class="btn tonal sm" @click="needKey()">Unlock</button>
         </div>
-        <label class="srow tog"><span class="lbl"><b>Encrypt notes by default</b><small class="wrap">Every folder is encrypted unless it turns it off in its settings.</small></span>
+        <label v-if="!noServer()" class="srow tog"><span class="lbl"><b>Encrypt notes by default</b><small class="wrap">Every folder is encrypted unless it turns it off in its settings.</small></span>
           <input type="checkbox" :checked="notebook.settings.encrypt" @change="setEncrypt($event.target.checked)" /></label>
         <label class="srow tog"><span class="lbl"><b>Remember on this device</b><small class="wrap">The key stays here, so your password is asked once. Off: it's asked each time Notes starts.</small></span>
           <input type="checkbox" :checked="remember" @change="toggleRemember($event.target.checked)" /></label>
         <div class="srow sec-btns">
           <button class="btn tonal sm" @click="changePassword">Change password</button>
           <button class="btn ghost sm" @click="useRecoveryCode">Forgot it? Use the recovery code</button>
-          <button class="btn ghost sm danger-t" @click="turnOffPassword">Turn off encryption</button>
+          <button class="btn ghost sm danger-t" @click="turnOffPassword">{{ noServer() ? "Remove the Notes password" : "Turn off encryption" }}</button>
         </div>
       </template>
     </div>

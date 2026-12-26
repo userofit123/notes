@@ -38,10 +38,13 @@ const ERR = { private: "Notes' releases can't be read without a GitHub token.", 
         <label v-if="self.can" class="set-row">Auto download updates
           <input type="checkbox" class="switch" :checked="auto.download" @change="setAuto('download', $event.target.checked)" />
         </label>
-        <label class="set-row">Use mobile data for updates
-          <input type="checkbox" class="switch" :checked="auto.data" @change="setAuto('data', $event.target.checked)" />
-        </label>
-        <p class="muted set-note">Off: Notes checks and downloads by itself only on Wi-Fi. Check now always works.</p>
+        <!-- only a phone has mobile data to save -->
+        <template v-if="isAndroid">
+          <label class="set-row">Use mobile data for updates
+            <input type="checkbox" class="switch" :checked="auto.data" @change="setAuto('data', $event.target.checked)" />
+          </label>
+          <p class="muted set-note">Off: Notes checks and downloads by itself only on Wi-Fi. Check now always works.</p>
+        </template>
       </template>
       <template v-if="!noServer() || isAndroid">
         <template v-if="self.can">

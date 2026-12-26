@@ -4,6 +4,7 @@ import Icon from "../Icon.vue";
 import WhyNote from "../WhyNote.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
 import { phone } from "../../core/device.js";
+import { isAndroidApp, isWeb, MOD } from "../../core/platform.js";
 import { lazy } from "../../core/stale.js";
 import { useBack } from "../../core/back.js";
 import { ask, askText } from "../../core/ask.js";
@@ -481,9 +482,10 @@ const noteMenu = (e, n, opts) => openMenu(e, groups(
   })() },
   ]],
   ["Open", [
-  !stack.value && !props.solo && { label: "Open in a new tab", icon: "tabs", hint: "Ctrl+click", run: () => open(n.id, { tab: true }) },
+  !stack.value && !props.solo && { label: "Open in a new tab", icon: "tabs", hint: `${MOD}+click`, run: () => open(n.id, { tab: true }) },
   besideRoom.value && n.id !== win.nitem && win.nitem && { label: "Open beside", icon: "split", run: () => openBeside(n.id) },
-  !props.solo && !phone.value && { label: "Open in a new window", icon: "window", run: () => openWindow(n.id) },
+  // the desktop app: a window of its own; a browser: a browser tab with only that note; the Android app has neither
+  !props.solo && !phone.value && !isAndroidApp && { label: isWeb ? "Open in a new browser tab" : "Open in a new window", icon: "window", run: () => openWindow(n.id) },
   n.link && { label: "Copy into Notes", icon: "copy", run: () => { const id = copyIntoNotes(n.id); if (id) open(id); } },
   n.link && { label: "Read the file again", icon: "refresh", run: () => openLinked(n.id, { again: true }) },
   ]],
@@ -592,7 +594,7 @@ function onKey(e) {
   <div ref="root" class="panes nb" :class="{ stack, 'm-push': stack, 'is-phone': phone, desk, float, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
     <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
     <header v-if="desk" class="nb-top">
-      <button ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the folders' : 'Show the folders'" :aria-expanded="shows(0)" data-tip="Folders · Ctrl+\" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
+      <button ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the folders' : 'Show the folders'" :aria-expanded="shows(0)" :data-tip="`Folders · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
       <nav class="nb-here" aria-label="Where you are">
         <template v-for="(c, i) in here" :key="c.id ?? 'top'">
           <Icon v-if="i" name="chevron" :size="14" class="nb-here-sep" />
@@ -601,14 +603,14 @@ function onKey(e) {
         </template>
         <button v-if="inFolder" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
       </nav>
-      <label class="n-search nb-top-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /><kbd aria-hidden="true">Ctrl K</kbd></label>
+      <label class="n-search nb-top-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /><kbd aria-hidden="true">{{ MOD }} K</kbd></label>
       <div class="nb-top-acts">
         <button class="ib" :class="{ spin: refreshing }" aria-label="Refresh, and look for a newer Notes" data-tip="Refresh" @click="holdPull"><Icon name="refresh" :size="18" /></button>
         <div class="seg nb-viewseg" role="group" aria-label="View">
           <button :class="{ on: !browse }" :aria-pressed="!browse" aria-label="List" data-tip="List" @click="setView('panel')"><Icon name="list" :size="17" /></button>
           <button :class="{ on: browse }" :aria-pressed="browse" aria-label="Tiles" data-tip="Tiles, like a file browser" @click="setView('browse')"><Icon name="grid" :size="17" /></button>
         </div>
-        <button class="ib" aria-label="Settings" data-tip="Settings · Ctrl+," @click="emit('settings')"><Icon name="settings" :size="19" /></button>
+        <button class="ib" aria-label="Settings" :data-tip="`Settings · ${MOD}+,`" @click="emit('settings')"><Icon name="settings" :size="19" /></button>
         <div class="nb-newbtn">
           <button class="btn filled sm" data-tip="New note · N" @click="add()"><Icon name="plus" :size="16" />New note</button>
           <button class="btn filled sm nb-newmore" aria-label="More things to make" data-tip="Markdown note, folder or files" aria-haspopup="menu" @click="kinds"><Icon name="chevron" :size="15" class="nb-down" /></button>
@@ -650,7 +652,7 @@ function onKey(e) {
       <p v-if="!folders.length" class="nb-hint">Folders keep notes together, like Recipes or Work.</p>
       <div v-if="stack" class="nb-drawfoot">
         <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
-        <button class="nb-drawact" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>Files on your server or phone</span></button>
+        <button class="nb-drawact" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>{{ noServer() ? "Files on your phone" : isAndroidApp ? "Files on your server or phone" : "Files on your server or this device" }}</span></button>
         <button class="nb-drawact" @click="drawer = false; emit('settings')"><Icon name="settings" :size="19" /><span>Settings</span></button>
       </div>
       <!-- a newer Notes, in the apps: here at the foot of the folders, or a bar along the bottom where they're hidden -->
@@ -659,7 +661,7 @@ function onKey(e) {
       <div v-else class="nb-navend">
         <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
         <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="drawer = false; browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
-        <button class="n-box" @click="drawer = false; emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">Ctrl ,</kbd></button>
+        <button class="n-box" @click="drawer = false; emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
       </div>
     </nav>
     </Transition>
@@ -805,7 +807,7 @@ function onKey(e) {
           <p class="nb-hello-t">No note open</p>
           <p class="nb-hello-s">Pick one from the list, or start a new one.</p>
           <div class="nb-hello-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button class="btn ghost sm" @click="add('plain')"><Icon name="code" :size="16" />Markdown note</button></div>
-          <p class="nb-hello-k"><kbd>N</kbd> new note <span aria-hidden="true">·</span> <kbd>Ctrl K</kbd> search <span aria-hidden="true">·</span> <kbd>Ctrl \</kbd> folders</p>
+          <p class="nb-hello-k"><kbd>N</kbd> new note <span aria-hidden="true">·</span> <kbd>{{ MOD }} K</kbd> search <span aria-hidden="true">·</span> <kbd>{{ MOD }} \</kbd> folders</p>
           <div v-if="lately.length && width >= 1100" class="nb-lately">
             <p>Lately</p>
             <button v-for="n in lately" :key="n.id" class="nb-lately-b" @click="open(n.id)"><Icon name="file" :size="15" /><bdi>{{ titleOf(n) }}</bdi><span>{{ ago(n.at, nowAt) }}</span></button>

@@ -63,6 +63,7 @@ export function setAuto(k, v) { auto[k] = !!v; localStorage.setItem(AUTO, JSON.s
 // isn't told apart): when nothing says so, it counts as Wi-Fi.
 export async function onMobileData() {
   if (droid()) return !!(await droid().metered().catch(() => null))?.metered;
+  if (window.notesApp?.desktop) return false; // a computer: no mobile data to save (and no setting for it there)
   const c = navigator.connection;
   return !!c && (c.type === "cellular" || c.saveData === true);
 }

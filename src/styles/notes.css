@@ -537,3 +537,11 @@ body:has(.nb-resize.on) { cursor: col-resize; user-select: none; }
 @media (prefers-reduced-motion: reduce) {
   .nb.desk .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: opacity 160ms ease-out; }
 }
+/* The phone's update bar along the bottom (UpdateNotice.vue, which says its height as --upd-bar-h): New note moves up
+   over it, so neither covers the other, and the list leaves room for both */
+.nb.stack .nb-fab { transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out), translate var(--dur-3) var(--ease-drawer); }
+.nb.stack:has(> .upd.bar) .nb-fab { translate: 0 calc(-1 * (var(--upd-bar-h, 56px) + 4px)); }
+.nb.stack:has(> .upd.bar) :is(.n-items, .nb-tiles) { padding-bottom: calc(var(--sb, 0px) + 100px + var(--upd-bar-h, 56px)); }
+@media (prefers-reduced-motion: reduce) { .nb.stack .nb-fab { transition: transform 160ms var(--ease-out); } }
+/* the phone's notices come up above New note (and the update bar, when it shows), not over them */
+html.phone:has(.nb.stack .nb-fab) .toasts { bottom: calc(var(--sb, 0px) + 84px + var(--upd-bar-h, 0px)); }

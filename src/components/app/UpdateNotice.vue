@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { update, self, appBehind, getUpdate, installUpdate, openRelease } from "../../core/update.js";
 import { desktopApp } from "../../core/desktopApp.js";
 import Icon from "../Icon.vue";
@@ -8,7 +8,7 @@ import Icon from "../Icon.vue";
 // the bottom. It downloads by itself when that's on (Settings > About), showing how far it is; then Install (or
 // Restart). Otherwise Download, then Install. Where the app can't update itself (the Mac), Get it opens the release.
 // Only in the apps (a browser has the newest the server has). bar: shown as the bottom bar.
-defineProps({ bar: Boolean });
+const props = defineProps({ bar: Boolean });
 const emit = defineEmits(["settings"]);
 const show = computed(() => appBehind() || ["downloading", "ready", "installing", "failed"].includes(self.state));
 const v = computed(() => self.version || update.latest);
@@ -19,10 +19,22 @@ const text = computed(() => {
   if (self.state === "failed") return "The update didn't download";
   return `Notes ${v.value} is out`;
 });
+// The bottom bar tells the page how tall it is (--upd-bar-h on <html>), so what else sits at the bottom (the phone's
+// New note button, the phone's notices) moves up over it instead of covering it.
+const el = ref(null);
+let ro = null;
+const setH = (h) => (h ? document.documentElement.style.setProperty("--upd-bar-h", `${Math.ceil(h)}px`) : document.documentElement.style.removeProperty("--upd-bar-h"));
+watch(el, (e) => {
+  ro?.disconnect(); ro = null;
+  if (!props.bar || !e) return setH(0);
+  ro = new ResizeObserver(([x]) => setH(x.borderBoxSize?.[0]?.blockSize ?? x.target.offsetHeight));
+  ro.observe(e);
+});
+onBeforeUnmount(() => { ro?.disconnect(); if (props.bar) setH(0); });
 </script>
 
 <template>
-  <div v-if="show" class="upd" :class="{ bar }" role="status">
+  <div v-if="show" ref="el" class="upd" :class="{ bar }" role="status">
     <Icon name="download" :size="16" class="upd-i" />
     <span class="upd-t">{{ text }}<i v-if="self.state === 'downloading'" class="upd-p"><i :style="{ width: Math.max(4, Math.round((self.pct >= 0 ? self.pct : 0.1) * 100)) + '%' }"></i></i></span>
     <button v-if="self.state === 'ready'" class="btn filled sm" @click="installUpdate">{{ desktopApp ? "Restart" : "Install" }}</button>

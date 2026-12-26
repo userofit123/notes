@@ -1,4 +1,5 @@
 <script setup>
+import { noServer } from "../../core/server.js";
 import { computed } from "vue";
 import { notebook, saveFolder, relocked, lockOf } from "../../stores/notebook.js";
 import { effective } from "../../lib/settings.js";
@@ -26,7 +27,8 @@ async function setEncrypt(v) {
   <section class="grp">
     <h3>Privacy</h3>
     <div class="sbox">
-      <div class="srow col">
+      <!-- encryption is for what goes to a server: notes kept only on this device have no server to hide them from -->
+      <div v-if="!noServer()" class="srow col">
         <span class="lbl"><b>Encrypt</b><small class="wrap">{{ notebook.vault ? "Encrypted on this device before it reaches the server. Off: the server keeps these notes as they are." : "Make a Notes password to encrypt your notes before they reach the server." }}</small></span>
         <div class="seg wrap" role="radiogroup" aria-label="Encrypt">
           <button role="radio" :class="{ on: own('encrypt') === null }" :aria-checked="own('encrypt') === null" @click="setEncrypt(null)">{{ up.from === "account" ? "Default" : `Same as ${up.from}` }} · {{ notebook.vault && up.value ? "On" : "Off" }}</button>

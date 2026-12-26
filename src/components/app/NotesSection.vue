@@ -2,6 +2,8 @@
 import { ref } from "vue";
 import { noServer } from "../../core/server.js";
 import { notebook, saveSettings } from "../../stores/notebook.js";
+import { desk, setAutostart, setKeepRunning } from "../../core/desktopApp.js";
+import { isDesktopApp } from "../../core/platform.js";
 
 // The account's defaults for every folder and note (src/lib/settings.js): a folder or note can set its own. The view is
 // this device's own.
@@ -35,12 +37,19 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
     <h3>On this device</h3>
     <div class="sbox">
       <div class="srow">
-        <span class="lbl"><b>View</b><small class="wrap">Folders down the side, or folders and notes as tiles like a file browser.</small></span>
+        <span class="lbl"><b>View</b><small class="wrap">Notes in a list, or folders and notes as tiles, one folder at a time, like a file browser.</small></span>
         <div class="seg" role="radiogroup" aria-label="View">
-          <button role="radio" :class="{ on: view === 'panel' }" :aria-checked="view === 'panel'" @click="setView('panel')">Side</button>
-          <button role="radio" :class="{ on: view === 'browse' }" :aria-checked="view === 'browse'" @click="setView('browse')">Browser</button>
+          <button role="radio" :class="{ on: view === 'panel' }" :aria-checked="view === 'panel'" @click="setView('panel')">List</button>
+          <button role="radio" :class="{ on: view === 'browse' }" :aria-checked="view === 'browse'" @click="setView('browse')">Tiles</button>
         </div>
       </div>
+      <!-- the desktop app only -->
+      <template v-if="isDesktopApp">
+        <label class="srow tog"><span class="lbl"><b>Start with the computer</b><small class="wrap">Notes opens when you sign in to your computer.</small></span>
+          <input type="checkbox" :checked="desk.autostart" @change="setAutostart($event.target.checked)" /></label>
+        <label class="srow tog"><span class="lbl"><b>Keep running when closed</b><small class="wrap">Closing the window leaves Notes by the clock, so it opens again at once. Quit from its icon there.</small></span>
+          <input type="checkbox" :checked="desk.keepRunning" @change="setKeepRunning($event.target.checked)" /></label>
+      </template>
     </div>
   </section>
 </template>
