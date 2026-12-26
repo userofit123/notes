@@ -249,7 +249,7 @@ const TOOL_LIST = doc ? [
 const ALWAYS = doc ? [btn("undo", "Undo", "Ctrl+Z", go((c) => c.undo())), btn("redo", "Redo", "Ctrl+Shift+Z", go((c) => c.redo()))] : [];
 const toolsEl = ref(null), toolsW = ref(0);
 let toolsRo = null;
-watch(toolsEl, (el) => { toolsRo?.disconnect(); if (!el || phone.value) return; toolsRo = new ResizeObserver(([x]) => (toolsW.value = x.contentRect.width)); toolsRo.observe(el); });
+watch(toolsEl, (el) => { toolsRo?.disconnect(); if (!el) return; toolsRo = new ResizeObserver(([x]) => (toolsW.value = x.contentRect.width)); toolsRo.observe(el); });
 onBeforeUnmount(() => toolsRo?.disconnect());
 // (R) How many fit, measured on the bar itself, not guessed: as many tools as fit in one row, most used first, then
 // + for the rest and Undo, Redo at the end. A first guess from the widths, then the real row is checked: one tool
@@ -267,6 +267,10 @@ const guess = (room) => {
   return TOOL_LIST.length;
 };
 const fitted = ref(TOOL_LIST.length);
+// (R8 P-2) a phone held sideways (or a tablet) has room for more than the phone's eight: its bar fills like a
+// computer's, at the phone's 44px, with + for the rest and Undo at the end
+const phoneWide = computed(() => phone.value && toolsW.value > 8 * 44 + 72);
+const narrowPhone = computed(() => phone.value && !phoneWide.value);
 // a wide list (Text style, Font) that doesn't fit is passed over for the next tools that do, so no space is left empty
 const skipped = ref([]);
 let fitting = 0;
@@ -276,7 +280,7 @@ async function refit() {
   for (let k = 0; k < 60; k++) {
     await nextTick();
     const el = toolsEl.value;
-    if (run !== fitting || !el || phone.value || !el.offsetParent) return;
+    if (run !== fitting || !el || narrowPhone.value || !el.getClientRects().length) return;
     const groups = [...el.children].filter((c) => c.classList.contains("nb-tgroup"));
     if (groups.length < 2) return;
     const top = groups[0].offsetTop, endG = groups.at(-1), before = groups.at(-2);
@@ -296,7 +300,7 @@ async function refit() {
     return;
   }
 }
-watch([toolsW, () => phone.value, () => props.viewing], () => refit());
+watch([toolsW, () => phone.value, () => props.viewing, () => toolsShown.value], () => refit());
 const TOOLS = computed(() => {
   const shown = TOOL_LIST.slice(0, fitted.value).filter((_, i) => !skipped.value.includes(i)), out = [];
   for (const x of shown) (out.length && out[out.length - 1].g === x.g ? out[out.length - 1].items : out[out.push({ g: x.g, items: [] }) - 1].items).push(x.t);
@@ -363,8 +367,8 @@ defineExpose({ focus });
 
 <template>
   <div class="nb-edit">
-    <div v-if="!readonly" v-show="toolsShown && !viewing" ref="toolsEl" class="nb-tools" :class="{ docked: phone }" role="toolbar" aria-label="Formatting">
-      <div v-for="(group, i) in (phone ? PHONE_TOOLS : [...TOOLS, ...(hidden.length ? [[{ menu: moreMenu, name: `More tools (${hidden.length})`, icon: 'plus' }]] : []), ALWAYS])" :key="i" class="nb-tgroup" :class="{ end: !phone && i === TOOLS.length + (hidden.length ? 1 : 0) }">
+    <div v-if="!readonly" v-show="toolsShown && !viewing" ref="toolsEl" class="nb-tools" :class="{ docked: phone, wide: phoneWide }" role="toolbar" aria-label="Formatting">
+      <div v-for="(group, i) in (narrowPhone ? PHONE_TOOLS : [...TOOLS, ...(hidden.length ? [[{ menu: moreMenu, name: `More tools (${hidden.length})`, icon: 'plus' }]] : []), ALWAYS])" :key="i" class="nb-tgroup" :class="{ end: !narrowPhone && i === TOOLS.length + (hidden.length ? 1 : 0) }">
         <template v-for="(t, j) in group" :key="j">
           <!-- a list: the text shown now (Heading 1, Serif, 16) or an icon, and a small arrow -->
           <button v-if="t.menu" type="button" class="nb-tool nb-tsel" :class="{ ib: !t.text, wide: t.wide, on: t.on?.() }" aria-haspopup="menu" :aria-label="t.text ? `${t.name}: ${t.text()}` : t.name" :data-tip="t.name"

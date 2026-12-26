@@ -20,7 +20,9 @@ const stashKey = (id) => "notes:acct:" + id;
 const host = typeof window !== "undefined" ? window.notesApp ?? null : undefined;
 export const inApp = !!(host?.desktop || host?.android);
 // The words for this device, in the local account's name and the notes about it.
-export const thisDevice = host?.android ? "This phone" : "This computer";
+// (R8 P-3) the word matches the device: the Android app on a phone or a tablet, the desktop app, or a browser
+const bigScreen = typeof screen !== "undefined" && Math.min(screen.width, screen.height) >= 600;
+export const thisDevice = host?.android ? (bigScreen ? "This tablet" : "This phone") : host?.desktop ? "This computer" : "This browser";
 const localServer = host?.local ?? null;
 const newId = () => crypto.randomUUID();
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };

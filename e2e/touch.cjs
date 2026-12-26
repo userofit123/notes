@@ -97,6 +97,9 @@ async function seed() {
     await p.setViewportSize({ width: w, height: Math.round(h * 0.6) });
     await p.evaluate(() => window.notesKeyboard?.(true)); await sleep(500);
     check(`${tag}: the formatting bar shows while the keyboard is open`, await barShown());
+    // its tools sit side by side at the phone's size, with no holes (a phone held sideways shows more of them)
+    const packed = await p.evaluate(() => { const el = document.querySelector(".nb-tools"); const bs = [...el.querySelectorAll(".nb-tool")].map((x) => x.getBoundingClientRect()); const g = [...el.children].filter((x) => x.classList.contains("nb-tgroup")); const end = g.length > 1 ? g.at(-1).getBoundingClientRect().left : Infinity; const gaps = bs.slice(1).map((x, i) => (x.left >= end - 1 ? 0 : Math.round(x.left - bs[i].right))); return { n: bs.length, gap: Math.max(...gaps), small: bs.filter((x) => x.height < 44).length, wide: el.classList.contains("wide") }; });
+    check(`${tag}: the formatting bar's tools are packed and full size`, packed.small === 0 && (packed.wide ? packed.gap <= 12 && packed.n > 10 : true), packed);
     await p.keyboard.press("End");
     for (let k = 0; k < 6; k++) { await p.keyboard.press("Enter"); await p.keyboard.type(`typed ${k}`); }
     await sleep(500);
@@ -116,6 +119,8 @@ async function seed() {
     check(`${tag}: the menu's rows can be tapped`, !mb.length, mb);
     await p.locator(".ctx [role=menuitem]", { hasText: "Details" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
     check(`${tag}: Details opens as a sheet`, (await p.locator(".nb-detpop.sheet").count()) === 1);
+    const words = await p.locator(".nb-detpop").innerText().catch(() => "");
+    check(`${tag}: Details names this device as it is (not a computer)`, !/this computer/i.test(words), words.slice(0, 120));
     await shot(p, `touch-${tag}-details`);
     await p.locator(".nb-detpop [aria-label='Close the details']").tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
     // Back from the note, then Back from a folder goes to All notes (not out of the app)
@@ -184,6 +189,10 @@ async function seed() {
   for (const w of [1024, 1280, 1440, 1920]) {
     const { c, p } = await ctx({ viewport: { width: w, height: 860 } });
     check(`${w}: the top bar's buttons are clear`, !(await buttons(p, ".nb-top", 0)).length, await buttons(p, ".nb-top", 0));
+    // the path in the top bar: every step that fits, always the note's own folder
+    await p.locator(".n-list .n-item", { hasText: "Note 4" }).first().click({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    const path = await p.evaluate(() => { const h = document.querySelector(".nb-here"); return { text: h.innerText.replace(/\n/g, " › "), folded: !!h.querySelector(".nb-here-more") }; });
+    check(`${w}: the path shows the note's folder`, /Work/.test(path.text) && !path.folded, path);
     await p.locator(".n-list .n-item", { hasText: "Long note" }).first().click({ timeout: 3000 }).catch(() => {}); await sleep(800);
     for (const withDetails of [false, true]) {
       if (withDetails) { await p.keyboard.press("Control+."); await sleep(600); }

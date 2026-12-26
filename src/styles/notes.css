@@ -1124,3 +1124,11 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .nb.is-phone .n-rbar { gap: 0; }
 .nb.is-phone .n-rbar > .ib, .nb.is-phone .n-rbar > .nb-backonly { flex: none; width: 44px; height: 44px; }
 .nb.is-phone .n-rbar > .nb-nwhere { flex: 1 1 auto; min-width: 0; }
+/* (R8 P-2) a wide phone's bar: tools packed at 44px, dividers between groups, + then Undo at the end */
+.nb .nb-tools.docked.wide { overflow: hidden; }
+.nb .nb-tools.docked.wide .nb-tgroup { flex: none; justify-content: flex-start; }
+.nb .nb-tools.docked.wide .nb-tgroup.end { margin-inline-start: auto; }
+.nb .nb-tools.docked.wide .nb-tsel { height: 44px; }
+/* (R8) the phone's Details sheet: a handle at its top, like the menu sheets */
+.nb-detpop.sheet .nb-detpop-box { position: relative; padding-top: 14px; }
+.nb-detpop.sheet .nb-detpop-box::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: color-mix(in srgb, var(--tx) 22%, transparent); }

@@ -7,6 +7,7 @@ import { phone } from "../../core/device.js";
 import { isAndroidApp, isWeb, MOD } from "../../core/platform.js";
 import { lazy } from "../../core/stale.js";
 import { useBack } from "../../core/back.js";
+import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { ask, askText, askChoice } from "../../core/ask.js";
 import { longPress, openMenu, groups, menu } from "../../core/menu.js";
 import { forApp } from "../../lib/appKeys.js";
@@ -826,6 +827,9 @@ function setDetailsPanel(on) { detailsPanel.value = !!on; localStorage.setItem(D
 function showDetails(n, inBar) { if (inBar && desk.value && !overlay.value && n.id === win.nitem) setDetailsPanel(!detailsPanel.value); else detailsPop.value = n.id; }
 const stateOf = (n) => (!n?.dirty ? "saved" : notebook.state === "failed" ? "failed" : notebook.state === "here" ? "here" : "saving");
 const detailsOf = (n) => ({ note: n, server: whereName.value, device: thisDevice, folder: pathName(n.folder) ?? "", offline: !!offlineOf(n).value, state: stateOf(n) });
+// (R8) on a phone the sheet has a handle and a drag down closes it, like the menu sheets
+const detBox = ref(null);
+const detSwipe = useSheetSwipe(() => (phone.value ? detBox.value : null), () => { detailsPop.value = null; }, { handle: ".nb-dets-h" });
 const popNote = computed(() => (detailsPop.value ? noteById(detailsPop.value) : null));
 useBack(() => !!detailsPop.value, () => { detailsPop.value = null; });
 // the panel comes in from the right edge and goes back out to it; the note beside it only gets narrower or wider
@@ -1009,21 +1013,25 @@ function isCut(el) {
 }
 const hereEl = ref(null), hereW = ref(0), hereFold = ref(0), hereTopIcon = ref(false);
 let hereRo = null;
+// (R8 P-1) every step that fits shows. When they don't, the folders between the server and the note's own folder fold
+// into "…" one at a time (the outer ones first); then the server shows as its icon; the note's own folder and the note
+// always show (a long name ends in "…" before either goes)
+const hereKeep = computed(() => { const n = here.value.length; return here.value.at(-1)?.note ? n - 2 : n - 1; }); // the step that never folds
 const hereShown = computed(() => {
-  const all = here.value, n = all.length;
-  if (n <= 2) return all;
-  const k = Math.max(1, (n > 4 ? 2 : n - 1) - hereFold.value);
-  return [all[0], ...(k < n - 1 ? [{ more: all.slice(1, n - k) }] : []), ...all.slice(n - k)];
+  const all = here.value, f = Math.min(hereFold.value, Math.max(0, hereKeep.value - 1));
+  if (!f) return all;
+  return [all[0], { more: all.slice(1, 1 + f) }, ...all.slice(1 + f)];
 });
 watch([here, hereW], () => { hereFold.value = 0; hereTopIcon.value = false; });
 watch([hereShown, hereW, hereTopIcon], () => {
   const el = hereEl.value; if (!el) return;
   // cut: a step's name is shortened, or the path runs past its own room (under the search box)
-  const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some((b) => isCut(b.querySelector("bdi") ?? b));
+  // (a name longer than a step's own most is cut whatever the room: only a step squeezed below that counts)
+  const squeezed = (b) => { const m = parseFloat(getComputedStyle(b).maxWidth); return isCut(b.querySelector("bdi") ?? b) && !(m && b.getBoundingClientRect().width >= m - 0.5); };
+  const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some(squeezed);
   if (!cut) return;
-  const steps = here.value.length, k = hereShown.value.filter((c) => !c.more).length - 1;
-  if (steps > 2 && k > 1) hereFold.value++;
-  else if (!hereTopIcon.value && steps > 1) hereTopIcon.value = true; // then the server shows as its icon only (its name stays in the tip)
+  if (hereFold.value < hereKeep.value - 1) hereFold.value++;
+  else if (!hereTopIcon.value && here.value.length > 1) hereTopIcon.value = true; // then the server shows as its icon only (its name stays in the tip)
 }, { flush: "post" });
 watch(hereEl, (el) => {
   hereRo?.disconnect();
@@ -1575,7 +1583,7 @@ function onKey(e) {
     </Transition>
     <Teleport to="body"><Transition name="nb-detpop">
       <div v-if="popNote" class="nb-detpop" :class="{ sheet: phone }" @pointerdown.self="detailsPop = null" @keydown.esc.stop="detailsPop = null">
-        <div class="nb-detpop-box glass-pop" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" v-focus><NoteDetails v-bind="detailsOf(popNote)" @close="detailsPop = null" /></div>
+        <div ref="detBox" class="nb-detpop-box glass-pop" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" v-focus @touchstart="detSwipe.onStart" @touchmove="detSwipe.onMove" @touchend="detSwipe.onEnd" @touchcancel="detSwipe.onEnd"><NoteDetails v-bind="detailsOf(popNote)" @close="detailsPop = null" /></div>
       </div>
     </Transition></Teleport>
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />

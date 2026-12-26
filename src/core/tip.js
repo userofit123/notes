@@ -114,8 +114,12 @@ function want(t) {
 
 const tipOf = (n) => n?.closest?.("[data-tip]");
 
+// (R8) a click is no hover: after a press, no tip shows (not even for a button drawn anew under the pointer) until the
+// pointer moves on; focus brought by a click, or by Esc closing a panel, shows none either: only Tab does
+let quiet = null, tabbed = 0;
 addEventListener("pointerover", (ev) => {
   if (ev.pointerType && ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
+  if (quiet) return;
   const t = tipOf(ev.target);
   if (t) want(t);
   else if (target) hide();
@@ -129,14 +133,14 @@ addEventListener("pointerout", (ev) => {
 addEventListener("focusin", (ev) => {
   const t = tipOf(ev.target);
   // (not a text box: it takes focus as a form opens, and its tip covered the form's title; hovering still shows it)
-  if (t && t === ev.target && t.matches(":focus-visible") && !t.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, [contenteditable]")) want(t);
+  if (t && t === ev.target && performance.now() - tabbed < 600 && t.matches(":focus-visible") && !t.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, [contenteditable]")) want(t);
 }, true);
 addEventListener("focusout", (ev) => { if (target && ev.target === target) hide(); }, true);
-addEventListener("pointerdown", (ev) => { held = ev.pointerType !== "touch"; if (target) hide(true, true); }, true);
+addEventListener("pointerdown", (ev) => { held = ev.pointerType !== "touch"; quiet = [ev.clientX, ev.clientY]; clearTimeout(timer); if (target) hide(true, true); }, true);
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => (held = false), true);
 // let go where this page doesn't hear it (outside the window, over an app's frame): the next move without a button says so
-addEventListener("pointermove", (ev) => { if (held && ev.buttons === 0) held = false; }, true);
-addEventListener("keydown", (ev) => { if (target && ev.key !== "Tab" && ev.key !== "Shift") hide(true, true); }, true); // a shortcut or typing: the tip goes (it hid the path above it)
+addEventListener("pointermove", (ev) => { if (held && ev.buttons === 0) held = false; if (quiet && Math.hypot(ev.clientX - quiet[0], ev.clientY - quiet[1]) > 8) quiet = null; }, true);
+addEventListener("keydown", (ev) => { if (/^(Tab|Arrow\w+|Home|End)$/.test(ev.key)) tabbed = performance.now(); if (target && ev.key !== "Tab" && ev.key !== "Shift") hide(true, true); }, true); // a shortcut or typing: the tip goes (it hid the path above it)
 addEventListener("scroll", () => { if (target) hide(true); }, true);
 addEventListener("blur", () => { held = false; hide(true); });
 addEventListener("resize", () => hide(true));
