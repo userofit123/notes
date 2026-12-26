@@ -38,11 +38,11 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
     <h3>On this device</h3>
     <div class="sbox">
       <div class="srow">
-        <span class="lbl"><b>View</b><small class="wrap">{{ phone ? "Notes in a list, or folders and notes as tiles, one folder at a time, like a file browser." : "Folders and notes in one column (Tree), folders with their notes beside them (Panels), or tiles one folder at a time (Tiles)." }}</small></span>
+        <span class="lbl"><b>View</b><small class="wrap">{{ phone ? "Notes in a list, or folders and notes as tiles, one folder at a time, like a file browser." : "Folders and notes in one column (Tree), folders with their notes beside them (Panels), or folders and notes as tiles, one folder at a time (Explorer)." }}</small></span>
         <div class="seg" role="radiogroup" aria-label="View">
           <button v-if="!phone" role="radio" :class="{ on: view === 'tree' }" :aria-checked="view === 'tree'" @click="setView('tree')">Tree</button>
           <button role="radio" :class="{ on: view === 'panel' }" :aria-checked="view === 'panel'" @click="setView('panel')">{{ phone ? "List" : "Panels" }}</button>
-          <button role="radio" :class="{ on: view === 'browse' }" :aria-checked="view === 'browse'" @click="setView('browse')">Tiles</button>
+          <button role="radio" :class="{ on: view === 'browse' }" :aria-checked="view === 'browse'" @click="setView('browse')">{{ phone ? "Tiles" : "Explorer" }}</button>
         </div>
       </div>
       <!-- the desktop app only -->

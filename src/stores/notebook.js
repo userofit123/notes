@@ -369,13 +369,13 @@ async function push() {
   }
   // top folders first: a subfolder's folder must be there before it
   for (const f of notebook.folders.filter((x) => x.dirty).sort((a, b) => levelOf(notebook.folders, a.id) - levelOf(notebook.folders, b.id))) {
-    const name = f.name, was = JSON.stringify([f.name, f.parent, f.set, f.lock, f.link]);
+    const name = f.name, was = JSON.stringify([f.name, f.parent, f.set, f.lock, f.link, f.order]);
     if (f.gone) {
       await call("notebook/folder/delete", { method: "POST", body: { id: f.id, from: page } });
       notebook.folders = notebook.folders.filter((x) => x.id !== f.id);
       await db.remove("folders", f.id).catch(() => {});
     } else {
-      try { await call("notebook/folder", { method: "PUT", body: { id: f.id, name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, from: page } }); }
+      try { await call("notebook/folder", { method: "PUT", body: { id: f.id, name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, from: page } }); }
       catch (e) {
         if (e.status !== 409 || e.data?.error !== "too-many") throw e;
         // it stays here and is tried again each round; the notes go out without it
@@ -386,7 +386,7 @@ async function push() {
       }
       // the server has its notes in no folder: they are sent again, now that it knows the folder
       if (f.stuck) { delete f.stuck; for (const n of notebook.notes) if (n.folder === f.id && !n.gone) { n.dirty = true; keep(n); } }
-      if (JSON.stringify([f.name, f.parent, f.set, f.lock, f.link]) === was && !f.gone) f.dirty = false;
+      if (JSON.stringify([f.name, f.parent, f.set, f.lock, f.link, f.order]) === was && !f.gone) f.dirty = false;
       keepFolder(f);
     }
   }
@@ -462,8 +462,8 @@ async function pull() {
   let moved = false;
   for (const f of folders) {
     const have = notebook.folders.find((x) => x.id === f.id);
-    const next = { name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null };
-    if (have?.dirty || (have && JSON.stringify([have.name, have.parent ?? null, have.set ?? {}, have.lock ?? null, have.link ?? null]) === JSON.stringify(Object.values(next)))) continue;
+    const next = { name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null };
+    if (have?.dirty || (have && JSON.stringify([have.name, have.parent ?? null, have.set ?? {}, have.lock ?? null, have.link ?? null, have.order ?? null]) === JSON.stringify(Object.values(next)))) continue;
     moved = true;
     if (have) Object.assign(have, next); else notebook.folders.push({ id: f.id, ...next });
     keepFolder(notebook.folders.find((x) => x.id === f.id));

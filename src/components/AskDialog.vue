@@ -2,6 +2,7 @@
 import { ref, watch, nextTick } from "vue";
 import { asking, answer, submit, useAlt } from "../core/ask.js";
 import Icon from "./Icon.vue";
+import SelectBox from "./fields/SelectBox.vue";
 import { useBack } from "../core/back.js";
 
 // The "are you sure?" window. Escape, Back or a tap outside means no.
@@ -41,11 +42,10 @@ function trap(e) {
           <label v-for="c in asking.choices" :key="c.value" class="ask-choice" :class="{ on: asking.choice === c.value }">
             <input v-model="asking.choice" type="radio" name="ask-choice" :value="c.value" />
             <span class="ask-choice-t"><b>{{ c.label }}</b><small v-if="c.note">{{ c.note }}</small>
-              <select v-if="c.value === 'move' && asking.places" v-model="asking.place" class="fld-in ask-place" :aria-label="`${c.label}: where`" @focus="asking.choice = 'move'">
-                <option v-for="p in asking.places" :key="p.value" :value="p.value">{{ p.label }}</option>
-              </select></span>
+              <SelectBox v-if="c.value === 'move' && asking.places" v-model="asking.place" class="ask-place" :options="asking.places.map((p) => [p.value, p.label])" :label="`${c.label}: where`" @focus="asking.choice = 'move'" @update:model-value="asking.choice = 'move'" /></span>
           </label>
         </div>
+        <SelectBox v-if="!asking.choices && asking.places" v-model="asking.place" class="ask-place ask-place-solo" :options="asking.places.map((p) => [p.value, p.label])" :label="asking.title" />
         <p v-if="asking.error" class="ask-err" role="alert">{{ asking.error }}</p>
         <button v-if="asking.alt" type="button" class="btn tonal ask-alt" :disabled="asking.busy" @click="useAlt"><Icon name="finger" :size="17" />{{ asking.alt.label }}</button>
         <div class="ask-btns">

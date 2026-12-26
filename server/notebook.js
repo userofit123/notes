@@ -130,7 +130,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   const routes = {
     "GET /api/notebook": (req, res, url, send) => {
       const { db } = book(req.user.id);
-      send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null })),
+      send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: Number.isFinite(f.order) ? f.order : null })),
         notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null });
     },
     // Several notes with their text: as many of those asked for as fit in one answer (the device asks again for the rest).
@@ -183,11 +183,11 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     }),
     // A folder: its name, the folder it's in (a subfolder) and its own settings (src/lib/settings.js). lock: a folder
     // with a password of its own keeps that password's check here, locked (src/core/vault.js), never the password.
-    "PUT /api/notebook/folder": change((b, { id, name, parent, set, lock, link, from }, reply, user) => {
+    "PUT /api/notebook/folder": change((b, { id, name, parent, set, lock, link, order, from }, reply, user) => {
       name = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!ID.test(id) || !name) return reply(400, { error: "bad-request" });
       if (!Object.hasOwn(b.db.folders, id) && Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
-      b.db.folders[id] = { name, parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, 400) ? lock : null, link: cleanLink(link) }; b.save();
+      b.db.folders[id] = { name, parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, 400) ? lock : null, link: cleanLink(link), order: Number.isFinite(order) ? Math.max(-1e9, Math.min(1e9, order)) : null }; b.save();
       told(user, { from });
       reply(200, { ok: true });
     }),

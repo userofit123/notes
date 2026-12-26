@@ -66,10 +66,18 @@ test("a deleted folder leaves its notes", async () => {
   const { ask } = make();
   await ask("me", "PUT /api/notebook/folder", { id: id(7), name: " Work " });
   await ask("me", "PUT /api/notebook/note", { note: note({ folder: id(7) }), base: 0 });
-  assert.deepEqual((await ask("me", "GET /api/notebook")).data.folders, [{ id: id(7), name: "Work", parent: null, set: {}, lock: null, link: null }]);
+  assert.deepEqual((await ask("me", "GET /api/notebook")).data.folders, [{ id: id(7), name: "Work", parent: null, set: {}, lock: null, link: null, order: null }]);
   await ask("me", "POST /api/notebook/folder/delete", { id: id(7) });
   const n = (await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0];
   assert.deepEqual([n.folder, n.rev], [null, 2]);
+});
+
+test("a folder keeps the place it was dragged to (order), a number or nothing", async () => {
+  const { ask } = make();
+  await ask("me", "PUT /api/notebook/folder", { id: id(7), name: "Work", order: 20 });
+  await ask("me", "PUT /api/notebook/folder", { id: id(8), name: "Home", order: "first" });
+  const fs = (await ask("me", "GET /api/notebook")).data.folders;
+  assert.deepEqual(fs.map((f) => [f.name, f.order]), [["Work", 20], ["Home", null]]);
 });
 
 test("pictures: only real ones, only their owner's, and gone a day after the last note that used them", async () => {

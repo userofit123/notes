@@ -18,7 +18,7 @@ export function askText(title, text, yes = "OK", { value = "", placeholder = "" 
 // gives { choice, place } or null. `places` is a list to pick from beside the choice "move" (where things move to).
 export function askChoice(title, text, yes, { choices, choice, places = null, place = "", danger = true } = {}) {
   asking.resolve?.(false);
-  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger, input: null, choices, choice: choice ?? choices[0].value, places, place,
+  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger, input: null, choices, choice: choice ?? choices?.[0]?.value, places, place,
     resolve: (ok) => resolve(ok ? { choice: asking.choice, place: asking.place } : null) }));
 }
 export function answer(v) {
