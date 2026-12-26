@@ -397,7 +397,7 @@ html.phone .ctx .ctx-l { white-space: normal; line-height: 1.3; padding-block: 6
 .nb.stack .nb-tiles { padding-inline: 14px; padding-top: 12px; gap: 10px; }
 /* ===== A computer (NotesApp.vue: .desk): one top bar across the window, as in Calendar, then the folders, the list
    of notes (its edge drags) and the open note. Every pane's first row is the same height, so their lines meet. ===== */
-.nb.desk { display: grid; --nb-top: 56px; --nb-bar: 44px; --nb-navw: 240px;
+.nb.desk { display: grid; --nb-top: 56px; --nb-bar: 44px; --nb-navw: 280px;
   grid-template-rows: var(--nb-top) minmax(0, 1fr) auto; grid-template-columns: auto auto auto minmax(0, 1fr) auto; }
 .nb.desk.split { grid-template-columns: auto auto auto minmax(0, 1fr) minmax(0, 1fr); }
 .nb.desk > .nb-top { grid-area: 1 / 1 / 2 / -1; }
@@ -592,7 +592,7 @@ html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
 .nb-trow:is(:hover, :has(:focus-visible)) .n-count { visibility: hidden; }
 .nb-tfold .n-count { margin-inline-start: auto; color: var(--tx2); }
 /* the tree: no list beside it (except while searching); the note has the room */
-.nb.desk.tree:not(.side-off) { --nb-navw: 300px; }
+
 /* the note's bar: what the note is, as small chips beside its saved state */
 .nb.desk .n-rbar .nb-chip { flex: none; margin-inline-start: 6px; }
 /* ----- the formatting bar: a card in the app's own corners and surfaces, with every tool that fits ----- */
@@ -923,3 +923,52 @@ html[data-rad=soft] .nb-top .nb-newbtn, html[data-rad=sharp] .nb-top .nb-newbtn 
    a pane that comes fades in as it widens */
 .nb.desk.nb-anim > :is(.n-nav, .n-list) > * { transition: opacity var(--d-s) var(--ease-out); }
 .nb.desk > :is(.n-nav, .n-list).gone > * { opacity: 0; }
+/* ===== R2 coordinator round ===== */
+/* the explorer: Folders, then Notes, each under its heading; folders as compact rows; cards fill the width in columns
+   of 200px or more */
+.nb-tiles { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.nb.stack .nb-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.nb-tsec { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 6px 2px -2px; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); letter-spacing: .02em; }
+.nb-tsec ~ .nb-tsec { margin-top: 14px; }
+.nb-tile.fold { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; column-gap: 12px; row-gap: 1px; min-height: 0; padding: 12px 14px; }
+.nb-tile.fold .nb-tile-ic { grid-row: 1 / 3; margin: 0; }
+.nb-tile.fold .nb-tile-n { -webkit-line-clamp: 1; }
+/* the explorer's row: the view switch, a way up, the folder, its count; at the end New note, New folder, the order,
+   the folder's menu, then (after a line) Files and Settings */
+.nb.desk .nb-lhead-d .nb-viewseg-x { flex: none; margin-inline-end: 4px; }
+.nb.desk .nb-lhead-d .nb-viewseg-x button { width: 30px; height: 26px; }
+.nb-xsep { flex: none; width: 1px; height: 18px; margin-inline: 4px; background: var(--ol); }
+.nb.desk .nb-lhead-d .ib.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+@container nlist (max-width: 420px) { .nb.desk.browse .nb-lhead-d .nb-count { display: none; } }
+/* the tree's Pinned: a small heading that opens and closes its notes (not a folder: nothing drops on it), and a line
+   between it and the folders */
+.nb-tpin { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: var(--r-sm); background: none;
+  color: var(--tx2); font: inherit; font-size: var(--fs-label); font-weight: var(--fw-medium); letter-spacing: .04em; text-transform: uppercase; cursor: pointer; }
+.nb-tpin .nb-tchev { width: 12px; }
+.nb-tpin-n { margin-inline-start: auto; font-variant-numeric: tabular-nums; letter-spacing: 0; text-transform: none; }
+@media (hover: hover) and (pointer: fine) { .nb-tpin:hover { background: var(--hover); color: var(--tx); } }
+.nb-tsep { height: 1px; margin: 6px 8px; background: var(--ol); }
+/* the folders' column: its edge drags (as the list's does) */
+.nb.desk > .n-nav { position: relative; }
+.nb.desk > .n-nav > .nb-navsize { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: 0; width: 8px; min-width: 0; margin: 0; }
+.nb.desk > .n-nav > .nb-navsize::after { inset-inline-start: auto; inset-inline-end: 0; }
+.nb.desk > .n-nav > .nb-navsize:is(:hover, .on, :focus-visible)::after { inset-inline-start: auto; inset-inline-end: 0; }
+body:has(.nb-navsize.on) { cursor: col-resize; user-select: none; }
+.nb.desk.nb-anim > .n-nav > .nb-navsize { display: none; }
+/* a folder whose menu is open stays lit */
+.nb .n-src.menu-on > .n-box, .nb .nb-trow.menu-on > .nb-tfold, .nb .nb-tile.menu-on, .nb .nb-subrow.menu-on { background: var(--hover); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 45%, transparent); }
+/* the pop-ups on a computer: one line, smaller */
+html:not(.phone) .toast { padding: 8px 8px 8px 12px; gap: 10px; min-height: 0; }
+html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
+/* the explorer's row beside an open note is narrow: the folder's name keeps a few letters at least, the count goes first */
+.nb.desk .nb-lhead-d .nb-lname { min-width: min(9ch, 40%); }
+.nb.desk .nb-lhead-d .nb-count { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container nlist (max-width: 480px) { .nb.desk.browse .nb-lhead-d .nb-count { display: none; } }
+/* the explorer's row: roomy (filling the window), every button shows; narrow (beside a note), New folder, the folder's
+   own menu, Files and Settings go into one ⋮ */
+.nb.desk .nb-lhead-d .nb-xmore { display: none; }
+@container nlist (max-width: 720px) {
+  .nb.desk.browse .nb-lhead-d .nb-xmore { display: inline-flex; }
+  .nb.desk.browse .nb-lhead-d :is(.nb-xsep, .nb-xsep ~ .ib, .nb-fmore, .nb-ladd + .ib) { display: none; }
+}
+.nb.desk .nb-lhead-d .nb-xmore { color: var(--tx2); opacity: 1; }

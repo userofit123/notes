@@ -32,6 +32,7 @@ export function cleanPrefs(p) {
   if (["panel", "browse", "tree"].includes(p.view)) out.view = p.view;
   if (["shown", "hidden"].includes(p.side)) out.side = p.side;
   if (Number.isInteger(p.listw) && (p.listw === 0 || (p.listw >= 260 && p.listw <= 560))) out.listw = p.listw;
+  if (Number.isInteger(p.navw) && (p.navw === 0 || (p.navw >= 220 && p.navw <= 440))) out.navw = p.navw;
   if (typeof p.nick === "string" && p.nick.trim()) out.nick = p.nick.replace(/\s+/g, " ").trim().slice(0, 60);
   return out;
 }
