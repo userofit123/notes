@@ -727,6 +727,13 @@ const here = computed(() => {
 // (D-6) a deep place shows its first and last two steps, with the ones between behind "…"
 // (R1-7) the steps that fit the room the bar gives them: middle steps fold into "…" before any is cut. After each
 // change the steps are measured; while one is cut, one more folds (all before the frame is drawn).
+// a box's text is cut (to a fraction of a pixel: scrollWidth rounds, and "All not…" showed with 0.4px over)
+function isCut(el) {
+  if (!el) return false;
+  const r = document.createRange(); r.selectNodeContents(el);
+  const cs = getComputedStyle(el), box = el.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  return r.getBoundingClientRect().width > box + 0.01;
+}
 const hereEl = ref(null), hereW = ref(0), hereFold = ref(0), hereNoWhen = ref(false), hereTopIcon = ref(false);
 let hereRo = null;
 const hereShown = computed(() => {
@@ -739,7 +746,7 @@ watch([here, hereW, () => !!hereEdited.value], () => { hereFold.value = 0; hereN
 watch([hereShown, hereW, () => hereEdited.value, hereNoWhen, hereTopIcon], () => {
   const el = hereEl.value; if (!el) return;
   // cut: a step's name is shortened, or the path runs past its own room (under the search box)
-  const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some((b) => { const t = b.querySelector("bdi") ?? b; return t.scrollWidth > t.clientWidth + 1; });
+  const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some((b) => isCut(b.querySelector("bdi") ?? b));
   if (!cut) return;
   const steps = here.value.length, k = hereShown.value.filter((c) => !c.more).length - 1;
   if (steps > 2 && k > 1) hereFold.value++;
@@ -860,7 +867,7 @@ function fitLhead() {
   const kids = [...el.children].filter((k) => !k.classList.contains("grow") && k !== name);
   let need = name.scrollWidth + parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd) + gap * kids.length;
   for (const k of kids) need += k.offsetWidth;
-  if (!lheadTight.value) { if (name.scrollWidth > name.clientWidth + 1) lheadTight.value = true; return; }
+  if (!lheadTight.value) { if (isCut(name)) lheadTight.value = true; return; }
   if (need + sortWordsW + 16 <= el.clientWidth) { lheadTight.value = false; nextTick(fitLhead); }
 }
 watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(() => fitLhead()); lheadRo.observe(el); } });
