@@ -52,8 +52,9 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.locator(".nb-title").fill("Ideas");
   await d.locator(".nb-plain").fill("# Plans\n\n- one\n- two");
   await saved(d);
-  await d.getByRole("button", { name: "Preview" }).click();
+  await d.getByRole("button", { name: "View this note" }).click(); // (R) the View button beside Pin shows a Markdown note as it looks
   check("a Markdown note shows as it looks", await d.locator(".nb-body h1, .ProseMirror h1").first().isVisible());
+  await d.getByRole("button", { name: /^Viewing/ }).click(); // back to writing
   // the computer's top bar: the panes' first rows line up, and a second tab doesn't move the note
   const rows = await d.evaluate(() => [".nb-navtop", ".nb-lhead-d", ".n-rbar"].map((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom)));
   check("the panes' first rows line up", new Set(rows).size === 1, rows);
@@ -86,9 +87,16 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   check("a double-click on empty sidebar space asks for a folder name", await d.locator(".ask-catch input").isVisible());
   await d.keyboard.press("Escape"); await d.waitForTimeout(200);
   await d.locator(".n-nav .n-box", { hasText: "All notes" }).click(); await d.waitForTimeout(400);
-  const filtered = rowMotion(d); await d.locator(".nb-top-search input").fill("Shopping"); const out1 = await filtered;
-  const cleared = rowMotion(d); await d.locator(".nb-top-search input").fill(""); const out2 = await cleared;
-  check("rows move when a search filters and clears the list (computer)", out1.includes("leave") && out2.includes("enter"), { filter: out1, clear: out2 });
+  // (R) a computer's search drops its results down under the box; the sidebar and the list stay as they are
+  const rowsBefore = await d.locator(".n-list .n-item").count();
+  await d.locator(".nb-top-search input").fill("Shopping"); await d.waitForTimeout(300);
+  check("search shows its results under the box and leaves the list", (await d.locator(".nb-sres", { hasText: "Shopping list" }).count()) === 1 && (await d.locator(".n-list .n-item").count()) === rowsBefore);
+  await d.keyboard.press("Escape"); await d.locator(".nb-top-search input").fill(""); await d.waitForTimeout(200);
+  // rows move when one is deleted and when Undo brings it back (they don't snap)
+  await d.locator(".n-list .n-item").first().click({ button: "right" });
+  const gone = rowMotion(d); await d.locator(".menu-catch [role=menuitem]", { hasText: /^Delete/ }).first().click(); const out1 = await gone;
+  const back = rowMotion(d); await d.locator(".toast button, [role=status] button", { hasText: "Undo" }).first().click(); const out2 = await back;
+  check("rows move when a note is deleted and brought back (computer)", out1.includes("leave") && out2.includes("enter"), { filter: out1, clear: out2 });
   await d.keyboard.press("Control+,");
   check("Settings open", await d.locator(".set").isVisible());
   await shot(d, "desk-settings");

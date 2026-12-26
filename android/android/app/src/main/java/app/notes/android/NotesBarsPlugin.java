@@ -26,6 +26,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class NotesBarsPlugin extends Plugin {
     private static final boolean EDGE = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M;
     private int top, bottom, left, right;
+    private boolean ime;
 
     @Override
     public void load() {
@@ -51,7 +52,7 @@ public class NotesBarsPlugin extends Plugin {
             float d = v.getResources().getDisplayMetrics().density;
             int t = Math.round(bars.top / d), bo = typing ? 0 : Math.round(bars.bottom / d);
             int l = Math.round(bars.left / d), r = Math.round(bars.right / d);
-            if (t != top || bo != bottom || l != left || r != right) { top = t; bottom = bo; left = l; right = r; notifyListeners("insets", sizes()); }
+            if (t != top || bo != bottom || l != left || r != right || typing != ime) { top = t; bottom = bo; left = l; right = r; ime = typing; notifyListeners("insets", sizes()); }
             return ViewCompat.onApplyWindowInsets(v, b > 0 ? insets.inset(0, 0, 0, b) : insets);
         });
         ViewCompat.requestApplyInsets(web);
@@ -63,6 +64,7 @@ public class NotesBarsPlugin extends Plugin {
         o.put("bottom", bottom);
         o.put("left", left);
         o.put("right", right);
+        o.put("ime", ime); // the keyboard is open (the page is already shrunk above it)
         return o;
     }
 

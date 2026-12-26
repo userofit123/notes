@@ -41,7 +41,8 @@ const firstLines = (md) => plainText(md).split("\n").map((l) => l.trim()).filter
 // (its lines kept apart: "This week · Finish the report", not "This week Finish the report")
 export const snippet = (n) => firstLines(String(n.body ?? "").slice(0, 2000)).slice(0, 3).reduce((t, l) => (t ? t + (/[.!?:;,]$/.test(t) ? " " : " · ") + l : l), "").slice(0, 160);
 // A note without a name goes by its first line.
-export const nameOf = (n) => n.title?.trim() || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
+// (a Markdown heading's marks aren't part of the name: "# Guide" goes by "Guide")
+export const nameOf = (n) => n.title?.trim().replace(/^#{1,6}\s+/, "") || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
 
 // Pinned first, then the last edited.
 export const byEdited = (a, b) => (!!b.pinned - !!a.pinned) || (b.at ?? 0) - (a.at ?? 0) || (a.id < b.id ? -1 : 1);

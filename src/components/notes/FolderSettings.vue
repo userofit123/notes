@@ -4,7 +4,7 @@ import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
 import { notebook, saveFolder } from "../../stores/notebook.js";
-import { effective } from "../../lib/settings.js";
+import { effective, ownSet } from "../../lib/settings.js";
 import { ancestors, canNest } from "../../lib/folders.js";
 import FolderSecurity from "./FolderSecurity.vue";
 import { openMenu } from "../../core/menu.js";
@@ -24,7 +24,7 @@ onMounted(() => nextTick(() => box.value?.focus({ preventScroll: true })));
 
 function rename() { const n = name.value.replace(/\s+/g, " ").trim().slice(0, 80); if (n && n !== f.value.name) saveFolder(n, f.value.id); else name.value = f.value.name; }
 const setKey = (k, v) => { const set = { ...(f.value.set ?? {}) }; if (v === null) delete set[k]; else set[k] = v; saveFolder(null, f.value.id, { set }); };
-const own = (k) => (f.value.set && Object.hasOwn(f.value.set, k) ? f.value.set[k] : null);
+const own = (k) => { const s = ownSet("folder", f.value); return Object.hasOwn(s, k) ? s[k] : null; }; // this device's own, and the lock
 // what it would be without its own: from the folder it's in, or the account
 const fromAbove = (k) => effective(k, { folder: f.value.parent, folders: notebook.folders, account: notebook.settings });
 // "Default · On" (the account's), or "Same as Work · On" (the folder it's in)
@@ -50,7 +50,7 @@ const choose = (e, k) => openMenu(e, [
   <div class="set-catch" @pointerdown.self="emit('close')">
     <section ref="box" class="set glass-pop nb-fset" role="dialog" aria-modal="true" aria-labelledby="fset-t" tabindex="-1" @keydown.esc.stop="emit('close')">
       <header class="set-head">
-        <h2 id="fset-t"><Icon name="folder" :size="18" :style="Number.isInteger(f.set?.color) && { color: `var(--fc${f.set.color})` }" />Folder settings</h2>
+        <h2 id="fset-t"><Icon name="folder" :size="18" :style="Number.isInteger(own('color')) && { color: `var(--fc${own('color')})` }" />Folder settings</h2>
         <button class="ib sm" aria-label="Close folder settings" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
       <div class="set-body">

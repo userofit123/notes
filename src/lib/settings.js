@@ -25,9 +25,19 @@ export function chainOf(id, folders) {
   const f = byId(id);
   return f ? [f, ...ancestors(folders, id).map(byId)].filter(Boolean) : [];
 }
+// (R) Every setting is the device's own (src/core/deviceSets.js); only these two stay with the notes on the server,
+// because they say how the notes are kept there. The server never calls useLocal, so it reads what it stores.
+export const SYNCED = ["encrypt", "lock"];
+export const DEVICE_KEYS = ["offline", "type", "sort", "color", "autolock"];
+let localOf = null;
+export const useLocal = (fn) => { localOf = fn; };
+const layer = (kind, id, set) => (localOf ? { ...Object.fromEntries(Object.entries(set ?? {}).filter(([k]) => !DEVICE_KEYS.includes(k))), ...(localOf(kind, id) ?? {}) } : set ?? {});
+export const ownSet = (kind, x) => layer(kind, x?.id, x?.set);
 // The value in force for a key, and where it comes from: { value, from } (from: "note", a folder's name, or "account").
 export function effective(key, { folder = null, folders = [], account = ACCOUNT, note = null } = {}) {
-  if (note?.set && Object.hasOwn(note.set, key)) return { value: note.set[key], from: "note" };
-  for (const f of chainOf(folder, folders)) if (f.set && Object.hasOwn(f.set, key)) return { value: f.set[key], from: f.name, folder: f.id };
-  return { value: (account ?? ACCOUNT)[key] ?? ACCOUNT[key], from: "account" };
+  const ns = note ? layer("note", note.id, note.set) : null;
+  if (ns && Object.hasOwn(ns, key)) return { value: ns[key], from: "note" };
+  for (const f of chainOf(folder, folders)) { const fs = layer("folder", f.id, f.set); if (Object.hasOwn(fs, key)) return { value: fs[key], from: f.name, folder: f.id }; }
+  const acc = localOf ? { ...ACCOUNT, ...layer("account", null, account ?? ACCOUNT) } : account ?? ACCOUNT;
+  return { value: acc[key] ?? ACCOUNT[key], from: "account" };
 }

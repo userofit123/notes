@@ -47,6 +47,12 @@ const pickFrom = (allowed, s) => Object.fromEntries(Object.entries(allowed).filt
 const b64 = (v, max) => typeof v === "string" && v.length <= max && /^[A-Za-z0-9+/=_-]*$/.test(v);
 // A note or folder that stands for a file somewhere else (src/core/linked.js): on this server (where "server": one of
 // files.js's folders) or on one device (where "device", which one, and the place it knows it by). Nothing else is kept.
+// Which kind of device made the note and last changed it ("Linux computer", src/core/device.js): plain words only.
+export function cleanBy(by, old) {
+  const s = (v) => (typeof v === "string" && /^[\p{L}\p{N} ()-]{1,40}$/u.test(v) ? v : null);
+  const made = old?.made ?? s(by?.made), edited = s(by?.edited) ?? old?.edited ?? null;
+  return made || edited ? { made: made ?? null, edited } : null;
+}
 export function cleanLink(l) {
   if (!l || typeof l !== "object" || !["server", "device"].includes(l.where)) return null;
   const s = (v, max) => (typeof v === "string" && v.length <= max ? v : "");
@@ -155,7 +161,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const enc = n.enc === 1 || n.enc === 2 ? n.enc : 0;
       const next = { title: enc ? "" : String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: ["plain", "rich"].includes(n.type) ? n.type : "rich", folder: folderIn(b, n.folder),
         pinned: !!n.pinned, at: time(n.at), created: old?.created ?? time(n.created), set: pickFrom(SETTINGS.note, n.set), enc,
-        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link) };
+        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by) };
       const missing = () => (enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)) : []) : pictureIds(n.body)).filter((p) => !Object.hasOwn(b.db.pictures, p));
       if ((old?.rev ?? 0) !== (Number(base) || 0)) {
         // the very same change again (its answer got lost on the way): nothing to settle

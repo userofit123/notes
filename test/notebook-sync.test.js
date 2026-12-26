@@ -17,6 +17,9 @@ await import("vue"); // before the page below is made up: Vue looks for a real o
 globalThis.window = globalThis;
 globalThis.addEventListener ??= () => {};
 globalThis.document ??= { addEventListener() {}, visibilityState: "visible", documentElement: { classList: { toggle() {}, add() {}, remove() {} }, style: {} } };
+globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {} });
+globalThis.navigator ??= { userAgent: "node" };
+globalThis.innerWidth ??= 1280; globalThis.innerHeight ??= 800;
 globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
 
 const server = createNotebook(fs.mkdtempSync(path.join(os.tmpdir(), "hd-notes-sync-")));
@@ -59,6 +62,35 @@ test("a folder the server has no room for doesn't hold back the notes, and goes 
   assert.equal(noteById(n).dirty, false);
   assert.equal((await (await fetch("api/notebook/read", { method: "POST", body: JSON.stringify({ ids: [n] }) })).json()).notes[0].folder, second);
   assert.equal(notebook.state, "saved");
+});
+
+test("every setting is this device's own; only encryption and locks go to the server (R: standalone settings)", async () => {
+  await ensureNotebook();
+  const { saveSettings, accountNow } = await import("../src/stores/notebook.js");
+  const { dev } = await import("../src/core/deviceSets.js");
+  const { effective } = await import("../src/lib/settings.js");
+  while (notebook.folders.some((f) => f.dirty) || notebook.notes.some((n) => n.dirty)) await syncNotebook();
+  const f = saveFolder("Mine here");
+  await syncNotebook();
+  asked.length = 0;
+  saveSettings({ sort: "name", type: "plain", offline: false, autolock: 15 });
+  saveFolder(null, f, { set: { sort: "created", color: 3, offline: false } });
+  await syncNotebook();
+  assert.equal(count("PUT /api/notebook/settings"), 0, "no account setting was sent");
+  assert.equal(count("PUT /api/notebook/folder"), 0, "no folder was sent for its order or colour");
+  assert.equal(notebook.folders.find((x) => x.id === f).dirty, false);
+  assert.deepEqual({ ...dev.folders[f] }, { sort: "created", color: 3, offline: false });
+  assert.equal(accountNow.value.sort, "name");
+  assert.equal(effective("sort", { folder: f, folders: notebook.folders, account: notebook.settings }).value, "created");
+  // what the server keeps (another device) is untouched
+  const there = await onServer();
+  assert.deepEqual(there.folders.find((x) => x.id === f).set, {});
+  assert.notEqual(there.settings?.sort, "name");
+  // encryption and the lock do go
+  saveFolder(null, f, { set: { ...dev.folders[f], encrypt: false } });
+  await syncNotebook();
+  assert.equal(count("PUT /api/notebook/folder"), 1);
+  assert.deepEqual((await onServer()).folders.find((x) => x.id === f).set, { encrypt: false });
 });
 
 test("a picture the server has no room for is sent and reported once, not at every save", async () => {

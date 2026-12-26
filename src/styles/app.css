@@ -173,3 +173,14 @@ html.phone .set .set-back-in { animation: set-back-in calc(var(--dur-3) * .85) v
 @keyframes set-fade-in { from { opacity: 0; } }
 /* D-7: a notice on a computer comes in under the top bar, where it covers none of its buttons */
 html:not(.phone) .toasts { top: calc(var(--st) + 68px); }
+/* (M-3) phone Settings: the page and the list move together */
+html.phone .set { position: relative; }
+html.phone .set :is(.set-push-enter-active, .set-pop-enter-active, .set-push-leave-active, .set-pop-leave-active) { transition: transform var(--dur-3) var(--ease-drawer), opacity var(--dur-3) var(--ease-drawer); }
+html.phone .set .set-push-enter-from { transform: translateX(100%); }
+html.phone .set .set-push-leave-to { transform: translateX(-25%); opacity: .4; }
+html.phone .set .set-pop-enter-from { transform: translateX(-25%); opacity: .4; }
+html.phone .set .set-pop-leave-to { transform: translateX(100%); }
+html.phone .set .set-push-enter-active, html.phone .set .set-pop-leave-active { z-index: 1; background: var(--pop, var(--bg)); }
+@media (prefers-reduced-motion: reduce) { html.phone .set :is(.set-push-enter-from, .set-push-leave-to, .set-pop-enter-from, .set-pop-leave-to) { transform: none; opacity: 0; } }
+/* (M-32) a phone's Settings buttons are full 44px targets */
+html.phone .set .set-head .ib.sm, html.phone .set .set-head .ib { width: 44px; height: 44px; }

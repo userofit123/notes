@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { keyboard } from "../../core/keyboard.js";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useEditor, EditorContent } from "@tiptap/vue-3";
 import Placeholder from "@tiptap/extension-placeholder";
 import Icon from "../Icon.vue";
@@ -17,7 +18,7 @@ import { phone } from "../../core/device.js";
 // shows a Markdown note's preview (readonly, Markdown in): nothing in a note is ever put in the page as raw HTML, only
 // what the editor's pieces make of it.
 // pictures: false for a linked file's note (its file keeps no pictures of Notes')
-const props = defineProps({ id: String, body: { type: String, default: "" }, readonly: Boolean, label: { type: String, default: "Note" }, pictures: { type: Boolean, default: true } });
+const props = defineProps({ id: String, body: { type: String, default: "" }, readonly: Boolean, viewing: Boolean, label: { type: String, default: "Note" }, pictures: { type: Boolean, default: true } });
 const emit = defineEmits(["change", "ready"]);
 
 // A picture's address in the note is only its id: the picture itself comes from this device or the server.
@@ -80,25 +81,22 @@ const MARKDOWN = /^(#{1,6} |[-*+] |\d+\. |> |```|\|.+\|\s*$)|\*\*\S[^*]*\*\*|\[[
 
 // Above useEditor, which takes the editor down when leaving: what is still waiting is read out of it first.
 onBeforeUnmount(() => { if (timer) send(); });
-// The phone's formatting bar sits just above the keyboard, and only while you write (the keyboard's height comes from
-// the visible part of the page: the space it takes at the bottom).
+// The phone's formatting bar sits on the keyboard, and only while the keyboard is open while you write: with the
+// keyboard down it isn't there at all (R: it sat behind the navigation bar). core/keyboard.js knows the keyboard.
 const editing = ref(false);
-function kbInset() {
-  const v = window.visualViewport;
-  document.documentElement.style.setProperty("--kb", `${v ? Math.max(0, Math.round(innerHeight - v.height - v.offsetTop)) : 0}px`);
-}
-window.visualViewport?.addEventListener("resize", kbInset);
-window.visualViewport?.addEventListener("scroll", kbInset);
-onBeforeUnmount(() => { window.visualViewport?.removeEventListener("resize", kbInset); window.visualViewport?.removeEventListener("scroll", kbInset); });
+const toolsShown = computed(() => !phone.value || (editing.value && keyboard.open));
 let blurT = 0;
 const editor = useEditor({
-  onFocus: () => { clearTimeout(blurT); editing.value = true; kbInset(); },
+  onFocus: () => { clearTimeout(blurT); editing.value = true; },
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown }) : formatting({ picture: Shown })), Placeholder.configure({ placeholder: "Write something…" })],
   content: props.body, contentType: kindOf(props.body),
-  editable: !props.readonly,
+  editable: !props.readonly && !props.viewing,
   editorProps: {
+    // (M-34) while typing, the line with the caret stays clear of the formatting bar that sits on the keyboard
+    scrollThreshold: { top: 16, bottom: phone.value ? 72 : 16, left: 0, right: 0 },
+    scrollMargin: { top: 72, bottom: phone.value ? 80 : 24, left: 0, right: 0 },
     attributes: { class: "n-body nb-body", "aria-label": props.label, ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }), dir: "auto" },
     // pictures inside pasted pages: only ones with a web address (a "data:" one would put the whole picture in the text)
     transformPastedHTML(html) {
@@ -124,7 +122,7 @@ const editor = useEditor({
       if (!a) return false;
       const href = safeLink(a.getAttribute("href"));
       if (!href) return false;
-      if (props.readonly || e.ctrlKey || e.metaKey) { e.preventDefault(); openLink(href); return true; }
+      if (props.readonly || props.viewing || e.ctrlKey || e.metaKey) { e.preventDefault(); openLink(href); return true; }
       linkMenu(e, href, a.getBoundingClientRect());
       return false;
     },
@@ -146,7 +144,8 @@ watch(() => props.body, (md) => {
   ed.commands.setTextSelection(Math.min(from, ed.state.doc.content.size));
   known = now(ed);
 });
-watch(() => props.readonly, (r) => editor.value?.setEditable(!r));
+// (View mode) the same editor, not editable: nothing is drawn again, the page stays where it was scrolled
+watch(() => [props.readonly, props.viewing], ([r, v]) => { editor.value?.setEditable(!r && !v); if (v) editing.value = false; });
 
 // ---- links ----
 // a link to another note opens it here; any other in the browser
@@ -252,26 +251,58 @@ const toolsEl = ref(null), toolsW = ref(0);
 let toolsRo = null;
 watch(toolsEl, (el) => { toolsRo?.disconnect(); if (!el || phone.value) return; toolsRo = new ResizeObserver(([x]) => (toolsW.value = x.contentRect.width)); toolsRo.observe(el); });
 onBeforeUnmount(() => toolsRo?.disconnect());
-// how many fit: each tool's width, a divider between groups, and room kept for + and Undo, Redo
-const fitted = computed(() => {
-  const room = toolsW.value;
+// (R) How many fit, measured on the bar itself, not guessed: as many tools as fit in one row, most used first, then
+// + for the rest and Undo, Redo at the end. A first guess from the widths, then the real row is checked: one tool
+// fewer while it wraps or overflows, one more while the space before Undo has room for it. No gap is left.
+const guess = (room) => {
   if (!room) return TOOL_LIST.length;
   const end = 32 * ALWAYS.length + 9;
   let used = 0;
   for (let i = 0; i < TOOL_LIST.length; i++) {
     const w = (TOOL_LIST[i].w ?? 32) + (i && TOOL_LIST[i].g !== TOOL_LIST[i - 1].g ? 9 : 0);
-    const more = i < TOOL_LIST.length - 1 ? 32 + 9 : 0; // the + for the rest
+    const more = i < TOOL_LIST.length - 1 ? 32 + 9 : 0;
     if (used + w + more + end > room) return i;
     used += w;
   }
   return TOOL_LIST.length;
-});
+};
+const fitted = ref(TOOL_LIST.length);
+// a wide list (Text style, Font) that doesn't fit is passed over for the next tools that do, so no space is left empty
+const skipped = ref([]);
+let fitting = 0;
+async function refit() {
+  const run = ++fitting;
+  fitted.value = guess(toolsW.value); skipped.value = [];
+  for (let k = 0; k < 60; k++) {
+    await nextTick();
+    const el = toolsEl.value;
+    if (run !== fitting || !el || phone.value || !el.offsetParent) return;
+    const groups = [...el.children].filter((c) => c.classList.contains("nb-tgroup"));
+    if (groups.length < 2) return;
+    const top = groups[0].offsetTop, endG = groups.at(-1), before = groups.at(-2);
+    const rtl = getComputedStyle(el).direction === "rtl";
+    const a = before.getBoundingClientRect(), b = endG.getBoundingClientRect();
+    const over = groups.some((g) => g.offsetTop > top + 2) || el.scrollWidth > el.clientWidth + 1 || (rtl ? b.right > a.left + 0.5 : b.left < a.right - 0.5);
+    if (over) { if (fitted.value > 0) { fitted.value--; if (skipped.value.at(-1) === fitted.value) skipped.value = skipped.value.slice(0, -1); continue; } return; }
+    const next = TOOL_LIST[fitted.value];
+    if (!next) return;
+    const slot = el.querySelector(".nb-tool.ib")?.getBoundingClientRect().width || 32;
+    const gap = rtl ? a.left - b.right : b.left - a.right;
+    // the next tool, a divider if it starts a group, less the + when it is the last one (the + then goes)
+    const last = fitted.value + 1 === TOOL_LIST.length && !skipped.value.length;
+    const need = (next.w ?? slot) + (next.g !== TOOL_LIST[fitted.value - 1]?.g ? 9 : 0) - (last ? slot + 9 : 0);
+    if (gap >= need + 1) { fitted.value++; continue; }
+    if (next.w && gap >= slot + 10 && fitted.value + 1 < TOOL_LIST.length) { skipped.value = [...skipped.value, fitted.value]; fitted.value++; continue; }
+    return;
+  }
+}
+watch([toolsW, () => phone.value, () => props.viewing], () => refit());
 const TOOLS = computed(() => {
-  const shown = TOOL_LIST.slice(0, fitted.value), out = [];
+  const shown = TOOL_LIST.slice(0, fitted.value).filter((_, i) => !skipped.value.includes(i)), out = [];
   for (const x of shown) (out.length && out[out.length - 1].g === x.g ? out[out.length - 1].items : out[out.push({ g: x.g, items: [] }) - 1].items).push(x.t);
   return out.map((x) => x.items);
 });
-const hidden = computed(() => TOOL_LIST.slice(fitted.value).map((x) => x.t));
+const hidden = computed(() => [...skipped.value.map((i) => TOOL_LIST[i]), ...TOOL_LIST.slice(fitted.value)].map((x) => x.t));
 // + : the tools there's no room for, as a menu (the lists as their own submenus)
 const moreMenu = (e) => pick(e, hidden.value.map((t) => (t.menu ? { label: t.name, icon: typeof t.icon === "function" ? t.icon() : t.icon ?? "font", items: t.items() }
   : { label: t[1], icon: t[0], hint: t[2] ? key(t[2]) : undefined, checked: t[4] ? !!editor.value?.isActive(t[4], t[5]) : undefined, run: t[3] })));
@@ -332,7 +363,7 @@ defineExpose({ focus });
 
 <template>
   <div class="nb-edit">
-    <div v-if="!readonly" v-show="!phone || editing" ref="toolsEl" class="nb-tools" :class="{ docked: phone }" role="toolbar" aria-label="Formatting">
+    <div v-if="!readonly" v-show="toolsShown && !viewing" ref="toolsEl" class="nb-tools" :class="{ docked: phone }" role="toolbar" aria-label="Formatting">
       <div v-for="(group, i) in (phone ? PHONE_TOOLS : [...TOOLS, ...(hidden.length ? [[{ menu: moreMenu, name: `More tools (${hidden.length})`, icon: 'plus' }]] : []), ALWAYS])" :key="i" class="nb-tgroup" :class="{ end: !phone && i === TOOLS.length + (hidden.length ? 1 : 0) }">
         <template v-for="(t, j) in group" :key="j">
           <!-- a list: the text shown now (Heading 1, Serif, 16) or an icon, and a small arrow -->

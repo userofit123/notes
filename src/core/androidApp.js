@@ -1,3 +1,4 @@
+import { keyboardFromApp } from "./keyboard.js";
 // Inside the Android app (android/, Capacitor): the same window.notesApp bridge the desktop app gives
 // (desktop/preload.js), made here from Capacitor's plugins, so accounts.js works the same on both. Imported first
 // (main.js), before accounts.js looks for it. Does nothing in a browser or the desktop app.
@@ -14,7 +15,8 @@ if (cap?.getPlatform?.() === "android" && !window.notesApp) {
 
   // The page runs behind clear status and navigation bars (NotesBarsPlugin), so its own background shows under the
   // clock and the navigation buttons. It pads itself by the bars' sizes: --nst / --nsb / --nsl / --nsr (tokens.css).
-  const pad = ({ top, bottom, left = 0, right = 0 }) => {
+  const pad = ({ top, bottom, left = 0, right = 0, ime }) => {
+    if (ime !== undefined) keyboardFromApp(ime);
     const r = document.documentElement.style;
     r.setProperty("--nst", top + "px"); r.setProperty("--nsb", bottom + "px"); r.setProperty("--nsl", left + "px"); r.setProperty("--nsr", right + "px");
   };

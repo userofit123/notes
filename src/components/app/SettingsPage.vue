@@ -75,6 +75,10 @@ function openPage(id) { pick(id); moved.value = true; home.value = false; }
 // (M-3) on the phone a page pushes in from the right and Back slides the list in from the left, as a note does;
 // nothing slides when Settings itself opens (the sheet does that). Elsewhere a page change fades the new page in.
 const moved = ref(false);
+// (M-3) the list and the page move together: the one going out is held where it was, out of the sheet's flow, while
+// the other comes in (in from the right; Back: the list in from the left while the page goes out to the right)
+function holdOut(el) { const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect(); Object.assign(el.style, { position: "absolute", top: `${r.top - p.top}px`, left: "0", width: `${r.width}px`, height: `${r.height}px` }); }
+const letGo = (el) => { el.style.cssText = ""; };
 watch(home, () => { moved.value = true; });
 watch(tab, () => { if (phone.value) return; nextTick(() => body.value?.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
   { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 120 : 180 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 0), easing: "cubic-bezier(.23, 1, .32, 1)" })); });
@@ -114,14 +118,15 @@ function navKey(e) {
         <button class="ib sm" aria-label="Close settings" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
       <!-- the phone's list of pages -->
-      <nav v-if="phone && home" class="set-list" :class="{ 'set-back-in': moved }" aria-label="Settings">
+      <Transition :name="phone && moved ? (home ? 'set-pop' : 'set-push') : 'set-none'" :css="phone && moved" @before-leave="holdOut" @after-leave="letGo">
+      <nav v-if="phone && home" class="set-list" aria-label="Settings">
         <button v-for="t in TABS" :key="t.id" type="button" class="set-row" @click="openPage(t.id)">
           <span class="set-row-ic"><Icon :name="t.icon" :size="19" /></span>
           <span class="set-row-t"><b>{{ t.label }}</b><small>{{ t.about }}</small></span>
           <Icon name="chevron" :size="16" class="set-row-c" />
         </button>
       </nav>
-      <div v-else class="set-split" :class="{ 'set-page-in': moved && phone }">
+      <div v-else class="set-split">
         <nav v-if="!phone" v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey" @wheel="navWheel">
           <template v-for="t in TABS" :key="t.id">
             <button :id="`set-tab-${t.id}`" role="tab" type="button" class="set-navb" :class="{ on: tab === t.id }"
@@ -146,6 +151,7 @@ function navKey(e) {
           <AboutSection v-else />
         </div>
       </div>
+      </Transition>
     </section>
   </div>
 </template>

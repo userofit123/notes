@@ -377,7 +377,11 @@ html.phone .ctx { bottom: var(--kb, 0px); }
 .set .set-row-c { color: var(--tx2); flex: none; }
 [dir=rtl] .set .set-row-c { transform: scaleX(-1); }
 .set .set-back { margin-inline-start: -6px; }
-html.phone .set .set-split { display: block; }
+/* a phone: one column (the list, or one page of it). Its page scrolls inside the sheet: the column keeps the sheet's
+   height (a plain block here let the page grow past the sheet, which cut it off with nothing to scroll) */
+html.phone .set .set-split { display: flex; flex-direction: column; min-height: 0; }
+html.phone .set .set-split > * { min-height: 0; }
+html.phone .set .set-split > .set-body { flex: 1 1 auto; }
 /* a folder setting as a row: its name, what it is now, and a tap to change it */
 .srow.nb-pickrow, .nb-pickrow { width: 100%; display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 12px; }
 .nb-pickrow .lbl { flex: 1 1 0; min-width: 0; }
@@ -407,9 +411,6 @@ html.phone .ctx .ctx-l { white-space: normal; line-height: 1.3; padding-block: 6
 .nb.desk > .n-read:not(.nb-side) { grid-area: 2 / 4; }
 .nb.desk > .nb-side { grid-area: 2 / 5; }
 .nb.desk > .upd { grid-area: 3 / 1 / 4 / -1; }
-/* the tiles take the whole room until a note opens beside them */
-.nb.desk.browse:not(.reading) > .n-list { grid-column: 2 / -1; width: auto; border-inline-end: 0; }
-.nb.desk.browse.reading > .n-list { --lw: clamp(340px, 30vw + 40px, 620px); }
 
 /* ----- the top bar ----- */
 .nb-top { position: relative; z-index: 3; overflow: visible !important; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(200px, 440px) minmax(max-content, 1fr);
@@ -805,8 +806,8 @@ html.phone .nb-files-leave-to > .set { transform: translateY(100%); }
 .nb.desk:not(.float) .nb-top { grid-template-columns: auto minmax(0, 1fr) minmax(200px, 440px) minmax(0, 1fr); }
 .nb.desk:not(.float) .nb-top-acts { justify-self: end; }
 /* (the ☰ and the bar's ends make the middle column sit off-centre: 28px left of the start, half the end's padding) */
-.nb.desk:not(.float) .nb-top-search { translate: -22px 0; }
-html.frameless .nb.desk:not(.float) .nb-top-search { translate: calc((var(--winbtns-w, 0px) + 14px) / 2 - 28px) 0; }
+.nb.desk:not(.float) .nb-topfind { translate: -22px 0; }
+html.frameless .nb.desk:not(.float) .nb-topfind { translate: calc((var(--winbtns-w, 0px) + 14px) / 2 - 28px) 0; }
 /* D-10: tree rows: one inset for every highlight, names end in "…", a note's icon in the same column as a folder's */
 .nb .nb-tree { padding-inline: 8px; }
 .nb-tnote > .icon:first-child { width: 17px; flex: none; }
@@ -873,17 +874,6 @@ html.frameless .nb.desk:not(.float) .nb-here { margin-inline-end: max(8px, calc(
 .nb-top .nb-newbtn > .nb-newmore { position: relative; margin: 0; width: 34px; }
 .nb-top .nb-newbtn > .nb-newmore::before { content: ""; position: absolute; inset-inline-start: 0; top: 9px; bottom: 9px; width: 1px; background: color-mix(in srgb, var(--on) 35%, transparent); }
 html[data-rad=soft] .nb-top .nb-newbtn, html[data-rad=sharp] .nb-top .nb-newbtn { border-radius: var(--r-ctl); }
-/* ===== R2: each view's sidebar is the whole of it. Hidden (☰, or a view without that pane) a pane keeps its place in
-   the grid at no width, so that showing, hiding or switching changes widths over a moment (.nb-anim, NotesApp glide())
-   and the note beside only changes size. What's inside a pane keeps its own width while it narrows: it is cut, not
-   squeezed (no text wrapping again on every frame). ===== */
-.nb.desk > .n-nav.gone, .nb.desk > .n-list.gone { width: 0 !important; min-width: 0 !important; padding-inline: 0 !important; border-inline-end-width: 0; overflow: hidden; visibility: hidden; }
-.nb.desk.nb-anim > .n-nav, .nb.desk.nb-anim > .n-list { transition: width var(--d-m) var(--ease-in-out), padding-inline var(--d-m) var(--ease-in-out), border-color var(--d-m) var(--ease-in-out), visibility 0s; }
-.nb.desk.nb-anim > .n-nav.gone, .nb.desk.nb-anim > .n-list.gone { transition: width var(--d-m) var(--ease-in-out), padding-inline var(--d-m) var(--ease-in-out), border-color var(--d-m) var(--ease-in-out), visibility 0s linear var(--d-m); }
-.nb.desk.nb-anim > .n-nav, .nb.desk.nb-anim > .n-list { overflow: hidden; }
-.nb.desk > .n-nav:not(.nb-drawer) > * { min-width: calc(var(--nb-navw) - 16px); }
-.nb.desk > .n-list > .nb-pullbody { min-width: var(--lw); }
-.nb.desk.browse:not(.reading) > .n-list > .nb-pullbody { min-width: 0; }
 /* R2: a folder row in the tree shows New note here and More on hover (the count makes way) */
 .nb-trow .nb-tacts { position: absolute; inset-inline-end: 4px; top: 50%; translate: 0 -50%; display: flex; gap: 0; opacity: 0; pointer-events: none; transition: opacity var(--d-hover, 120ms) var(--ease-out); }
 .nb-trow .nb-tacts .ib { position: static; translate: none; width: 28px; height: 28px; opacity: 1; pointer-events: auto; color: var(--tx2); }
@@ -916,12 +906,6 @@ html[data-rad=soft] .nb-top .nb-newbtn, html[data-rad=sharp] .nb-top .nb-newbtn 
 .nb.desk .nb-xend { margin-top: auto; padding: 8px; }
 .nb.desk .nb-xend .n-box { width: 100%; }
 .nb.desk.browse > .n-list .nb-tiles { flex: 1 0 auto; }
-.nb.desk > .n-list { min-width: 0; }
-.nb.desk.browse > .n-list, .nb.desk.slim > .n-list { min-width: 0; }
-/* what's in a pane that goes fades as it narrows (it can change as it goes, as the tree becomes the folders list); what's in
-   a pane that comes fades in as it widens */
-.nb.desk.nb-anim > :is(.n-nav, .n-list) > * { transition: opacity var(--d-s) var(--ease-out); }
-.nb.desk > :is(.n-nav, .n-list).gone > * { opacity: 0; }
 /* ===== R2 coordinator round ===== */
 /* the explorer: Folders, then Notes, each under its heading; folders as compact rows; cards fill the width in columns
    of 200px or more */
@@ -1007,3 +991,136 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .nb-tile-w { contain: layout style; }
 /* rows and tiles off screen aren't laid out (their size is remembered): a pane that's widening only lays out what shows */
 .nb.desk .n-items > li:not(.n-more-row), .nb.desk .nb-tree > li:not(.n-more-row), .nb.desk .nb-tile-w { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+
+/* ===== R3: the sidebar is one block (motion-map.md). Tree: one pane (300px). Panels: the folders (240) and their notes
+   (300). Explorer: one pane as wide as Panels' two (540). ☰ slides the whole block out to the left and back
+   (NotesApp slideSide()); a view switch changes what's in it, in place (switchDesk()). Nothing here animates by itself:
+   the motion is all in those two. ===== */
+.nb.desk { --nb-navw: 240px; --nb-listw: 300px; --nb-treew: 300px; }
+.nb.desk > .n-nav { width: var(--nb-navw); }
+.nb.desk.tree > .n-nav { width: var(--nb-treew); }
+.nb.desk > .n-list { --lw: var(--nb-listw); width: var(--lw); min-width: 0; }
+.nb.desk.browse > .n-list { --lw: calc(var(--nb-navw) + var(--nb-listw)); }
+.nb.desk:not(.float) > :is(.n-nav, .n-list).gone { width: 0 !important; min-width: 0 !important; padding-inline: 0 !important; border-inline-end-width: 0; overflow: hidden; visibility: hidden; }
+/* what's in a pane keeps its own width while the pane changes (it's cut, never squeezed or wrapped again) */
+.nb.desk > :is(.n-nav, .n-list) { overflow-x: hidden; }
+.nb.desk:not(.float) > .n-nav > :not(.nb-navsize) { min-width: calc(var(--nb-navw) - 16px); }
+.nb.desk.tree:not(.float) > .n-nav > :not(.nb-navsize) { min-width: calc(var(--nb-treew) - 16px); }
+.nb.desk > .n-list > :is(.nb-pullbody, .nb-xend) { min-width: var(--lw); }
+/* the view switch: the same size, in the same place, in every view (the top of the sidebar, at its start) */
+.nb.desk .nb-navtop { display: flex; align-items: center; height: var(--nb-bar); flex: none; }
+.nb.desk .nb-navtop .nb-viewseg { width: 220px; max-width: none; flex: none; }
+.nb.desk .nb-xtop { padding-inline: 8px; }
+.nb.desk > .n-nav { padding-bottom: 0; }
+.nb.desk .nb-navtop { padding-inline-start: 2px; }
+/* Files and Settings: fixed at the foot of the sidebar in every view, whatever scrolls above them */
+.nb.desk .nb-navend { position: sticky; bottom: 0; z-index: 2; margin-top: auto; padding-block: 6px 8px; border-top: 1px solid var(--ol); background: var(--side-bg, var(--bg)); }
+.nb.desk > .n-nav > .nb-navend { margin-inline: -8px; padding-inline: 8px; margin-bottom: -8px; }
+.nb.desk > .n-list > .nb-xend { padding-inline: 8px; }
+/* the explorer's own heading row, under the switch */
+.nb.desk.browse .nb-lhead-d { padding-top: 2px; }
+/* nothing in the explorer comes in from a side or from above */
+.nb.desk .nb-tiles { animation: none; }
+.nbl-enter-from { transform: none; }
+/* search: what it finds drops down under the box; nothing else moves */
+.nb-topfind { position: relative; min-width: 0; }
+.nb-sres { position: fixed; z-index: 60; max-height: min(60vh, 520px); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: var(--r-md); transform-origin: 50% 0; }
+.nb-sres-h { padding: 8px 10px 4px; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); letter-spacing: .04em; text-transform: uppercase; }
+.nb-sres-r { display: grid; gap: 1px; width: 100%; padding: 7px 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--tx); font: inherit; text-align: start; cursor: pointer; }
+.nb-sres-r.on { background: color-mix(in srgb, var(--acc) 16%, transparent); }
+.nb-sres-t { display: flex; align-items: center; gap: 6px; overflow: hidden; font-weight: var(--fw-medium); white-space: nowrap; text-overflow: ellipsis; }
+.nb-sres-t:dir(rtl) { justify-content: flex-start; }
+.nb-sres-s { overflow: hidden; color: var(--tx2); font-size: var(--fs-small); white-space: nowrap; text-overflow: ellipsis; }
+.nb-sres-k { padding: 8px 10px 4px; color: var(--tx3, var(--tx2)); font-size: var(--fs-label); text-align: end; }
+.nb-sres-none { margin: 0; padding: 14px 10px; color: var(--tx2); }
+.nb-sres-enter-active { transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out); }
+.nb-sres-leave-active { transition: opacity 100ms var(--ease-out), transform 100ms var(--ease-out); }
+.nb-sres-enter-from, .nb-sres-leave-to { opacity: 0; transform: scale(.98); }
+@media (prefers-reduced-motion: reduce) { .nb-sres-enter-from, .nb-sres-leave-to { transform: none; } }
+/* the open note's name, last on the path: where you are, not a button */
+.nb-here-note { cursor: default; color: var(--tx); font-weight: var(--fw-medium); }
+/* Hebrew (and any right-to-left) names and lines sit to the right, wherever they are */
+.nb :is(.n-bn, .nb-tile-n, .nb-tile-b, .nb-lname, .nb-tnote bdi, .n-title, .n-snip)[dir=auto]:dir(rtl) { text-align: right; }
+.nb.desk .nb-navtop.nb-xtop { padding-inline: 10px 8px; }
+.nb-tnote bdi[dir=auto]:dir(rtl) { flex: 1 1 auto; text-align: right; }
+/* the phone's formatting bar comes up with the keyboard (it shows only while the keyboard is open) */
+@keyframes nb-tools-up { from { transform: translateY(100%); } }
+.nb .nb-tools.docked { animation: nb-tools-up 180ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .nb .nb-tools.docked { animation: none; } }
+/* the server can't be reached: one calm line, hung under the top bar (it moves nothing) */
+.nb-away { position: absolute; z-index: 25; top: calc(var(--nb-top, 56px) + 8px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: min(560px, calc(100% - 24px));
+  margin: 0; padding: 7px 14px; border: 1px solid var(--ol); border-radius: 999px; background: var(--pop, var(--s1)); color: var(--tx2); font-size: var(--fs-small);
+  box-shadow: 0 8px 24px -10px #0006; pointer-events: none; }
+.nb.stack .nb-away { top: calc(var(--st, 0px) + 64px); border-radius: var(--r-md); }
+.nb-away .icon { flex: none; color: var(--warn, var(--tx2)); }
+.nb-away-enter-active, .nb-away-leave-active { transition: opacity 200ms var(--ease-out); }
+.nb-away-enter-from, .nb-away-leave-to { opacity: 0; }
+/* the View button: lit while viewing */
+.nb .nb-viewbtn.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+/* a phone: the back arrow alone, then where the note is (its folder) and when it changed, small, in the note's bar */
+.nb .n-rbar .nb-backonly { flex: none; width: 40px; padding: 0; justify-content: center; }
+.nb-nwhere { flex: 1 1 auto; min-width: 0; display: grid; line-height: 1.25; }
+.nb-nwhere-f { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--tx); font-size: var(--fs-small); font-weight: var(--fw-medium); }
+.nb-nwhere-f bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-nwhere-f .icon { flex: none; color: var(--tx2); }
+.nb-nwhere-s { overflow: hidden; color: var(--tx2); font-size: var(--fs-label); white-space: nowrap; text-overflow: ellipsis; }
+.nb-nwhere-s.failed { color: var(--down); }
+.nb.stack .n-rbar > .grow { display: none; }
+/* View mode: the title reads, it isn't a field */
+.nb .nb-title[readonly] { cursor: default; caret-color: transparent; }
+/* ===== Details (NoteDetails.vue): a panel beside the open note (a computer), or a small window / a phone's sheet ===== */
+.nb.desk { grid-template-columns: auto auto auto minmax(0, 1fr) auto auto; }
+.nb.desk.split { grid-template-columns: auto auto auto minmax(0, 1fr) minmax(0, 1fr) auto; }
+.nb.desk > .nb-detpanel { grid-area: 2 / 6; width: 300px; min-width: 0; overflow: hidden; border-inline-start: 1px solid var(--ol); background: var(--side-bg, transparent); }
+.nb-detpanel > .nb-dets { width: 300px; }
+.nb-dets { display: grid; align-content: start; gap: 6px; padding: 0 16px 16px; }
+.nb-dets-h { display: flex; align-items: center; justify-content: space-between; height: var(--nb-bar, 44px); margin-inline-end: -6px; }
+.nb-dets-h h2 { margin: 0; font-size: var(--fs-title, 1rem); }
+.nb-dets-t { margin: 0 0 6px; font-weight: var(--fw-medium); font-size: var(--fs-row); overflow-wrap: anywhere; }
+.nb-dets-l { display: grid; gap: 12px; margin: 0; }
+.nb-dets-r { display: grid; gap: 2px; }
+.nb-dets-r dt { display: flex; align-items: center; gap: 6px; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); }
+.nb-dets-r dt .icon { flex: none; }
+.nb-dets-r dd { margin: 0 0 0 21px; color: var(--tx); font-size: var(--fs-small); line-height: 1.45; overflow-wrap: anywhere; }
+[dir=rtl] .nb-dets-r dd { margin: 0 21px 0 0; }
+.nb-dets-r dd.mono { font-family: var(--mono, ui-monospace, monospace); font-size: var(--fs-label); }
+.nb-dets-r dd:dir(rtl) { text-align: right; }
+/* the window: centred on a computer, a sheet from the bottom on a phone */
+.nb-detpop { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px; background: color-mix(in srgb, #000 28%, transparent); }
+.nb-detpop-box { width: min(380px, 100%); max-height: min(80vh, 640px); overflow-y: auto; border-radius: var(--r-lg, 16px); outline: none; }
+.nb-detpop-box > .nb-dets { padding-top: 4px; }
+.nb-detpop.sheet { place-items: end stretch; padding: 0; }
+.nb-detpop.sheet .nb-detpop-box { width: 100%; max-height: 85vh; border-radius: var(--r-lg, 16px) var(--r-lg, 16px) 0 0; padding-bottom: var(--sb, 0px); }
+.nb-detpop-enter-active { transition: opacity 180ms var(--ease-out); }
+.nb-detpop-leave-active { transition: opacity 140ms var(--ease-out); }
+.nb-detpop-enter-active .nb-detpop-box { transition: transform 180ms var(--ease-out); }
+.nb-detpop-leave-active .nb-detpop-box { transition: transform 140ms var(--ease-out); }
+.nb-detpop-enter-from, .nb-detpop-leave-to { opacity: 0; }
+.nb-detpop-enter-from .nb-detpop-box, .nb-detpop-leave-to .nb-detpop-box { transform: scale(.98); }
+.nb-detpop.sheet.nb-detpop-enter-active .nb-detpop-box { transition: transform 320ms var(--ease-drawer, var(--ease-out)); }
+.nb-detpop.sheet.nb-detpop-enter-from .nb-detpop-box, .nb-detpop.sheet.nb-detpop-leave-to .nb-detpop-box { transform: translateY(100%); }
+.nb .nb-detbtn.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+@media (prefers-reduced-motion: reduce) { .nb-detpop-enter-from .nb-detpop-box, .nb-detpop-leave-to .nb-detpop-box { transform: none !important; } }
+/* Copy note: the copy icon turns into a tick for a moment */
+.nb .nb-copybtn.done { color: var(--ok, var(--acc)); }
+.nb-swap-enter-active, .nb-swap-leave-active { transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out); }
+.nb-swap-enter-from, .nb-swap-leave-to { opacity: 0; transform: scale(.8); }
+@media (prefers-reduced-motion: reduce) { .nb-swap-enter-from, .nb-swap-leave-to { transform: none; } }
+/* (M-35) a phone's note bar is the same frosted bar as the list's: nothing under it can be read */
+.nb.is-phone .n-rbar { background: var(--bar-bg); -webkit-backdrop-filter: var(--bar-fx); backdrop-filter: var(--bar-fx); }
+.nb.is-phone .n-rbar::before { display: none; }
+/* (M-16) a pinned note's pin sits at the start of its line under the title, where a long title can't cut it off */
+.nb .n-item .n-meta .nb-pinmark { margin-inline: 0 4px; vertical-align: -2px; }
+/* (M-4) a row on its way out leaves the list's flow at once, so the rows under it glide up while it fades
+   (".n-items li { position: relative }" in panes.css won over the plain .nbl-leave-active rule) */
+.n-items > li.nbl-leave-active, .nb-tree li.nbl-leave-active { position: absolute; inset-inline: 6px; pointer-events: none; }
+.nb-tree li.nbl-leave-active { inset-inline: 0; }
+/* (M-5) a phone's search field: the list under it moves down with it as it opens, and back up as it closes (the phone's
+   own margins won over the transition's, so the list jumped 56px in one frame) */
+.nb.is-phone .n-lhead > .n-search.nb-search-enter-active { transition: opacity var(--d-m) var(--ease-out), transform var(--d-m) var(--ease-out), margin var(--d-m) var(--ease-out); }
+.nb.is-phone .n-lhead > .n-search.nb-search-leave-active { transition: opacity var(--d-s) var(--ease-out), transform var(--d-s) var(--ease-out), margin var(--d-s) var(--ease-out); }
+.nb.is-phone .n-lhead > .n-search.nb-search-enter-from, .nb.is-phone .n-lhead > .n-search.nb-search-leave-to { margin-top: 0; margin-bottom: calc(-1 * var(--srch-h, 44px)); }
+/* (M-27, M-32) a phone's note bar: every button a full 44px target; the place and state line gives way first */
+.nb.is-phone .n-rbar { gap: 0; }
+.nb.is-phone .n-rbar > .ib, .nb.is-phone .n-rbar > .nb-backonly { flex: none; width: 44px; height: 44px; }
+.nb.is-phone .n-rbar > .nb-nwhere { flex: 1 1 auto; min-width: 0; }

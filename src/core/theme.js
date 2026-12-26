@@ -181,7 +181,9 @@ watch([theme, deviceDark, deviceCalm, timeKey], () => {
   lastChange = t;
   const sliding = document.activeElement?.matches?.('input[type="range"]');
   if (sliding || quick || !document.startViewTransition || motionLevel() === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches) return applyTheme();
-  document.startViewTransition(applyTheme);
+  const vt = document.startViewTransition(applyTheme);
+  // the browser may give the fade up (a page in the background): the new look is in place all the same
+  vt.ready.catch(() => {}); vt.updateCallbackDone.catch(() => applyTheme()); vt.finished.catch(() => {});
 }, { deep: true });
 applyTheme();
 

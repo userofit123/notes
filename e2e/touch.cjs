@@ -1,0 +1,201 @@
+// The touch release gate (R: "you are missing extremely basic things"): Notes with a real finger, on phones at 360 and
+// 390 wide (and a small phone turned sideways), and with a mouse at computer widths, against a fresh server with
+// AUTH=off. A release fails (exit 1) if any check fails or the page throws. What it checks, on every screen it opens:
+//  - long content scrolls with a finger (touch swipes, not a mouse wheel): the list, every Settings page, the menu sheet
+//  - each visible button is a full touch target, inside the screen, and nothing lies on top of it
+//  - the formatting bar shows only while the keyboard is open, sits on it, and what you type stays above it
+//  - nothing sits under a note's title (its place and edit time are in the note's bar)
+//  - Copy note copies the title and the note
+//  - a setting changed on one device doesn't change another device (every device keeps its own settings)
+//  - a computer's formatting bar leaves no gap before Undo wider than one button, at each width
+//   NOTES_URL=http://localhost:8099/ node e2e/touch.cjs [screenshot dir]
+const { chromium } = require("playwright");
+const URL = (process.env.NOTES_URL ?? "http://localhost:8099/").replace(/\/?$/, "/");
+const out = process.argv[2];
+const results = {}, errs = [];
+const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.stringify(got ?? null); };
+const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const uid = () => require("node:crypto").randomUUID();
+
+async function seed() {
+  const put = async (p, body) => { const r = await fetch(URL + "api/notebook/" + p, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(p + " " + r.status); };
+  const F = {};
+  for (const name of ["Work", "Recipes", "Health", "Travel", "Ideas", "Home"]) { F[name] = uid(); await put("folder", { id: F[name], name, parent: null }); }
+  const now = Date.now();
+  let i = 0;
+  const note = (title, body, folder, type = "plain", pinned = false) => put("note", { note: { id: uid(), title, body, type, folder: folder ? F[folder] : null, pinned, at: now - (i++) * 60e3, created: now - i * 60e3 }, base: 0 });
+  await note("Long note", Array.from({ length: 80 }, (_, k) => `<p>Line ${k + 1} of a long note, written to fill the screen.</p>`).join(""), null, "rich");
+  await note("Shopping list", "- [ ] Milk\n- [x] Bread", null, "plain", true);
+  await note("نص تجريبي", "سطر أول، سطر ثان", null); // a right-to-left title and text (neutral sample)
+  for (let k = 1; k <= 30; k++) await note(`Note ${k}`, `Text of note ${k}`, ["Work", "Recipes", "Health", null][k % 4]);
+}
+
+(async () => {
+  await seed();
+  const b = await chromium.launch();
+  const ctx = async (opts) => {
+    const c = await b.newContext(opts);
+    await c.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new globalThis.URL(URL).origin }).catch(() => {});
+    const p = await c.newPage();
+    p.setDefaultTimeout(8000);
+    p.on("pageerror", (e) => errs.push(`${opts.viewport.width}: ${e.message}`));
+    p.on("console", (m) => m.type() === "error" && !/Failed to load resource|ERR_|clipboard/i.test(m.text()) && errs.push("console: " + m.text().slice(0, 300)));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1200);
+    return { c, p };
+  };
+  // a finger dragging up (or down) the screen, through the browser's own touch input
+  const swipe = async (p, cdp, x, y1, y2) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y1 }] });
+    for (let k = 1; k <= 10; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y1 + ((y2 - y1) * k) / 10 }] }); await sleep(12); }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await sleep(450);
+  };
+  // every visible button on the screen (or inside one part): at least 40px each way on a phone (44 where R's rule
+  // asks it, the tap area may be wider than the drawing), inside the screen, and the point at its middle is the button
+  const buttons = (p, within, min) => p.evaluate(([within, min]) => {
+    const bad = [];
+    const root = within ? document.querySelector(within) : document;
+    for (const e of root?.querySelectorAll("button, [role=button], a[href]") ?? []) {
+      const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+      if (!r.width || !r.height || cs.visibility === "hidden" || +cs.opacity === 0 || e.closest("[aria-hidden=true], .gone, [inert]")) continue;
+      if (r.bottom <= 0 || r.top >= innerHeight) continue; // scrolled out of sight
+      const name = (e.getAttribute("aria-label") || e.textContent || e.className).trim().slice(0, 30);
+      if (r.left < -1 || r.right > innerWidth + 1) { bad.push(`${name}: off the screen`); continue; }
+      if (min && (r.width < min || r.height < min) && !e.closest(".nb-tools, .set-body, .nb-dets, .n-items, .nb-tree")) bad.push(`${name}: ${Math.round(r.width)}x${Math.round(r.height)}`);
+      const x = Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), y = Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2));
+      const top = document.elementFromPoint(x, y);
+      if (top && !e.contains(top) && !top.contains(e)) bad.push(`${name}: covered by ${top.className || top.tagName}`);
+    }
+    return bad;
+  }, [within, min]);
+  const scrollOf = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); return e ? { top: e.scrollTop, room: e.scrollHeight - e.clientHeight } : null; }, sel);
+
+  // ---- phones, by touch ----
+  for (const [w, h] of [[360, 640], [390, 844], [844, 390]]) {
+    const tag = `${w}x${h}`;
+    const { c, p } = await ctx({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    const cdp = await c.newCDPSession(p);
+    if (!(await p.locator(".nb.is-phone").count())) { check(`${tag}: the phone layout shows`, false); await c.close(); continue; }
+    // the list scrolls with a finger
+    const list = ".n-list";
+    await swipe(p, cdp, w / 2, h * 0.8, h * 0.3);
+    const ls = await scrollOf(p, list);
+    check(`${tag}: the note list scrolls with a finger`, !ls || ls.room <= 4 || ls.top > 0, ls);
+    await p.evaluate((s) => { const e = document.querySelector(s); if (e) e.scrollTop = 0; }, list); await sleep(200);
+    check(`${tag}: the list's buttons can be tapped`, !(await buttons(p, ".n-lhead", 40)).length, await buttons(p, ".n-lhead", 40));
+    await shot(p, `touch-${tag}-list`);
+    // a note: its bar, nothing under its title, no formatting bar until the keyboard opens
+    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap(); await sleep(900);
+    check(`${tag}: the note bar's buttons are full size and clear`, !(await buttons(p, ".n-rbar", 40)).length, await buttons(p, ".n-rbar", 40));
+    const under = await p.evaluate(() => { const t = document.querySelector(".n-read .nb-title"); const n = t?.nextElementSibling; return n ? n.className : "none"; });
+    check(`${tag}: nothing sits under the note's title`, /nb-edit/.test(under), under);
+    const barShown = () => p.evaluate(() => { const t = document.querySelector(".nb-tools"); return !!(t && t.getClientRects().length && getComputedStyle(t).display !== "none"); });
+    check(`${tag}: no formatting bar while the keyboard is closed`, !(await barShown()));
+    // the keyboard opens (as the Android app reports it): the bar shows on it; typing at the end stays above it
+    await p.locator(".n-read .nb-body p").last().tap(); await sleep(300);
+    await p.setViewportSize({ width: w, height: Math.round(h * 0.6) });
+    await p.evaluate(() => window.notesKeyboard?.(true)); await sleep(500);
+    check(`${tag}: the formatting bar shows while the keyboard is open`, await barShown());
+    await p.keyboard.press("End");
+    for (let k = 0; k < 6; k++) { await p.keyboard.press("Enter"); await p.keyboard.type(`typed ${k}`); }
+    await sleep(500);
+    const caret = await p.evaluate(() => { const s = getSelection(); if (!s.rangeCount) return null; const r = s.getRangeAt(0).getClientRects()[0] ?? s.getRangeAt(0).startContainer.parentElement?.getBoundingClientRect(); const t = document.querySelector(".nb-tools").getBoundingClientRect(); return { caret: Math.round(r?.bottom ?? 0), bar: Math.round(t.top) }; });
+    check(`${tag}: what you type stays above the formatting bar`, caret && caret.caret <= caret.bar + 1, caret);
+    await shot(p, `touch-${tag}-typing`);
+    await p.evaluate(() => { window.notesKeyboard?.(false); document.activeElement?.blur(); }); await p.setViewportSize({ width: w, height: h }); await sleep(600);
+    check(`${tag}: the formatting bar goes with the keyboard`, !(await barShown()));
+    // Copy note
+    await p.locator(".n-rbar [aria-label='Copy note']").tap(); await sleep(300);
+    const clip = await p.evaluate(() => navigator.clipboard.readText().catch(() => "")).catch(() => "");
+    check(`${tag}: Copy note copies the title and the note`, clip.startsWith("Long note\n\n") && clip.includes("Line 80"), clip.slice(0, 60));
+    // the note's menu sheet: its buttons, and a submenu
+    await p.locator(".n-rbar [aria-label='More for this note']").tap(); await sleep(500);
+    check(`${tag}: the note's menu has Details and Copy note`, (await p.locator(".ctx [role=menuitem]", { hasText: "Details" }).count()) > 0 && (await p.locator(".ctx [role=menuitem]", { hasText: "Copy note" }).count()) > 0);
+    const mb = await buttons(p, ".ctx", 0);
+    check(`${tag}: the menu's rows can be tapped`, !mb.length, mb);
+    await p.locator(".ctx [role=menuitem]", { hasText: "Details" }).first().tap(); await sleep(500);
+    check(`${tag}: Details opens as a sheet`, (await p.locator(".nb-detpop.sheet").count()) === 1);
+    await shot(p, `touch-${tag}-details`);
+    await p.locator(".nb-detpop [aria-label='Close the details']").tap(); await sleep(400);
+    // Back from the note, then Back from a folder goes to All notes (not out of the app)
+    await p.goBack().catch(() => {}); await sleep(700);
+    await p.locator(".nb-side-btn").tap(); await sleep(600);
+    await p.locator(".n-nav button", { hasText: "Work" }).first().tap(); await sleep(700);
+    await p.goBack().catch(() => {}); await sleep(700);
+    check(`${tag}: Back in a folder goes to All notes`, p.url().startsWith(URL) && /All notes/.test(await p.locator(".n-lhead").innerText()), p.url());
+    // every Settings page scrolls with a finger, all the way to its last control
+    await p.locator(".nb-side-btn").tap(); await sleep(600);
+    await p.locator(".n-nav button", { hasText: "Settings" }).last().tap(); await sleep(700);
+    const pages = await p.locator(".set-row").allInnerTexts();
+    for (let k = 0; k < pages.length; k++) {
+      const label = pages[k].split("\n")[0];
+      await p.locator(".set-row").nth(k).tap(); await sleep(600);
+      const s0 = await scrollOf(p, ".set-body");
+      let s = s0;
+      for (let n = 0; n < 12 && s && s.room > 4 && s.top < s.room - 2; n++) { await swipe(p, cdp, w / 2, h * 0.8, h * 0.25); s = await scrollOf(p, ".set-body"); }
+      check(`${tag}: Settings › ${label} scrolls to its end with a finger`, !s0 || s0.room <= 4 || s.top >= s.room - 2, s);
+      const sb = await buttons(p, ".set-head", 40);
+      check(`${tag}: Settings › ${label}: its top buttons are full size`, !sb.length, sb);
+      await shot(p, `touch-${tag}-set-${k}`);
+      await p.locator(".set-back").tap(); await sleep(600);
+    }
+    await c.close();
+  }
+
+  // ---- each device keeps its own settings ----
+  {
+    const a = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const d = await ctx({ viewport: { width: 1280, height: 800 } });
+    const look = (p) => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--acc").trim());
+    const before = await look(d.p);
+    const serverBefore = await (await fetch(URL + "api/notebook")).json();
+    await a.p.locator(".nb-side-btn").tap(); await sleep(600);
+    await a.p.locator(".n-nav button", { hasText: "Settings" }).last().tap(); await sleep(700);
+    await a.p.locator(".set-row", { hasText: "Appearance" }).tap(); await sleep(600);
+    const sets = a.p.locator(".set-body .atms .atm:not(.on)");
+    if (await sets.count()) { await sets.nth(1).scrollIntoViewIfNeeded(); await sets.nth(1).tap(); }
+    await sleep(300);
+    await a.p.locator(".set-back").tap(); await sleep(500);
+    await a.p.locator(".set-row", { hasText: "Notes" }).first().tap(); await sleep(500);
+    await a.p.locator(".set-body [role=radio]", { hasText: "Name" }).first().tap(); await sleep(1500);
+    const changedHere = await look(a.p);
+    await d.p.reload(); await d.p.waitForSelector(".nb"); await sleep(1500);
+    check("a colour set chosen on the phone changes the phone", changedHere !== before, [before, changedHere]);
+    check("a colour set chosen on the phone leaves the computer as it was", (await look(d.p)) === before, [before, await look(d.p)]);
+    const serverAfter = await (await fetch(URL + "api/notebook")).json();
+    check("settings changed on the phone don't reach the server", JSON.stringify(serverAfter.settings ?? null) === JSON.stringify(serverBefore.settings ?? null) && JSON.stringify(serverAfter.prefs ?? null) === JSON.stringify(serverBefore.prefs ?? null), [serverBefore.settings, serverAfter.settings]);
+    await a.c.close(); await d.c.close();
+  }
+
+  // ---- computers ----
+  for (const w of [1024, 1280, 1440, 1920]) {
+    const { c, p } = await ctx({ viewport: { width: w, height: 860 } });
+    check(`${w}: the top bar's buttons are clear`, !(await buttons(p, ".nb-top", 0)).length, await buttons(p, ".nb-top", 0));
+    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().click(); await sleep(800);
+    for (const withDetails of [false, true]) {
+      if (withDetails) { await p.keyboard.press("Control+."); await sleep(600); }
+      const g = await p.evaluate(() => {
+        const el = document.querySelector(".nb-tools"); if (!el || !el.offsetParent) return null;
+        const gs = [...el.children].filter((x) => x.classList.contains("nb-tgroup"));
+        const a = gs.at(-2).getBoundingClientRect(), z = gs.at(-1).getBoundingClientRect();
+        const slot = el.querySelector(".nb-tool.ib").getBoundingClientRect().width;
+        const rtl = getComputedStyle(el).direction === "rtl";
+        return { gap: Math.round(rtl ? a.left - z.right : z.left - a.right), slot: Math.round(slot), wraps: gs.some((x) => x.offsetTop > gs[0].offsetTop + 2) };
+      });
+      check(`${w}${withDetails ? " with Details" : ""}: the formatting bar has no gap before Undo`, g && !g.wraps && g.gap >= 0 && g.gap <= g.slot, g);
+    }
+    check(`${w}: Details shows beside the note`, (await p.locator(".nb-detpanel").count()) === 1);
+    await p.keyboard.press("Escape"); await sleep(500);
+    check(`${w}: Esc closes Details`, (await p.locator(".nb-detpanel").count()) === 0);
+    check(`${w}: the note bar's buttons are clear`, !(await buttons(p, ".n-rbar", 0)).length, await buttons(p, ".n-rbar", 0));
+    await shot(p, `touch-desk-${w}`);
+    await c.close();
+  }
+
+  await b.close();
+  const failed = Object.entries(results).filter(([, v]) => v !== "ok");
+  for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);
+  if (errs.length) console.log("page errors:\n" + errs.join("\n"));
+  process.exit(failed.length || errs.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

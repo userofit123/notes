@@ -19,3 +19,9 @@ mq.addEventListener("change", (e) => { phone.value = e.matches; mark(); });
 land.addEventListener("change", (e) => { landscape.value = e.matches; mark(); });
 addEventListener("resize", () => { vw.value = innerWidth; vh.value = innerHeight; }, { passive: true });
 mark();
+// What this device is called where a note says where it was made or changed ("Linux computer", "Android phone",
+// "Browser on Windows"): plain words, nothing that tells one person's device from another's.
+const ua = navigator.userAgent || "";
+const os = /Android/i.test(ua) ? "Android" : /iPhone|iPad/i.test(ua) ? "iPhone" : /Mac/i.test(ua) ? "Mac" : /Win/i.test(ua) ? "Windows" : /Linux|X11|CrOS/i.test(ua) ? "Linux" : "";
+const host = typeof window !== "undefined" ? window.notesApp : null;
+export const deviceName = host?.android ? "Android phone" : host ? `${os || "This"} computer`.replace("Mac computer", "Mac") : os ? `Browser on ${os}` : "A browser";

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted } from "vue";
 import Icon from "../Icon.vue";
-import { notebook, saveSettings, relocked, encOf } from "../../stores/notebook.js";
+import { notebook, saveSettings, relocked, encOf, accountNow } from "../../stores/notebook.js";
 import { vault, remembers, setRemember, bioCheck, bioForget, lockNow } from "../../core/vault.js";
 import { setUpPassword, changePassword, useRecoveryCode, turnOnFingerprint, needKey, turnOffPassword } from "../../core/locks.js";
 import { ref } from "vue";
@@ -32,7 +32,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
           <span class="lbl"><b><Icon name="shield" :size="15" class="sec-ok" />Your Notes password is set</b><small class="wrap">{{ noServer() ? "It unlocks Notes and your locked folders and notes." : vault.key ? "This device has the key, so your encrypted notes open here." : "This device doesn't have the key yet." }}</small></span>
           <button v-if="!vault.key" class="btn tonal sm" @click="needKey()">Unlock</button>
         </div>
-        <label v-if="!noServer()" class="srow tog"><span class="lbl"><b>Encrypt notes by default</b><small class="wrap">Every folder is encrypted unless it turns it off in its settings.</small></span>
+        <label v-if="!noServer()" class="srow tog"><span class="lbl"><b>Encrypt notes by default</b><small class="wrap">Every folder is encrypted unless it turns it off in its settings. This goes with your notes, so it's the same on all your devices.</small></span>
           <input type="checkbox" :checked="notebook.settings.encrypt" @change="setEncrypt($event.target.checked)" /></label>
         <label class="srow tog"><span class="lbl"><b>Remember on this device</b><small class="wrap">The key stays here, so your password is asked once. Off: it's asked each time Notes starts.</small></span>
           <input type="checkbox" :checked="remember" @change="toggleRemember($event.target.checked)" /></label>
@@ -50,15 +50,15 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
       <label class="srow tog"><span class="lbl"><b>Lock Notes</b><small class="wrap">Notes asks for your Notes password{{ vault.bio.can ? " or fingerprint" : "" }} when it opens, and after it's been away.</small></span>
         <input type="checkbox" :checked="notebook.settings.lock === 'app'" @change="setAppLock($event.target.checked)" /></label>
       <div class="srow">
-        <span class="lbl"><b>Lock again after</b><small class="wrap">How long Notes, and the folders and notes you've unlocked, stay open once you leave.</small></span>
+        <span class="lbl"><b>Lock again after</b><small class="wrap">How long Notes, and the folders and notes you've unlocked, stay open once you leave. Just on this device.</small></span>
         <div class="seg sec-after" role="radiogroup" aria-label="Lock again after">
-          <button v-for="[v, l] in AFTER" :key="v" role="radio" :class="{ on: notebook.settings.autolock === v }" :aria-checked="notebook.settings.autolock === v" @click="saveSettings({ autolock: v })">{{ l }}</button>
+          <button v-for="[v, l] in AFTER" :key="v" role="radio" :class="{ on: accountNow.autolock === v }" :aria-checked="accountNow.autolock === v" @click="saveSettings({ autolock: v })">{{ l }}</button>
         </div>
       </div>
       <label v-if="vault.bio.can && has" class="srow tog"><span class="lbl"><b>Unlock with fingerprint</b><small class="wrap">On this phone, instead of typing your Notes password.</small></span>
         <input type="checkbox" :checked="vault.bio.on" @change="$event.target.checked ? turnOnFingerprint() : bioForget()" /></label>
       <div class="srow col">
-        <span class="lbl"><small class="wrap">A folder or a note can be locked too: from its menu, or in a folder's settings. With your Notes password, or with a password of its own.</small></span>
+        <span class="lbl"><small class="wrap">A folder or a note can be locked too: from its menu, or in a folder's settings. With your Notes password, or with a password of its own. Locks go with your notes, so they're the same on all your devices.</small></span>
         <button v-if="has" class="btn tonal sm sec-go" @click="lockNow(notebook.settings.lock === 'app')"><Icon name="lock" :size="16" />Lock now</button>
       </div>
     </div>

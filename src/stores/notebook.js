@@ -1,9 +1,11 @@
-import { reactive } from "vue";
+import { deviceName } from "../core/device.js";
+import { computed, reactive } from "vue";
+import { dev, deviceOnly, withoutDevice, takeOver, tookOver, setDevice } from "../core/deviceSets.js";
 import { canNest, levelOf } from "../lib/folders.js";
 import { api, call, noServer, session, token } from "../core/server.js";
 import { hasUnsent, openNotebookDb } from "../core/notebookDb.js";
 import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
-import { cleanAccount, effective, chainOf } from "../lib/settings.js";
+import { ACCOUNT, DEVICE_KEYS, cleanAccount, effective, chainOf } from "../lib/settings.js";
 import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck } from "../core/vault.js";
 import { toast } from "./notes.js";
 
@@ -16,7 +18,10 @@ import { toast } from "./notes.js";
 // settings: the account's (src/lib/settings.js), sent like a note. A folder: { id, name, parent (the folder a subfolder is
 // in), set (its own settings) }. A note's own settings: set. thin: a note not kept on this device (its folder's
 // "Keep offline" is off): its text is read from the server when it's opened, and isn't kept here.
-export const notebook = reactive({ loaded: false, firstPull: false, notes: [], folders: [], state: "saved", settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
+// All notes' settings as this device uses them: its own (core/deviceSets.js) over encryption and the lock, which
+// come with the notes from the server.
+export const accountNow = computed(() => ({ ...ACCOUNT, ...withoutDevice(notebook.settings), ...dev.account }));
+export const notebook = reactive({ loaded: false, firstPull: false, notes: [], folders: [], state: "saved", away: 0, settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
 const UNSENT = "notes:notebook-unsent";
 const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock", "link"];
 const plain = (n) => JSON.parse(JSON.stringify(n));
@@ -90,7 +95,9 @@ export function ensureNotebook() {
     // the notes' key, if this device keeps it (core/vault.js); Notes starts locked when it's set to
     await loadKey(db.name);
     if (notebook.settings.lock === "app" && notebook.vault) vault.appLocked = true;
-    if (!watching) { watching = true; watchAway(() => notebook.settings.autolock, () => notebook.settings.lock === "app" && !!notebook.vault); bioCheck(); }
+    takeOver({ settings: kept?.settings, folders, notes });
+    if (noServer()) tookOver();
+    if (!watching) { watching = true; watchAway(() => accountNow.value.autolock, () => notebook.settings.lock === "app" && !!notebook.vault); bioCheck(); }
     // (R1-6) a device with nothing saved yet waits for the server's first answer before it says "No notes yet"
     Object.assign(notebook, { notes, folders, loaded: true, firstPull: !notes.length && !folders.length && !noServer() && session.status !== "out" });
     unsealAll();
@@ -106,6 +113,8 @@ const SETTINGS = () => "notes:notebook-settings:" + db.name;
 const keepSettings = () => { try { localStorage.setItem(SETTINGS(), JSON.stringify({ settings: notebook.settings, dirty: notebook.settingsDirty, vault: notebook.vault })); } catch {} };
 const waiting = new Map(); // note id → timer
 let writes = Promise.resolve();
+// a note's own setting on this device (Keep offline): kept here, never sent (core/deviceSets.js)
+export function setNoteHere(n, key, v) { setDevice("note", n.id, key, v); keep(n); }
 function keep(n) {
   clearTimeout(waiting.get(n.id));
   waiting.delete(n.id);
@@ -153,12 +162,12 @@ export function editNote(id, patch, { touch = true } = {}) {
   if (!n || (n.thin && !n.link) || n.sealed || Object.keys(patch).every((k) => sameVal(n[k], patch[k]))) return;
   // a linked note's words go to its file (src/core/linked.js), not to the server
   if (n.link && "body" in patch) { n.body = patch.body; dispatchEvent(new CustomEvent("notes:linked-edit", { detail: n.id })); delete patch.body; if (!Object.keys(patch).length) return; }
-  Object.assign(n, patch, { dirty: true }, touch ? { at: Date.now() } : {});
+  Object.assign(n, patch, { dirty: true }, touch ? { at: Date.now(), by: { made: n.by?.made ?? null, edited: deviceName } } : {});
   changed(n);
 }
 export function newNote({ type = null, folder = null } = {}) {
   type ??= effective("type", { folder, folders: notebook.folders, account: notebook.settings }).value;
-  const n = { id: crypto.randomUUID(), title: "", body: "", type, folder, pinned: false, set: {}, at: Date.now(), created: Date.now(), rev: 0, base: null, dirty: false };
+  const n = { id: crypto.randomUUID(), title: "", body: "", type, folder, pinned: false, set: {}, at: Date.now(), created: Date.now(), by: { made: deviceName, edited: deviceName }, rev: 0, base: null, dirty: false };
   notebook.notes.push(n); // kept once something is written in it
   return n.id;
 }
@@ -188,6 +197,13 @@ export function saveFolder(name, id = crypto.randomUUID(), more = {}) {
   let f = notebook.folders.find((x) => x.id === id);
   const parentOk = (p) => p && canNest(notebook.folders, id, p);
   if ("parent" in more) more.parent = parentOk(more.parent) ? more.parent : null;
+  // this device's own settings stay here; only encryption and the lock go with the folder (core/deviceSets.js)
+  if ("set" in more) {
+    const mine = deviceOnly(more.set);
+    if (Object.keys(mine).length) dev.folders[id] = mine; else delete dev.folders[id];
+    more.set = { ...deviceOnly(f?.set), ...withoutDevice(more.set) };
+    if (f && Object.keys(more).every((k) => JSON.stringify(f[k] ?? null) === JSON.stringify(more[k] ?? null)) && (name == null || name === f.name)) { rekeep(); return id; }
+  }
   if (f) Object.assign(f, { name: name ?? f.name, ...more, dirty: true });
   else { notebook.folders.push({ id, name, parent: null, set: {}, ...more, dirty: true }); f = notebook.folders.at(-1); }
   keepFolder(f);
@@ -199,6 +215,8 @@ export function saveFolder(name, id = crypto.randomUUID(), more = {}) {
 // A folder's or the account's "Keep offline" changed: each note is kept here, or let go of, again.
 function rekeep() { for (const n of notebook.notes) if (!n.gone) keep(n); }
 export function saveSettings(patch) {
+  for (const k of DEVICE_KEYS) if (k in patch) { setDevice("account", null, k, patch[k]); delete patch[k]; if (k === "offline") rekeep(); }
+  if (!Object.keys(patch).length) return;
   notebook.settings = cleanAccount({ ...notebook.settings, ...patch });
   notebook.settingsDirty = !noServer();
   keepSettings();
@@ -337,7 +355,7 @@ export async function syncNotebook() {
     try {
       await push();
       await pull();
-      wait = 0;
+      wait = 0; notebook.away = 0;
       if (!notebook.notes.some((n) => n.dirty && !n.stuck) && !notebook.folders.some((f) => f.dirty && !f.stuck) && !notebook.settingsDirty) {
         const stuck = [...notebook.notes, ...notebook.folders].some((x) => x.stuck);
         notebook.state = stuck ? "here" : "saved";
@@ -346,7 +364,10 @@ export async function syncNotebook() {
     } catch (e) {
       if (notebook.state !== "failed") notebook.state = notebook.notes.some((n) => n.dirty) || notebook.folders.some((f) => f.dirty) ? "here" : "saved";
       if (e.status === 401) return;
-      wait = Math.min((wait || 2500) * 2, 60_000);
+      // the server can't be reached (no answer, or it's down): since when, for the line that says so
+      if (!e.status || e.status >= 500) notebook.away ||= Date.now();
+      // (tried again soon: it's back within seconds of a restart, and the notes kept here go as soon as it is)
+      wait = Math.min((wait || 2500) * 2, 15_000);
       later(wait);
     }
   })();
@@ -409,7 +430,7 @@ async function sendNote(n) {
       const enc = n.link ? 0 : encOf(n), key = keyOf(n, enc), pics = n.link ? [] : pictureIds(n.body);
       for (const id of pics) await sendPicture(id, false, key);
       // locked: the title and text go as one locked piece (a note with a password of its own: as kept here)
-      let out = { ...sent, id: n.id, at, created: n.created, enc };
+      let out = { ...sent, id: n.id, at, created: n.created, enc, by: n.by ?? null };
       // a linked note's words are its file's (src/core/linked.js): the server only keeps where the file is
       if (n.link) out = { ...out, body: "", enc: 0 };
       if (enc) {
@@ -453,7 +474,9 @@ async function sendNote(n) {
 async function pull() {
   const { folders, notes, settings, vault, prefs } = await call("notebook");
   // how Notes looks and is laid out, the same on every device of this account (core/prefs.js); an older server has none
-  if (!notebook.prefsDirty) notebook.prefs = prefs && typeof prefs === "object" ? prefs : {};
+  // (R) every device is its own: the look and the layout are no longer read from the server. The first time, this
+  // device keeps the server's nickname and these settings as they were (core/deviceSets.js, core/prefs.js).
+  if (!dev.done) { takeOver({ settings, folders, notes }); if (prefs?.nick && !notebook.prefs?.nick) notebook.prefs = { ...(notebook.prefs ?? {}), nick: prefs.nick }; tookOver(); }
   if (!notebook.settingsDirty && settings && JSON.stringify(cleanAccount(settings)) !== JSON.stringify(notebook.settings)) { notebook.settings = cleanAccount(settings); rekeep(); }
   notebook.vault = vault ?? null;
   keepSettings();

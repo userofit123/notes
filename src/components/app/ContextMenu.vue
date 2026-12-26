@@ -68,11 +68,19 @@ function stay(r, was) {
   const top = Math.max(T, Math.min(up ? was.bottom - r.height : was.top, B - r.height));
   return { left: Math.max(8, Math.round((innerWidth - r.width) / 2)), top };
 }
+// (M-31) a phone's menu sheet grows or shrinks to the submenu's height (no jump), while its rows slide
+function glideHeight(h0) {
+  const e = el.value; if (!e || !h0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const h1 = e.offsetHeight; if (Math.abs(h1 - h0) < 2) return;
+  e.animate([{ height: `${h0}px`, overflow: "hidden" }, { height: `${h1}px`, overflow: "hidden" }], { duration: 240, easing: "cubic-bezier(.32, .72, 0, 1)" });
+}
 async function backOut(k) {
+  const h0 = phone() ? el.value?.offsetHeight : 0;
   const was = el.value && { top: pos.value.top, bottom: pos.value.top + el.value.offsetHeight };
   slide.value = "out";
   sub.value = null;
   await nextTick();
+  if (phone()) glideHeight(h0);
   if (el.value && was && !phone()) pos.value = { ...stay(size(el.value), was), origin: pos.value.origin };
   el.value?.querySelector(`[data-n="${k}"]`)?.focus({ preventScroll: true });
 }
@@ -80,9 +88,11 @@ const inPlace = computed(() => !!sub.value?.inPlace);
 async function openSub(n, btn, focus = false) {
   const it = menu.items[n];
   if (phone()) {
+    const h0 = el.value?.offsetHeight;
     slide.value = "in";
     sub.value = { n, items: it.items, inPlace: true };
     await nextTick();
+    glideHeight(h0);
     el.value?.querySelector("button")?.focus({ preventScroll: true });
     return;
   }
