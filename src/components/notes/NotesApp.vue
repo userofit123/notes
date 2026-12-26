@@ -969,6 +969,80 @@ function onTitle({ target: t }) {
   save({ title: t.value });
 }
 function toBody() { const to = editor.value ?? area.value; if (to) to.focus(); else wanted = true; }
+// ---- (R) The outline, like Google Docs: the note's headings (H1 to H3; # to ### in Markdown), as you type. On a
+// computer a slim column at the left of the note (the ≡ button in the note's bar, Ctrl+Shift+O; kept per device), the
+// section in sight marked as you scroll; on a phone a list from the same button in the note's bar. A click goes there.
+const OUTLINE = "notes:outline";
+const outlineOn = ref(localStorage.getItem(OUTLINE) !== "0");
+const setOutline = (on) => { outlineOn.value = !!on; localStorage.setItem(OUTLINE, on ? "1" : "0"); };
+const plainText = (h) => h.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+const heads = computed(() => {
+  const n = note.value;
+  if (!n || shut(n) || n.thin || !n.body) return [];
+  const out = [];
+  if (n.type === "plain") {
+    let fence = false;
+    n.body.split("\n").forEach((line, i) => {
+      if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+      const m = !fence && line.match(/^(#{1,3})\s+(.+?)\s*#*\s*$/);
+      if (m) out.push({ lvl: m[1].length, text: m[2].replace(/[*_`]/g, ""), line: i });
+    });
+  } else for (const m of n.body.matchAll(/<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/gi)) { const t = plainText(m[2]); if (t) out.push({ lvl: +m[1], text: t }); }
+  const top = Math.min(...out.map((h) => h.lvl));
+  return out.map((h, i) => ({ ...h, i, depth: h.lvl - top }));
+});
+const readEl = ref(null), readW = ref(0);
+let readRo = null;
+watch(readEl, (el) => { readRo?.disconnect(); if (!el) return; readRo = new ResizeObserver(([x]) => (readW.value = x.contentRect.width)); readRo.observe(el); });
+onUnmounted(() => readRo?.disconnect());
+// the column needs room beside the note (the note keeps 440px or more); a narrower note opens the outline as a list
+// from its button, as a phone does
+const outlineRoom = computed(() => readW.value >= 232 + 440 || (showOutlineWas && readW.value >= 232 + 400));
+let showOutlineWas = false;
+const showOutline = computed(() => (showOutlineWas = desk.value && !overlay.value && outlineOn.value && heads.value.length > 0 && !beside.value && outlineRoom.value));
+const outAt = ref(0);
+// where each heading is on the page: the drawn headings, or a Markdown note's lines (measured in a copy of its box)
+function headTops() {
+  const box = readEl.value; if (!box) return [];
+  const base = box.getBoundingClientRect().top - box.scrollTop;
+  const body = box.querySelector(".nb-page .nb-body");
+  if (body && !box.querySelector(".nb-page textarea.nb-plain")) return [...body.querySelectorAll("h1, h2, h3")].map((h) => h.getBoundingClientRect().top - base);
+  const ta = box.querySelector(".nb-page textarea.nb-plain"); if (!ta) return [];
+  const cs = getComputedStyle(ta), copy = document.createElement("div");
+  for (const k of ["font", "letterSpacing", "lineHeight", "paddingTop", "paddingLeft", "paddingRight", "borderTopWidth", "boxSizing", "whiteSpace", "overflowWrap", "wordBreak", "tabSize", "direction"]) copy.style[k] = cs[k];
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", width: `${ta.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", top: "0", left: "-9999px" });
+  document.body.append(copy);
+  const lines = ta.value.split("\n"), t0 = ta.getBoundingClientRect().top - base;
+  const tops = heads.value.map((h) => { copy.textContent = lines.slice(0, h.line).join("\n") + (h.line ? "\n" : "") + "\u200b"; return t0 + copy.scrollHeight - parseFloat(cs.lineHeight || "24") ; });
+  copy.remove();
+  return tops;
+}
+const BARS = () => (readEl.value?.querySelector(".n-rbar")?.offsetHeight ?? 0) + (readEl.value?.querySelector(".nb-tools:not(.docked)")?.offsetHeight ?? 0) + 16;
+function goHead(h) {
+  const box = readEl.value, y = headTops()[h.i];
+  if (!box || y == null) return;
+  box.scrollTo({ top: Math.max(0, y - BARS()), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  outAt.value = h.i;
+  const ta = box.querySelector(".nb-page textarea.nb-plain");
+  if (ta && document.activeElement === ta) { const at = ta.value.split("\n").slice(0, h.line).join("\n").length + (h.line ? 1 : 0); ta.setSelectionRange(at, at); }
+}
+let outFrame = 0;
+function trackHead() {
+  if (outFrame || !heads.value.length) return;
+  outFrame = requestAnimationFrame(() => {
+    outFrame = 0;
+    const box = readEl.value; if (!box) return;
+    const line = box.scrollTop + BARS() + 8, tops = headTops();
+    let at = 0; tops.forEach((t, i) => { if (t <= line) at = i; });
+    if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) at = tops.length - 1; // the end of the note: its last heading
+    outAt.value = at;
+  });
+}
+watch(() => [note.value?.id, heads.value.length], () => nextTick(trackHead));
+const outlineMenu = (e) => openMenu(e, heads.value.map((h) => ({ label: "\u2003".repeat(h.depth) + h.text, icon: h.i === outAt.value ? "check" : undefined, run: () => goHead(h) })), below(e));
+// the outline comes in from the left edge as the note moves over for it, and goes back the same way
+function olIn(el, done) { if (still()) return done(); el.animate([{ opacity: 0, transform: "translateX(-12px)" }, { opacity: 1, transform: "none" }], { duration: PANE_MS, easing: PANE_EASE }).finished.then(done, done); }
+function olOut(el, done) { if (still()) return done(); el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-12px)" }], { duration: PANE_MS * 0.7, easing: PANE_EASE, fill: "forwards" }).finished.then(done, done); }
 function onReady() { if (wanted) editor.value?.focus(); wanted = false; }
 
 // Pictures in a Markdown note: put in the text where the cursor is.
@@ -1258,11 +1332,12 @@ const refreshing = computed(() => pull.value.held);
 // Ctrl+K (or /) finds, Ctrl+\ shows or hides the folders: anywhere in the window, unless a dialog or menu is in front
 function deskKeys(e) {
   if (e.key === "Escape" && desk.value && detailsPanel.value && !e.ctrlKey && !e.metaKey && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-detpop") && !e.target?.closest?.(".nb-topfind")) { setDetailsPanel(false); return; }
-  if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && e.key !== "C" && e.key !== "c") || !root.value?.offsetParent) return;
+  if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && !/^[CcOo]$/.test(e.key)) || !root.value?.offsetParent) return;
   if (document.querySelector(".menu-catch, .set-catch, .ask-catch")) return;
   if (e.key === "k" || e.key === "K") { e.preventDefault(); topSearchEl.value?.focus(); topSearchEl.value?.select(); }
   else if ((e.key === "e" || e.key === "E") && note.value && !source.value) { e.preventDefault(); e.stopPropagation(); setViewing(!viewing.value); }
   else if ((e.key === "C" || e.key === "c") && e.shiftKey && note.value && !window.getSelection()?.toString()) { e.preventDefault(); copyNote(note.value); }
+  else if ((e.key === "O" || e.key === "o") && e.shiftKey && note.value && heads.value.length) { e.preventDefault(); setOutline(!outlineOn.value); }
   else if (e.key === "." && note.value && !overlay.value) { e.preventDefault(); setDetailsPanel(!detailsPanel.value); }
   else if (e.key === "\\") { e.preventDefault(); toggleSide(e); }
 }
@@ -1506,7 +1581,7 @@ function onKey(e) {
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @pointercancel="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
     <Transition :name="push" :css="stack">
-    <section v-show="shows(2)" class="n-read" :class="paneClass(2)" :aria-label="note ? nameOf(note) : 'Note'">
+    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline }]" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead">
       <template v-if="note">
         <div class="n-rbar">
           <button v-if="stack && !solo" class="s-back nb-backonly" :aria-label="`Back to ${boxName}`" @click="win.nlevel = 1"><Icon name="chevron" :size="20" class="flip" /></button>
@@ -1541,9 +1616,16 @@ function onKey(e) {
           <button v-if="!source" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
           <button v-if="stack && !solo && recentCount" class="ib nb-recent" :aria-label="`Notes opened lately (${recentCount})`" data-tip="Opened lately" aria-haspopup="menu" @click="recentMenu"><Icon name="tabs" :size="18" /><i>{{ recentCount }}</i></button>
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
+          <button v-if="heads.length && !shut(note)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
+        <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
+          <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
+            <p class="nb-outline-h">Outline</p>
+            <button v-for="h in heads" :key="h.i + ':' + h.text" class="nb-outline-i" :class="['l' + h.depth, { on: h.i === outAt }]" :aria-current="h.i === outAt ? 'location' : null" dir="auto" :data-tip="h.text.length > 28 ? h.text : null" @click="goHead(h)">{{ h.text }}</button>
+          </nav>
+        </Transition></div>
         <div v-if="shut(note)" class="n-empty nb-thin"><Icon name="lock" :size="28" /><p><b>This note is locked.</b></p>
           <button class="btn tonal sm" @click="open(note.id)"><Icon name="unlock" :size="15" />Unlock</button></div>
         <div v-else-if="note.link && note.thin" class="n-empty nb-thin"><Icon :name="linked.state[note.id] === 'reading' ? 'linkfile' : 'info'" :size="28" />

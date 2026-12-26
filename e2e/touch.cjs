@@ -30,6 +30,8 @@ async function seed() {
   await note("Big guide", Array.from({ length: 160 }, (_, k) => `<h2>Part ${k}</h2><p>${"A paragraph of a long guide, with enough words to wrap over a few lines in the note. ".repeat(4)}</p><ul><li><p>Point one</p></li><li><p>Point two</p></li></ul>`).join(""), null, "rich");
   await note("Shopping list", "- [ ] Milk\n- [x] Bread", null, "plain", true);
   await note("نص تجريبي", "سطر أول، سطر ثان", null); // a right-to-left title and text (neutral sample)
+  const para = (k) => Array.from({ length: 8 }, (_, j) => `<p>Section ${k}, line ${j + 1}: words to keep the headings apart.</p>`).join("");
+  await note("Outline test", `<h1>Plan</h1>${para(1)}<h2>Goals</h2>${para(2)}<h3>This week</h3>${para(3)}<h1>المصادر</h1>${para(4)}<h2>The end</h2>${para(5)}`, null, "rich");
   for (let k = 1; k <= 30; k++) await note(`Note ${k}`, `Text of note ${k}`, ["Work", "Recipes", "Health", null][k % 4]);
 }
 
@@ -125,6 +127,16 @@ async function seed() {
     check(`${tag}: Details names this device as it is (not a computer)`, !/this computer/i.test(words), words.slice(0, 120));
     await shot(p, `touch-${tag}-details`);
     await p.locator(".nb-detpop [aria-label='Close the details']").tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
+    // the outline: no button on a note without headings; on one with headings, a list from the note's bar that jumps
+    check(`${tag}: no outline button on a note without headings`, (await p.locator(".n-rbar .nb-olbtn").count()) === 0);
+    await p.goBack().catch(() => {}); await sleep(700);
+    await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    await p.locator(".n-rbar .nb-olbtn").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    const ol = await p.locator(".ctx [role=menuitem]").allInnerTexts().catch(() => []);
+    check(`${tag}: the outline lists the note's headings`, ol.length === 5 && ol[3].trim() === "المصادر", ol);
+    await p.locator(".ctx [role=menuitem]").nth(3).tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    const jumped = await p.evaluate(() => { const h = [...document.querySelectorAll(".n-read .nb-body h1, .n-read .nb-body h2")].find((x) => x.textContent === "المصادر"); const bar = document.querySelector(".n-rbar").getBoundingClientRect().bottom; const r = h?.getBoundingClientRect(); return r ? Math.round(r.top - bar) : null; });
+    check(`${tag}: a heading in the outline brings it to the top`, jumped != null && jumped >= 0 && jumped < 90, jumped);
     // Back from the note, then Back from a folder goes to All notes (not out of the app)
     await p.goBack().catch(() => {}); await sleep(700);
     await p.locator(".nb-side-btn").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
@@ -224,6 +236,20 @@ async function seed() {
       const landed = await p.evaluate(async (s) => { for (let k = 0; k < 100; k++) { const el = document.querySelector(s); if ((el?.value ?? el?.innerText ?? "").includes("qz")) return true; await new Promise((r) => setTimeout(r, 10)); } return false; }, sel);
       check(`${w}: a click into "${name}" gives the cursor at once, and typing lands`, focus >= 0 && focus <= 150 && landed, { focus, landed });
       await p.keyboard.press("Backspace"); await p.keyboard.press("Backspace"); await sleep(300);
+    }
+    await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().click({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    const roomy = await p.evaluate(() => document.querySelector(".n-read").clientWidth >= 672);
+    if (roomy) {
+      const items = await p.locator(".nb-outline-i").allInnerTexts();
+      check(`${w}: the outline shows beside the note`, items.length === 5, items);
+      const page = await p.evaluate(() => { const o = document.querySelector(".nb-outline")?.getBoundingClientRect(), g = document.querySelector(".nb-page").getBoundingClientRect(); return o ? Math.round(g.left - o.right) : null; });
+      check(`${w}: the note moves over for the outline (no overlap)`, page != null && page >= 0, page);
+      await p.locator(".nb-outline-i", { hasText: "The end" }).click(); await sleep(900);
+      check(`${w}: a heading in the outline is marked once there`, (await p.locator(".nb-outline-i.on").innerText().catch(() => "")) === "The end");
+    } else {
+      await p.locator(".n-rbar .nb-olbtn").click({ timeout: 3000 }).catch(() => {}); await sleep(400);
+      check(`${w}: a narrow note opens the outline as a list`, (await p.locator(".menu-catch [role=menuitem]").count()) === 5);
+      await p.keyboard.press("Escape"); await sleep(300);
     }
     await shot(p, `touch-desk-${w}`);
     await c.close();
