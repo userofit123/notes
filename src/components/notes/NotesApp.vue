@@ -7,7 +7,7 @@ import { phone } from "../../core/device.js";
 import { isAndroidApp, isWeb, MOD } from "../../core/platform.js";
 import { lazy } from "../../core/stale.js";
 import { useBack } from "../../core/back.js";
-import { ask, askText } from "../../core/ask.js";
+import { ask, askText, askChoice } from "../../core/ask.js";
 import { longPress, openMenu, groups } from "../../core/menu.js";
 import { forApp } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
@@ -20,6 +20,7 @@ import { animate, moves, EASE } from "../../core/motion.js";
 import { notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref } from "../../core/prefs.js";
+import { ancestors, descendants, roomInside } from "../../lib/folders.js";
 import { effective } from "../../lib/settings.js";
 import FolderSettings from "./FolderSettings.vue";
 import NoteSide from "./NoteSide.vue";
@@ -90,6 +91,10 @@ function setView(v, from) {
   if (!phone.value && from !== "server") setPref("view", v);
 }
 addEventListener("notes:view", (e) => setView(e.detail)); // (Settings, Notes)
+// a link to another note (a [[link]] from Obsidian): it opens here
+const openNoteLink = (e) => { if (noteById(e.detail)) open(e.detail); else toast("That note isn't here any more", { level: "warn" }); };
+addEventListener("notes:open-note", openNoteLink);
+onUnmounted(() => removeEventListener("notes:open-note", openNoteLink));
 // From the sidebar's switch: the panes cross-fade into their new places instead of jumping (where the browser can).
 function switchView(v) {
   if (v === view.value) return;
@@ -159,14 +164,25 @@ const parentOf = (id) => folderOf(id)?.parent ?? null;
 const subsOf = (id) => folders.value.filter((f) => (f.parent ?? null) === id && (id === null || folderOf(id)));
 const tops = computed(() => folders.value.filter((f) => !f.parent || !folderOf(f.parent)));
 // "Work › Clients": a subfolder named with its folder
-const pathName = (id) => { const f = folderOf(id); return f ? (f.parent && folderOf(f.parent) ? `${folderOf(f.parent).name} › ${f.name}` : f.name) : null; };
+// a folder and the folders it's in, top first (folders go up to 8 levels deep: src/lib/folders.js)
+const chainUp = (id) => (folderOf(id) ? [...ancestors(folders.value, id).reverse(), id] : []);
+const canHold = (id) => roomInside(folders.value, id);
+const pathName = (id) => (folderOf(id) ? chainUp(id).map((x) => folderName(x)).join(" › ") : null);
 const inFolder = computed(() => (win.nbox.kind === "folder" && folderOf(win.nbox.id) ? win.nbox.id : null));
 const pinnedBox = computed(() => win.nbox.kind === "pinned");
 const boxName = computed(() => folderName(inFolder.value) ?? (pinnedBox.value ? "Pinned" : browse.value ? "Notes" : "All notes"));
 // the path along the top of the browser: Notes › Work › Clients
-const crumbs = computed(() => [{ id: null, name: "Notes" }, ...[parentOf(inFolder.value), inFolder.value].filter((x) => x && folderOf(x)).map((id) => ({ id, name: folderName(id) }))]);
+const crumbs = computed(() => [{ id: null, name: "Notes" }, ...chainUp(inFolder.value).map((id) => ({ id, name: folderName(id) }))]);
 const all = computed(() => liveNotes());
-const countIn = (id) => all.value.filter((n) => n.folder === id || subsOf(id).some((s) => s.id === n.folder)).length;
+const countIn = (id) => { const d = descendants(folders.value, id); return all.value.filter((n) => n.folder === id || d.has(n.folder)).length; };
+// every folder in order, each with how deep it is (0: a top folder); `skipClosed` leaves out those in a closed folder
+function folderRows(skipClosed) {
+  const out = [];
+  const walk = (f, lvl) => { out.push({ f, lvl }); if (!(skipClosed && closed.value.has(f.id))) for (const c of subsOf(f.id)) walk(c, lvl + 1); };
+  for (const f of tops.value) walk(f, 0);
+  return out;
+}
+const navRows = computed(() => folderRows(true));
 const colorOf = (f) => (Number.isInteger(f?.set?.color) ? `var(--fc${f.set.color})` : null);
 // Folders opened or closed in the side (which top folders show their subfolders), this device's own
 const CLOSED = "notes:closed";
@@ -178,7 +194,7 @@ const folderShut = (id) => { const l = folderLock(id); return (l.value === "app"
 const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
 async function pick(id) {
   if (id && id !== "pinned" && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
-  win.nbox = id === "pinned" ? { kind: "pinned" } : id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && id !== "pinned" && parentOf(id) && closed.value.has(parentOf(id))) toggleOpen(parentOf(id));
+  win.nbox = id === "pinned" ? { kind: "pinned" } : id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && id !== "pinned") for (const a of ancestors(folders.value, id)) if (closed.value.has(a)) toggleOpen(a);
   if (id && id !== "pinned" && folderOf(id)?.link) refreshFolder(id);
 }
 // locked again (Notes was away): a locked folder that's open goes back to All notes, a locked note closes
@@ -190,18 +206,55 @@ async function addFolder(parent = null) {
   return same ? same.id : saveFolder(name.slice(0, 80), undefined, { parent });
 }
 // a new folder where you are: in the browser, inside the folder that's open (if it's a top one)
-async function newFolder(parent = browse.value && inFolder.value && !parentOf(inFolder.value) ? inFolder.value : null) { const id = await addFolder(parent); if (id) pick(id); }
+async function newFolder(parent = browse.value && inFolder.value && canHold(inFolder.value) ? inFolder.value : null) { const id = await addFolder(parent); if (id) pick(id); }
 async function renameFolder(f) {
   const name = await askText("Rename folder", "", "Rename", { value: f.name });
   if (name && name !== f.name) saveFolder(name.slice(0, 80), f.id);
 }
+// Deleting a folder says what goes (R: "it should say what it's actually deleting"): notes copied into Notes are
+// deleted from Notes; in a linked folder only the link goes, and its files stay where they are on the disk. With
+// anything in it, it asks whether to delete that too or move it to another folder (R).
 async function removeFolder(f) {
-  const n = all.value.filter((x) => x.folder === f.id).length, subs = subsOf(f.id).length;
-  const where = f.parent && folderOf(f.parent) ? `in “${folderName(f.parent)}”` : "under All notes";
-  const stays = [n ? `${n === 1 ? "The note in it stays" : `The ${n} notes in it stay`} ${where}.` : "", subs ? `${subs === 1 ? "Its folder moves" : `Its ${subs} folders move`} to the top.` : ""].filter(Boolean).join(" ");
-  if (!(await ask(`Delete the folder “${f.name}”?`, stays || "There is nothing in it.", "Delete folder"))) return;
-  deleteFolder(f.id);
-  if (win.nbox.id === f.id) pick(f.parent && folderOf(f.parent) ? f.parent : null);
+  const below = descendants(folders.value, f.id);
+  const inside = all.value.filter((x) => x.folder === f.id || below.has(x.folder));
+  const subs = below.size, linkedHere = f.link || [...below].some((id) => folderOf(id)?.link);
+  const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  const what = [subs ? plural(subs, "folder", "folders") : "", inside.length ? plural(inside.length, "note", "notes") : ""].filter(Boolean).join(" and ");
+  const copies = inside.filter((n) => !n.link).length, links = inside.length - copies;
+  const where = f.parent && folderOf(f.parent) ? folderName(f.parent) : "All notes";
+  const linkNote = linkedHere ? ` “${f.name}” is linked to a folder ${f.link?.where === "server" ? "on the server" : "on this device"}: only the link goes, and the files stay where they are.` : "";
+  if (!what) {
+    if (!(await ask(`Delete the folder “${f.name}”?`, `It's empty.${linkNote}`, "Delete folder"))) return;
+    deleteFolder(f.id);
+  } else {
+    const places = [{ value: f.parent && folderOf(f.parent) ? f.parent : "", label: f.parent && folderOf(f.parent) ? pathName(f.parent) : "All notes (no folder)" },
+      { value: "", label: "All notes (no folder)" },
+      ...folderRows(false).filter(({ f: x }) => x.id !== f.id && !below.has(x.id) && x.id !== f.parent).map(({ f: x }) => ({ value: x.id, label: pathName(x.id) }))]
+      .filter((p, i, a) => a.findIndex((q) => q.value === p.value) === i);
+    const gone = [copies ? `${plural(copies, "note", "notes")} in Notes` : "", links ? `${plural(links, "linked note", "linked notes")} (only the links: the files stay on the disk)` : ""].filter(Boolean).join(" and ");
+    const got = await askChoice(`Delete the folder “${f.name}”?`, `It has ${what} in it.${linkNote} What should happen to them?`, "Delete folder", {
+      choices: [
+        { value: "move", label: "Move them", note: `Moves the ${what} into the folder you pick.` },
+        { value: "delete", label: "Delete them too", note: `Deletes ${gone}${subs ? `, and ${plural(subs, "folder", "folders")}` : ""}. You can bring the notes back right after.` },
+      ],
+      choice: "move", places, place: places[0].value,
+    });
+    if (!got) return;
+    if (got.choice === "move") {
+      const to = got.place || null;
+      for (const c of subsOf(f.id)) saveFolder(null, c.id, { parent: to });
+      for (const n of all.value.filter((x) => x.folder === f.id)) editNote(n.id, { folder: to }, { touch: false });
+      deleteFolder(f.id);
+      toast(`“${f.name}” deleted`, { message: `Its ${what} ${inside.length + subs === 1 ? "is" : "are"} now in ${to ? folderName(to) : "All notes"}.` });
+    } else {
+      const was = inside.map((n) => ({ ...n }));
+      for (const n of inside) deleteNote(n.id);
+      for (const id of [...below].sort((a, b) => ancestors(folders.value, b).length - ancestors(folders.value, a).length)) deleteFolder(id);
+      deleteFolder(f.id);
+      toast(`“${f.name}” and ${what} deleted`, { message: linkedHere ? "The linked files are still on the disk." : undefined, action: { label: "Restore notes", run: () => { for (const n of was) undelete(n); } } });
+    }
+  }
+  if (win.nbox.id === f.id || below.has(win.nbox.id)) pick(f.parent && folderOf(f.parent) ? f.parent : null);
 }
 // Back: up a level; in the browser, up a folder too
 const upFolder = () => (browse.value && lvl.value === 1 && inFolder.value ? inFolder.value : null);
@@ -209,7 +262,7 @@ useBack(() => (stack.value || upFolder()) && (lvl.value > (browse.value || stack
   () => { if (lvl.value === 1 && upFolder()) { dir.value = "back"; pick(parentOf(inFolder.value)); } else win.nlevel = Math.max(browse.value || stack.value ? 1 : 0, lvl.value - 1); });
 const editing = ref(null); // the folder whose settings are open (FolderSettings.vue)
 const folderMenu = (e, f, opts) => openMenu(e, [
-  !f.parent ? { label: "New folder inside…", icon: "plus", run: async () => { const id = await addFolder(f.id); if (id) pick(id); } } : null,
+  canHold(f.id) ? { label: "New folder inside…", icon: "plus", run: async () => { const id = await addFolder(f.id); if (id) pick(id); } } : null,
   { label: "Folder settings…", icon: "settings", run: () => (editing.value = f.id) },
   { label: "Rename…", icon: "edit", run: () => renameFolder(f) },
   "-",
@@ -219,7 +272,7 @@ const below = (e) => ({ at: e.currentTarget.getBoundingClientRect() });
 // the folders as a menu, where there's no room for their own pane (subfolders under theirs)
 const pickMenu = (e) => openMenu(e, [
   { label: "All notes", icon: inFolder.value ? "inbox" : "check", run: () => pick(null) },
-  ...tops.value.flatMap((f) => [f, ...subsOf(f.id)]).map((f) => ({ label: f.parent ? `   ${f.name}` : f.name, icon: inFolder.value === f.id ? "check" : "folder", run: () => pick(f.id) })),
+  ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: inFolder.value === f.id ? "check" : "folder", run: () => pick(f.id) })),
   "-",
   { label: "New folder…", icon: "plus", run: () => newFolder(null) },
   ...(inFolder.value ? [{ label: "This folder's settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
@@ -253,7 +306,8 @@ const pinnedCount = computed(() => all.value.filter((n) => n.pinned).length);
 const sections = computed(() => {
   if (q.value.trim() || pinnedBox.value) return [{ head: null, notes: list.value }];
   const pin = list.value.filter((n) => n.pinned), rest = list.value.filter((n) => !n.pinned);
-  return pin.length ? [{ head: "Pinned", notes: pin }, { head: "Notes", notes: rest }].filter((x) => x.notes.length) : [{ head: null, notes: rest }];
+  // (a folder with folders in it: its folders, then "Notes", so the two read as their own sections)
+  return pin.length ? [{ head: "Pinned", notes: pin }, { head: "Notes", notes: rest }].filter((x) => x.notes.length) : [{ head: subList.value.length && rest.length ? "Notes" : null, notes: rest }];
 });
 // What a note is, at a glance: small marks after its time (each with words for screen readers)
 function marks(n) {
@@ -327,7 +381,7 @@ const listMenu = (e) => openMenu(e, [
   { label: "Sort by", seg: Object.entries(sortLabel).map(([k, l]) => ({ label: l, on: sortBy.value === k, run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })) },
   "-",
   { label: "New Markdown note", icon: "code", run: () => add("plain") },
-  { label: inFolder.value && !parentOf(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && !parentOf(inFolder.value) ? inFolder.value : null) },
+  { label: inFolder.value && canHold(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
   { label: "Import files…", icon: "import", run: openFiles },
   ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
   ] : []),
@@ -335,7 +389,9 @@ const listMenu = (e) => openMenu(e, [
   { label: "Settings", icon: "settings", run: () => emit("settings") },
 ], { at: e.currentTarget?.getBoundingClientRect?.() });
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
-const subList = computed(() => (q.value.trim() ? [] : browse.value ? subsOf(inFolder.value) : (slim.value || stack.value) && inFolder.value ? subsOf(inFolder.value) : []));
+// A folder's own folders, above its notes: in every view (R: "I should see all subfolders in it, and all the notes in it,
+// both in their own section"), except the tree, which shows them in the sidebar.
+const subList = computed(() => (q.value.trim() ? [] : browse.value ? subsOf(inFolder.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
 // Kept on this device or not: the note's own choice, else its folder's, else the account's (Settings, Notes)
 const offlineOf = (n) => effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings });
@@ -395,12 +451,29 @@ async function add(type = "rich") {
   titleEl.value?.focus({ preventScroll: true });
 }
 // Where this list's notes are kept, named at the top of the phone's sidebar
-const whereName = computed(() => { const a = activeAccount(); return noServer() ? thisDevice : notebook.prefs?.nick || a?.name || "Your server"; });
+// The server's name along the top: its nickname, else a short name from its address ("notes" for notes.home.lan:8080)
+// rather than the whole address (R: the address doesn't fit and says little)
+const shortHost = (s) => { const h = String(s ?? "").replace(/^[a-z]+:\/\//i, "").split(/[/:]/)[0]; return /^\d+\.\d+\.\d+\.\d+$/.test(h) ? "Server" : h.split(".")[0] || "Server"; };
+const whereName = computed(() => {
+  const a = activeAccount();
+  if (noServer()) return thisDevice;
+  const name = notebook.prefs?.nick || a?.name || "";
+  return !name ? "Server" : /^[a-z]+:\/\/|[.:]/i.test(name) && !notebook.prefs?.nick ? shortHost(name) : name;
+});
+// the top step's own menu: go to all notes, or give the server a nickname
+async function nickHere() {
+  const name = await askText("Nickname for this server", "Shown first along the top bar, on all your devices.", "Save", { value: notebook.prefs?.nick || "", placeholder: "Home server" });
+  if (name?.trim()) setPref("nick", name.trim().slice(0, 40));
+}
+const topMenu = (e) => openMenu(e, [
+  { label: "All notes", icon: "inbox", run: () => pick(null) },
+  !noServer() && { label: "Nickname this server…", icon: "edit", run: nickHere },
+].filter(Boolean), { at: e.currentTarget.getBoundingClientRect() });
 const kinds = (e) => openMenu(e, [
   { label: "Rich note", icon: "bold", run: () => add("rich") },
   { label: "Markdown note", icon: "code", run: () => add("plain") },
   "-",
-  { label: browse.value && inFolder.value && !parentOf(inFolder.value) ? "Folder in here…" : "Folder…", icon: "folder", run: () => newFolder() },
+  { label: browse.value && inFolder.value && canHold(inFolder.value) ? "Folder in here…" : "Folder…", icon: "folder", run: () => newFolder() },
   "-",
   { label: "Import files…", icon: "import", run: openFiles },
   { label: "Browse files…", icon: "linkfile", run: () => (browsing.value = true) },
@@ -414,6 +487,8 @@ async function openFiles() {
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 // on a computer it's a place in the window: going to a folder or a note leaves it
 watch(() => [win.nbox, win.nitem, view.value], () => { if (desk.value) browsing.value = false; });
+// typing a search shows the notes it finds, so Files makes way for them (R: "search isn't working" on the Files page)
+watch(() => q.value.trim(), (v) => { if (v) browsing.value = false; });
 // files dropped on the list: the same
 const dropping = ref(false);
 function onListDrop(e) {
@@ -475,7 +550,7 @@ const noteMenu = (e, n, opts) => openMenu(e, groups(
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
   { label: "Move to", icon: "folder", items: [
     { label: "No folder", icon: n.folder && folderName(n.folder) ? "blank" : "check", run: () => move(n, null) },
-    ...tops.value.flatMap((f) => [f, ...subsOf(f.id)]).map((f) => ({ label: f.parent ? `   ${f.name}` : f.name, icon: n.folder === f.id ? "check" : "blank", run: () => move(n, f.id) })),
+    ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: n.folder === f.id ? "check" : "blank", run: () => move(n, f.id) })),
     { label: "New folder…", icon: "plus", run: async () => { const id = await addFolder(); if (id) move(n, id); } },
   ] },
   ]],
@@ -555,14 +630,14 @@ function onDrop(e) { if (hasPictures(e.dataTransfer)) { e.preventDefault(); inse
 // tiles start from "Notes", the notes in no folder.
 // It starts with the server's nickname (Settings › Account), which goes to the top; then the folders. With a note open
 // it's where that note lives, and when it was last edited; otherwise the folder (or Pinned) being looked at.
-const folderPath = (id) => [parentOf(id), id].filter((x) => x && folderOf(x)).map((x) => ({ id: x, name: folderName(x) }));
+const folderPath = (id) => chainUp(id).map((x) => ({ id: x, name: folderName(x) }));
 const here = computed(() => {
   const top = { id: null, name: whereName.value, top: true };
   if (note.value && !browse.value) return [top, ...folderPath(note.value.folder)];
   if (pinnedBox.value) return [top, { id: "pinned", name: "Pinned" }];
   return [top, ...folderPath(inFolder.value)];
 });
-const hereEdited = computed(() => (note.value && !browse.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value)}` : ""));
+const hereEdited = computed(() => (note.value && !browse.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value).replace(/^Just/, "just")}` : ""));
 // The tree (one-column sidebar): each folder opens to show its folders and notes; this device remembers which are open.
 const TREE = "notes:tree-open";
 const treeOpen = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(TREE)) ?? []; } catch { return []; } })()));
@@ -572,6 +647,21 @@ function treeToggle(id, open) {
 }
 const notesIn = (id) => visible.value.filter((n) => (n.folder && folderOf(n.folder) ? n.folder : null) === id)
   .sort(SORTS[effective("sort", { folder: id, folders: notebook.folders, account: notebook.settings }).value] ?? SORTS.edited);
+// the tree as rows, each with how deep it is: a folder, then (when open) its folders and its notes; then the notes in no folder
+const treeRows = computed(() => {
+  if (!tree.value) return [];
+  const out = [];
+  const walk = (f, lvl) => {
+    const open = treeOpen.value.has(f.id) && !folderShut(f.id);
+    out.push({ k: "f", id: f.id, f, lvl, open });
+    if (!open) return;
+    for (const c of subsOf(f.id)) walk(c, lvl + 1);
+    for (const n of notesIn(f.id)) out.push({ k: "n", id: n.id, n, lvl: lvl + 1 });
+  };
+  for (const f of tops.value) walk(f, 0);
+  for (const n of notesIn(null)) out.push({ k: "n", id: n.id, n, lvl: 0 });
+  return out;
+});
 async function treePick(f) {
   const was = inFolder.value === f.id;
   keepDrawer = drawer.value;
@@ -677,7 +767,7 @@ function onKey(e) {
       <nav class="nb-here" aria-label="Where you are">
         <template v-for="(c, i) in here" :key="c.id ?? 'top'">
           <Icon v-if="i" name="chevron" :size="14" class="nb-here-sep" />
-          <button class="nb-here-b" :class="{ last: i === here.length - 1, top: c.top }" :aria-current="i === here.length - 1 && !note ? 'page' : undefined" :data-tip="c.top ? 'All your notes' : undefined" @click="c.top && browse ? pick(null) : pick(c.id)">
+          <button class="nb-here-b" :class="{ last: i === here.length - 1, top: c.top }" :aria-current="i === here.length - 1 && !note ? 'page' : undefined" :data-tip="c.top ? (noServer() ? 'All your notes' : 'All your notes · right-click to nickname this server') : undefined" @click="c.top && browse ? pick(null) : pick(c.id)" @contextmenu.prevent="c.top && topMenu($event)">
             <Icon v-if="c.top" :name="noServer() ? 'devices' : 'server'" :size="15" /><bdi>{{ c.name }}</bdi></button>
         </template>
         <span v-if="hereEdited" class="nb-here-when">· {{ hereEdited }}</span>
@@ -693,7 +783,7 @@ function onKey(e) {
     </header>
     <Transition name="nb-fade"><div v-if="overlay && drawer" class="nb-scrim" aria-hidden="true" @click="drawer = false" /></Transition>
     <Transition name="nb-drawer" :css="overlay">
-    <nav v-show="shows(0)" ref="navEl" class="n-nav" :class="{ twisty: tops.some((t) => subsOf(t.id).length), 'nb-drawer': overlay }" aria-label="Folders"
+    <nav v-show="shows(0)" ref="navEl" class="n-nav" :class="{ 'nb-drawer': overlay }" aria-label="Folders"
          :role="overlay ? 'dialog' : undefined" :aria-modal="overlay ? 'true' : undefined"
          @pointerdown="overlay && swipeStart($event)" @pointermove="overlay && swipeMove($event)" @pointerup="overlay && swipeEnd($event)" @pointercancel="overlay && swipeEnd($event)"
          @dblclick="navDbl">
@@ -714,50 +804,32 @@ function onKey(e) {
       <div v-if="!stack" class="nb-navsec"><span>Folders</span><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
       <ul v-if="tree" class="nb-tree" role="tree" aria-label="Folders and notes">
-        <template v-for="f in tops" :key="f.id">
-          <li role="none"><div class="nb-trow" :class="{ on: inFolder === f.id && !note, drop: dropAt === f.id }" v-bind="dropProps(f.id)" @contextmenu="folderMenu($event, f)">
-            <button class="nb-tfold" role="treeitem" :aria-expanded="treeOpen.has(f.id) && !folderShut(f.id)" @click="treePick(f)">
-              <Icon name="chevron" :size="13" class="nb-tchev" :class="{ open: treeOpen.has(f.id) && !folderShut(f.id) }" />
-              <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="17" /></span><span class="n-bn" dir="auto">{{ f.name }}</span>
-              <Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" />
-              <span v-if="countIn(f.id) && !folderShut(f.id)" class="n-count">{{ countIn(f.id) }}</span>
+        <li v-for="r in treeRows" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
+          <div v-if="r.k === 'f'" class="nb-trow" :class="{ on: inFolder === r.f.id && !note, drop: dropAt === r.f.id }" v-bind="dropProps(r.f.id)" @contextmenu="folderMenu($event, r.f)">
+            <button class="nb-tfold" role="treeitem" :aria-level="r.lvl + 1" :aria-expanded="r.open" @click="treePick(r.f)">
+              <span class="n-bi" :style="colorOf(r.f) && { color: colorOf(r.f) }"><Icon name="folder" :size="17" /></span><span class="n-bn" dir="auto">{{ r.f.name }}</span>
+              <Icon v-if="lockedHere(r.f)" :name="folderShut(r.f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" />
+              <Icon v-if="r.f.link" name="linkfile" :size="13" class="nb-lk" :aria-label="`Linked folder: ${r.f.link.name}`" />
+              <span v-if="countIn(r.f.id) && !folderShut(r.f.id)" class="n-count">{{ countIn(r.f.id) }}</span>
+              <Icon name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
             </button>
-            <button class="ib n-more" :aria-label="`More for ${f.name}`" aria-haspopup="menu" @click="folderMenu($event, f, below($event))"><Icon name="more" :size="15" /></button>
+            <button class="ib n-more" :aria-label="`More for ${r.f.name}`" aria-haspopup="menu" @click="folderMenu($event, r.f, below($event))"><Icon name="more" :size="15" /></button>
           </div>
-            <ul v-if="treeOpen.has(f.id) && !folderShut(f.id)" role="group">
-              <li v-for="s2 in subsOf(f.id)" :key="s2.id" role="none"><div class="nb-trow sub" :class="{ on: inFolder === s2.id && !note, drop: dropAt === s2.id }" v-bind="dropProps(s2.id)" @contextmenu="folderMenu($event, s2)">
-                <button class="nb-tfold" role="treeitem" :aria-expanded="treeOpen.has(s2.id) && !folderShut(s2.id)" @click="treePick(s2)">
-                  <Icon name="chevron" :size="13" class="nb-tchev" :class="{ open: treeOpen.has(s2.id) && !folderShut(s2.id) }" />
-                  <span class="n-bi" :style="colorOf(s2) && { color: colorOf(s2) }"><Icon name="folder" :size="17" /></span><span class="n-bn" dir="auto">{{ s2.name }}</span>
-                  <Icon v-if="lockedHere(s2)" :name="folderShut(s2.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" />
-                  <span v-if="countIn(s2.id) && !folderShut(s2.id)" class="n-count">{{ countIn(s2.id) }}</span>
-                </button>
-                <button class="ib n-more" :aria-label="`More for ${s2.name}`" aria-haspopup="menu" @click="folderMenu($event, s2, below($event))"><Icon name="more" :size="15" /></button>
-              </div>
-                <ul v-if="treeOpen.has(s2.id) && !folderShut(s2.id)" role="group">
-                  <li v-for="n in notesIn(s2.id)" :key="n.id" role="none"><button class="nb-tnote deep" role="treeitem" :class="{ on: n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)">
-                    <Icon :name="shut(n) ? 'lock' : 'file'" :size="15" /><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="n.type === 'plain'" class="nb-mark-t">MD</span></button></li>
-                </ul></li>
-              <li v-for="n in notesIn(f.id)" :key="n.id" role="none"><button class="nb-tnote" role="treeitem" :class="{ on: n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)">
-                <Icon :name="shut(n) ? 'lock' : 'file'" :size="15" /><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="n.type === 'plain'" class="nb-mark-t">MD</span></button></li>
-            </ul></li>
-        </template>
-        <li v-for="n in notesIn(null)" :key="n.id" role="none"><button class="nb-tnote top" role="treeitem" :class="{ on: n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)">
-          <Icon :name="shut(n) ? 'lock' : 'file'" :size="15" /><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="n.type === 'plain'" class="nb-mark-t">MD</span></button></li>
+          <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @contextmenu="noteMenu($event, r.n)">
+            <Icon :name="shut(r.n) ? 'lock' : 'file'" :size="15" /><bdi>{{ titleOf(r.n) }}</bdi><Icon v-if="r.n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="r.n.type === 'plain'" class="nb-mark-t">MD</span></button>
+        </li>
       </ul>
-      <template v-for="t in (tree ? [] : tops)" :key="t.id">
-        <template v-for="f in [t, ...(closed.has(t.id) ? [] : subsOf(t.id))]" :key="f.id">
-          <div class="n-src nb-fold" :class="{ sub: f.parent }" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
+      <template v-for="{ f, lvl } in (tree ? [] : navRows)" :key="f.id">
+          <div class="n-src nb-fold" :class="{ sub: lvl }" :style="{ '--lvl': lvl }" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
             <button class="n-box" :class="{ on: inFolder === f.id, drop: dropAt === f.id }" v-bind="dropProps(f.id)" :aria-current="inFolder === f.id ? 'true' : undefined" @click="pick(f.id)">
               <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-bn" dir="auto">{{ f.name }}</span>
               <Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" :aria-label="folderShut(f.id) ? 'Locked' : 'Unlocked'" />
               <Icon v-if="f.link" name="linkfile" :size="13" class="nb-lk" :aria-label="`Linked folder: ${f.link.name}`" />
               <span v-if="countIn(f.id) && !folderShut(f.id)" class="n-count">{{ countIn(f.id) }}</span>
                 </button>
-            <button v-if="!f.parent && subsOf(f.id).length" class="ib sm nb-twist" :class="{ shut: closed.has(f.id) }" :aria-expanded="!closed.has(f.id)" :aria-label="`${closed.has(f.id) ? 'Show' : 'Hide'} the folders in ${f.name}`" @click.stop="toggleOpen(f.id)"><Icon name="chevron" :size="14" /></button>
+            <button v-if="subsOf(f.id).length" class="ib sm nb-twist" :class="{ shut: closed.has(f.id) }" :aria-expanded="!closed.has(f.id)" :aria-label="`${closed.has(f.id) ? 'Show' : 'Hide'} the folders in ${f.name}`" @click.stop="toggleOpen(f.id)"><Icon name="chevron" :size="14" /></button>
             <button class="ib n-more" :aria-label="`More for ${f.name}`" aria-haspopup="menu" data-tip="More" @click="folderMenu($event, f, below($event))"><Icon name="more" :size="16" /></button>
           </div>
-        </template>
       </template>
       <p v-if="!folders.length" class="nb-hint">Folders keep notes together, like Recipes or Work.</p>
       <div v-if="stack" class="nb-drawfoot">
@@ -837,6 +909,7 @@ function onKey(e) {
         </div>
       </div>
       <ul v-else-if="list.length || subList.length" class="n-items">
+        <li v-if="subList.length" class="nb-sechead" role="presentation"><Icon name="folder" :size="13" />Folders</li>
         <li v-for="f in subList" :key="f.id" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
           <button class="n-item nb-subrow" :class="{ drop: dropAt === f.id }" v-bind="dropProps(f.id)" @click="pick(f.id)">
             <span class="nb-subrow-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-title"><bdi>{{ f.name }}</bdi><Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="n-meta">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span><Icon name="chevron" :size="16" class="n-chev" />
@@ -940,6 +1013,6 @@ function onKey(e) {
     <NoteSide v-if="beside" :id="beside" @close="win.split = null" @main="swapBeside" />
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     <FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" />
-    <FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" />
+    <FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" />
   </div>
 </template>

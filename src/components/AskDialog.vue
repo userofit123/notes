@@ -20,7 +20,7 @@ watch(() => asking.open && asking.title, async (open) => {
 }, { flush: "post" });
 // Tab stays inside the dialog while it is open.
 function trap(e) {
-  const all = [...e.currentTarget.querySelectorAll("input, button:not([disabled])")];
+  const all = [...e.currentTarget.querySelectorAll("input, select, button:not([disabled])")];
   const i = all.indexOf(document.activeElement);
   const next = e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : (i === all.length - 1 ? 0 : i + 1);
   e.preventDefault();
@@ -37,11 +37,20 @@ function trap(e) {
         <input v-if="asking.input !== null" ref="input" v-model="asking.input" class="ask-in" :type="asking.password ? 'password' : 'text'" :placeholder="asking.placeholder" :aria-label="asking.password ? asking.placeholder : asking.title"
                :autocomplete="asking.password ? (asking.twice ? 'new-password' : 'current-password') : 'off'" :aria-invalid="!!asking.error" @input="asking.error = ''" @keydown.enter.prevent="asking.twice && !asking.input2 ? $refs.again?.focus() : submit()" />
         <input v-if="asking.twice" ref="again" v-model="asking.input2" class="ask-in" type="password" placeholder="The same again" aria-label="The same password again" autocomplete="new-password" @input="asking.error = ''" @keydown.enter.prevent="submit()" />
+        <div v-if="asking.choices" class="ask-choices" role="radiogroup" :aria-label="asking.title">
+          <label v-for="c in asking.choices" :key="c.value" class="ask-choice" :class="{ on: asking.choice === c.value }">
+            <input v-model="asking.choice" type="radio" name="ask-choice" :value="c.value" />
+            <span class="ask-choice-t"><b>{{ c.label }}</b><small v-if="c.note">{{ c.note }}</small>
+              <select v-if="c.value === 'move' && asking.places" v-model="asking.place" class="fld-in ask-place" :aria-label="`${c.label}: where`" @focus="asking.choice = 'move'">
+                <option v-for="p in asking.places" :key="p.value" :value="p.value">{{ p.label }}</option>
+              </select></span>
+          </label>
+        </div>
         <p v-if="asking.error" class="ask-err" role="alert">{{ asking.error }}</p>
         <button v-if="asking.alt" type="button" class="btn tonal ask-alt" :disabled="asking.busy" @click="useAlt"><Icon name="finger" :size="17" />{{ asking.alt.label }}</button>
         <div class="ask-btns">
           <button class="btn ghost" @click="answer(false)">Cancel</button>
-          <button ref="yes" class="btn filled" :class="{ danger: asking.danger }" :disabled="(asking.input !== null && !asking.input.trim()) || asking.busy" @click="submit()">{{ asking.busy ? "Checking…" : asking.yes }}</button>
+          <button ref="yes" class="btn filled" :class="{ danger: asking.danger && (!asking.choices || asking.choice !== 'move') }" :disabled="(asking.input !== null && !asking.input.trim()) || asking.busy" @click="submit()">{{ asking.busy ? "Checking…" : asking.yes }}</button>
         </div>
       </div>
     </div>

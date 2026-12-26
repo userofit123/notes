@@ -146,21 +146,28 @@ test("the same note changed on two devices loses nothing", () => {
   assert.deepEqual([d.note.title, d.note.body, d.copy], ["New", "theirs", null]);
 });
 
-test("subfolders go one level deep; a deleted folder's subfolders move to the top and its notes to its folder", async () => {
+test("folders go up to 8 levels deep, never into themselves; a deleted folder's folders and notes move up into its folder", async () => {
   const { ask } = make();
   await ask("me", "PUT /api/notebook/folder", { id: id(20), name: "Work", set: { color: 3, offline: false, bogus: 1 } });
   await ask("me", "PUT /api/notebook/folder", { id: id(21), name: "Clients", parent: id(20) });
-  await ask("me", "PUT /api/notebook/folder", { id: id(22), name: "Deeper", parent: id(21) }); // too deep: at the top
-  const f = (await ask("me", "GET /api/notebook")).data.folders;
-  assert.deepEqual(f.map((x) => [x.name, x.parent]), [["Work", null], ["Clients", id(20)], ["Deeper", null]]);
+  await ask("me", "PUT /api/notebook/folder", { id: id(22), name: "Deeper", parent: id(21) });
+  let f = (await ask("me", "GET /api/notebook")).data.folders;
+  assert.deepEqual(f.map((x) => [x.name, x.parent]), [["Work", null], ["Clients", id(20)], ["Deeper", id(21)]]);
   assert.deepEqual(f[0].set, { color: 3, offline: false });
+  // not into a folder inside itself (a loop): it goes to the top
+  await ask("me", "PUT /api/notebook/folder", { id: id(20), name: "Work", parent: id(22) });
+  assert.equal((await ask("me", "GET /api/notebook")).data.folders.find((x) => x.id === id(20)).parent, null);
+  // eight levels, and not a ninth
+  let up = id(22);
+  for (let i = 4; i <= 9; i++) { await ask("me", "PUT /api/notebook/folder", { id: id(40 + i), name: "L" + i, parent: up }); up = id(40 + i); }
+  f = (await ask("me", "GET /api/notebook")).data.folders;
+  assert.equal(f.find((x) => x.id === id(48)).parent, id(47));
+  assert.equal(f.find((x) => x.id === id(49)).parent, null);
   await ask("me", "PUT /api/notebook/note", { note: note({ id: id(23), folder: id(21) }), base: 0 });
   await ask("me", "POST /api/notebook/folder/delete", { id: id(21) });
   const got = (await ask("me", "POST /api/notebook/read", { ids: [id(23)] })).data.notes[0];
   assert.equal(got.folder, id(20));
-  await ask("me", "PUT /api/notebook/folder", { id: id(24), name: "Sub", parent: id(20) });
-  await ask("me", "POST /api/notebook/folder/delete", { id: id(20) });
-  assert.equal((await ask("me", "GET /api/notebook")).data.folders.find((x) => x.id === id(24)).parent, null);
+  assert.equal((await ask("me", "GET /api/notebook")).data.folders.find((x) => x.id === id(22)).parent, id(20));
 });
 
 test("the account's settings keep only what's known; a locked note's text is kept as given", async () => {

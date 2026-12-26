@@ -5,6 +5,7 @@ import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
 import { notebook, saveFolder } from "../../stores/notebook.js";
 import { effective } from "../../lib/settings.js";
+import { ancestors, canNest } from "../../lib/folders.js";
 import FolderSecurity from "./FolderSecurity.vue";
 import { openMenu } from "../../core/menu.js";
 
@@ -13,8 +14,9 @@ import { openMenu } from "../../core/menu.js";
 const props = defineProps({ id: String });
 const emit = defineEmits(["close"]);
 const f = computed(() => notebook.folders.find((x) => x.id === props.id));
-const others = computed(() => notebook.folders.filter((x) => !x.gone && !x.parent && x.id !== props.id).sort((a, b) => a.name.localeCompare(b.name)));
-const hasSubs = computed(() => notebook.folders.some((x) => !x.gone && x.parent === props.id));
+// where it can go: any folder but itself and those inside it, as deep as src/lib/folders.js allows; shown as paths
+const pathOf = (id) => [...ancestors(notebook.folders, id).reverse(), id].map((x) => notebook.folders.find((y) => y.id === x)?.name ?? "").join(" › ");
+const others = computed(() => notebook.folders.filter((x) => !x.gone && x.id !== props.id && canNest(notebook.folders, props.id, x.id)).map((x) => ({ ...x, path: pathOf(x.id) })).sort((a, b) => a.path.localeCompare(b.path)));
 const name = ref(f.value?.name ?? "");
 const box = ref(null), nameEl = ref(null);
 useBack(() => true, () => emit("close"));
@@ -57,10 +59,10 @@ const choose = (e, k) => openMenu(e, [
             <label class="srow col"><span class="lbl"><b>Name</b></span>
               <input ref="nameEl" v-model="name" class="fld-in" maxlength="80" dir="auto" @blur="rename" @keydown.enter.prevent="$event.target.blur()" /></label>
             <div class="srow col">
-              <span class="lbl"><b>Inside</b><small class="wrap">{{ hasSubs ? "It has folders in it, so it stays at the top." : "Folders go one level deep." }}</small></span>
-              <select class="fld-in" :value="f.parent ?? ''" :disabled="hasSubs" aria-label="Inside" @change="saveFolder(null, f.id, { parent: $event.target.value || null })">
+              <span class="lbl"><b>Inside</b><small class="wrap">Folders go up to 8 levels deep.</small></span>
+              <select class="fld-in" :value="f.parent ?? ''" aria-label="Inside" @change="saveFolder(null, f.id, { parent: $event.target.value || null })">
                 <option value="">The top (no folder)</option>
-                <option v-for="o in others" :key="o.id" :value="o.id">{{ o.name }}</option>
+                <option v-for="o in others" :key="o.id" :value="o.id">{{ o.path }}</option>
               </select>
             </div>
             <div class="srow col">

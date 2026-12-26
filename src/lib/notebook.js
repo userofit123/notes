@@ -9,7 +9,9 @@ export const pictureId = (src) => pictureIds(src)[0] ?? null;
 // Addresses a note may point to. Anything else ("javascript:", "data:") is no link and no picture.
 // Spaces and control characters go first: browsers ignore them, so "java\nscript:" would otherwise pass for harmless.
 const clean = (s) => String(s ?? "").replace(/[\p{C}\p{Z}\s]/gu, "");
-export const safeLink = (href) => (/^(https?:\/\/|mailto:|tel:)/i.test(clean(href)) ? String(href).trim() : null);
+// (#note=<id>: a link to another note, as [[links]] from Obsidian become: src/core/importFolder.js)
+export const NOTE_LINK = /^#note=[0-9a-f-]{36}$/i;
+export const safeLink = (href) => (/^(https?:\/\/|mailto:|tel:)/i.test(clean(href)) || NOTE_LINK.test(clean(href)) ? String(href).trim() : null);
 export const safePicture = (src) => (new RegExp(`^${PICTURE}[0-9a-f-]{36}$`).test(clean(src)) || /^https?:\/\//i.test(clean(src)) ? String(src).trim() : null);
 // What someone types in the link box: "example.com" means https://example.com, "a@b.com" an email address.
 export function typedLink(v) {

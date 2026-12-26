@@ -3,6 +3,8 @@
 // How things look, the view and the fingerprint are this device's own (core/theme.js, the view toggle, core/locks.js).
 // server/notebook.js checks the same shapes (test/settings.test.js keeps the two alike).
 
+import { ancestors } from "./folders.js";
+
 // The account's defaults, as a new account starts.
 export const ACCOUNT = { offline: true, type: "rich", sort: "edited", encrypt: true, lock: "none", autolock: 5 };
 // What a folder or subfolder may set (absent: the same as its parent). lock: "none" (open), "app" (Notes' own lock:
@@ -17,11 +19,11 @@ export const cleanFolderSet = (s) => pickFrom(FOLDER, s);
 export const cleanNoteSet = (s) => pickFrom(NOTE, s);
 export const cleanAccount = (s) => ({ ...ACCOUNT, ...pickFrom(ACCOUNT_OK, s) });
 
-// A folder and the folder it's in (subfolders go one level deep): nearest first.
+// A folder and the folders it's in, nearest first (src/lib/folders.js).
 export function chainOf(id, folders) {
   const byId = (x) => (x ? folders.find((f) => f.id === x && !f.gone) : null);
-  const f = byId(id), p = f ? byId(f.parent) : null;
-  return [f, p].filter(Boolean);
+  const f = byId(id);
+  return f ? [f, ...ancestors(folders, id).map(byId)].filter(Boolean) : [];
 }
 // The value in force for a key, and where it comes from: { value, from } (from: "note", a folder's name, or "account").
 export function effective(key, { folder = null, folders = [], account = ACCOUNT, note = null } = {}) {

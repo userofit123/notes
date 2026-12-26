@@ -5,21 +5,24 @@ import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
 import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, canLinkHere, deviceName, readFile } from "../../core/linked.js";
 import { importFiles, pickFiles } from "../../core/importFiles.js";
+import { copyTree, entriesOf, pickFolderInBrowser } from "../../core/importFolder.js";
 import { toast } from "../../stores/notes.js";
 import { openMenu } from "../../core/menu.js";
 import { phone } from "../../core/device.js";
 
 // Files on the server and on this device, to bring into Notes: Copy (a note of its own; the file stays as it is) or
-// Link (it stays where it is, Notes shows it and saves changes back to it). A whole folder can be linked too.
+// Link (it stays where it is, Notes shows it and saves changes back to it). Files or a whole folder, either way: a copied
+// folder keeps the folders in it (Obsidian too: src/core/importFolder.js). Each way is a block holding its own buttons
+// (R: "the blocks could be buttons themselves or have buttons in them").
 const props = defineProps({ folder: { type: String, default: null } });
-const emit = defineEmits(["close", "open"]);
+const emit = defineEmits(["close", "open", "folder"]);
 useBack(() => true, () => emit("close"));
 const box = ref(null);
 const tab = ref(noServer() ? "device" : "server");
 const roots = ref({ server: [], device: [] });
 const at = ref(null); // { where, root, name, trail: [{ name, path }] }
 const items = ref([]), busy = ref(false), err = ref("");
-onMounted(async () => { nextTick(() => box.value?.focus({ preventScroll: true })); roots.value = { server: await serverRoots(), device: await deviceRoots() }; if (!roots.value.server.length && !noServer()) tab.value = canLinkHere() ? "device" : "server"; });
+onMounted(async () => { nextTick(() => box.value?.focus({ preventScroll: true })); roots.value = { server: await serverRoots(), device: await deviceRoots() }; if (!roots.value.server.length) tab.value = "device"; /* nothing shared on the server: this device is where files come from */ });
 const path = computed(() => at.value?.trail.at(-1)?.path ?? "");
 async function go(where, root, name, trail = []) {
   at.value = { where, root, name, trail };
@@ -57,6 +60,42 @@ async function linkHere() {
   toast(`The folder “${name}” is linked`, { message: "Its files show in Notes, and stay where they are." });
   emit("close");
 }
+// A whole folder copied in, with what's inside it: { name, done, total } while it runs
+const copying = ref(null);
+async function copyFolder(name, entries) {
+  if (!entries?.length) { toast(`“${name}” has nothing Notes can open`, { level: "warn" }); return; }
+  copying.value = { name, done: 0, total: 0 };
+  try {
+    const got = await copyTree(entries, { name, parent: props.folder, onProgress: (done, total) => (copying.value = { name, done, total }) });
+    toast(`“${name}” is copied into Notes`, { message: [`${got.notes} ${got.notes === 1 ? "note" : "notes"}, in its own folders. The files stay as they were.`, got.skipped.length ? `${got.skipped.length} ${got.skipped.length === 1 ? "file wasn't" : "files weren't"} added: ${got.skipped.slice(0, 3).join(", ")}${got.skipped.length > 3 ? "…" : ""}` : ""].filter(Boolean).join(" "), level: got.skipped.length ? "warn" : "info", life: 10000 });
+    emit("folder", got.folder);
+  } catch (e) { toast("The folder wasn't copied", { message: e?.message ?? "", level: "error" }); }
+  copying.value = null;
+}
+async function copyHere() {
+  const name = at.value.trail.at(-1)?.name ?? at.value.name;
+  copying.value = { name, done: 0, total: 0 };
+  const entries = await entriesOf(at.value.where, at.value.root, path.value);
+  await copyFolder(name, entries);
+}
+async function pickCopyFolder() {
+  if (canLinkHere()) {
+    const [f] = await pickOnDevice(true);
+    if (!f) return;
+    copying.value = { name: f.name, done: 0, total: 0 };
+    await copyFolder(f.name, await entriesOf("device", f.root, ""));
+  } else {
+    const got = await pickFolderInBrowser();
+    if (got) await copyFolder(got.name, got.entries);
+  }
+}
+async function pickLinkFolder() {
+  const [f] = await pickOnDevice(true);
+  if (!f) return;
+  const id = await linkFolder("device", { name: f.name, root: f.root, path: "" }, { parent: props.folder });
+  toast(`The folder “${f.name}” is linked`, { message: "Its files show in Notes, and stay where they are." });
+  emit("folder", id);
+}
 // this device
 async function pickCopy() {
   const { ACCEPT } = await import("../../lib/docFiles.js");
@@ -68,12 +107,6 @@ async function pickLink() {
   let first = null;
   for (const it of got) first ??= await linkFile("device", it, { folder: props.folder, root: "" });
   if (first) { toast(got.length === 1 ? `“${got[0].name}” is linked` : `${got.length} files are linked`); emit("open", first); }
-}
-async function pickFolder() {
-  const [f] = await pickOnDevice(true);
-  if (!f) return;
-  roots.value.device = await deviceRoots();
-  go("device", f.root, f.name);
 }
 </script>
 
@@ -89,22 +122,29 @@ async function pickFolder() {
           <button v-if="!noServer()" role="tab" :class="{ on: tab === 'server' }" :aria-selected="tab === 'server'" @click="tab = 'server'"><Icon name="server" :size="16" />On the server</button>
           <button role="tab" :class="{ on: tab === 'device' }" :aria-selected="tab === 'device'" @click="tab = 'device'"><Icon name="devices" :size="16" />On {{ deviceName() }}</button>
         </div>
-        <p v-if="!at && phone" class="muted fb-how"><b>Copy</b> makes a note of its own; the file stays as it is. <b>Link</b> leaves the file where it is: Notes shows it, and saves your changes back to it.</p>
-        <!-- a computer: what this place is, and the two ways a file comes into Notes, with what each one means -->
-        <div v-if="!at && !phone" class="fb-explain">
-          <p v-if="tab === 'server'">These are folders on your Notes server that whoever runs it has shared with Notes (with <code>NOTES_FILES</code>, see the README). Nothing here is moved or deleted by looking.</p>
-          <p v-else>Files on {{ deviceName() }}. Notes opens only the files and folders you pick, and never moves or deletes them.</p>
-          <div class="fb-ways">
-            <div class="fb-way"><b><Icon name="copy" :size="16" />Copy into Notes</b>
-              <p>Makes a new note from the file. The note syncs to your other devices like any note. The file itself stays exactly as it was.</p>
-              <small>Best for something you'll keep working on in Notes.</small></div>
-            <div class="fb-way"><b><Icon name="linkfile" :size="16" />Link</b>
-              <p>The file stays where it is. Notes shows it as a note, and saves your edits back into that same file, so other programs see them. If it was changed somewhere else, Notes tells you rather than saving over it.</p>
-              <small>Best for files other programs use too, like a shared Word document.</small></div>
-          </div>
-          <p class="muted fb-how">Opens Markdown, text, web pages, Word (.docx), OpenDocument (.odt) and RTF. PDF and old Word (.doc) files open to read only.</p>
+        <p v-if="!at" class="muted fb-where">{{ tab === "server" ? "Folders on your Notes server that whoever runs it has shared with Notes. Open one to copy or link what's in it." : `Files on ${deviceName()}. Notes only opens what you pick, and never moves or deletes it.` }}</p>
+        <!-- copying a folder: how far it has got -->
+        <div v-if="copying" class="fb-busy" role="status" aria-live="polite">
+          <span class="fb-spin" aria-hidden="true" /><span><b>Copying “{{ copying.name }}”</b><small>{{ copying.total ? `${copying.done} of ${copying.total} files` : "Looking through its folders…" }}</small></span>
+          <span v-if="copying.total" class="fb-bar" aria-hidden="true"><i :style="{ transform: `scaleX(${copying.done / copying.total})` }" /></span>
         </div>
-
+        <!-- this device: the two ways in, each a block with its own buttons -->
+        <div v-if="!at && tab === 'device'" class="fb-ways">
+          <section class="fb-way" aria-labelledby="fb-copy">
+            <header><Icon name="copy" :size="18" /><span><b id="fb-copy">Copy into Notes</b><small>New notes of their own, on all your devices. The files stay as they were.</small></span></header>
+            <button class="fb-act" :disabled="!!copying" @click="pickCopy"><Icon name="file" :size="18" /><span><b>Copy files</b><small>One or more documents</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+            <button class="fb-act" :disabled="!!copying" @click="pickCopyFolder"><Icon name="folder" :size="18" /><span><b>Copy a folder</b><small>With the folders in it. An Obsidian folder keeps its links and pictures.</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+          </section>
+          <section class="fb-way" :class="{ off: !canLinkHere() }" aria-labelledby="fb-link">
+            <header><Icon name="linkfile" :size="18" /><span><b id="fb-link">Link</b><small>The files stay where they are. Notes shows them, and saves your edits back to them.</small></span></header>
+            <template v-if="canLinkHere()">
+              <button class="fb-act" @click="pickLink"><Icon name="file" :size="18" /><span><b>Link files</b><small>Best for files other programs use too</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+              <button class="fb-act" @click="pickLinkFolder"><Icon name="folder" :size="18" /><span><b>Link a folder</b><small>New files in it show up in Notes</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+            </template>
+            <p v-else class="fb-off">Linking needs the desktop or Android app. A browser can only copy files in.</p>
+          </section>
+        </div>
+        <p v-if="!at && tab === 'device'" class="muted fb-how">Notes opens Markdown, text, web pages, Word (.docx), OpenDocument (.odt) and RTF. PDF and old Word (.doc) files open to read only.</p>
         <!-- the places -->
         <template v-if="!at && tab === 'server'">
           <ul v-if="roots.server.length" class="fb-list">
@@ -112,14 +152,9 @@ async function pickFolder() {
           </ul>
           <div v-else class="n-empty fb-none"><Icon name="server" :size="26" /><p>No server folders are shared with Notes yet.</p><p class="muted">Whoever runs the server can add some with <code>NOTES_FILES</code> (see the README).</p></div>
         </template>
-        <template v-if="!at && tab === 'device'">
-          <div class="fb-acts">
-            <button class="btn tonal sm" @click="pickCopy"><Icon name="import" :size="15" />Copy files in…</button>
-            <button v-if="canLinkHere()" class="btn tonal sm" @click="pickLink"><Icon name="linkfile" :size="15" />Link files…</button>
-            <button v-if="canLinkHere()" class="btn tonal sm" @click="pickFolder"><Icon name="folderplus" :size="15" />Open a folder…</button>
-          </div>
-          <p v-if="!canLinkHere()" class="muted fb-how">In a browser, files can only be copied in. The desktop and Android apps can link them too.</p>
-          <ul v-if="roots.device.length" class="fb-list">
+        <template v-if="!at && tab === 'device' && roots.device.length">
+          <h3 class="fb-h">Folders you've opened</h3>
+          <ul class="fb-list">
             <li v-for="r in roots.device" :key="r.root"><button class="fb-row" @click="go('device', r.root, r.name)"><Icon name="folder" :size="18" class="fb-ic" /><span class="fb-n">{{ r.name }}</span><Icon name="chevron" :size="15" /></button></li>
           </ul>
         </template>
@@ -132,7 +167,10 @@ async function pickFolder() {
             <button v-if="at.trail.length" class="nb-crumb" @click="go(at.where, at.root, at.name)">{{ at.name }}</button><span v-else class="nb-crumb here">{{ at.name }}</span>
             <template v-for="(t, k) in at.trail" :key="t.path"><Icon name="chevron" :size="13" class="nb-crumb-sep" /><button v-if="k < at.trail.length - 1" class="nb-crumb" @click="up(k)">{{ t.name }}</button><span v-else class="nb-crumb here">{{ t.name }}</span></template>
           </nav>
-          <div class="fb-acts"><button class="btn tonal sm" :disabled="busy" @click="linkHere"><Icon name="linkfile" :size="15" />Link this folder</button></div>
+          <div class="fb-ways two">
+            <button class="fb-act solo" :disabled="busy || !!copying" @click="copyHere"><Icon name="copy" :size="18" /><span><b>Copy this folder</b><small>New notes, with the folders in it</small></span></button>
+            <button class="fb-act solo" :disabled="busy || !!copying" @click="linkHere"><Icon name="linkfile" :size="18" /><span><b>Link this folder</b><small>Stays here, edits saved back</small></span></button>
+          </div>
           <div v-if="busy && !items.length" class="n-wait w-loading"><span v-for="i in 3" :key="i" class="sk" /></div>
           <p v-else-if="err" class="ask-err">{{ err }}</p>
           <p v-else-if="!items.length" class="muted">No notes or documents in here.</p>
@@ -149,21 +187,48 @@ async function pickFolder() {
 </template>
 
 <style>
-.fb { width: min(620px, 100%); height: min(720px, 100%); }
+.fb { width: min(640px, 100%); height: min(740px, 100%); }
+.fb .set-body { display: grid; align-content: start; gap: 14px; }
 .fb-tabs button { gap: 6px; }
-.fb-how { font-size: var(--fs-small); line-height: 1.5; }
-.fb-explain { display: grid; gap: 12px; line-height: 1.5; }
-.fb-explain > p:first-child { color: var(--tx2); }
-.fb-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
-.fb-way { display: grid; gap: 4px; align-content: start; padding: 12px 14px; border-radius: var(--r-md); border: var(--card-bd); background: var(--card); box-shadow: var(--card-sh); }
-.fb-way b { display: flex; align-items: center; gap: 8px; }
-.fb-way b .icon { color: var(--acc); }
-.fb-way p { color: var(--tx); font-size: var(--fs-small); }
-.fb-way small { color: var(--tx2); font-size: var(--fs-label); }
-.fb-acts { display: flex; flex-wrap: wrap; gap: 8px; }
-.fb-acts .btn { gap: 6px; }
+.fb-where { font-size: var(--fs-small); line-height: 1.5; color: var(--tx2); }
+.fb-how { font-size: var(--fs-label); line-height: 1.5; color: var(--tx2); }
+.fb-h { font-size: var(--fs-label); font-weight: var(--fw-bold); color: var(--tx2); text-transform: none; margin: 6px 0 -6px; }
+/* the two ways in: each a block, its buttons inside it */
+.fb-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.fb-ways.two { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.fb-way { display: grid; align-content: start; gap: 4px; padding: 6px; border-radius: var(--r-lg, var(--r-md)); border: var(--card-bd); background: var(--card); box-shadow: var(--card-sh); }
+.fb-way > header { display: flex; gap: 10px; padding: 10px 10px 8px; }
+.fb-way > header > .icon { flex: none; color: var(--acc); margin-top: 2px; }
+.fb-way > header span, .fb-act span { display: grid; gap: 2px; min-width: 0; }
+.fb-way > header small { color: var(--tx2); font-size: var(--fs-label); line-height: 1.4; text-wrap: pretty; }
+.fb-act { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 10px; border: 0; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 7%, transparent); color: inherit; font: inherit; text-align: start; cursor: pointer;
+  transition: background-color var(--d-hover, 120ms) ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+.fb-act > .icon:first-child { flex: none; color: var(--acc); }
+.fb-act span { flex: 1; }
+.fb-act small { color: var(--tx2); font-size: var(--fs-label); line-height: 1.35; }
+.fb-act .fb-go { flex: none; color: var(--tx2); transition: translate 160ms var(--ease-out, ease-out); }
+.fb-act:active:not(:disabled) { transform: scale(0.98); }
+.fb-act:disabled { opacity: 0.55; cursor: default; }
+.fb-act.solo { border: var(--card-bd); background: var(--card); box-shadow: var(--card-sh); }
+.fb-act:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .fb-act:hover:not(:disabled) { background: color-mix(in srgb, var(--acc) 13%, transparent); }
+  .fb-act:hover:not(:disabled) .fb-go { translate: 2px 0; }
+}
+.fb-off { margin: 0 10px 10px; padding: 10px 12px; border-radius: var(--r-md); background: var(--hover); color: var(--tx2); font-size: var(--fs-label); line-height: 1.45; }
+/* copying a folder */
+.fb-busy { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 10%, transparent); }
+.fb-busy span:not(.fb-spin, .fb-bar) { display: grid; gap: 2px; }
+.fb-busy small { color: var(--tx2); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
+.fb-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--acc) 30%, transparent); border-top-color: var(--acc); animation: fb-spin 700ms linear infinite; }
+.fb-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--acc) 18%, transparent); overflow: hidden; }
+.fb-bar i { display: block; height: 100%; background: var(--acc); transform-origin: left; transition: transform 200ms var(--ease-out, ease-out); }
+:root[dir=rtl] .fb-bar i { transform-origin: right; }
+@keyframes fb-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .fb-spin { animation-duration: 2s; } .fb-act, .fb-act .fb-go, .fb-bar i { transition: none; } }
 .fb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.fb-row { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.fb-row { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--d-hover, 120ms) ease, transform 160ms var(--ease-out, ease-out); }
+.fb-row:active:not(:disabled) { transform: scale(0.985); }
 .fb-row.file { cursor: default; }
 @media (hover: hover) and (pointer: fine) { .fb-row:hover { background: var(--hover); } }
 .fb-ic { flex: none; color: var(--acc); }
@@ -173,4 +238,5 @@ async function pickFolder() {
 .fb-none { padding: 24px 8px; text-align: center; }
 .fb-none code { font-size: .92em; }
 .fb-crumbs { margin: 0; }
+html.phone .fb-act { min-height: 60px; }
 </style>

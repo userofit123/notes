@@ -1,4 +1,5 @@
 import { reactive } from "vue";
+import { canNest, levelOf } from "../lib/folders.js";
 import { api, call, noServer, session, token } from "../core/server.js";
 import { hasUnsent, openNotebookDb } from "../core/notebookDb.js";
 import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
@@ -184,7 +185,7 @@ const keepFolder = (f) => (writes = writes.then(() => db.put("folders", plain(f)
 // A new folder, or a change to one: { name, parent, set, lock }. A subfolder's folder must be a top one (one level).
 export function saveFolder(name, id = crypto.randomUUID(), more = {}) {
   let f = notebook.folders.find((x) => x.id === id);
-  const parentOk = (p) => p && p !== id && notebook.folders.some((x) => x.id === p && !x.gone && !x.parent) && !notebook.folders.some((x) => x.parent === id && !x.gone);
+  const parentOk = (p) => p && canNest(notebook.folders, id, p);
   if ("parent" in more) more.parent = parentOk(more.parent) ? more.parent : null;
   if (f) Object.assign(f, { name: name ?? f.name, ...more, dirty: true });
   else { notebook.folders.push({ id, name, parent: null, set: {}, ...more, dirty: true }); f = notebook.folders.at(-1); }
@@ -218,7 +219,7 @@ export function deleteFolder(id) {
   const f = notebook.folders.find((x) => x.id === id);
   if (!f) return;
   const up = f.parent ?? null;
-  for (const c of notebook.folders) if (c.parent === id) { c.parent = null; keepFolder(c); }
+  for (const c of notebook.folders) if (c.parent === id) { c.parent = up; keepFolder(c); }
   for (const n of notebook.notes) if (n.folder === id) { n.folder = up; if (n.base) n.base.folder = up; keep(n); }
   Object.assign(f, { gone: true, dirty: true });
   if (noServer()) { notebook.folders = notebook.folders.filter((x) => x !== f); writes = writes.then(() => db.remove("folders", id)).catch(() => {}); return; }
@@ -366,7 +367,7 @@ async function push() {
     if (JSON.stringify(notebook.settings) === sent) { notebook.settingsDirty = false; keepSettings(); }
   }
   // top folders first: a subfolder's folder must be there before it
-  for (const f of notebook.folders.filter((x) => x.dirty).sort((a, b) => !!a.parent - !!b.parent)) {
+  for (const f of notebook.folders.filter((x) => x.dirty).sort((a, b) => levelOf(notebook.folders, a.id) - levelOf(notebook.folders, b.id))) {
     const name = f.name, was = JSON.stringify([f.name, f.parent, f.set, f.lock, f.link]);
     if (f.gone) {
       await call("notebook/folder/delete", { method: "POST", body: { id: f.id, from: page } });

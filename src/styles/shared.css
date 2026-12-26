@@ -110,7 +110,8 @@ html[data-mode="dark"] .seg:not(.glide) button.on { background: color-mix(in srg
 html.phone { -webkit-tap-highlight-color: transparent; }
 html.phone body { -webkit-touch-callout: none; user-select: none; }
 html.phone { --ph-btn-lg: 42px; --ph-btn-sm: 40px; --ph-ib: 40px; --ph-ib-sm: 36px; --ph-seg: 34px; --ph-field: 42px; --ph-row: 48px; --ph-edge: 16px; }
-html.phone :is(input, textarea) { user-select: text; }
+/* text that can be written in keeps the phone's own hold: selecting words, and a misspelt word's suggestions (R) */
+html.phone :is(input, textarea, [contenteditable="true"], [contenteditable="true"] *) { user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; }
 html.phone :is(.panes, .set, .gate) .btn.sm { height: var(--ph-btn-sm); padding-inline: 14px; } /* 40px: no smaller than the mouse version (36px) on a touch screen */
 html.phone :is(.panes, .set, .gate) .ib.sm { width: var(--ph-ib-sm); height: var(--ph-ib-sm); }
 html.phone .seg button { font-size: var(--fs-small); }

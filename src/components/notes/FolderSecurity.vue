@@ -3,6 +3,7 @@ import { noServer } from "../../core/server.js";
 import { computed } from "vue";
 import { notebook, saveFolder, relocked, lockOf } from "../../stores/notebook.js";
 import { effective } from "../../lib/settings.js";
+import { descendants } from "../../lib/folders.js";
 import { setLock, needKey, setUpPassword } from "../../core/locks.js";
 
 // A folder's encryption and lock, in its settings (FolderSettings.vue).
@@ -12,7 +13,7 @@ const own = (k) => (f.value.set && Object.hasOwn(f.value.set, k) ? f.value.set[k
 const up = computed(() => effective("encrypt", { folder: f.value.parent, folders: notebook.folders, account: notebook.settings }));
 const upLock = computed(() => lockOf({ folder: f.value.parent, set: {} }));
 const LOCKS = { none: "No lock", app: "Notes password", own: "Its own password" };
-const inFolder = (n) => n.folder === f.value.id || notebook.folders.some((x) => x.parent === f.value.id && x.id === n.folder);
+const inFolder = (n) => n.folder === f.value.id || descendants(notebook.folders, f.value.id).has(n.folder);
 async function setEncrypt(v) {
   if (v !== false && !notebook.vault && !(await setUpPassword())) return;
   if (!(await needKey())) return;

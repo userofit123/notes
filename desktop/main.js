@@ -84,6 +84,38 @@ function createWindow() {
   win.loadFile(INDEX);
 }
 
+// Right-click in text (R: a red-underlined word showed no corrections): the spelling suggestions for a misspelt word,
+// Add to dictionary, and Cut, Copy, Paste and Select all; Copy for selected text elsewhere. Electron shows no menu of its
+// own, and the app's own menus (folders, notes) stop this one where they open.
+function textMenu(wc) {
+  wc.on("context-menu", (e, p) => {
+    const items = [];
+    if (p.misspelledWord) {
+      const sug = (p.dictionarySuggestions ?? []).slice(0, 6);
+      for (const w of sug) items.push({ label: w, click: () => wc.replaceMisspelling(w) });
+      if (!sug.length) items.push({ label: "No suggestions", enabled: false });
+      items.push({ label: "Add to dictionary", click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: "separator" });
+    }
+    if (p.isEditable) {
+      const f = p.editFlags ?? {};
+      items.push({ label: "Cut", role: "cut", enabled: !!f.canCut }, { label: "Copy", role: "copy", enabled: !!f.canCopy }, { label: "Paste", role: "paste", enabled: !!f.canPaste },
+        { type: "separator" }, { label: "Select all", role: "selectAll" });
+    } else if (p.selectionText?.trim()) items.push({ label: "Copy", role: "copy" });
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(wc) ?? undefined });
+  });
+}
+app.on("web-contents-created", (e, wc) => textMenu(wc));
+// The spelling languages: the computer's own, where there's a dictionary for them (Windows and macOS use their own).
+app.whenReady().then(() => {
+  if (process.platform === "darwin") return;
+  try {
+    const { session } = require("electron"), have = session.defaultSession.availableSpellCheckerLanguages ?? [];
+    const want = (app.getPreferredSystemLanguages?.() ?? [app.getLocale()]).flatMap((l) => [l, l.split("-")[0]]);
+    const langs = [...new Set(want.map((l) => have.find((h) => h.toLowerCase() === l.toLowerCase())).filter(Boolean))].slice(0, 3);
+    if (langs.length) session.defaultSession.setSpellCheckerLanguages(langs);
+  } catch {}
+});
+
 // A note in a window of its own (its menu's "Open in a new window"): the same page, showing just that note.
 const notesWindows = new Set();
 function openNoteWindow(id) {

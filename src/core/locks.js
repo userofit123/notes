@@ -3,6 +3,7 @@ import { askPassword, ask } from "./ask.js";
 import { notebook, saveVault, saveFolder, editNote, unsealAll, relocked, lockOf, encOf } from "../stores/notebook.js";
 import { vault, createVault, unlockVault, checkPassword, rewrap, makeOwnLock, openOwnLock, bioUnlock, bioEnroll, bioCheck, relockAll } from "./vault.js";
 import { toast } from "../stores/notes.js";
+import { descendants } from "../lib/folders.js";
 
 // What a person does with the Notes password and the locks (core/vault.js keeps the keys): make the password, unlock,
 // lock a folder or a note, and the recovery code shown once.
@@ -105,7 +106,8 @@ export async function setLock(target, kind, value) {
     if (value === "own") vault.own = new Map([...vault.own, [f.id, key]]);
     if (value === "app") vault.open = new Set([...vault.open, f.id]);
     saveFolder(null, f.id, { set: apply({ ...(f.set ?? {}) }), lock: value === "own" ? rec : null });
-    relocked((n) => n.folder === f.id || notebook.folders.some((x) => x.parent === f.id && x.id === n.folder));
+    const below = descendants(notebook.folders, f.id);
+    relocked((n) => n.folder === f.id || below.has(n.folder));
   } else {
     if (value === "own") vault.own = new Map([...vault.own, [target.id, key]]);
     if (value === "app") vault.open = new Set([...vault.open, target.id]);

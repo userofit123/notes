@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { bodyJson } from "./net.js";
+import { canNest } from "../src/lib/folders.js";
 
 export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000 };
 // The settings' shapes, as src/lib/settings.js has them (test/settings.test.js keeps the two alike). Anything else is dropped.
@@ -111,12 +112,12 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
 
   const told = (user, what) => broadcast("notebook", what, user);
   const folderIn = (b, id) => (typeof id === "string" && Object.hasOwn(b.db.folders, id) ? id : null);
-  // A folder a subfolder may go in: one that is in no folder itself (one level of subfolders), and not the folder itself.
+  // A folder a folder may go in: not itself or one below it, and no deeper than src/lib/folders.js allows.
   const parentFor = (b, id, parent) => {
     const p = folderIn(b, parent);
-    if (!p || p === id || b.db.folders[p].parent) return null;
-    if (Object.values(b.db.folders).some((f) => f.parent === id)) return null; // it has subfolders of its own
-    return p;
+    if (!p) return null;
+    const list = Object.entries(b.db.folders).map(([fid, f]) => ({ id: fid, parent: f.parent ?? null }));
+    return canNest(list, id, p) ? p : null;
   };
   const time = (v) => (Number.isFinite(v) && v > 0 ? Math.min(v, now() + 60_000) : now());
   // Changes only from Notes' own page (index.js ownPage).
@@ -190,12 +191,13 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       told(user, { from });
       reply(200, { ok: true });
     }),
-    // The folder goes. Its subfolders move up to the top; the notes in it stay, in the folder it was in (or in none).
+    // The folder goes. Its folders and notes move up into the folder it was in (or to the top). (The app first asks
+    // whether to delete them or move them, and does that before it deletes the folder.)
     "POST /api/notebook/folder/delete": change((b, { id, from }, reply, user) => {
       if (typeof id === "string" && Object.hasOwn(b.db.folders, id)) {
         const up = b.db.folders[id].parent ?? null;
         delete b.db.folders[id];
-        for (const f of Object.values(b.db.folders)) if (f.parent === id) f.parent = null;
+        for (const f of Object.values(b.db.folders)) if (f.parent === id) f.parent = up;
         for (const n of Object.values(b.db.notes)) if (n.folder === id) { n.folder = up; n.rev++; }
         b.save();
         told(user, { from });

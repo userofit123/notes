@@ -3,8 +3,8 @@ import { reactive } from "vue";
 // "Are you sure?" windows: ask(title, text, yes) gives true or false.
 // askText(title, text, yes, { value, placeholder }) asks for a short text (a name): it gives the text, or null.
 export const asking = reactive({ open: false, title: "", text: "", yes: "", danger: true, input: null, placeholder: "", resolve: null,
-  password: false, twice: false, input2: "", error: "", busy: false, check: null, alt: null });
-const plainAsk = { password: false, twice: false, input2: "", error: "", busy: false, check: null, alt: null };
+  password: false, twice: false, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" });
+const plainAsk = { password: false, twice: false, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" };
 export function ask(title, text, yes = "OK", { danger = true } = {}) {
   asking.resolve?.(false);
   return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger, input: null, resolve }));
@@ -13,6 +13,13 @@ export function askText(title, text, yes = "OK", { value = "", placeholder = "" 
   asking.resolve?.(false);
   return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger: false, input: value, placeholder,
     resolve: (ok) => resolve(ok ? asking.input.trim() || null : null) }));
+}
+// A choice: askChoice(title, text, yes, { choices: [{ value, label, note }], choice, places: [{ value, label }], place })
+// gives { choice, place } or null. `places` is a list to pick from beside the choice "move" (where things move to).
+export function askChoice(title, text, yes, { choices, choice, places = null, place = "", danger = true } = {}) {
+  asking.resolve?.(false);
+  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger, input: null, choices, choice: choice ?? choices[0].value, places, place,
+    resolve: (ok) => resolve(ok ? { choice: asking.choice, place: asking.place } : null) }));
 }
 export function answer(v) {
   asking.resolve?.(v);

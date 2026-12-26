@@ -103,3 +103,15 @@ html.phone .ask-btns .btn { height: var(--ph-btn-lg); flex: 1; justify-content: 
 @media (prefers-reduced-motion: reduce) { .pick { transition: background var(--d-hover) linear; } .pick:active { transform: none; } }
 .ask-err { color: var(--down-fg); font-size: var(--fs-small); }
 .ask-alt { justify-self: start; gap: 6px; }
+/* a choice in the dialog (askChoice): each a card with its words, the picked one marked */
+.ask-choices { display: grid; gap: 8px; margin-top: 2px; }
+.ask-choice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--ol); border-radius: var(--r-md); cursor: pointer; transition: background-color var(--d-hover, 120ms) ease, border-color var(--d-hover, 120ms) ease; }
+.ask-choice.on { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); }
+.ask-choice input { margin: 3px 0 0; accent-color: var(--acc); flex: none; }
+.ask-choice-t { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.ask-choice-t small { color: var(--tx2); line-height: 1.35; }
+.ask-place { margin-top: 6px; width: 100%; }
+@media (hover: hover) and (pointer: fine) { .ask-choice:not(.on):hover { background: var(--hover); } }
+html.phone .ask-choice { min-height: 48px; }
+.ask-choice input[type=radio] { appearance: auto; -webkit-appearance: radio; width: 18px; height: 18px; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; flex: none; }
+.ask-choice b { font-weight: var(--fw-medium); }

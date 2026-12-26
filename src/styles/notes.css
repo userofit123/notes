@@ -620,3 +620,46 @@ html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
 ::view-transition-group(nb-read) { animation-duration: 220ms; animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1); }
 ::view-transition-old(nb-read) { display: none; }
 ::view-transition-new(nb-read) { animation: none; width: auto; height: 100%; object-fit: none; object-position: left top; }
+/* ---- 0.1.9: the sidebar's rows start at the same edge (R: "the chevron is on the left of them, doesn't make sense,
+   put it on the right and remove the left gap"): the open/close arrow sits at the row's end, after the count, and
+   subfolders and the notes in a folder are the only rows set in ---- */
+.nb .nb-fold .n-box { padding-inline-start: 10px; }
+.nb .nb-fold.sub .n-box { padding-inline-start: 34px; }
+.nb.desk .nb-fold.sub .n-box { padding-inline-start: 36px; }
+.nb .nb-twist { inset-inline-start: auto; inset-inline-end: 6px; width: 26px; height: 26px; }
+.nb .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: 38px; }
+.nb.desk .nb-fold:has(> .nb-twist) > .n-more { inset-inline-end: 34px; }
+.nb.desk .nb-fold:has(> .nb-twist):is(:hover, :has(:focus-visible)) > .n-box { padding-inline-end: 70px; }
+.nb.desk .nb-fold:has(> .nb-twist):is(:hover, :has(:focus-visible)) .n-count { visibility: hidden; }
+/* a phone: the arrow before the always-there ⋮, each a full-size target */
+.nb.stack .nb-twist { inset-inline-end: calc(var(--chev) + 8px); width: var(--chev); height: var(--chev); }
+.nb.stack .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: calc(var(--chev) * 2 + 16px); }
+/* the tree: folder icon at the edge, the arrow last; notes in a folder line up under its name */
+.nb-tfold { padding-inline: 10px 8px; }
+.nb-tfold .n-bn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-tfold .n-count { margin-inline-start: 0; }
+.nb-trow.sub .nb-tfold { padding-inline-start: 40px; }
+.nb-tnote { padding-inline-start: 40px; }
+.nb-tnote.deep { padding-inline-start: 70px; }
+.nb-tnote.top { padding-inline-start: 10px; }
+.nb-trow .n-more { inset-inline-end: 28px; }
+/* folders any number of levels deep: each level sets in by one step, in the panels and the tree alike */
+.nb .nb-fold.sub .n-box, .nb.desk .nb-fold.sub .n-box { padding-inline-start: calc(10px + var(--lvl, 0) * 22px); }
+.nb .nb-tree .nb-tfold { padding-inline-start: calc(10px + var(--lvl, 0) * 22px); }
+.nb .nb-tree .nb-tnote { padding-inline-start: calc(10px + var(--lvl, 0) * 22px); }
+/* F-9: the top bar's search: the room kept for "Ctrl K" goes once it's hidden (typing, or focused), so the clear button
+   sits at the box's end; and the clear button is drawn like the app's other icons, not the browser's bold cross */
+.nb-top-search input { transition: padding var(--d-hover, 120ms) ease; }
+.nb-top-search:focus-within input, .nb-top-search input:not(:placeholder-shown) { padding-inline-end: 10px; }
+.n-search input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-inline-start: 6px; border-radius: 50%; cursor: pointer;
+  background: var(--tx2); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 7l10 10M17 7L7 17' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 16px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 7l10 10M17 7L7 17' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
+@media (hover: hover) and (pointer: fine) { .n-search input[type=search]::-webkit-search-cancel-button:hover { background: var(--tx); } }
+/* F-8: the steps along the top bar: even room on every side, the name never cut while there's room, and the same
+   pill shape as the bar's other buttons */
+.nb-here { gap: 4px; }
+.nb-here-b { height: 32px; padding: 0 12px; max-width: 26ch; border-radius: 999px; gap: 8px; }
+.nb-here-b.top { padding-inline-start: 10px; }
+.nb-here-b bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-here-b:active { transform: scale(0.97); }
+.nb-here-b { transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform 160ms var(--ease-out); }

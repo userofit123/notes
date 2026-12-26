@@ -5,7 +5,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import Icon from "../Icon.vue";
 import { off } from "../../lib/why.js";
 import { formatting, documentFormatting, Picture, isHtml, FONTS, SIZES, COLORS, MARKS } from "../../lib/noteFormat.js";
-import { pictureId, safeLink, safePicture, typedLink } from "../../lib/notebook.js";
+import { pictureId, safeLink, safePicture, typedLink, NOTE_LINK } from "../../lib/notebook.js";
 import { addPicture, pictureUrl } from "../../stores/notebook.js";
 import { askText } from "../../core/ask.js";
 import { openMenu, groups } from "../../core/menu.js";
@@ -149,10 +149,12 @@ watch(() => props.body, (md) => {
 watch(() => props.readonly, (r) => editor.value?.setEditable(!r));
 
 // ---- links ----
-const openLink = (href) => (window.notesApp?.openLink ? window.notesApp.openLink(href) : window.open(href, "_blank", "noopener"));
+// a link to another note opens it here; any other in the browser
+const openLink = (href) => (NOTE_LINK.test(href) ? dispatchEvent(new CustomEvent("notes:open-note", { detail: href.slice(6) }))
+  : window.notesApp?.openLink ? window.notesApp.openLink(href) : window.open(href, "_blank", "noopener"));
 function linkMenu(e, href, at) {
   openMenu(e, [
-    { label: "Open link", icon: "external", run: () => openLink(href) },
+    NOTE_LINK.test(href) ? { label: "Open note", icon: "file", run: () => openLink(href) } : { label: "Open link", icon: "external", run: () => openLink(href) },
     { label: "Change link…", icon: "edit", run: changeLink },
     { label: "Remove link", icon: "unlink", run: () => editor.value.chain().focus().extendMarkRange("link").unsetLink().run() },
   ], { at });

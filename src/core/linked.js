@@ -1,4 +1,5 @@
 import { reactive } from "vue";
+import { roomInside } from "../lib/folders.js";
 import { api, call, token, noServer, deviceId } from "./server.js";
 import { notebook, noteById, addNote, saveFolder } from "../stores/notebook.js";
 import { toast } from "../stores/notes.js";
@@ -85,7 +86,8 @@ export async function linkFolder(where, item, { parent = null } = {}) {
   await refreshFolder(id);
   return id;
 }
-// A linked folder opened: new files in it become linked notes (its own folders, one level, become subfolders)
+// A linked folder opened: new files in it become linked notes (its own folders become folders in it, each filled in
+// when it is opened, as deep as src/lib/folders.js allows)
 export async function refreshFolder(id) {
   const f = notebook.folders.find((x) => x.id === id);
   if (!f?.link || !here(f.link)) return;
@@ -94,7 +96,7 @@ export async function refreshFolder(id) {
   const { canOpen } = await import("../lib/docFiles.js");
   for (const it of items) {
     if (!it.dir && canOpen(it.name)) await linkFile(f.link.where, it, { folder: f.id, root: f.link.root });
-    else if (it.dir && !f.parent && !notebook.folders.some((x) => !x.gone && x.parent === f.id && x.link?.path === it.path)) {
+    else if (it.dir && roomInside(notebook.folders, f.id) && !notebook.folders.some((x) => !x.gone && x.parent === f.id && x.link?.path === it.path)) {
       saveFolder(it.name.slice(0, 80), undefined, { parent: f.id, link: { ...f.link, path: it.path, name: it.name } });
     }
   }
