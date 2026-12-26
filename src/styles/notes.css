@@ -325,17 +325,14 @@ select.fld-in:disabled { opacity: .6; }
 .nb.stack .n-ltitle { gap: 4px; }
 .nb.stack .n-ltitle h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nb .nb-listmore { flex: none; margin-inline-end: -8px; width: 44px; height: 44px; }
-/* the phone's New note: a wide round button at the bottom, in reach of the thumb; its arrow offers the other kinds */
-.nb .nb-fab { position: fixed; z-index: 30; inset-inline-end: calc(var(--sr, 0px) + 16px); bottom: calc(var(--sb, 0px) + 18px);
-  display: flex; align-items: stretch; height: 56px; border-radius: 18px; overflow: hidden;
-  background: var(--accc, var(--acc)); color: var(--onc, #fff); box-shadow: 0 6px 20px -4px color-mix(in srgb, #000 30%, transparent), 0 2px 6px -2px color-mix(in srgb, #000 20%, transparent); }
-.nb .nb-fab button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; transition: background-color var(--d-hover, 120ms) ease, transform 160ms var(--ease-out); -webkit-tap-highlight-color: transparent; }
-.nb .nb-fab button:active { background: color-mix(in srgb, currentColor 12%, transparent); }
-.nb .nb-fab-main { display: flex; align-items: center; gap: 8px; padding-inline: 18px 14px; font-size: 16px; font-weight: var(--fw-medium); }
-.nb .nb-fab-more { width: 44px; display: grid; place-items: center; border-inline-start: 1px solid color-mix(in srgb, currentColor 22%, transparent) !important; }
-.nb .nb-fab .nb-up { rotate: -90deg; }
-.nb .nb-fab:active { transform: scale(.98); }
-.nb.stack .n-items, .nb.stack .nb-tiles { padding-bottom: calc(var(--sb, 0px) + 96px); }
+/* the phone's New note: one round button at the bottom, in reach of the thumb (a hold offers the other kinds) */
+.nb .nb-fab { position: fixed; z-index: 30; inset-inline-end: calc(var(--sr, 0px) + 18px); bottom: calc(var(--sb, 0px) + 20px);
+  display: grid; place-items: center; width: 52px; height: 52px; border: 0; border-radius: 16px; cursor: pointer;
+  background: var(--accc, var(--acc)); color: var(--onc, #fff); -webkit-tap-highlight-color: transparent;
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, #000 30%, transparent), 0 1px 3px color-mix(in srgb, #000 16%, transparent);
+  transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out); }
+.nb .nb-fab:active { transform: scale(.94); }
+.nb.stack .n-items, .nb.stack .nb-tiles { padding-bottom: calc(var(--sb, 0px) + 88px); }
 /* pull to refresh (as in Calendar): the list follows the finger down, the icon turns in the room it leaves */
 .nb .nb-pull { position: absolute; top: 0; left: 50%; z-index: 6; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
   background: color-mix(in srgb, var(--acc) 12%, var(--bg)); color: var(--acc); box-shadow: 0 0 0 1px var(--ol), 0 6px 18px -6px #0007; pointer-events: none;
@@ -389,3 +386,13 @@ html.phone .set .set-split { display: block; }
 .nb-pickrow .nb-pickc { flex: none; color: var(--tx2); }
 .nb-pickrow:active { background: color-mix(in srgb, var(--acc) 8%, transparent); }
 html.phone .ctx .ctx-l { white-space: normal; line-height: 1.3; padding-block: 6px; }
+
+/* the phone's push from list to note and back: the pane leaving is laid over the other, out of the row, so the one
+   coming in has the full width from its first frame (two panes side by side made the note open at half width) */
+.nb.stack { position: relative; }
+.nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active) { position: absolute; inset: 0; width: 100%; }
+/* the phone's top bar: one short row; search opens under it from its button */
+.nb .nb-listmore.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 14%, transparent); }
+.nb.stack .n-lhead { padding-block: 8px; gap: 6px; }
+.nb.stack .n-search { margin-top: 4px; }
+.nb.stack .nb-tiles { padding-inline: 14px; padding-top: 12px; gap: 10px; }

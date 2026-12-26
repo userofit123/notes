@@ -228,7 +228,7 @@ function marks(n) {
   if (lockOf(n).value !== "none") out.push({ icon: shut(n) ? "lock" : "unlock", label: shut(n) ? "Locked" : "Lock open" });
   else if (n.enc) out.push({ icon: "shield", label: "Encrypted" });
   if (n.link) out.push({ icon: "linkfile", label: `Linked: ${n.link.name}` });
-  else if (!offlineOf(n).value && !noServer()) out.push({ icon: "cloud", label: "Not kept on this device" });
+  else if (!offlineOf(n).value && !noServer()) out.push({ icon: "cloud", label: "Online only: not kept on this device" });
   return out;
 }
 // Pull to refresh (phone, as in Calendar): a pull down from the top of the list draws it down after the finger, with the
@@ -279,13 +279,24 @@ const pullStyle = computed(() => {
   return p.held ? { opacity: 1, transform: `translate(-50%, 14px) rotate(${p.turn}deg)` } : { opacity: 0, transform: `translate(-50%, -19px) rotate(${p.turn}deg) scale(.6)` };
 });
 const bodyShift = computed(() => (pull.value.y ? { transform: `translateY(${pull.value.y}px)` } : null));
+// The phone keeps search behind its button, so the top stays a single short row; it opens focused, and closes empty.
+const searching = ref(false);
+async function toggleSearch() {
+  if (searching.value) { searching.value = false; q.value = ""; return; }
+  searching.value = true; await nextTick(); searchEl.value?.focus();
+}
+watch(() => win.nbox, () => { if (stack.value && !q.value) searching.value = false; });
 const sortLabel = { edited: "Last edited", created: "Created", name: "Name" };
 // The list's ⋮: how it looks and in what order, and the open folder's own things
 const listMenu = (e) => openMenu(e, [
   { label: "View", seg: [{ label: "List", on: !browse.value, run: () => setView("panel") }, { label: "Tiles", on: browse.value, run: () => setView("browse") }] },
   { label: "Sort by", seg: Object.entries(sortLabel).map(([k, l]) => ({ label: l, on: sortBy.value === k, run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })) },
+  "-",
+  { label: "New Markdown note", icon: "code", run: () => add("plain") },
+  { label: inFolder.value && !parentOf(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && !parentOf(inFolder.value) ? inFolder.value : null) },
+  { label: "Import files…", icon: "import", run: openFiles },
   ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
-    { label: "New folder inside…", icon: "folderplus", run: () => newFolder(inFolder.value) }].filter((x) => x === "-" || !(x.icon === "folderplus" && parentOf(inFolder.value))) : []),
+  ] : []),
   "-",
   { label: "Settings", icon: "settings", run: () => emit("settings") },
 ], { at: e.currentTarget?.getBoundingClientRect?.() });
@@ -518,12 +529,7 @@ function onKey(e) {
     <nav v-show="shows(0)" ref="navEl" class="n-nav" :class="{ twisty: tops.some((t) => subsOf(t.id).length), 'nb-drawer': stack }" aria-label="Folders"
          :role="stack ? 'dialog' : undefined" :aria-modal="stack ? 'true' : undefined"
          @pointerdown="stack && swipeStart($event)" @pointermove="stack && swipeMove($event)" @pointerup="stack && swipeEnd($event)" @pointercancel="stack && swipeEnd($event)">
-      <div v-if="stack" class="nb-where">
-        <span class="nb-where-ic"><Icon :name="noServer() ? 'phone' : 'server'" :size="18" /></span>
-        <span class="nb-where-t"><small>Notes on</small><b dir="auto">{{ whereName }}</b></span>
-        <button class="ib" aria-label="Settings" @click="drawer = false; emit('settings')"><Icon name="settings" :size="20" /></button>
-      </div>
-      <div v-else class="n-navhead"><div class="n-navbtns">
+      <div v-if="!stack" class="n-navhead"><div class="n-navbtns">
         <button class="btn tonal sm n-addbtn" @click="newFolder(null)"><Icon name="plus" :size="16" />New folder</button>
         <button v-if="!stack" class="ib" aria-label="Show as tiles, like a file browser" data-tip="Browser view" @click="setView('browse')"><Icon name="grid" :size="19" /></button>
         <button class="ib" aria-label="Settings" data-tip="Settings · Ctrl+," @click="drawer = false; emit('settings')"><Icon name="settings" :size="20" /></button>
@@ -554,6 +560,7 @@ function onKey(e) {
       <div v-if="stack" class="nb-drawfoot">
         <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
         <button class="nb-drawact" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>Files on your server or phone</span></button>
+        <button class="nb-drawact" @click="drawer = false; emit('settings')"><Icon name="settings" :size="19" /><span>Settings</span></button>
       </div>
       <!-- a newer Notes, in the apps: here at the foot of the folders, or a bar along the bottom where they're hidden -->
       <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
@@ -567,7 +574,6 @@ function onKey(e) {
       <div v-if="stack" class="nb-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <div ref="pullBody" class="nb-pullbody" :style="bodyShift">
       <div class="n-lhead">
-        <button v-if="stack && browse && inFolder" class="s-back" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="18" class="flip" />{{ folderName(parentOf(inFolder)) ?? "Notes" }}</button>
         <!-- the browser: where you are, each step a way back to it -->
         <nav v-if="browse && !stack && inFolder" class="nb-crumbs" aria-label="Where you are">
           <template v-for="(c, i) in crumbs" :key="c.id ?? 'top'">
@@ -577,10 +583,12 @@ function onKey(e) {
           </template>
         </nav>
         <div class="n-ltitle">
-          <button v-if="stack" ref="sideBtn" class="ib nb-side-btn" aria-label="Folders" :aria-expanded="drawer" data-tip="Folders" @click="drawer = true"><Icon name="sidebar" :size="20" /></button>
+          <button v-if="stack && browse && inFolder" class="ib nb-side-btn" :aria-label="`Back to ${folderName(parentOf(inFolder)) ?? 'Notes'}`" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="20" class="flip" /></button>
+          <button v-else-if="stack" ref="sideBtn" class="ib nb-side-btn" aria-label="Folders" :aria-expanded="drawer" data-tip="Folders" @click="drawer = true"><Icon name="sidebar" :size="20" /></button>
           <button v-if="slim && !browse" class="nb-pick" aria-haspopup="menu" @click="pickMenu"><h2 dir="auto">{{ boxName }}</h2><Icon name="chevron" :size="16" class="nb-down" /></button>
           <h2 v-else dir="auto">{{ boxName }}</h2>
           <button v-if="inFolder && !stack" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
+          <button v-if="stack" class="ib nb-listmore" :class="{ on: searching }" aria-label="Search notes" :aria-expanded="searching" @click="toggleSearch"><Icon name="search" :size="20" /></button>
           <button v-if="stack" class="ib nb-listmore" :aria-label="`View, sort and more for ${boxName}`" aria-haspopup="menu" @click="listMenu"><Icon name="more" :size="20" /></button>
           <div v-else class="n-ltools nb-new">
             <button class="btn tonal sm" data-tip="New note · N" @click="add()"><Icon name="plus" :size="16" />New note</button>
@@ -589,7 +597,7 @@ function onKey(e) {
             <button v-if="slim || browse" class="ib sm" aria-label="Settings" data-tip="Settings · Ctrl+," @click="emit('settings')"><Icon name="settings" :size="18" /></button>
           </div>
         </div>
-        <label class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
+        <label v-show="!stack || searching" class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
       </div>
       <!-- encrypted notes from another device, and this one doesn't have the key yet -->
       <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
@@ -633,10 +641,7 @@ function onKey(e) {
         <div v-if="!q" class="n-empty-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button v-if="!inFolder" class="btn tonal sm" @click="newFolder(null)"><Icon name="folder" :size="16" />New folder</button></div></div>
       </div>
       <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
-      <div v-if="stack && !solo && !pinnedBox" class="nb-fab" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))">
-        <button class="nb-fab-main" @click="add()"><Icon name="plus" :size="22" /><span>New note</span></button>
-        <button class="nb-fab-more" aria-label="Markdown note, folder or files" aria-haspopup="menu" @click="kinds"><Icon name="chevron" :size="18" class="nb-up" /></button>
-      </div>
+      <button v-if="stack && !solo && !pinnedBox" class="nb-fab" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
     </section>
     </Transition>
 
@@ -681,7 +686,7 @@ function onKey(e) {
             <span v-if="lockOf(note).value !== 'none'" class="nb-chip"><Icon name="lock" :size="12" />Locked</span>
             <span v-else-if="note.enc" class="nb-chip"><Icon name="shield" :size="12" />Encrypted</span>
             <span v-if="note.link" class="nb-chip"><Icon name="linkfile" :size="12" />Linked file</span>
-            <span v-else-if="!noServer()" class="nb-chip"><Icon :name="offlineOf(note).value ? 'download' : 'cloud'" :size="12" />{{ offlineOf(note).value ? "On this device" : "Not on this device" }}</span>
+            <span v-else-if="!noServer() && !offlineOf(note).value" class="nb-chip"><Icon name="cloud" :size="12" />Online only</span>
           </div>
           <textarea v-if="note.type === 'plain' && !preview" ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" spellcheck="true"
                     @input="save({ body: $event.target.value })" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" />
