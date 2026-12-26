@@ -4,7 +4,7 @@
 // server's nickname. Each device still keeps its own copy (localStorage), for when the server can't be reached, and a
 // phone keeps its own view.
 import { watch } from "vue";
-import { call, noServer } from "./server.js";
+import { call, noServer, api, token, deviceId } from "./server.js";
 import { theme } from "./theme.js";
 import { notebook } from "../stores/notebook.js";
 
@@ -28,6 +28,13 @@ function push() {
     try { await call("notebook/prefs", { method: "PUT", body: { prefs: notebook.prefs, from: page } }); lastSent = body; if (JSON.stringify(notebook.prefs) === body) notebook.prefsDirty = false; } catch {}
   }, 1200);
 }
+// (D-26) a change made just before the page closes is sent as it goes, not lost with the timer
+addEventListener("pagehide", () => {
+  if (!timer || !notebook.prefsDirty || noServer() || !notebook.prefs) return;
+  clearTimeout(timer); timer = null;
+  const body = JSON.stringify({ prefs: notebook.prefs, from: page });
+  try { fetch(api("notebook/prefs"), { method: "PUT", keepalive: true, headers: { "content-type": "application/json", ...(token() ? { authorization: "Bearer " + token() } : {}), "x-notes-device": deviceId }, body }); } catch {}
+});
 export function setPref(k, v) {
   if (!notebook.prefs) return;
   notebook.prefs = { ...notebook.prefs, [k]: v };
@@ -52,3 +59,14 @@ watch(() => JSON.stringify(lookOf(theme)), (now) => {
   notebook.prefs = { ...notebook.prefs, look: JSON.parse(now) };
   push();
 });
+
+// The server's name, the same everywhere (top bar, Settings › Account): its nickname, else a short name from its address
+// ("notes" for notes.home.lan:8080, "Server" for a bare IP address) rather than the whole address (D-18, F-8).
+export function serverName(accountName) {
+  const nick = notebook.prefs?.nick;
+  if (nick) return nick;
+  const name = String(accountName ?? "");
+  if (!name || !/^[a-z]+:\/\/|[.:]/i.test(name)) return name || "Server";
+  const h = name.replace(/^[a-z]+:\/\//i, "").split(/[/:]/)[0];
+  return /^\d+\.\d+\.\d+\.\d+$/.test(h) ? "Server" : h.split(".")[0] || "Server";
+}

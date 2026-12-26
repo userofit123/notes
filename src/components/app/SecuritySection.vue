@@ -12,7 +12,7 @@ import { noServer } from "../../core/server.js";
 const has = computed(() => !!notebook.vault);
 const remember = ref(remembers());
 onMounted(bioCheck);
-const AFTER = [[0, "Right away"], [1, "1 minute"], [5, "5 minutes"], [15, "15 minutes"], [60, "1 hour"]];
+const AFTER = [[0, "At once"], [1, "1 min"], [5, "5 min"], [15, "15 min"], [60, "1 hour"]];
 async function setEncrypt(on) { saveSettings({ encrypt: on }); if (on && !(await needKey())) return; relocked((n) => n.enc !== 2 && (encOf(n) === 1) !== (n.enc === 1)); }
 async function setAppLock(on) { if (on && !has.value && !(await setUpPassword())) return; saveSettings({ lock: on ? "app" : "none" }); }
 async function toggleRemember(on) { remember.value = on; await setRemember(on); }
@@ -51,9 +51,9 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
         <input type="checkbox" :checked="notebook.settings.lock === 'app'" @change="setAppLock($event.target.checked)" /></label>
       <div class="srow">
         <span class="lbl"><b>Lock again after</b><small class="wrap">How long Notes, and the folders and notes you've unlocked, stay open once you leave.</small></span>
-        <select class="fld-in sec-sel" :value="notebook.settings.autolock" aria-label="Lock again after" @change="saveSettings({ autolock: Number($event.target.value) })">
-          <option v-for="[v, l] in AFTER" :key="v" :value="v">{{ l }}</option>
-        </select>
+        <div class="seg sec-after" role="radiogroup" aria-label="Lock again after">
+          <button v-for="[v, l] in AFTER" :key="v" role="radio" :class="{ on: notebook.settings.autolock === v }" :aria-checked="notebook.settings.autolock === v" @click="saveSettings({ autolock: v })">{{ l }}</button>
+        </div>
       </div>
       <label v-if="vault.bio.can && has" class="srow tog"><span class="lbl"><b>Unlock with fingerprint</b><small class="wrap">On this phone, instead of typing your Notes password.</small></span>
         <input type="checkbox" :checked="vault.bio.on" @change="$event.target.checked ? turnOnFingerprint() : bioForget()" /></label>

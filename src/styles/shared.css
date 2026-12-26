@@ -158,3 +158,9 @@ html.phone .seg button { font-size: var(--fs-small); }
 .s-row-enter-active { transition: opacity var(--dur-2) var(--ease-out); }
 .s-row-leave-active { transition: opacity var(--dur-1) var(--ease-out); }
 .s-row-enter-from, .s-row-leave-to { opacity: 0; }
+/* D-17: corners follow Settings › Appearance › Corners everywhere: pills only on Round; Soft and Sharp square off
+   buttons, switches of views, search boxes and chips too (the switch's knob track keeps its shape) */
+html[data-rad="soft"], html[data-rad="sharp"] { --r-ctl: var(--r-sm); }
+html[data-rad="soft"] :is(.btn, .ib, .seg, .seg button, .seg.glide::before, .n-search input, .chip, .nb-chip, .nb-here-b, .set-navb, .ctx .ctx-seg, .ctx .ctx-seg button, .nb-fab, .n-count),
+html[data-rad="sharp"] :is(.btn, .ib, .seg, .seg button, .seg.glide::before, .n-search input, .chip, .nb-chip, .nb-here-b, .set-navb, .ctx .ctx-seg, .ctx .ctx-seg button, .nb-fab, .n-count) { border-radius: var(--r-ctl); }
+html[data-rad="soft"] .seg button, html[data-rad="sharp"] .seg button, html[data-rad="soft"] .seg.glide::before, html[data-rad="sharp"] .seg.glide::before { border-radius: max(0px, calc(var(--r-ctl) - 3px)); }

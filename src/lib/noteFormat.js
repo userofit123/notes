@@ -72,7 +72,9 @@ export const documentFormatting = ({ picture = Picture } = {}) => [
   TextStyle, Color, FontFamily, FontSize,
   Highlight.configure({ multicolor: true }),
   TextAlign.configure({ types: ["heading", "paragraph"] }),
-  Subscript, Superscript,
+  // (D-8) Ctrl+, is Settings and Ctrl+. is the app's: sub- and superscript take Ctrl+Shift+, and Ctrl+Shift+.
+  Subscript.extend({ addKeyboardShortcuts() { return { "Mod-Shift-,": () => this.editor.commands.toggleSubscript() }; } }),
+  Superscript.extend({ addKeyboardShortcuts() { return { "Mod-Shift-.": () => this.editor.commands.toggleSuperscript() }; } }),
 ];
 
 // Is this text HTML (a rich note written as a document), or Markdown (a Markdown note, or a rich note from before)?

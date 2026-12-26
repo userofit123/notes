@@ -3,7 +3,7 @@ import { ref, nextTick } from "vue";
 import { session, call, plainHttp } from "../../core/server.js";
 import { signOut } from "../../core/session.js";
 import { accounts, inApp, isLocalApp, canAddLocal, thisDevice, addLocal, addServer, switchTo, removeAccount, renameAccount, activeAccount } from "../../core/accounts.js";
-import { setPref } from "../../core/prefs.js";
+import { setPref, serverName } from "../../core/prefs.js";
 import { notebook } from "../../stores/notebook.js";
 import { askText } from "../../core/ask.js";
 import { ask } from "../../core/ask.js";
@@ -61,7 +61,7 @@ const canPassword = () => session.status === "in" && session.via === "password" 
         <section v-if="session.status === 'in' && !isLocalApp()" class="set-sec" aria-labelledby="set-acc">
           <h3 id="set-acc">Your account</h3>
           <p class="set-who"><Icon name="user" :size="18" /><span>Signed in as <b dir="auto">{{ session.user?.name }}</b></span></p>
-          <p v-if="!inApp" class="set-who"><Icon name="server" :size="18" /><span>This server is called <b dir="auto">{{ notebook.prefs?.nick || "Your server" }}</b></span>
+          <p v-if="!inApp" class="set-who"><Icon name="server" :size="18" /><span>This server is called <b dir="auto">{{ serverName(activeAccount()?.name) }}</b></span>
             <button class="btn ghost sm" @click="nickname(null)"><Icon name="edit" :size="15" />Nickname</button></p>
           <template v-if="canPassword()">
             <button v-if="!pw" class="btn ghost sm" @click="openPw"><Icon name="key" :size="15" />Change password</button>
@@ -81,7 +81,7 @@ const canPassword = () => session.status === "in" && session.via === "password" 
 
 
         <section class="set-sec" aria-labelledby="set-where">
-          <h3 id="set-where">Where your notes are kept</h3>
+          <h3 id="set-where">Where notes live</h3>
           <ul class="set-accts">
             <li v-for="a in accounts.list" :key="a.id" :class="{ on: a.id === accounts.active }">
               <Icon :name="a.kind === 'server' ? 'server' : a.kind === 'local' ? 'desks' : 'file'" :size="18" />

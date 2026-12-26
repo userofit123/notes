@@ -150,7 +150,7 @@ async function pickLink() {
           <ul v-if="roots.server.length" class="fb-list">
             <li v-for="r in roots.server" :key="r.name"><button class="fb-row" @click="go('server', r.name, r.name)"><Icon name="folder" :size="18" class="fb-ic" /><span class="fb-n">{{ r.name }}</span><span class="fb-m">{{ r.rw ? "Can save" : "Read only" }}</span><Icon name="chevron" :size="15" /></button></li>
           </ul>
-          <div v-else class="n-empty fb-none"><Icon name="server" :size="26" /><p>No server folders are shared with Notes yet.</p><p class="muted">Whoever runs the server can add some with <code>NOTES_FILES</code> (see the README).</p></div>
+          <div v-else class="n-empty fb-none"><Icon name="server" :size="26" /><p>No server folders are shared with Notes yet.</p><p class="muted">Whoever looks after your server can share some. Until then, files come in from this device.</p></div>
         </template>
         <template v-if="!at && tab === 'device' && roots.device.length">
           <h3 class="fb-h">Folders you've opened</h3>

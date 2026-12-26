@@ -21,7 +21,7 @@ const TABS = [
   { id: "notes", label: "Notes", icon: "file", about: "The defaults for every folder and note. A folder or note can set its own.", parts: ["Defaults", "On this device"] },
   { id: "security", label: "Security", icon: "lock", about: "Encryption, and locking Notes, folders and notes.", parts: ["Encryption", "Notes password", "Locks"] },
   { id: "look", label: "Appearance", icon: "palette", about: "Light or dark, colours, wallpaper and motion.", parts: ["Colours", "Wallpaper", "Surfaces and shapes", "Motion"] },
-  { id: "account", label: "Account", icon: "user", about: "Your sign-in and where your notes are kept.", parts: ["Your account", "Where your notes are kept"] },
+  { id: "account", label: "Account", icon: "user", about: "Your sign-in and where your notes are kept.", parts: ["Your account", "Where notes live"] },
   { id: "backup", label: "Backup", icon: "download", about: "Save every note to a file, put a backup back, or add notes from Markdown files.", parts: ["Everything", "Add notes from files"] },
   { id: "about", label: "About", icon: "info", about: "Notes' version, updates, and where it comes from.", parts: ["Notes", "Updates", "Source and license"] },
 ];

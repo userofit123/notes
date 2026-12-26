@@ -28,7 +28,12 @@ function place(r, x, y, anchor) {
   if (phone()) return { left: 0, top: 0, origin: "50% 100%" }; // a bottom sheet (menu.css): its place is set there
   const M = 8, T = M, B = innerHeight - M;
   if (anchor) {
-    const left = Math.max(M, Math.min(anchor.left + anchor.width / 2 - r.width / 2, innerWidth - r.width - M));
+    // (D-20, D-21) the menu lines up with its button's start edge (its end edge when there's no room that way), so it
+    // stays over the pane the button is in; RTL mirrors it
+    const rtl = document.documentElement.dir === "rtl";
+    const fromStart = rtl ? anchor.right - r.width : anchor.left, fromEnd = rtl ? anchor.left : anchor.right - r.width;
+    const fits = (l) => l >= M && l + r.width <= innerWidth - M;
+    const left = Math.max(M, Math.min(fits(fromStart) ? fromStart : fits(fromEnd) ? fromEnd : fromStart, innerWidth - r.width - M));
     const ox = `${anchor.left + anchor.width / 2 - left}px`;
     if (anchor.bottom + 8 + r.height <= B) return { left, top: anchor.bottom + 8, origin: `${ox} top` };
     if (anchor.top - r.height - 8 >= T) return { left, top: anchor.top - r.height - 8, origin: `${ox} bottom` };
@@ -110,8 +115,10 @@ watch(() => menu.at, () => (armed = false));
 // start outside: the finger that opened the menu with a hold, lifting, isn't one.
 let downOutside = false;
 watch(() => menu.open, () => (downOutside = false));
+// (D-14) a press outside starts the menu's fade at once (the press itself), as Escape does; the click that follows
+// lands on the fading catch, not on what's behind it
 function clickOutside(e) {
-  if (e.target !== e.currentTarget || !downOutside) return;
+  if (e.target !== e.currentTarget || !downOutside || !menu.open) return;
   downOutside = false;
   closeMenu();
 }
@@ -197,7 +204,7 @@ useBack(() => menu.open, closeMenu);
 
 <template>
   <Transition name="menu">
-    <div v-if="menu.open" class="menu-catch" @pointerdown="downOutside = true" @click="clickOutside" @contextmenu.prevent="outsideMenu">
+    <div v-if="menu.open" class="menu-catch" @pointerdown="downOutside = true; $event.target === $event.currentTarget && $event.button === 0 && closeMenu()" @click="clickOutside" @contextmenu.prevent="outsideMenu">
       <div ref="el" :key="menu.at" class="ctx glass-pop" :class="slide && 'ctx-slide-' + slide" :style="{ left: pos.left + 'px', top: pos.top + 'px', '--menu-origin': pos.origin }"
            role="menu" tabindex="-1" aria-orientation="vertical" @pointerdown.stop="armed = true; sheetDown($event)" @pointermove="sheetMove" @pointerup="sheetUp" @pointercancel="sheetUp" @keydown="keys($event, false)">
         <template v-for="(it, n) in inPlace ? [{ label: 'Back', back: true }, '-', ...sub.items] : menu.items" :key="(inPlace ? 's' : '') + n">

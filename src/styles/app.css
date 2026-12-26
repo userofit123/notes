@@ -171,3 +171,5 @@ html.phone .set .set-page-in { animation: set-page-in var(--dur-3) var(--ease-dr
 html.phone .set .set-back-in { animation: set-back-in calc(var(--dur-3) * .85) var(--ease-drawer); }
 @media (prefers-reduced-motion: reduce) { html.phone .set :is(.set-page-in, .set-back-in) { animation: set-fade-in var(--dur-2) var(--ease-out); } }
 @keyframes set-fade-in { from { opacity: 0; } }
+/* D-7: a notice on a computer comes in under the top bar, where it covers none of its buttons */
+html:not(.phone) .toasts { top: calc(var(--st) + 68px); }

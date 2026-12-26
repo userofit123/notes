@@ -13,6 +13,7 @@ export const menu = reactive({ open: false, x: 0, y: 0, items: [], at: 0, anchor
 export function openMenu(e, items, opts = {}) {
   e.preventDefault();
   e.stopPropagation();
+  dispatchEvent(new Event("notes:menu")); // (D-24) a tooltip over the button goes as its menu opens
   const keyboard = opts.keyboard ?? (e.type === "keydown" || (e.type === "click" && e.detail === 0));
   Object.assign(menu, { open: true, x: e.clientX, y: e.clientY, items, at: Date.now(), anchor: opts.at ?? e.at ?? null, keyboard });
 }

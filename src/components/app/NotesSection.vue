@@ -4,12 +4,13 @@ import { noServer } from "../../core/server.js";
 import { notebook, saveSettings } from "../../stores/notebook.js";
 import { desk, setAutostart, setKeepRunning } from "../../core/desktopApp.js";
 import { isDesktopApp } from "../../core/platform.js";
+import { phone } from "../../core/device.js";
 
 // The account's defaults for every folder and note (src/lib/settings.js): a folder or note can set its own. The view is
 // this device's own.
 const TYPES = { rich: "Rich", plain: "Markdown" };
 const SORTS = { edited: "Last edited", created: "Created", name: "Name" };
-const view = ref(localStorage.getItem("notes:view") === "browse" ? "browse" : "panel");
+const view = ref(["browse", "tree"].includes(localStorage.getItem("notes:view")) ? localStorage.getItem("notes:view") : "panel");
 function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dispatchEvent(new CustomEvent("notes:view", { detail: v })); }
 </script>
 
@@ -37,9 +38,10 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
     <h3>On this device</h3>
     <div class="sbox">
       <div class="srow">
-        <span class="lbl"><b>View</b><small class="wrap">Notes in a list, or folders and notes as tiles, one folder at a time, like a file browser.</small></span>
+        <span class="lbl"><b>View</b><small class="wrap">{{ phone ? "Notes in a list, or folders and notes as tiles, one folder at a time, like a file browser." : "Folders and notes in one column (Tree), folders with their notes beside them (Panels), or tiles one folder at a time (Tiles)." }}</small></span>
         <div class="seg" role="radiogroup" aria-label="View">
-          <button role="radio" :class="{ on: view === 'panel' }" :aria-checked="view === 'panel'" @click="setView('panel')">List</button>
+          <button v-if="!phone" role="radio" :class="{ on: view === 'tree' }" :aria-checked="view === 'tree'" @click="setView('tree')">Tree</button>
+          <button role="radio" :class="{ on: view === 'panel' }" :aria-checked="view === 'panel'" @click="setView('panel')">{{ phone ? "List" : "Panels" }}</button>
           <button role="radio" :class="{ on: view === 'browse' }" :aria-checked="view === 'browse'" @click="setView('browse')">Tiles</button>
         </div>
       </div>

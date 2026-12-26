@@ -609,7 +609,7 @@ html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
 .nb.desk .n-list { container: nlist / inline-size; }
 .nb.desk .nb-lhead-d > * { flex-shrink: 0; white-space: nowrap; }
 .nb.desk .nb-lhead-d .nb-lname { flex-shrink: 1; }
-@container nlist (max-width: 330px) {
+@container nlist (max-width: 270px) {
   .nb.desk .nb-lhead-d .nb-sortlbl, .nb.desk .nb-lhead-d .nb-down { display: none; }
   .nb.desk .nb-lhead-d .nb-sortbtn { padding-inline: 8px; }
 }
@@ -777,3 +777,62 @@ html.vt-fade::view-transition-new(root) { animation: nb-vt-in calc(240ms * var(-
 .nb-chip-enter-from, .nb-chip-leave-to { opacity: 0; transform: scale(.95); }
 /* M-24: the words a search found */
 .nb .n-item mark { background: color-mix(in srgb, var(--acc) 26%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+/* ===== desktop QA round 1 (desktop-tasks.md) ===== */
+/* D-2: dialogs and Settings are solid enough in light mode that nothing behind them can be read, and the page dims */
+html:not([data-mode="dark"]) :is(.set, .ask).glass-pop { background: color-mix(in srgb, var(--bg) 96%, transparent); }
+html:not([data-mode="dark"]) :is(.set-catch, .ask-catch) { background: color-mix(in srgb, #000 26%, transparent); }
+html[data-mode="dark"] :is(.set, .ask).glass-pop { background: color-mix(in srgb, var(--bg) 94%, transparent); }
+/* D-4: switching Tree / Panels / Tiles: the note stays in its new column and only fades in there; nothing flies across
+   or is drawn over the tiles (the old pane isn't shown in between) */
+html:not(.vt-side)::view-transition-group(nb-read) { animation: none; }
+html:not(.vt-side)::view-transition-new(nb-read) { animation: nb-vt-in calc(200ms * var(--motion-scale, 1)) var(--ease-out) both; width: 100%; height: 100%; object-fit: none; object-position: left top; }
+/* D-5: a folder's settings panel slides back out as it came (faster); Files fades out as it faded in */
+.nb-fset-leave-active > .nb-fset { transition: translate calc(var(--dur-3) * .7) var(--ease-out), opacity calc(var(--dur-3) * .7) var(--ease-out); }
+.nb-fset-leave-active { transition: opacity calc(var(--dur-3) * .7) var(--ease-out); }
+.nb-fset-leave-to > .nb-fset { translate: 28px 0; opacity: 0; }
+:root[dir=rtl] .nb-fset-leave-to > .nb-fset { translate: -28px 0; }
+.nb-files-leave-active { transition: opacity calc(var(--dur-2) * .7) var(--ease-out); }
+.nb-files-leave-to { opacity: 0; }
+html.phone .nb-files-leave-active > .set { transition: transform calc(var(--dur-3) * .7) var(--ease-drawer); }
+html.phone .nb-files-leave-to > .set { transform: translateY(100%); }
+/* D-6: the steps along the top never overlap or cut mid-letter: each ends in "…" when short of room, the middle ones
+   give way first, then the edit time; and the search box sits in the middle of the window */
+.nb-top { container: nbtop / inline-size; }
+.nb-here { overflow: hidden; }
+.nb-here-b { flex: 0 1 auto; min-width: 2.5em; }
+.nb-here-b:not(.last):not(.top) { flex-shrink: 3; }
+.nb-here-b.last { flex-shrink: 1; min-width: 4em; }
+.nb-here-b.top { flex-shrink: 2; max-width: 18ch; }
+.nb-here-more { min-width: 0; padding: 0 10px; flex: none; }
+.nb-here-sep { flex: none; }
+@container nbtop (max-width: 1280px) { .nb-here-when { display: none; } }
+.nb.desk:not(.float) .nb-top { grid-template-columns: auto minmax(0, 1fr) minmax(200px, 440px) minmax(0, 1fr); }
+.nb.desk:not(.float) .nb-top-acts { justify-self: end; }
+/* (the ☰ and the bar's ends make the middle column sit off-centre: 28px left of the start, half the end's padding) */
+.nb.desk:not(.float) .nb-top-search { translate: -22px 0; }
+html.frameless .nb.desk:not(.float) .nb-top-search { translate: calc((var(--winbtns-w, 0px) + 14px) / 2 - 28px) 0; }
+/* D-10: tree rows: one inset for every highlight, names end in "…", a note's icon in the same column as a folder's */
+.nb .nb-tree { padding-inline: 8px; }
+.nb-tnote > .icon:first-child { width: 17px; flex: none; }
+.nb-tfold .n-bi { width: 17px; display: inline-grid; place-items: center; flex: none; }
+.nb-tnote bdi, .nb-tfold .n-bn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* D-11: in a narrower window the dim behind the folders shows, over the notes */
+.nb.desk.float .nb-scrim { z-index: 45; background: color-mix(in srgb, #000 28%, transparent); }
+.nb.desk.float .n-nav.nb-drawer { z-index: 46; }
+/* D-12: the tab strip comes and goes with a fade; tabs use the room (up to 200px each); a gap before the save state */
+.nb-strip-enter-active { transition: opacity var(--d-m) var(--ease-out); }
+.nb-strip-leave-active { transition: opacity var(--d-s) var(--ease-out); }
+.nb-strip-enter-from, .nb-strip-leave-to { opacity: 0; }
+.nb.desk .n-rbar .nb-tabs { flex: 0 1 auto; min-width: 0; margin-inline-end: 10px; }
+.nb.desk .nb-tab { flex: 0 1 190px; width: 190px; min-width: 110px; max-width: 200px; }
+/* D-13: the list's highlight moves with the note at once (no fade on selection; hover keeps its own) */
+.nb .n-item { transition: transform var(--d-press) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .nb .n-item:not(.on):hover { transition: background-color var(--d-hover) ease, transform var(--d-press) var(--ease-out); } }
+/* D-16: a tile's time and marks sit on its bottom edge, with the same room as at the top */
+.nb-tile:not(.fold) { grid-template-rows: auto 1fr auto; }
+.nb-tile .n-meta { align-self: end; }
+
+/* D-23: a hidden ⋮ shows when it has the keyboard's focus, and its ring hugs it */
+.nb .n-src .n-more:focus-visible, .nb .nb-trow .n-more:focus-visible { opacity: 1; pointer-events: auto; outline-offset: -2px; }
+.nb .n-src:has(.n-more:focus-visible) .n-count, .nb .nb-trow:has(.n-more:focus-visible) .n-count { visibility: hidden; }

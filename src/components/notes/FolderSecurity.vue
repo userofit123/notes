@@ -32,7 +32,7 @@ async function setEncrypt(v) {
       <div v-if="!noServer()" class="srow col">
         <span class="lbl"><b>Encrypt</b><small class="wrap">{{ notebook.vault ? "Encrypted on this device before it reaches the server. Off: the server keeps these notes as they are." : "Make a Notes password to encrypt your notes before they reach the server." }}</small></span>
         <div class="seg wrap" role="radiogroup" aria-label="Encrypt">
-          <button role="radio" :class="{ on: own('encrypt') === null }" :aria-checked="own('encrypt') === null" @click="setEncrypt(null)">{{ up.from === "account" ? "Default" : `Same as ${up.from}` }} · {{ notebook.vault && up.value ? "On" : "Off" }}</button>
+          <button role="radio" :class="{ on: own('encrypt') === null }" :aria-checked="own('encrypt') === null" @click="setEncrypt(null)">{{ up.from === "account" ? "As set for all" : `As ${up.from}` }} ({{ notebook.vault && up.value ? "on" : "off" }})</button>
           <button role="radio" :class="{ on: own('encrypt') === true }" :aria-checked="own('encrypt') === true" @click="setEncrypt(true)">On</button>
           <button role="radio" :class="{ on: own('encrypt') === false }" :aria-checked="own('encrypt') === false" @click="setEncrypt(false)">Off</button>
         </div>

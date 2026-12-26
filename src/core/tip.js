@@ -137,3 +137,4 @@ addEventListener("keydown", (ev) => { if (ev.key === "Escape" && target) hide(tr
 addEventListener("scroll", () => { if (target) hide(true); }, true);
 addEventListener("blur", () => { held = false; hide(true); });
 addEventListener("resize", () => hide(true));
+addEventListener("notes:menu", () => { if (target) hide(true, true); });
