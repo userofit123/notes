@@ -1003,3 +1003,7 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 /* a window just over the narrow size: the search box gives up a little width (it stays centred), so where you are
    reads whole before any of its names is cut */
 .nb.desk:not(.float) .nb-top { grid-template-columns: auto minmax(0, 1fr) minmax(200px, min(440px, calc(100vw - 660px))) minmax(0, 1fr); }
+/* each tile lays out on its own: while its pane is widening, the grid only moves the tiles, not what's inside them */
+.nb-tile-w { contain: layout style; }
+/* rows and tiles off screen aren't laid out (their size is remembered): a pane that's widening only lays out what shows */
+.nb.desk .n-items > li:not(.n-more-row), .nb.desk .nb-tree > li:not(.n-more-row), .nb.desk .nb-tile-w { content-visibility: auto; contain-intrinsic-size: auto 64px; }

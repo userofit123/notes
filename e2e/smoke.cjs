@@ -21,6 +21,15 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   const onServer = (p) => p.evaluate(async () => (await (await fetch("api/notebook")).json()));
   const saved = (p) => p.waitForFunction(() => document.querySelector(".nb-state")?.textContent.trim() === "Saved", null, { timeout: 8000 });
 
+  // rows move when a search filters the list and when it's cleared (they don't snap): the leaving and coming rows
+  // are seen part way through their fade for a few frames
+  const rowMotion = (p) => p.evaluate(() => new Promise((done) => {
+    const seen = new Set(), t0 = performance.now();
+    // (counted only when the row is seen part way: neither fully shown nor gone, so a row that snaps doesn't count)
+    const look = () => { for (const e of document.querySelectorAll(".n-items > li")) for (const c of e.classList) if (/-(leave|enter)-active$/.test(c)) { const o = +getComputedStyle(e).opacity; if (o > 0.05 && o < 0.95) seen.add(c.replace(/^.*-(leave|enter)-active$/, "$1")); }
+      if (performance.now() - t0 < 400) requestAnimationFrame(look); else done([...seen]); };
+    requestAnimationFrame(look);
+  }));
   // ---- a computer ----
   const d = await page({ viewport: { width: 1280, height: 800 } });
   await d.goto(URL); await d.waitForSelector(".nb");
@@ -76,6 +85,10 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.mouse.dblclick(navBox.x + navBox.width / 2, navBox.y + navBox.height - 90); await d.waitForTimeout(300);
   check("a double-click on empty sidebar space asks for a folder name", await d.locator(".ask-catch input").isVisible());
   await d.keyboard.press("Escape"); await d.waitForTimeout(200);
+  await d.locator(".n-nav .n-box", { hasText: "All notes" }).click(); await d.waitForTimeout(400);
+  const filtered = rowMotion(d); await d.locator(".nb-top-search input").fill("Shopping"); const out1 = await filtered;
+  const cleared = rowMotion(d); await d.locator(".nb-top-search input").fill(""); const out2 = await cleared;
+  check("rows move when a search filters and clears the list (computer)", out1.includes("leave") && out2.includes("enter"), { filter: out1, clear: out2 });
   await d.keyboard.press("Control+,");
   check("Settings open", await d.locator(".set").isVisible());
   await shot(d, "desk-settings");
@@ -93,6 +106,11 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   const wide = await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   check("nothing runs off the phone's screen", wide);
   await shot(ph, "phone-folders");
+  await ph.locator(".n-nav.nb-drawer .n-box", { hasText: "All notes" }).tap(); await ph.waitForTimeout(600);
+  await ph.locator("button[aria-label='Search notes']").tap(); await ph.waitForTimeout(400);
+  const pf = rowMotion(ph); await ph.locator(".n-search input").fill("Shopping"); const pOut1 = await pf;
+  const pc = rowMotion(ph); await ph.locator(".n-search input").fill(""); const pOut2 = await pc;
+  check("rows move when a search filters and clears the list (phone)", pOut1.includes("leave") && pOut2.includes("enter"), { filter: pOut1, clear: pOut2 });
 
   await b.close();
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");

@@ -81,9 +81,24 @@ const gliding = ref(false);
 async function glide(change, still = false) {
   if (still || matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "off") return change();
   clearTimeout(animTimer);
+  // (N-4) The new pane's first rows are drawn one frame before the panes move: each pane is held at the width it has
+  // now while the change is drawn, so the heavy frame lands before the motion, and every moving frame is light.
+  const panes = [...(root.value?.querySelectorAll(":scope > :is(.n-nav, .n-list, .n-read)") ?? [])];
+  // (held as drawn now: width, padding and border, so a pane that was hidden stays at no width for that frame)
+  const HOLD = ["padding-inline-start", "padding-inline-end", "border-inline-end-width", "visibility"];
+  const held = panes.map((el) => { const cs = getComputedStyle(el); return [el, el.getBoundingClientRect().width + "px", HOLD.map((k) => cs.getPropertyValue(k))]; });
+  for (const [el, w, v] of held) {
+    el.style.setProperty("transition", "none", "important"); el.style.setProperty("overflow", "hidden", "important");
+    for (const k of ["width", "min-width", "max-width"]) el.style.setProperty(k, w, "important");
+    HOLD.forEach((k, i) => el.style.setProperty(k, v[i], "important"));
+  }
   gliding.value = true;
-  await nextTick(); // (the transition is on before the widths change)
   change();
+  await nextTick();
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  for (const [el] of held) el.style.removeProperty("transition");
+  void root.value?.offsetWidth; // (the transitions are back on before the widths are let go)
+  for (const [el] of held) for (const k of ["width", "min-width", "max-width", "overflow", ...HOLD]) el.style.removeProperty(k);
   // how long the panes' widths take (the motion level and Settings > Animations scale it), then the transitions go
   const nav = root.value?.querySelector(":scope > .n-nav");
   const ms = (parseFloat(nav ? getComputedStyle(nav).transitionDuration : "") || 0.22) * 1000;
@@ -529,9 +544,11 @@ function paged(reset) {
   onUnmounted(() => { seen?.disconnect(); cancelAnimationFrame(raf); });
   return { shown, more, ramp, ramping };
 }
-const rowsPage = paged(() => [boxKey.value, q.value, view.value, listLive.value]);
+// (paged in when a pane appears or a folder opens; never when a search changes the rows of a pane that's showing,
+// so those rows keep their motion)
+const rowsPage = paged(() => [boxKey.value, view.value, listLive.value]);
 const shownRows = rowsPage.shown, moreEl = rowsPage.more, rowsRamping = rowsPage.ramping;
-const tilesPage = paged(() => [boxKey.value, q.value, view.value, listLive.value]);
+const tilesPage = paged(() => [boxKey.value, view.value, listLive.value]);
 const tilesShown = tilesPage.shown, tilesMore = tilesPage.more;
 const noteRows = computed(() => noteRowsAll.value.slice(0, shownRows.value));
 // What a note is, at a glance: small marks after its time (each with words for screen readers)
