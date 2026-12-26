@@ -727,7 +727,7 @@ const here = computed(() => {
 // (D-6) a deep place shows its first and last two steps, with the ones between behind "…"
 // (R1-7) the steps that fit the room the bar gives them: middle steps fold into "…" before any is cut. After each
 // change the steps are measured; while one is cut, one more folds (all before the frame is drawn).
-const hereEl = ref(null), hereW = ref(0), hereFold = ref(0);
+const hereEl = ref(null), hereW = ref(0), hereFold = ref(0), hereNoWhen = ref(false), hereTopIcon = ref(false);
 let hereRo = null;
 const hereShown = computed(() => {
   const all = here.value, n = all.length;
@@ -735,12 +735,16 @@ const hereShown = computed(() => {
   const k = Math.max(1, (n > 4 ? 2 : n - 1) - hereFold.value);
   return [all[0], ...(k < n - 1 ? [{ more: all.slice(1, n - k) }] : []), ...all.slice(n - k)];
 });
-watch([here, hereW], () => { hereFold.value = 0; });
-watch([hereShown, hereW, () => hereEdited.value], () => {
+watch([here, hereW, () => !!hereEdited.value], () => { hereFold.value = 0; hereNoWhen.value = false; hereTopIcon.value = false; });
+watch([hereShown, hereW, () => hereEdited.value, hereNoWhen, hereTopIcon], () => {
   const el = hereEl.value; if (!el) return;
-  const cut = [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some((b) => { const t = b.querySelector("bdi") ?? b; return t.scrollWidth > t.clientWidth + 1; });
+  // cut: a step's name is shortened, or the path runs past its own room (under the search box)
+  const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some((b) => { const t = b.querySelector("bdi") ?? b; return t.scrollWidth > t.clientWidth + 1; });
+  if (!cut) return;
   const steps = here.value.length, k = hereShown.value.filter((c) => !c.more).length - 1;
-  if (cut && steps > 2 && k > 1) hereFold.value++;
+  if (steps > 2 && k > 1) hereFold.value++;
+  else if (hereEdited.value && !hereNoWhen.value) hereNoWhen.value = true; // then the edit time goes, before any name is cut
+  else if (!hereTopIcon.value && steps > 1) hereTopIcon.value = true; // then the server shows as its icon only (its name stays in the tip)
 }, { flush: "post" });
 watch(hereEl, (el) => {
   hereRo?.disconnect();
@@ -843,7 +847,7 @@ addEventListener("notes:prefs", fromServer);
 onUnmounted(() => removeEventListener("notes:prefs", fromServer));
 if (notebook.prefs) fromServer({ detail: notebook.prefs });
 // the list's own small header: how many, and in what order
-const countText = computed(() => { const n = list.value.length, f = browse.value ? subList.value.length : 0; return q.value.trim() ? `${n} found` : [f ? `${f} ${f === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); });
+const countText = computed(() => { if (!notebook.loaded || (notebook.firstPull && !list.value.length)) return ""; const n = list.value.length, f = browse.value ? subList.value.length : 0; return q.value.trim() ? `${n} found` : [f ? `${f} ${f === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); });
 // the list's header: hide the sort's words when the name, the count and the full sort button don't fit together
 const lheadEl = ref(null), lheadTight = ref(false);
 let lheadRo = null, sortWordsW = 0;
@@ -897,10 +901,10 @@ function onKey(e) {
         <template v-for="(c, i) in hereShown" :key="c.id ?? (c.more ? 'more' : 'top')">
           <Icon v-if="i" name="chevron" :size="14" class="nb-here-sep" />
           <button v-if="c.more" class="nb-here-b nb-here-more" :aria-label="`${c.more.length} more folders`" aria-haspopup="menu" @click="openMenu($event, c.more.map((m) => ({ label: m.name, icon: 'folder', run: () => pick(m.id) })), { at: $event.currentTarget.getBoundingClientRect() })">…</button>
-          <button v-else class="nb-here-b" :class="{ last: i === hereShown.length - 1, top: c.top }" :aria-current="i === hereShown.length - 1 && !note ? 'page' : undefined" :data-tip="c.top ? (noServer() ? 'All your notes' : 'All your notes · right-click to nickname this server') : undefined" @click="c.top && browse ? pick(null) : pick(c.id)" @contextmenu.prevent="c.top && topMenu($event)">
+          <button v-else class="nb-here-b" :class="{ last: i === hereShown.length - 1, top: c.top, ico: c.top && hereTopIcon && i !== hereShown.length - 1 }" :aria-label="c.top && hereTopIcon ? c.name : undefined" :aria-current="i === hereShown.length - 1 && !note ? 'page' : undefined" :data-tip="c.top ? (noServer() ? 'All your notes' : 'All your notes · right-click to nickname this server') : undefined" @click="c.top && browse ? pick(null) : pick(c.id)" @contextmenu.prevent="c.top && topMenu($event)">
             <Icon v-if="c.top" :name="noServer() ? 'devices' : 'server'" :size="15" /><bdi>{{ c.name }}</bdi></button>
         </template>
-        <span v-if="hereEdited" class="nb-here-when">· {{ hereEdited }}</span>
+        <span v-if="hereEdited && !hereNoWhen" class="nb-here-when">· {{ hereEdited }}</span>
       </nav>
       <label class="n-search nb-top-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /><kbd aria-hidden="true">{{ MOD }} K</kbd></label>
       <div class="nb-top-acts">

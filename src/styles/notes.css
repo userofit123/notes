@@ -856,3 +856,8 @@ html.frameless .nb.desk:not(.float) .nb-top-search { translate: calc((var(--winb
 /* R1-7: the sort's words go before the list's name is cut (tight is set when the name would not fit with them) */
 .nb.desk .nb-lhead-d.tight .nb-sortlbl, .nb.desk .nb-lhead-d.tight .nb-down { display: none; }
 .nb.desk .nb-lhead-d.tight .nb-sortbtn { padding-inline: 8px; }
+/* R1-7 round 2: the path stops short of the search box (which sits 22px left of its column to centre on the window) */
+.nb.desk:not(.float) .nb-here { margin-inline-end: 30px; }
+html.frameless .nb.desk:not(.float) .nb-here { margin-inline-end: max(8px, calc(36px - (var(--winbtns-w, 0px) + 14px) / 2)); }
+.nb-here-b.ico { min-width: 0; flex: none; padding-inline: 7px; }
+.nb-here-b.ico bdi { display: none; }
