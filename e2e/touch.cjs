@@ -86,14 +86,14 @@ async function seed() {
     check(`${tag}: the list's buttons can be tapped`, !(await buttons(p, ".n-lhead", 40)).length, await buttons(p, ".n-lhead", 40));
     await shot(p, `touch-${tag}-list`);
     // a note: its bar, nothing under its title, no formatting bar until the keyboard opens
-    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap(); await sleep(900);
+    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
     check(`${tag}: the note bar's buttons are full size and clear`, !(await buttons(p, ".n-rbar", 40)).length, await buttons(p, ".n-rbar", 40));
     const under = await p.evaluate(() => { const t = document.querySelector(".n-read .nb-title"); const n = t?.nextElementSibling; return n ? n.className : "none"; });
     check(`${tag}: nothing sits under the note's title`, /nb-edit/.test(under), under);
     const barShown = () => p.evaluate(() => { const t = document.querySelector(".nb-tools"); return !!(t && t.getClientRects().length && getComputedStyle(t).display !== "none"); });
     check(`${tag}: no formatting bar while the keyboard is closed`, !(await barShown()));
     // the keyboard opens (as the Android app reports it): the bar shows on it; typing at the end stays above it
-    await p.locator(".n-read .nb-body p").last().tap(); await sleep(300);
+    await p.locator(".n-read .nb-body p").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(300);
     await p.setViewportSize({ width: w, height: Math.round(h * 0.6) });
     await p.evaluate(() => window.notesKeyboard?.(true)); await sleep(500);
     check(`${tag}: the formatting bar shows while the keyboard is open`, await barShown());
@@ -106,39 +106,51 @@ async function seed() {
     await p.evaluate(() => { window.notesKeyboard?.(false); document.activeElement?.blur(); }); await p.setViewportSize({ width: w, height: h }); await sleep(600);
     check(`${tag}: the formatting bar goes with the keyboard`, !(await barShown()));
     // Copy note
-    await p.locator(".n-rbar [aria-label='Copy note']").tap(); await sleep(300);
+    await p.locator(".n-rbar [aria-label='Copy note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(300);
     const clip = await p.evaluate(() => navigator.clipboard.readText().catch(() => "")).catch(() => "");
     check(`${tag}: Copy note copies the title and the note`, clip.startsWith("Long note\n\n") && clip.includes("Line 80"), clip.slice(0, 60));
     // the note's menu sheet: its buttons, and a submenu
-    await p.locator(".n-rbar [aria-label='More for this note']").tap(); await sleep(500);
+    await p.locator(".n-rbar [aria-label='More for this note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
     check(`${tag}: the note's menu has Details and Copy note`, (await p.locator(".ctx [role=menuitem]", { hasText: "Details" }).count()) > 0 && (await p.locator(".ctx [role=menuitem]", { hasText: "Copy note" }).count()) > 0);
     const mb = await buttons(p, ".ctx", 0);
     check(`${tag}: the menu's rows can be tapped`, !mb.length, mb);
-    await p.locator(".ctx [role=menuitem]", { hasText: "Details" }).first().tap(); await sleep(500);
+    await p.locator(".ctx [role=menuitem]", { hasText: "Details" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
     check(`${tag}: Details opens as a sheet`, (await p.locator(".nb-detpop.sheet").count()) === 1);
     await shot(p, `touch-${tag}-details`);
-    await p.locator(".nb-detpop [aria-label='Close the details']").tap(); await sleep(400);
+    await p.locator(".nb-detpop [aria-label='Close the details']").tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
     // Back from the note, then Back from a folder goes to All notes (not out of the app)
     await p.goBack().catch(() => {}); await sleep(700);
-    await p.locator(".nb-side-btn").tap(); await sleep(600);
-    await p.locator(".n-nav button", { hasText: "Work" }).first().tap(); await sleep(700);
+    await p.locator(".nb-side-btn").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    await p.locator(".n-nav button", { hasText: "Work" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+    const inWork = /Work/.test(await p.locator(".n-lhead").innerText().catch(() => ""));
     await p.goBack().catch(() => {}); await sleep(700);
-    check(`${tag}: Back in a folder goes to All notes`, p.url().startsWith(URL) && /All notes/.test(await p.locator(".n-lhead").innerText()), p.url());
+    const head = await p.locator(".n-lhead").innerText().catch(() => "");
+    check(`${tag}: Back in a folder goes to All notes`, inWork && p.url().startsWith(URL) && /All notes/.test(head), { inWork, url: p.url(), head: head.slice(0, 40) });
     // every Settings page scrolls with a finger, all the way to its last control
-    await p.locator(".nb-side-btn").tap(); await sleep(600);
-    await p.locator(".n-nav button", { hasText: "Settings" }).last().tap(); await sleep(700);
+    await p.locator(".nb-side-btn").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    await p.locator(".n-nav button", { hasText: "Settings" }).last().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
     const pages = await p.locator(".set-row").allInnerTexts();
     for (let k = 0; k < pages.length; k++) {
       const label = pages[k].split("\n")[0];
-      await p.locator(".set-row").nth(k).tap(); await sleep(600);
+      await p.locator(".set-row").nth(k).tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
       const s0 = await scrollOf(p, ".set-body");
       let s = s0;
       for (let n = 0; n < 12 && s && s.room > 4 && s.top < s.room - 2; n++) { await swipe(p, cdp, w / 2, h * 0.8, h * 0.25); s = await scrollOf(p, ".set-body"); }
-      check(`${tag}: Settings › ${label} scrolls to its end with a finger`, !s0 || s0.room <= 4 || s.top >= s.room - 2, s);
+      // the page's last control is in sight on the sheet, and nothing is on top of it (a page that grew as tall as its
+      // content and couldn't scroll left its end hidden below the sheet: M-33)
+      const end = await p.evaluate(() => {
+        const sheet = document.querySelector(".set").getBoundingClientRect(), body = document.querySelector(".set-body");
+        const all = [...body.querySelectorAll(".srow, button, input, select, a[href]")].filter((e) => e.getClientRects().length);
+        const last = all.at(-1); if (!last) return { ok: true };
+        const r = last.getBoundingClientRect(), bottom = Math.min(innerHeight, sheet.bottom);
+        const hit = document.elementFromPoint(r.left + Math.min(20, r.width / 2), Math.min(bottom - 2, r.top + r.height / 2));
+        return { ok: r.bottom <= bottom + 1 && r.top >= sheet.top && !!hit && (last.contains(hit) || hit.contains(last)), last: Math.round(r.bottom), sheet: Math.round(bottom) };
+      });
+      check(`${tag}: Settings › ${label} scrolls to its end with a finger`, end.ok, { ...end, scroll: s });
       const sb = await buttons(p, ".set-head", 40);
       check(`${tag}: Settings › ${label}: its top buttons are full size`, !sb.length, sb);
       await shot(p, `touch-${tag}-set-${k}`);
-      await p.locator(".set-back").tap(); await sleep(600);
+      await p.locator(".set-back").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     }
     await c.close();
   }
@@ -150,15 +162,15 @@ async function seed() {
     const look = (p) => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--acc").trim());
     const before = await look(d.p);
     const serverBefore = await (await fetch(URL + "api/notebook")).json();
-    await a.p.locator(".nb-side-btn").tap(); await sleep(600);
-    await a.p.locator(".n-nav button", { hasText: "Settings" }).last().tap(); await sleep(700);
-    await a.p.locator(".set-row", { hasText: "Appearance" }).tap(); await sleep(600);
+    await a.p.locator(".nb-side-btn").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    await a.p.locator(".n-nav button", { hasText: "Settings" }).last().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+    await a.p.locator(".set-row", { hasText: "Appearance" }).tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     const sets = a.p.locator(".set-body .atms .atm:not(.on)");
-    if (await sets.count()) { await sets.nth(1).scrollIntoViewIfNeeded(); await sets.nth(1).tap(); }
+    if (await sets.count()) { await sets.nth(1).scrollIntoViewIfNeeded(); await sets.nth(1).tap({ timeout: 3000 }).catch(() => {}); }
     await sleep(300);
-    await a.p.locator(".set-back").tap(); await sleep(500);
-    await a.p.locator(".set-row", { hasText: "Notes" }).first().tap(); await sleep(500);
-    await a.p.locator(".set-body [role=radio]", { hasText: "Name" }).first().tap(); await sleep(1500);
+    await a.p.locator(".set-back").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await a.p.locator(".set-row", { hasText: "Notes" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await a.p.locator(".set-body [role=radio]", { hasText: "Name" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(1500);
     const changedHere = await look(a.p);
     await d.p.reload(); await d.p.waitForSelector(".nb"); await sleep(1500);
     check("a colour set chosen on the phone changes the phone", changedHere !== before, [before, changedHere]);
@@ -172,7 +184,7 @@ async function seed() {
   for (const w of [1024, 1280, 1440, 1920]) {
     const { c, p } = await ctx({ viewport: { width: w, height: 860 } });
     check(`${w}: the top bar's buttons are clear`, !(await buttons(p, ".nb-top", 0)).length, await buttons(p, ".nb-top", 0));
-    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().click(); await sleep(800);
+    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().click({ timeout: 3000 }).catch(() => {}); await sleep(800);
     for (const withDetails of [false, true]) {
       if (withDetails) { await p.keyboard.press("Control+."); await sleep(600); }
       const g = await p.evaluate(() => {
