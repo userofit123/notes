@@ -939,7 +939,6 @@ html[data-rad=soft] .nb-top .nb-newbtn, html[data-rad=sharp] .nb-top .nb-newbtn 
 .nb.desk .nb-lhead-d .nb-viewseg-x button { width: 30px; height: 26px; }
 .nb-xsep { flex: none; width: 1px; height: 18px; margin-inline: 4px; background: var(--ol); }
 .nb.desk .nb-lhead-d .ib.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
-@container nlist (max-width: 420px) { .nb.desk.browse .nb-lhead-d .nb-count { display: none; } }
 /* the tree's Pinned: a small heading that opens and closes its notes (not a folder: nothing drops on it), and a line
    between it and the folders */
 .nb-tpin { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: var(--r-sm); background: none;
@@ -961,9 +960,6 @@ body:has(.nb-navsize.on) { cursor: col-resize; user-select: none; }
 html:not(.phone) .toast { padding: 8px 8px 8px 12px; gap: 10px; min-height: 0; }
 html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 /* the explorer's row beside an open note is narrow: the folder's name keeps a few letters at least, the count goes first */
-.nb.desk .nb-lhead-d .nb-lname { min-width: min(9ch, 40%); }
-.nb.desk .nb-lhead-d .nb-count { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-@container nlist (max-width: 480px) { .nb.desk.browse .nb-lhead-d .nb-count { display: none; } }
 /* the explorer's row: roomy (filling the window), every button shows; narrow (beside a note), New folder, the folder's
    own menu, Files and Settings go into one ⋮ */
 .nb.desk .nb-lhead-d .nb-xmore { display: none; }
@@ -972,3 +968,9 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
   .nb.desk.browse .nb-lhead-d :is(.nb-xsep, .nb-xsep ~ .ib, .nb-fmore, .nb-ladd + .ib) { display: none; }
 }
 .nb.desk .nb-lhead-d .nb-xmore { color: var(--tx2); opacity: 1; }
+/* the list's header: the count sits right after the name and is never cut; short of room, it goes (tighter) */
+.nb.desk .nb-lhead-d .nb-count { flex: none; white-space: nowrap; }
+.nb.desk .nb-lhead-d.tighter .nb-count { display: none; }
+/* the tree's Pinned: its arrow at the end, in the same column as the folders' arrows */
+.nb-tpin { gap: 8px; }
+.nb-tpin .nb-tchev { width: 13px; flex: none; }

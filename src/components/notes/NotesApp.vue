@@ -225,7 +225,7 @@ const canHold = (id) => roomInside(folders.value, id);
 const pathName = (id) => (folderOf(id) ? chainUp(id).map((x) => folderName(x)).join(" › ") : null);
 const inFolder = computed(() => (win.nbox.kind === "folder" && folderOf(win.nbox.id) ? win.nbox.id : null));
 const pinnedBox = computed(() => win.nbox.kind === "pinned");
-const boxName = computed(() => folderName(inFolder.value) ?? (pinnedBox.value ? "Pinned" : "All notes"));
+const boxName = computed(() => folderName(inFolder.value) ?? (pinnedBox.value ? "Pinned" : browse.value ? whereName.value : "All notes"));
 // (D-9) one place lit in the sidebar at a time: All notes isn't, while Files is open or a note is lit in the tree
 const allLit = computed(() => !inFolder.value && !pinnedBox.value && !browsing.value && !(tree.value && note.value));
 // the path along the top of the browser: Notes › Work › Clients
@@ -1084,22 +1084,18 @@ if (notebook.prefs) fromServer({ detail: notebook.prefs });
 // the list's own small header: how many, and in what order
 const countText = computed(() => { if (!notebook.loaded || (notebook.firstPull && !list.value.length)) return ""; const n = list.value.length, f = subList.value.length; return q.value.trim() ? `${n} found` : [f ? `${f} ${f === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); });
 // the list's header: hide the sort's words when the name, the count and the full sort button don't fit together
-const lheadEl = ref(null), lheadTight = ref(false);
-let lheadRo = null, sortWordsW = 0;
-function fitLhead() {
+// (R2) What gives way in the list's header when it's short of room, one step at a time, measured before the frame is
+// drawn: first the sort's words, then the count (never shown cut off), and only then is the name cut.
+const lheadEl = ref(null), lheadLevel = ref(0), lheadW = ref(0);
+let lheadRo = null;
+const lheadTight = computed(() => lheadLevel.value >= 1);
+watch([lheadW, () => boxName.value, () => !!q.value.trim(), () => countText.value, () => sortBy.value, () => view.value], () => { lheadLevel.value = 0; });
+watch([lheadLevel, lheadW, () => boxName.value, () => countText.value, () => view.value], () => {
   const el = lheadEl.value; if (!el) return;
-  const lbl = el.querySelector(".nb-sortlbl"), down = el.querySelector(".nb-down"), name = el.querySelector(".nb-lname");
-  if (!name) return;
-  if (lbl && getComputedStyle(lbl).display !== "none") sortWordsW = lbl.offsetWidth + (down?.offsetWidth ?? 0) + 10;
-  const cs = getComputedStyle(el), gap = parseFloat(cs.columnGap) || 8;
-  const kids = [...el.children].filter((k) => !k.classList.contains("grow") && k !== name);
-  let need = name.scrollWidth + parseFloat(cs.paddingInlineStart) + parseFloat(cs.paddingInlineEnd) + gap * kids.length;
-  for (const k of kids) need += k.offsetWidth;
-  if (!lheadTight.value) { if (isCut(name) || el.scrollWidth > el.clientWidth + 1) lheadTight.value = true; return; }
-  if (need + sortWordsW + 16 <= el.clientWidth) { lheadTight.value = false; nextTick(fitLhead); }
-}
-watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(() => fitLhead()); lheadRo.observe(el); } });
-watch(() => [boxName.value, q.value.trim() ? 1 : 0, countText.value, sortBy.value], () => nextTick(fitLhead));
+  const over = el.scrollWidth > el.clientWidth + 1 || isCut(el.querySelector(".nb-lname")) || isCut(el.querySelector(".nb-count"));
+  if (over && lheadLevel.value < 2) lheadLevel.value++;
+}, { flush: "post" });
+watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(([e]) => { lheadW.value = Math.round(e.contentRect.width); }); lheadRo.observe(el); } });
 onUnmounted(() => lheadRo?.disconnect());
 const VIEWS = [["tree", "list", "Tree: folders with their notes, in one column"], ["panel", "sidebar", "Panels: folders, then their notes beside them"], ["browse", "grid", "Explorer: folders and notes as tiles, one folder at a time"]];
 const sortMenu = (e) => openMenu(e, Object.entries(sortLabel).map(([k, l]) => ({ label: l, icon: sortBy.value === k ? "check" : "blank",
@@ -1179,7 +1175,7 @@ function onKey(e) {
       <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" role="tree" aria-label="Folders and notes">
         <li v-for="r in treeRows" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
           <button v-if="r.k === 'p'" class="nb-tpin" role="treeitem" :aria-level="1" :aria-expanded="r.open" :aria-label="`Pinned notes, ${pinnedCount}`" @click="treeToggle('pinned')">
-            <Icon name="chevron" :size="12" class="nb-tchev" :class="{ open: r.open }" /><span>Pinned</span><span class="nb-tpin-n">{{ pinnedCount }}</span>
+            <span>Pinned</span><span class="nb-tpin-n">{{ pinnedCount }}</span><Icon name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
           </button>
           <div v-else-if="r.k === 's'" class="nb-tsep" role="presentation" />
           <div v-else-if="r.k === 'f'" :data-fid="r.f.id" class="nb-trow" :class="[{ on: inFolder === r.f.id && !note && !browsing, flash: flashed === r.f.id }, rowCls(r.f.id)]" v-bind="dropProps(r.f.id, true)" @contextmenu="folderMenu($event, r.f)">
@@ -1232,7 +1228,7 @@ function onKey(e) {
       <div v-if="stack" class="nb-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <div ref="pullBody" class="nb-pullbody" :style="bodyShift">
       <!-- a computer: the list's own row, plain text with its buttons: what it is, how many, the order, the folder's menu -->
-      <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadTight }">
+      <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadLevel >= 1, tighter: lheadLevel >= 2 }">
         <!-- the explorer is the whole sidebar: its own row has the view switch, a way up, and (at its end) Files and Settings -->
         <div v-if="browse" class="seg nb-viewseg nb-viewseg-x" role="radiogroup" aria-label="Sidebar">
           <button v-for="[v, ic, tip] in VIEWS" :key="v" role="radio" :class="{ on: view === v }" :aria-checked="view === v" :aria-label="tip.split(':')[0]" :data-tip="tip" @click="switchView(v)"><Icon :name="ic" :size="15" /></button>
