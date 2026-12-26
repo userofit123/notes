@@ -202,11 +202,11 @@ async function pickLink() {
 .fb-way > header span, .fb-act span { display: grid; gap: 2px; min-width: 0; }
 .fb-way > header small { color: var(--tx2); font-size: var(--fs-label); line-height: 1.4; text-wrap: pretty; }
 .fb-act { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 10px; border: 0; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 7%, transparent); color: inherit; font: inherit; text-align: start; cursor: pointer;
-  transition: background-color var(--d-hover, 120ms) ease, transform 160ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)); }
+  transition: background-color var(--d-hover, 120ms) ease, transform var(--d-press) var(--ease-out); }
 .fb-act > .icon:first-child { flex: none; color: var(--acc); }
 .fb-act span { flex: 1; }
 .fb-act small { color: var(--tx2); font-size: var(--fs-label); line-height: 1.35; }
-.fb-act .fb-go { flex: none; color: var(--tx2); transition: translate 160ms var(--ease-out, ease-out); }
+.fb-act .fb-go { flex: none; color: var(--tx2); transition: translate var(--d-s) var(--ease-out); }
 .fb-act:active:not(:disabled) { transform: scale(0.98); }
 .fb-act:disabled { opacity: 0.55; cursor: default; }
 .fb-act.solo { border: var(--card-bd); background: var(--card); box-shadow: var(--card-sh); }
@@ -220,14 +220,14 @@ async function pickLink() {
 .fb-busy { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 10%, transparent); }
 .fb-busy span:not(.fb-spin, .fb-bar) { display: grid; gap: 2px; }
 .fb-busy small { color: var(--tx2); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
-.fb-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--acc) 30%, transparent); border-top-color: var(--acc); animation: fb-spin 700ms linear infinite; }
+.fb-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--acc) 30%, transparent); border-top-color: var(--acc); animation: fb-spin 700ms linear infinite; /* (a spinner keeps turning whatever the setting: it says work is going on) */ }
 .fb-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--acc) 18%, transparent); overflow: hidden; }
-.fb-bar i { display: block; height: 100%; background: var(--acc); transform-origin: left; transition: transform 200ms var(--ease-out, ease-out); }
+.fb-bar i { display: block; height: 100%; background: var(--acc); transform-origin: left; transition: transform var(--d-m) var(--ease-out); }
 :root[dir=rtl] .fb-bar i { transform-origin: right; }
 @keyframes fb-spin { to { rotate: 360deg; } }
 @media (prefers-reduced-motion: reduce) { .fb-spin { animation-duration: 2s; } .fb-act, .fb-act .fb-go, .fb-bar i { transition: none; } }
 .fb-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.fb-row { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--d-hover, 120ms) ease, transform 160ms var(--ease-out, ease-out); }
+.fb-row { width: 100%; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 8px 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--d-hover, 120ms) ease, transform var(--d-press) var(--ease-out); }
 .fb-row:active:not(:disabled) { transform: scale(0.985); }
 .fb-row.file { cursor: default; }
 @media (hover: hover) and (pointer: fine) { .fb-row:hover { background: var(--hover); } }

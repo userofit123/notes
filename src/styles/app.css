@@ -152,3 +152,15 @@ html.frameless .toasts * { -webkit-app-region: no-drag; }
 .crash { position: fixed; inset-inline: 16px; top: 50%; translate: 0 -50%; z-index: var(--z-ask); max-width: 420px; margin-inline: auto; display: grid; gap: 10px; padding: 16px; border-radius: var(--r-md); color: var(--tx); }
 .crash code { font-size: var(--fs-small); color: var(--tx2); overflow-wrap: anywhere; }
 .crash-acts { display: flex; justify-content: flex-end; gap: 8px; }
+/* F-10: Settings comes and goes: the dim fades, the window grows from 96% (a phone: slides up as a sheet); it leaves
+   faster than it came. (Transition name "set", App.vue) */
+.set-enter-active { transition: opacity var(--dur-2) var(--ease-out); }
+.set-leave-active { transition: opacity calc(var(--dur-2) * .7) var(--ease-out); }
+.set-enter-active > .set { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.set-leave-active > .set { transition: opacity calc(var(--dur-2) * .7) var(--ease-out), transform calc(var(--dur-2) * .7) var(--ease-out); }
+.set-enter-from, .set-leave-to { opacity: 0; }
+.set-enter-from > .set, .set-leave-to > .set { opacity: 0; transform: scale(var(--zoom, .96)); }
+html.phone .set-enter-active > .set { transition: transform var(--dur-3) var(--ease-drawer); }
+html.phone .set-leave-active > .set { transition: transform calc(var(--dur-3) * .7) var(--ease-drawer); }
+html.phone .set-enter-from > .set, html.phone .set-leave-to > .set { opacity: 1; transform: translateY(100%); }
+@media (prefers-reduced-motion: reduce) { .set-enter-from > .set, .set-leave-to > .set, html.phone .set-enter-from > .set, html.phone .set-leave-to > .set { transform: none; opacity: 0; } }

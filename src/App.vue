@@ -82,7 +82,7 @@ onUnmounted(() => removeEventListener("keydown", down));
       <code>{{ crash }}</code>
       <div class="crash-acts"><button type="button" class="btn ghost sm" @click="copyCrash">Copy details</button><button type="button" class="btn filled sm" @click="restart">Start again</button></div>
     </div>
-    <SettingsPage v-if="settings !== null" :tab="settings" @close="closeSettings" />
+    <Transition name="set"><SettingsPage v-if="settings !== null" :tab="settings" @close="closeSettings" /></Transition>
   </div>
   <LockScreen v-if="vault.appLocked && session.status !== 'unknown' && !gated() && !choosing()" />
   <RecoveryCode />

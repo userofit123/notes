@@ -71,8 +71,20 @@ const float = computed(() => desk.value && width.value < 1200);
 const overlay = computed(() => stack.value || float.value);
 const SIDE = "notes:side";
 const sideHidden = ref(localStorage.getItem(SIDE) === "hidden");
-function toggleSide() {
+function toggleSide(e) {
   if (overlay.value) { drawer.value = !drawer.value; return; }
+  // from the button: the sidebar slides and the panes glide (a keyboard shortcut stays instant)
+  const still = !e?.type || e.type === "keydown" || matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "off";
+  if (!still && document.startViewTransition) {
+    const h = document.documentElement;
+    h.classList.add("vt-side");
+    const t = document.startViewTransition(async () => { flipSide(); await nextTick(); });
+    t.finished.finally(() => h.classList.remove("vt-side"));
+    return;
+  }
+  flipSide();
+}
+function flipSide() {
   sideHidden.value = !sideHidden.value; localStorage.setItem(SIDE, sideHidden.value ? "hidden" : "shown");
   if (!phone.value) setPref("side", sideHidden.value ? "hidden" : "shown");
 }
@@ -183,6 +195,10 @@ function folderRows(skipClosed) {
   return out;
 }
 const navRows = computed(() => folderRows(true));
+// Motion for rows coming and going (a search, a folder opened in the tree): FLIP, short; none for very long lists,
+// where measuring every row would cost more than it shows
+const boxKey = computed(() => (win.nbox?.kind ?? "all") + ":" + (win.nbox?.id ?? ""));
+const rowMotion = computed(() => (list.value.length + subList.value.length > 150 ? "" : "nbl"));
 const colorOf = (f) => (Number.isInteger(f?.set?.color) ? `var(--fc${f.set.color})` : null);
 // Folders opened or closed in the side (which top folders show their subfolders), this device's own
 const CLOSED = "notes:closed";
@@ -309,6 +325,9 @@ const sections = computed(() => {
   // (a folder with folders in it: its folders, then "Notes", so the two read as their own sections)
   return pin.length ? [{ head: "Pinned", notes: pin }, { head: "Notes", notes: rest }].filter((x) => x.notes.length) : [{ head: subList.value.length && rest.length ? "Notes" : null, notes: rest }];
 });
+// the sections as one flat list of rows, each with a key that stays the same whichever section it's in, so a search
+// moves rows rather than replacing them (TransitionGroup)
+const noteRows = computed(() => sections.value.flatMap((sec) => [...(sec.head ? [{ key: "h-" + sec.head, head: sec.head }] : []), ...sec.notes.map((n) => ({ key: n.id, n }))]));
 // What a note is, at a glance: small marks after its time (each with words for screen readers)
 function marks(n) {
   const out = [];
@@ -744,7 +763,7 @@ function deskKeys(e) {
   if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || !root.value?.offsetParent) return;
   if (document.querySelector(".menu-catch, .set-catch, .ask-catch")) return;
   if (e.key === "k" || e.key === "K") { e.preventDefault(); searchEl.value?.focus(); searchEl.value?.select(); }
-  else if (e.key === "\\") { e.preventDefault(); toggleSide(); }
+  else if (e.key === "\\") { e.preventDefault(); toggleSide(e); }
 }
 onMounted(() => addEventListener("keydown", deskKeys));
 onUnmounted(() => removeEventListener("keydown", deskKeys));
@@ -803,7 +822,7 @@ function onKey(e) {
       </div>
       <div v-if="!stack" class="nb-navsec"><span>Folders</span><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
-      <ul v-if="tree" class="nb-tree" role="tree" aria-label="Folders and notes">
+      <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" role="tree" aria-label="Folders and notes">
         <li v-for="r in treeRows" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
           <div v-if="r.k === 'f'" class="nb-trow" :class="{ on: inFolder === r.f.id && !note, drop: dropAt === r.f.id }" v-bind="dropProps(r.f.id)" @contextmenu="folderMenu($event, r.f)">
             <button class="nb-tfold" role="treeitem" :aria-level="r.lvl + 1" :aria-expanded="r.open" @click="treePick(r.f)">
@@ -818,7 +837,7 @@ function onKey(e) {
           <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @contextmenu="noteMenu($event, r.n)">
             <Icon :name="shut(r.n) ? 'lock' : 'file'" :size="15" /><bdi>{{ titleOf(r.n) }}</bdi><Icon v-if="r.n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="r.n.type === 'plain'" class="nb-mark-t">MD</span></button>
         </li>
-      </ul>
+      </TransitionGroup>
       <template v-for="{ f, lvl } in (tree ? [] : navRows)" :key="f.id">
           <div class="n-src nb-fold" :class="{ sub: lvl }" :style="{ '--lvl': lvl }" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
             <button class="n-box" :class="{ on: inFolder === f.id, drop: dropAt === f.id }" v-bind="dropProps(f.id)" :aria-current="inFolder === f.id ? 'true' : undefined" @click="pick(f.id)">
@@ -886,7 +905,7 @@ function onKey(e) {
             <button v-if="slim || browse" class="ib sm" aria-label="Settings" data-tip="Settings · Ctrl+," @click="emit('settings')"><Icon name="settings" :size="18" /></button>
           </div>
         </div>
-        <label v-if="stack" v-show="searching" class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
+        <Transition name="nb-search"><label v-if="stack && searching" class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label></Transition>
       </div>
       <!-- encrypted notes from another device, and this one doesn't have the key yet -->
       <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
@@ -908,16 +927,16 @@ function onKey(e) {
           </button>
         </div>
       </div>
-      <ul v-else-if="list.length || subList.length" class="n-items">
-        <li v-if="subList.length" class="nb-sechead" role="presentation"><Icon name="folder" :size="13" />Folders</li>
+      <TransitionGroup v-else-if="list.length || subList.length" :key="boxKey" tag="ul" :name="rowMotion" class="n-items">
+        <li v-if="subList.length" key="h-folders" class="nb-sechead" role="presentation"><Icon name="folder" :size="13" />Folders</li>
         <li v-for="f in subList" :key="f.id" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
           <button class="n-item nb-subrow" :class="{ drop: dropAt === f.id }" v-bind="dropProps(f.id)" @click="pick(f.id)">
             <span class="nb-subrow-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-title"><bdi>{{ f.name }}</bdi><Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="n-meta">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span><Icon name="chevron" :size="16" class="n-chev" />
           </button>
         </li>
-        <template v-for="sec in sections" :key="sec.head ?? 'all'">
-        <li v-if="sec.head" class="nb-sechead" role="presentation"><Icon v-if="sec.head === 'Pinned'" name="pin" :size="13" />{{ sec.head }}</li>
-        <li v-for="n in sec.notes" :key="n.id" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
+        <template v-for="r in noteRows" :key="r.key">
+        <li v-if="r.head" class="nb-sechead" role="presentation"><Icon v-if="r.head === 'Pinned'" name="pin" :size="13" />{{ r.head }}</li>
+        <li v-else v-for="n in [r.n]" :key="n.id" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="n-item unread" :class="{ on: !stack && n.id === win.nitem }" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
             <span class="n-title"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span v-if="!n.thin && !shut(n) && snippet(n) && snippet(n) !== nameOf(n)" class="n-sum" dir="auto">{{ snippet(n) }}</span>
@@ -926,7 +945,7 @@ function onKey(e) {
           </button>
         </li>
         </template>
-      </ul>
+      </TransitionGroup>
       <div v-else class="n-empty"><Icon :name="q ? 'search' : 'file'" :size="28" /><p v-if="q">No notes with “{{ q.trim() }}”.</p><p v-else>{{ inFolder ? "This folder is empty." : browse ? "No notes here yet." : "No notes yet." }}</p>
         <div v-if="!q" class="n-empty-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button v-if="!inFolder" class="btn tonal sm" @click="newFolder(null)"><Icon name="folder" :size="16" />New folder</button></div></div>
       </div>
@@ -943,12 +962,12 @@ function onKey(e) {
         <div class="n-rbar">
           <button v-if="stack && !solo" class="s-back" @click="win.nlevel = 1"><Icon name="chevron" :size="18" class="flip" /><span>{{ boxName }}</span></button>
           <!-- a computer: the notes open in tabs, in the note's own bar, when there are two or more -->
-          <div v-if="tabs.length > 1 && desk" class="nb-tabs" role="tablist" aria-label="Open notes">
+          <TransitionGroup v-if="tabs.length > 1 && desk" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
             <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem }" @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="noteMenu($event, noteById(t))">
               <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
               <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
             </div>
-          </div>
+          </TransitionGroup>
           <span v-if="note.link" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
           <span v-else-if="notebook.state === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else class="nb-state" :class="notebook.state" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
@@ -977,7 +996,7 @@ function onKey(e) {
           <p><b>{{ note.link.name }}</b></p><p>{{ linked.state[note.id] === "reading" ? "Opening it…" : linked.why[note.id] || "It opens from where it's kept." }}</p>
           <button v-if="linked.state[note.id] === 'failed'" class="btn tonal sm" @click="openLinked(note.id, { again: true })">Try again</button></div>
         <div v-else-if="note.thin" class="n-empty nb-thin"><Icon name="cloud" :size="28" /><p><b>{{ nameOf(note) }}</b> isn't kept on this device.</p><p>It opens when the server can be reached. To have it here without a connection, turn on Keep offline for it or its folder.</p></div>
-        <div v-else class="nb-page">
+        <div v-else :key="note.id" class="nb-page">
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"
                     @beforeinput="titleKey" @input="onTitle" />
           <div v-if="!desk" class="nb-info"><bdi>{{ folderName(note.folder) ?? "No folder" }}</bdi><span aria-hidden="true">·</span><span>Edited {{ ago(note.at, nowAt) }}</span>

@@ -663,3 +663,53 @@ html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
 .nb-here-b bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nb-here-b:active { transform: scale(0.97); }
 .nb-here-b { transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform 160ms var(--ease-out); }
+
+/* ===== F-10: motion on everything that moves (R: "animations on anything that moves, and CORRECT animations").
+   Entering: ease-out from almost there (opacity plus a few px, never from nothing); leaving ~30% faster; moving
+   across the screen: ease-in-out; all durations from the --d-* tokens, so Settings > Animations (calm, off) and
+   reduced motion apply. ===== */
+/* a note opened beside the list comes in from just below (the phone has its own push) */
+@keyframes nb-page-in { from { opacity: 0; transform: translateY(6px); } }
+.nb.desk .nb-page { animation: nb-page-in var(--d-m) var(--ease-out); }
+/* a folder opened: its list comes in the same way */
+@keyframes nb-list-in { from { opacity: 0; transform: translateY(4px); } }
+.nb.desk .n-list .n-items { animation: nb-list-in var(--d-m) var(--ease-out); }
+/* rows coming and going (a search, a folder opening in the tree): in from 4px above, out faster, the rest slide */
+.nbl-enter-active { transition: opacity var(--d-m) var(--ease-out), transform var(--d-m) var(--ease-out); }
+.nbl-leave-active { transition: opacity var(--d-s) var(--ease-out), transform var(--d-s) var(--ease-out); position: absolute; inset-inline: 0; pointer-events: none; }
+.nbl-enter-from { opacity: 0; transform: translateY(-4px); }
+.nbl-leave-to { opacity: 0; transform: scale(.98); }
+.nbl-move { transition: transform var(--d-m) var(--ease-in-out); }
+.n-items, .nb-tree { position: relative; }
+.n-items .nbl-leave-active { inset-inline: 6px; }
+/* tabs: a new tab grows in from its place, a closed one shrinks away and the others close the gap */
+.nb-tab-enter-active { transition: opacity var(--d-m) var(--ease-out), transform var(--d-m) var(--ease-out); }
+.nb-tab-leave-active { transition: opacity var(--d-s) var(--ease-out), transform var(--d-s) var(--ease-out); position: absolute; pointer-events: none; }
+.nb-tab-enter-from { opacity: 0; transform: translateY(6px); }
+.nb-tab-leave-to { opacity: 0; transform: scale(.94); }
+.nb-tab-move { transition: transform var(--d-m) var(--ease-in-out); }
+.nb-tabs { position: relative; }
+/* the phone's search field opens down from the bar and closes back up */
+.nb-search-enter-active { transition: opacity var(--d-m) var(--ease-out), transform var(--d-m) var(--ease-out), margin-block-end var(--d-m) var(--ease-out); }
+.nb-search-leave-active { transition: opacity var(--d-s) var(--ease-out), transform var(--d-s) var(--ease-out), margin-block-end var(--d-s) var(--ease-out); }
+.nb-search-enter-from, .nb-search-leave-to { opacity: 0; transform: translateY(-8px); margin-block-end: -44px; }
+/* hard-coded times taken out of this round's own additions */
+.nb-here-b { transition: background-color var(--d-hover) ease, color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
+::view-transition-group(nb-read) { animation-duration: calc(220ms * var(--motion-scale, 1)); }
+/* hiding or showing the sidebar from its button: it slides out or in, and the panes beside it glide to their new
+   width (Ctrl+\ stays instant: a keyboard shortcut shouldn't animate) */
+html.vt-side .nb.desk .n-nav { view-transition-name: nb-nav; }
+html.vt-side .nb.desk .n-list { view-transition-name: nb-list; }
+html.vt-side::view-transition-group(nb-list), html.vt-side::view-transition-group(nb-read) { animation-duration: calc(280ms * var(--motion-scale, 1)); animation-timing-function: cubic-bezier(.32, .72, 0, 1); }
+html.vt-side::view-transition-old(nb-list), html.vt-side::view-transition-new(nb-list) { animation: none; width: auto; height: 100%; object-fit: none; object-position: left top; }
+html.vt-side::view-transition-old(nb-list) { display: none; }
+@keyframes nb-nav-out { to { transform: translateX(-100%); opacity: 0; } }
+@keyframes nb-nav-in { from { transform: translateX(-100%); opacity: 0; } }
+html.vt-side::view-transition-old(nb-nav) { animation: nb-nav-out calc(200ms * var(--motion-scale, 1)) var(--ease-out) both; }
+html.vt-side::view-transition-new(nb-nav) { animation: nb-nav-in calc(280ms * var(--motion-scale, 1)) cubic-bezier(.32, .72, 0, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .nb.desk .nb-page, .nb.desk .n-list .n-items { animation-name: nb-fade-in; }
+  .nbl-enter-from, .nbl-leave-to, .nb-tab-enter-from, .nb-tab-leave-to, .nb-search-enter-from, .nb-search-leave-to { transform: none; }
+  .nbl-move, .nb-tab-move { transition: none; }
+}
+@keyframes nb-fade-in { from { opacity: 0; } }
