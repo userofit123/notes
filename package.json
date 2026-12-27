@@ -40,6 +40,7 @@
   },
   "dependencies": {
     "@tiptap/extension-code-block-lowlight": "^3.35.3",
+    "@tiptap/suggestion": "^3.35.3",
     "lowlight": "^3.3.0"
   }
 }

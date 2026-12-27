@@ -13,6 +13,10 @@ import { askText } from "../../core/ask.js";
 import { openMenu, groups } from "../../core/menu.js";
 import { phone } from "../../core/device.js";
 import { FindReplace, findKey } from "../../lib/findReplace.js";
+import { SlashMenu } from "../../lib/slashMenu.js";
+import { DoneLast } from "../../lib/doneLast.js";
+import { TextDirection, directionAt } from "../../lib/textDirection.js";
+import { todayName, accountNow } from "../../stores/notebook.js";
 
 // A rich note: a full document, as it looks, with a toolbar of its own (fonts, sizes, colours, highlight, underline,
 // alignment, lists, tables…). It's kept as HTML; one from before that is Markdown is read as Markdown. Typing Markdown
@@ -88,22 +92,83 @@ onBeforeUnmount(() => { if (timer) send(); });
 // The phone's formatting bar sits on the keyboard, and only while the keyboard is open while you write: with the
 // keyboard down it isn't there at all (R: it sat behind the navigation bar). core/keyboard.js knows the keyboard.
 const editing = ref(false);
+// ---- (R) the "/" menu (lib/slashMenu.js): the blocks it adds, and the list by the cursor ----
+const SLASH = [
+  { k: "h1", label: "Heading 1", icon: "h1", also: "title big", run: (c) => c.setNode("heading", { level: 1 }).run() },
+  { k: "h2", label: "Heading 2", icon: "h2", also: "subtitle", run: (c) => c.setNode("heading", { level: 2 }).run() },
+  { k: "h3", label: "Heading 3", icon: "h3", also: "small", run: (c) => c.setNode("heading", { level: 3 }).run() },
+  { k: "p", label: "Text", icon: "font", also: "paragraph plain", run: (c) => c.setParagraph().run() },
+  { k: "ul", label: "Bulleted list", icon: "list", also: "bullets", run: (c) => c.toggleBulletList().run() },
+  { k: "ol", label: "Numbered list", icon: "listnum", also: "numbers ordered", run: (c) => c.toggleOrderedList().run() },
+  { k: "task", label: "Checklist", icon: "checklist", also: "todo tasks checkbox", run: (c) => c.toggleTaskList().run() },
+  { k: "quote", label: "Quote", icon: "quote", also: "blockquote", run: (c) => c.toggleBlockquote().run() },
+  { k: "code", label: "Code block", icon: "codeblock", also: "snippet", run: (c) => c.toggleCodeBlock().run() },
+  { k: "table", label: "Table", icon: "table", also: "grid", run: (c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+  { k: "pic", label: "Picture", icon: "image", also: "image photo", off: () => !props.pictures, run: (c) => { c.run(); picker.value?.click(); } },
+  { k: "rtl", label: "Right to left", icon: "dirrtl", also: "rtl direction right", run: (c) => c.setTextDirection("rtl").run() },
+  { k: "ltr", label: "Left to right", icon: "dirltr", also: "ltr direction left", run: (c) => c.setTextDirection("ltr").run() },
+  { k: "hr", label: "Line across", icon: "hr", also: "divider separator rule", run: (c) => c.setHorizontalRule().run() },
+  { k: "date", label: "Today's date", icon: "calendar", also: "date today", run: (c) => c.insertContent(todayName() + " ").run() },
+];
+const slash = ref(null); // { items, at, top, left, pick }
+function slashItems(query) {
+  const q = String(query ?? "").toLowerCase();
+  return SLASH.filter((x) => !x.off?.() && (!q || x.label.toLowerCase().includes(q) || x.also.includes(q) || x.k.startsWith(q)));
+}
+function slashRender() {
+  const place = (p) => { const r = p.clientRect?.(); if (!r) return {}; const below = r.bottom + 6, up = innerHeight - (keyboard.open ? 60 : 0) - below < 220; return up ? { top: null, bottom: innerHeight - r.top + 6, left: Math.min(r.left, innerWidth - 248) } : { top: below, bottom: null, left: Math.min(r.left, innerWidth - 248) }; };
+  return {
+    onStart: (p) => { slash.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
+    onUpdate: (p) => { if (!slash.value) return; slash.value = { ...slash.value, items: p.items, at: Math.min(slash.value.at, Math.max(0, p.items.length - 1)), ...place(p), pick: (x) => p.command(x) }; },
+    onKeyDown: ({ event }) => {
+      const s = slash.value; if (!s) return false;
+      if (event.key === "Escape") { slash.value = null; return true; }
+      if (!s.items.length) return false;
+      if (event.key === "ArrowDown") { s.at = (s.at + 1) % s.items.length; return true; }
+      if (event.key === "ArrowUp") { s.at = (s.at - 1 + s.items.length) % s.items.length; return true; }
+      if (event.key === "Enter" || event.key === "Tab") { s.pick(s.items[s.at]); return true; }
+      return false;
+    },
+    onExit: () => { slash.value = null; },
+  };
+}
 // (R) find and replace (lib/findReplace.js): what the bar shows, "3 of 12"
 const findInfo = ref({ count: 0, current: 0 });
+// (R) a ticked item gliding to the bottom (lib/doneLast.js): where each item was before the tick, then each slides from
+// there to its new place (by its words; an item drawn anew is matched the same way)
+let before = null;
+function snapItems(e) {
+  if (!accountNow.value.doneLast || !e.target?.matches?.('ul[data-type="taskList"] > li > label, ul[data-type="taskList"] > li > label input')) return;
+  const list = e.target.closest('ul[data-type="taskList"]'); if (!list) return;
+  before = { list, at: new Map([...list.children].map((li) => [li.textContent, li.getBoundingClientRect().top])) };
+  requestAnimationFrame(() => requestAnimationFrame(glideItems));
+}
+function glideItems() {
+  const b = before; before = null;
+  if (!b || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const list = b.list.isConnected ? b.list : null; if (!list) return;
+  for (const li of list.children) {
+    const was = b.at.get(li.textContent); if (was == null) continue;
+    const dy = was - li.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1) li.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.32, .72, 0, 1)" });
+  }
+}
 const toolsShown = computed(() => !phone.value || (editing.value && keyboard.open));
 let blurT = 0;
 const editor = useEditor({
   onFocus: () => { clearTimeout(blurT); editing.value = true; },
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
-  extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: "Write something…" }), FindReplace],
+  extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
+    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection,
+    ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender })] : [])],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,
   editorProps: {
     // (M-34) while typing, the line with the caret stays clear of the formatting bar that sits on the keyboard
     scrollThreshold: { top: 16, bottom: phone.value ? 72 : 16, left: 0, right: 0 },
     scrollMargin: { top: 72, bottom: phone.value ? 80 : 24, left: 0, right: 0 },
-    attributes: { class: "n-body nb-body", "aria-label": props.label, ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }), dir: "auto" },
+    attributes: { class: "n-body nb-body", "aria-label": props.label, ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }) },
     // pictures inside pasted pages: only ones with a web address (a "data:" one would put the whole picture in the text)
     transformPastedHTML(html) {
       const doc = new DOMParser().parseFromString(html, "text/html");
@@ -220,6 +285,11 @@ const tableItems = () => (inTable() ? [
   { label: "Delete table", icon: "trash", danger: true, run: go((c) => c.deleteTable()) },
 ] : [2, 3, 4].map((n) => ({ label: `Table, ${n} columns`, icon: "table", run: go((c) => c.insertTable({ rows: 3, cols: n, withHeaderRow: true })) })));
 const tableMenu = (e) => pick(e, tableItems());
+// (R) a paragraph's direction: Auto (from its own words), right-to-left or left-to-right, kept in the note
+const DIRS = [[null, "Auto, from its words", "dirauto"], ["rtl", "Right to left", "dirrtl"], ["ltr", "Left to right", "dirltr"]];
+const dirNow = () => ({ rtl: "dirrtl", ltr: "dirltr" })[directionAt(ed())] ?? "dirauto";
+const dirItems = () => { const now = directionAt(ed()); return DIRS.map(([d, l, i]) => ({ label: l, icon: i, hint: d === "rtl" ? key("Ctrl+Shift+X") : "", checked: (d ?? "auto") === now, run: go((c) => c.setTextDirection(d)) })); };
+const dirMenu = (e) => pick(e, dirItems());
 const inList = () => ed()?.isActive("listItem") || ed()?.isActive("taskItem");
 const indent = (more) => { const t = ed()?.isActive("taskItem") ? "taskItem" : "listItem"; go((c) => (more ? c.sinkListItem(t) : c.liftListItem(t)))(); };
 // [icon, name, keys, run, mark, attrs] for a button; { menu } for a list (label: its text shown, when it has one)
@@ -242,6 +312,7 @@ const TOOL_LIST = doc ? [
   ...(props.pictures ? [{ g: 4, t: btn("image", "Add a picture", "", () => picker.value.click()) }] : []),
   { g: 4, t: { menu: tableMenu, items: tableItems, name: "Table", icon: "table", on: inTable } },
   { g: 5, t: { menu: alignMenu, items: alignItems, name: "Alignment", icon: alignNow } },
+  { g: 5, t: { menu: dirMenu, items: dirItems, name: "Text direction", icon: dirNow } },
   { g: 5, t: btn("quote", "Quote", "Ctrl+Shift+B", go((c) => c.toggleBlockquote()), "blockquote") },
   { g: 5, t: btn("code", "Code", "Ctrl+E", go((c) => c.toggleCode()), "code") },
   { g: 5, t: btn("codeblock", "Code block", "", go((c) => c.toggleCodeBlock()), "codeBlock") },
@@ -397,7 +468,12 @@ defineExpose({ focus, find, findStep, replaceOne, replaceEvery, findInfo });
         </template>
       </div>
       <input ref="picker" type="file" accept="image/*" multiple hidden @change="picked" />
+      <Teleport to="body">
+        <div v-if="slash && slash.items.length" class="nb-slash glass-pop" role="listbox" aria-label="Add" :style="{ top: slash.top != null ? slash.top + 'px' : null, bottom: slash.bottom != null ? slash.bottom + 'px' : null, left: slash.left + 'px' }" @mousedown.prevent>
+          <button v-for="(x, i) in slash.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === slash.at }" :aria-selected="i === slash.at" @pointermove="slash.at = i" @click="slash.pick(x)"><Icon :name="x.icon" :size="17" />{{ x.label }}</button>
+        </div>
+      </Teleport>
     </div>
-    <EditorContent :editor="editor" class="nb-doc" />
+    <EditorContent :editor="editor" class="nb-doc" @pointerdown.capture="snapItems" @keydown.capture.space="snapItems" />
   </div>
 </template>
