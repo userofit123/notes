@@ -160,6 +160,7 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 export function editNote(id, patch, { touch = true } = {}) {
   const n = noteById(id);
   if (!n || (n.thin && !n.link) || n.sealed || Object.keys(patch).every((k) => sameVal(n[k], patch[k]))) return;
+  if (noServer() && ("body" in patch || "title" in patch)) keepVersionHere(n);
   // a linked note's words go to its file (src/core/linked.js), not to the server
   if (n.link && "body" in patch) { n.body = patch.body; dispatchEvent(new CustomEvent("notes:linked-edit", { detail: n.id })); delete patch.body; if (!Object.keys(patch).length) return; }
   Object.assign(n, patch, { dirty: true }, touch ? { at: Date.now(), by: { made: n.by?.made ?? null, edited: deviceName } } : {});
@@ -283,6 +284,39 @@ export function saveAsTemplate(n) {
 // ---- (R) Recently deleted: deleted notes and folders wait 30 days and can be put back (the server keeps them; without
 // a server, this device does) ----
 export const KEEP_DELETED = 30 * 86_400_000;
+// ---- (R, Round B) Version history: a note's earlier versions. With a server it keeps them (one per sitting, the note as
+// it was before a save that comes a sitting later: server/notebook.js); on a phone's own account this device does the
+// same. A locked note's versions are read here with its key, as the note is.
+export const SESSION = 10 * 60_000;
+const KEEP_HERE = 30;
+function keepVersionHere(n) {
+  if (!n.created || Date.now() - (n.at ?? 0) < SESSION || (!n.title?.trim() && !String(n.body ?? "").trim())) return;
+  const v = { id: `${n.id}:${n.at}`, note: n.id, at: n.at, by: n.by?.edited ?? null, title: n.title ?? "", body: n.body ?? "", type: n.type, enc: 0, size: String(n.body ?? "").length };
+  writes = writes.then(async () => {
+    await db.put("versions", v);
+    const mine = (await db.all("versions")).filter((x) => x.note === n.id).sort((a, z) => z.at - a.at);
+    for (const x of mine.slice(KEEP_HERE)) await db.remove("versions", x.id);
+  }).catch(() => {});
+}
+export async function versionList(n) {
+  if (noServer()) return (await db.all("versions").catch(() => [])).filter((x) => x.note === n.id).sort((a, z) => z.at - a.at).map(({ body, ...v }) => v);
+  if (n.dirty) await push().catch(() => {});
+  return (await call(`notebook/versions?id=${n.id}`)).versions ?? [];
+}
+// One version with its words: { title, body, type } or { shut: true } when this device has no key for it
+export async function versionOf(n, at) {
+  const v = noServer() ? await db.get("versions", `${n.id}:${at}`) : await call(`notebook/version?id=${n.id}&at=${at}`);
+  if (!v) throw new Error("gone");
+  if (!v.enc) return { title: v.title ?? "", body: v.body ?? "", type: v.type ?? n.type, at: v.at, by: v.by };
+  const open = await unsealed({ ...n, enc: v.enc, cipher: v.body, body: v.body });
+  return open ? { ...open, type: v.type ?? n.type, at: v.at, by: v.by } : { shut: true, at: v.at, by: v.by, type: v.type };
+}
+// Back to an earlier version: it becomes the note's words (what was there becomes a version itself, as any change)
+export function restoreVersion(n, v) {
+  if (noServer()) keepVersionHere({ ...n, at: Math.min(n.at, Date.now() - SESSION - 1) });
+  else n.keepWas = true;
+  editNote(n.id, { title: v.title, body: v.body, ...(v.type && v.type !== n.type ? { type: v.type } : {}) });
+}
 const TRASH_FOLDERS = "notes:trash-folders";
 const localTrash = () => { try { return JSON.parse(localStorage.getItem(TRASH_FOLDERS) ?? "[]").filter((x) => Date.now() - x.deleted <= KEEP_DELETED); } catch { return []; } };
 const startOf = (n) => String(n.body ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -516,8 +550,9 @@ async function sendNote(n) {
         out = { ...out, title: "", body: cipher, pictures: pics, lock: enc === 2 && lockOf(n).owner === n.id ? n.lock ?? null : null };
       }
       n.enc = enc;
-      const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page } });
-      Object.assign(n, { rev: r.rev, base: sent, stuck: undefined });
+      // keep: a version is going back in (Version history): what the server has now is kept as a version first
+      const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page, ...(n.keepWas ? { keep: true } : {}) } });
+      Object.assign(n, { rev: r.rev, base: sent, stuck: undefined, keepWas: undefined });
       n.dirty = !!n.gone || differs(n, sent);
       for (const id of r.missing ?? []) await sendPicture(id, true, key);
     } catch (e) {

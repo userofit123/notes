@@ -32,6 +32,7 @@ import NoteDetails from "./NoteDetails.vue";
 import NoteSide from "./NoteSide.vue";
 import FileBrowser from "./FileBrowser.vue";
 import RecentlyDeleted from "./RecentlyDeleted.vue";
+import VersionHistory from "./VersionHistory.vue";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
@@ -868,6 +869,7 @@ async function openFiles() {
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
+const versionsOf = ref(null); // (R, Round B) Version history of this note: VersionHistory.vue
 // (R) Ctrl+O: go to a note or folder; Ctrl+P: every action by name (Palette.vue)
 const palette = ref(null); // "notes" | "commands" | null
 const palNotes = computed(() => visible.value.map((n) => ({ id: n.id, title: titleOf(n), where: pathName(n.folder) ?? "", locked: shut(n) })));
@@ -885,6 +887,7 @@ const palCommands = computed(() => {
     { id: "find", label: "Find and replace in this note", icon: "find", keys: `${MOD}+F`, off: !here, run: () => openFind(true) },
     { id: "view", label: viewing.value ? "Edit this note" : "View this note", icon: viewing.value ? "edit" : "eye", keys: `${MOD}+E`, off: !here, run: () => setViewing(!viewing.value) },
     { id: "copy", label: "Copy note", icon: "copy", keys: `${MOD}+Shift+C`, off: !here, run: () => copyNote(n) },
+    { id: "versions", label: "Version history of this note", icon: "history", also: "versions restore earlier undo", off: !here || !!n?.link, run: () => (versionsOf.value = n.id) },
     { id: "pin", label: n?.pinned ? "Unpin this note" : "Pin this note", icon: "pin", off: !here, run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
     { id: "details", label: "Show or hide Details", icon: "info", keys: `${MOD}+.`, off: !here || !desk.value, run: () => setDetailsPanel(!detailsPanel.value) },
     { id: "outline", label: "Show or hide the outline", icon: "toc", keys: `${MOD}+Shift+O`, off: !here || !heads.value.length, run: () => (desk.value && outlineRoom.value ? setOutline(!outlineOn.value) : null) },
@@ -1120,6 +1123,7 @@ const noteItems = (n, inBar) => groups(
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
     !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
+    !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
     !n.sealed && !shut(n) && inBar && { label: "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
     !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
@@ -2118,6 +2122,7 @@ function onKey(e) {
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     <Transition name="nb-fset"><FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" /></Transition>
     <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen" @close="trashOpen = false" /></Transition>
+    <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
   </div>

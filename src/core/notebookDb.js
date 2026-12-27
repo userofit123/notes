@@ -5,11 +5,12 @@ const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch 
 export const notebookPrefix = (account = read("notes:accounts")?.active ?? "here") => `notes-notebook:${account}:`;
 const nameNow = () => notebookPrefix() + (localStorage.getItem("notes:user") ?? "local");
 
-const STORES = ["notes", "folders", "pictures"];
+// versions: a note's earlier versions on a device with no server (stores/notebook.js, Version history)
+const STORES = ["notes", "folders", "pictures", "versions"];
 const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 function open(name) {
-  const r = indexedDB.open(name, 1);
-  r.onupgradeneeded = () => STORES.forEach((s) => r.result.createObjectStore(s, { keyPath: "id" }));
+  const r = indexedDB.open(name, 2);
+  r.onupgradeneeded = () => STORES.forEach((s) => { if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: "id" }); });
   return ask(r);
 }
 
