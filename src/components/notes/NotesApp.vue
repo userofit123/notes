@@ -19,6 +19,7 @@ import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js"
 import { refreshUpdate } from "../../core/update.js";
 import { activeAccount, thisDevice } from "../../core/accounts.js";
 import { animate, moves, motionMs, EASE } from "../../core/motion.js";
+import { ownChecker, spelling, mistakes, suggestions, addWord, ignoreWord, WORD } from "../../core/spell.js";
 import { notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
@@ -927,6 +928,59 @@ const VIEWING = "notes:viewing";
 const viewing = ref(localStorage.getItem(VIEWING) === "1");
 function setViewing(v) { viewing.value = !!v; localStorage.setItem(VIEWING, viewing.value ? "1" : "0"); }
 const preview = computed({ get: () => viewing.value, set: setViewing }); // a Markdown note shown as it will look
+// ---- (R) spelling in a Markdown note: the words with the red line, as pieces of the note's text (code, inline code and
+// web addresses left out), and a tap on one opens its corrections, as in a rich note ----
+const mdSegs = ref([]);
+const mdPop = ref(null);
+let mdT = 0, mdRun = 0, mdTyped = false;
+const mdSoon = () => { mdTyped = true; clearTimeout(mdT); mdT = setTimeout(mdCheck, 450); };
+function mdSkips(text) {
+  const out = [];
+  for (const re of [/```[\s\S]*?(```|$)/g, /`[^`\n]*`/g, /https?:\/\/\S+/g, /\]\([^)\s]*\)/g, /<[^>\n]+>/g]) for (const m of text.matchAll(re)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+async function mdCheck() {
+  const run = ++mdRun, n = note.value, a = area.value;
+  if (!n || n.type !== "plain" || preview.value || !ownChecker() || !a) { mdSegs.value = []; return; }
+  const text = a.value, skip = mdSkips(text);
+  const words = [...text.matchAll(WORD)].filter((m) => m[0].length > 1 && !skip.some(([f, t]) => m.index >= f && m.index < t)).map((m) => ({ at: m.index, word: m[0] }));
+  const bad = await mistakes(words.map((w) => w.word));
+  if (run !== mdRun || area.value !== a) return;
+  const head = a.selectionStart, segs = []; let last = 0;
+  for (const w of words) {
+    if (!bad.has(w.word) || (mdTyped && document.activeElement === a && head >= w.at && head <= w.at + w.word.length)) continue;
+    if (w.at > last) segs.push({ t: text.slice(last, w.at) });
+    segs.push({ t: w.word, bad: true, at: w.at }); last = w.at + w.word.length;
+  }
+  if (!segs.length) { mdSegs.value = []; return; }
+  if (last < text.length) segs.push({ t: text.slice(last) });
+  mdSegs.value = segs;
+}
+watch(() => [win.nitem, spelling.ver, ownChecker(), preview.value], () => { mdTyped = false; nextTick(mdCheck); });
+onMounted(() => nextTick(mdCheck));
+watch(() => note.value?.body, () => { if (document.activeElement !== area.value) nextTick(mdCheck); });
+async function mdTap() {
+  const a = area.value; if (!a || !mdSegs.value.length || a.selectionStart !== a.selectionEnd) return;
+  if (mdTyped) { mdTyped = false; mdCheck(); }
+  const pos = a.selectionStart, g = mdSegs.value.find((x) => x.bad && pos >= x.at && pos <= x.at + x.t.length);
+  if (!g) return;
+  const r = root.value?.querySelector(`.nb-plainmarks mark[data-at="${g.at}"]`)?.getBoundingClientRect(); if (!r) return;
+  const vv = window.visualViewport, bottom = vv ? vv.height + vv.offsetTop : innerHeight, up = bottom - r.bottom < 150;
+  mdPop.value = { word: g.t, at: g.at, list: null, left: Math.max(8, Math.min(r.left + r.width / 2 - 130, innerWidth - 268)), top: up ? null : r.bottom + 8, bottom: up ? innerHeight - r.top + 8 : null };
+  const list = await suggestions(g.t).catch(() => []);
+  if (mdPop.value?.at === g.at) mdPop.value = { ...mdPop.value, list };
+}
+function mdUse(word) {
+  const p = mdPop.value, a = area.value; mdPop.value = null;
+  if (!p || !a || a.value.slice(p.at, p.at + p.word.length) !== p.word) return;
+  a.focus({ preventScroll: true }); a.setSelectionRange(p.at, p.at + p.word.length);
+  if (!document.execCommand("insertText", false, word)) { a.setRangeText(word, p.at, p.at + p.word.length, "end"); a.dispatchEvent(new Event("input", { bubbles: true })); }
+}
+function mdAdd() { const p = mdPop.value; mdPop.value = null; if (p) addWord(p.word); area.value?.focus({ preventScroll: true }); }
+function mdIgnore() { const p = mdPop.value; mdPop.value = null; if (p) ignoreWord(p.word); area.value?.focus({ preventScroll: true }); }
+const mdAway = (e) => { if (mdPop.value && !e.target.closest?.(".nb-spellpop")) mdPop.value = null; };
+addEventListener("pointerdown", mdAway, true);
+onUnmounted(() => removeEventListener("pointerdown", mdAway, true));
 const source = ref(false); // a rich note's Markdown, to read and copy
 const save = (patch) => editNote(note.value.id, patch);
 const vFocus = { mounted: (el) => el.focus({ preventScroll: true }) };
@@ -1547,7 +1601,7 @@ const appItems = () => {
 };
 const fieldOf = (el) => el?.closest?.("textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]), [contenteditable=true]");
 // what was selected where the menu was opened, to act on once a row is chosen (the menu takes the focus a moment)
-function textPart(el, spell) {
+function textPart(el, spell, own = []) {
   const field = fieldOf(el), inEditor = !!field?.closest?.(".nb-body"), ed = inEditor ? editor.value : null;
   const isText = field && !field.readOnly && field.getAttribute?.("contenteditable") !== "false" && !(inEditor && (viewing.value || note.value?.readonly));
   const sel = field && "selectionStart" in field ? [field.selectionStart, field.selectionEnd] : null;
@@ -1556,6 +1610,8 @@ function textPart(el, spell) {
   const app = window.notesApp?.edit;
   const act = (a) => () => { back(); if (app) app(a); else document.execCommand(a); };
   const out = [];
+  // (R) Notes' own checker (a browser or a phone): the word under the pointer, if it has the red line
+  if (own.length) out.push(...own, "-");
   if (spell?.misspelledWord) {
     for (const w of (spell.dictionarySuggestions ?? []).slice(0, 5)) out.push({ label: w, icon: "check", run: () => { back(); app("replace", w); } });
     if (!spell.dictionarySuggestions?.length) out.push({ note: "No spelling suggestions" });
@@ -1567,7 +1623,7 @@ function textPart(el, spell) {
       { label: "Select all", icon: "selectall", hint: `${MOD}+A`, run: () => { back(); if (ed) ed.selectAll(); else field.select(); } });
     if (ed && picked) out.push(...ed.textItems());
   } else if (picked) out.push({ label: "Copy", icon: "copy", hint: `${MOD}+C`, run: act("copy") });
-  if (!app && isText && desk.value && field.closest(".n-read")) out.push({ note: "Spelling: Shift + right-click" });
+  if (!app && isText && desk.value && field.closest(".n-read") && !ownChecker()) out.push({ note: "Spelling: Shift + right-click" });
   return out;
 }
 // the nearest place under the pointer that has a menu, and its rows
@@ -1591,8 +1647,8 @@ function zoneItems(el) {
   return appItems();
 }
 let pendingText = null;
-function openAt(e, el, spell) {
-  const t = textPart(el, spell), z = zoneItems(el);
+function openAt(e, el, spell, own) {
+  const t = textPart(el, spell, own), z = zoneItems(el);
   const items = t.length ? [...t, "-", ...z] : z;
   openMenu({ type: "contextmenu", clientX: e.clientX, clientY: e.clientY, kb: e.kb, at: e.at, preventDefault() {}, stopPropagation() {} }, items);
 }
@@ -1606,6 +1662,11 @@ function anyMenu(e) {
     return; // the app sends what it found (onSpell)
   }
   e.preventDefault();
+  if (ownChecker() && e.target.closest?.(".nb-body") && editor.value?.spellItemsAt) {
+    const at = { clientX: e.clientX, clientY: e.clientY, kb: e.kb, at: e.at }, t = e.target;
+    editor.value.spellItemsAt(e.clientX, e.clientY).then((own) => openAt(at, t, null, own), () => openAt(at, t));
+    return;
+  }
   openAt(e, e.target);
 }
 function onSpell(spell) { const p = pendingText; if (!p) return; clearTimeout(p.timer); pendingText = null; openAt(p.at, p.t, spell); }
@@ -1960,10 +2021,13 @@ function onKey(e) {
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" :readonly="viewing" :tabindex="viewing ? -1 : undefined" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"
                     @beforeinput="titleKey" @input="onTitle" />
 
-          <textarea v-if="note.type === 'plain' && !preview" ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" spellcheck="true"
-                    @input="save({ body: $event.target.value })" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" />
-          <textarea v-else-if="source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
-          <NoteEditor v-else :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
+          <!-- (R) spelling in a Markdown note: the red lines are drawn on a copy of the text laid under the (see-through) box -->
+          <div v-if="note.type === 'plain' && !preview" class="nb-plainwrap">
+          <div v-if="mdSegs.length" class="nb-plainmarks" aria-hidden="true" dir="auto"><template v-for="(g, i) in mdSegs" :key="i"><mark v-if="g.bad" class="nb-miss" :data-at="g.at">{{ g.t }}</mark><template v-else>{{ g.t }}</template></template>{{ "\n" }}</div>
+          <textarea ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" :spellcheck="ownChecker() ? 'false' : 'true'"
+                    @click="mdTap" @input="save({ body: $event.target.value }); mdSoon()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
+          <textarea v-if="!(note.type === 'plain' && !preview) && source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
+          <NoteEditor v-else-if="!(note.type === 'plain' && !preview)" :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
         </div>
       </template>
       <template v-else>
@@ -1987,6 +2051,19 @@ function onKey(e) {
     <Transition :css="false" @enter="detsIn" @leave="detsOut">
       <aside v-if="desk && !overlay && detailsPanel && note && !beside" class="nb-detpanel"><NoteDetails v-bind="detailsOf(note)" panel @close="setDetailsPanel(false)" /></aside>
     </Transition>
+    <Teleport to="body"><Transition name="nb-spellpop">
+      <div v-if="mdPop" class="nb-spellpop glass-pop" role="menu" :aria-label="`Spelling of ${mdPop.word}`" :style="{ left: mdPop.left + 'px', top: mdPop.top != null ? mdPop.top + 'px' : null, bottom: mdPop.bottom != null ? mdPop.bottom + 'px' : null }" @mousedown.prevent>
+        <div class="nb-spell-list">
+          <span v-if="mdPop.list === null" class="nb-spell-note">Looking…</span>
+          <span v-else-if="!mdPop.list.length" class="nb-spell-note">No suggestions</span>
+          <button v-for="x in mdPop.list ?? []" :key="x" type="button" role="menuitem" class="nb-spell-s" dir="auto" @click="mdUse(x)">{{ x }}</button>
+        </div>
+        <div class="nb-spell-acts">
+          <button type="button" role="menuitem" class="nb-spell-a" @click="mdAdd"><Icon name="plus" :size="15" />Add word</button>
+          <button type="button" role="menuitem" class="nb-spell-a" @click="mdIgnore">Ignore</button>
+        </div>
+      </div>
+    </Transition></Teleport>
     <Teleport to="body"><Transition name="nb-detpop">
       <div v-if="popNote" class="nb-detpop" :class="{ sheet: phone }" @pointerdown.self="detailsPop = null" @keydown.esc.stop="detailsPop = null">
         <div ref="detBox" class="nb-detpop-box glass-pop" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" v-focus @touchstart="detSwipe.onStart" @touchmove="detSwipe.onMove" @touchend="detSwipe.onEnd" @touchcancel="detSwipe.onEnd"><NoteDetails v-bind="detailsOf(popNote)" @close="detailsPop = null" /></div>

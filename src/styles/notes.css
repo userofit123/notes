@@ -1265,3 +1265,22 @@ html.phone .nb :is(.n-item, .n-box, .nb-subrow, .nb-tfold, .nb-tnote):active { t
 /* (review RA-2c) with the find bar open, the outline column starts under it */
 .nb-oldock { top: calc(var(--nb-bar) + 8px + var(--find-h, 0px)); transition: top var(--dur-2) var(--ease-out); }
 html.phone .nb.stack .nb-findbar { top: calc(var(--nb-bar) + var(--st, 0px)); }
+/* (R) spelling: a misspelt word's red wavy line, and the pop-up with its corrections by the word */
+.nb-body .nb-miss { text-decoration: underline wavy color-mix(in srgb, #e5484d 85%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.nb-spellpop { position: fixed; z-index: 75; width: 260px; display: grid; gap: 6px; padding: 8px; border-radius: var(--r-md); }
+.nb-spell-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.nb-spell-s { min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--acc); font: inherit; font-weight: var(--fw-medium); cursor: pointer; }
+.nb-spell-note { padding: 8px 6px; color: var(--tx2); font-size: var(--fs-small); }
+.nb-spell-acts { display: flex; gap: 4px; border-top: 1px solid var(--ol); padding-top: 6px; }
+.nb-spell-a { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; border: 0; border-radius: var(--r-sm); background: none; color: var(--tx); font: inherit; font-size: var(--fs-small); cursor: pointer; }
+.nb-spell-a:active, .nb-spell-s:active { transform: scale(.97); }
+.nb-spellpop-enter-active { transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.nb-spellpop-leave-active { transition: opacity calc(var(--dur-1) * .7) var(--ease-out); }
+.nb-spellpop-enter-from { opacity: 0; transform: scale(.96); }
+.nb-spellpop-leave-to { opacity: 0; }
+/* a Markdown note's red lines: a copy of its text, laid out exactly like the box, under it, with only the lines showing */
+.nb-plainwrap { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; min-width: 0; }
+.nb-plainwrap > textarea.nb-plain { position: relative; z-index: 1; }
+.nb-plainmarks { position: absolute; inset: 0; margin-top: 16px; padding: 0 0 48px; pointer-events: none; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--fs-row)/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; unicode-bidi: plaintext; text-align: start; overflow: hidden; }
+.nb-plainmarks .nb-miss { background: none; color: transparent; text-decoration: underline wavy color-mix(in srgb, #e5484d 85%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }

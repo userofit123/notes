@@ -88,7 +88,10 @@ async function seed() {
     // the list scrolls with a finger
     const list = ".n-list";
     await swipe(p, cdp, w / 2, h * 0.8, h * 0.3);
-    const ls = await scrollOf(p, list);
+    let ls = await scrollOf(p, list);
+    // (the very first touch on a page that just loaded can land before the browser takes touches: one more try; a list
+    // that really can't scroll fails both)
+    if (ls && ls.room > 4 && ls.top === 0) { await sleep(500); await swipe(p, cdp, w / 2, h * 0.8, h * 0.3); ls = await scrollOf(p, list); }
     check(`${tag}: the note list scrolls with a finger`, !ls || ls.room <= 4 || ls.top > 0, ls);
     await p.evaluate((s) => { const e = document.querySelector(s); if (e) e.scrollTop = 0; }, list); await sleep(200);
     check(`${tag}: the list's buttons can be tapped`, !(await buttons(p, ".n-lhead", 40)).length, await buttons(p, ".n-lhead", 40));
@@ -318,6 +321,38 @@ async function seed() {
     await p.locator(".set-back").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     r = await sheetClosed(null, ".set .set-head", ".set-catch");
     check(`${tag}: Settings swipes down to close`, r.open && r.closed, r);
+    await c.close();
+  }
+
+
+  // ---- (R) spelling on a phone: Notes' own checker underlines a mistake, a tap shows its corrections, and a pick fixes
+  //      it, in a rich note and a Markdown note (a tiny made-up dictionary stands in for a real one, so no download) ----
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    await c.route("https://cdn.jsdelivr.net/npm/**", (r) => r.fulfill({ status: 200, contentType: "text/plain",
+      body: r.request().url().endsWith(".aff") ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" }));
+    const p = await c.newPage(); p.setDefaultTimeout(8000);
+    p.on("pageerror", (e) => errs.push(`spelling: ${e.message}`));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");
+    await p.evaluate(() => localStorage.setItem("notes:spelling", JSON.stringify({ on: true, langs: ["en-US"], words: [] })));
+    await p.reload(); await p.waitForSelector(".nb"); await sleep(1200);
+    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    await p.locator(".n-read .nb-body p").first().tap({ timeout: 3000 }).catch(() => {});
+    await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample", { delay: 15 }); await p.keyboard.press("Enter"); await sleep(1800);
+    const marked = await p.evaluate(() => [...document.querySelectorAll(".nb-body .nb-miss")].map((e) => e.textContent));
+    check("spelling: a misspelt word gets the red line (and a right word doesn't)", marked.includes("helo") && !marked.includes("sample"), marked.slice(0, 8));
+    await p.locator(".nb-body .nb-miss", { hasText: "helo" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    const pop = await p.locator(".nb-spellpop").innerText().catch(() => "");
+    check("spelling: tapping it shows its corrections", /hello/.test(pop) && /Add word/.test(pop), pop.slice(0, 80));
+    const box = await p.locator(".nb-spellpop").boundingBox().catch(() => null);
+    check("spelling: the corrections sit inside the screen", box && box.y >= 0 && box.y + box.height <= 844 && box.x >= 0 && box.x + box.width <= 390, box);
+    await p.locator(".nb-spell-s", { hasText: "hello" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    check("spelling: picking a correction fixes the word", await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("hello sample")));
+    await p.goBack().catch(() => {}); await sleep(700);
+    await p.locator(".n-list .n-item", { hasText: "Shopping list" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    await p.locator("textarea.nb-plain").tap({ timeout: 3000 }).catch(() => {}); await p.keyboard.press("Control+End"); await p.keyboard.type("\nsample wrods `codde`\n", { delay: 15 }); await sleep(1800);
+    const md = await p.evaluate(() => [...document.querySelectorAll(".nb-plainmarks mark")].map((e) => e.textContent));
+    check("spelling: a Markdown note gets the red lines too (not on code)", md.includes("wrods") && !md.includes("codde") && !md.includes("sample"), md);
     await c.close();
   }
 

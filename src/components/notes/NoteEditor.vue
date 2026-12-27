@@ -18,6 +18,8 @@ import { SlashMenu } from "../../lib/slashMenu.js";
 import { DoneLast } from "../../lib/doneLast.js";
 import { TextDirection, directionAt } from "../../lib/textDirection.js";
 import { todayName, accountNow } from "../../stores/notebook.js";
+import { SpellMarks, spellKey } from "../../lib/spellMarks.js";
+import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../core/spell.js";
 
 // A rich note: a full document, as it looks, with a toolbar of its own (fonts, sizes, colours, highlight, underline,
 // alignment, lists, tables…). It's kept as HTML; one from before that is Markdown is read as Markdown. Typing Markdown
@@ -174,7 +176,7 @@ const editor = useEditor({
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
-    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret,
+    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret, SpellMarks.configure({ ver: () => spelling.ver * 2 + (ownChecker() ? 1 : 0) }),
     ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender })] : [])],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,
@@ -183,7 +185,8 @@ const editor = useEditor({
     scrollThreshold: { top: 16, bottom: phone.value ? 72 : 16, left: 0, right: 0 },
     scrollMargin: { top: 72, bottom: phone.value ? 80 : 24, left: 0, right: 0 },
     // nb-long: a long note, whose blocks out of sight the browser may skip (notes.css, lib/nearCaret.js)
-    attributes: (state) => ({ class: state.doc.childCount >= 40 ? "n-body nb-body nb-long" : "n-body nb-body", "aria-label": props.label, ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }) }),
+    // (R) Notes' own checker underlines the mistakes, so the browser's own (which a phone's web view hardly shows) is off then
+    attributes: (state) => ({ class: state.doc.childCount >= 40 ? "n-body nb-body nb-long" : "n-body nb-body", "aria-label": props.label, spellcheck: ownChecker() ? "false" : "true", ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }) }),
     // pictures inside pasted pages: only ones with a web address (a "data:" one would put the whole picture in the text)
     transformPastedHTML(html) {
       const doc = new DOMParser().parseFromString(html, "text/html");
@@ -204,6 +207,9 @@ const editor = useEditor({
       return true;
     },
     handleClick(view, pos, e) {
+      // (R) "touching a misspelt word should open the corrections": a tap on a word with the red line
+      const miss = !props.readonly && !props.viewing && spellKey.getState(view.state)?.find(pos, pos).find((d) => d.from <= pos && pos <= d.to);
+      if (miss) { spellOpen(view, miss); return false; }
       const a = e.target.closest?.("a[href]");
       if (!a) return false;
       const href = safeLink(a.getAttribute("href"));
@@ -220,6 +226,40 @@ const editor = useEditor({
   onUpdate: ({ editor: ed }) => { if (ed.state.doc.content.size < 8_000) send(); else timer ??= setTimeout(send, 250); },
 });
 const flush = () => { if (timer) send(); };
+// ---- (R) spelling: the corrections for a word with the red line, in a small pop-up by the word ----
+const spellPop = ref(null); // { word, from, to, list, top, left, up }
+watch(() => spelling.ver * 2 + (ownChecker() ? 1 : 0), () => { const ed = editor.value; if (ed && !ed.isDestroyed) ed.view.dispatch(ed.state.tr.setMeta("spellPoke", true).setMeta("addToHistory", false)); });
+async function spellOpen(view, d) {
+  const word = d.spec.word ?? view.state.doc.textBetween(d.from, d.to);
+  const a = view.coordsAtPos(d.from), b = view.coordsAtPos(d.to);
+  const vv = window.visualViewport, bottom = Math.min(vv ? vv.height + vv.offsetTop : innerHeight, document.querySelector(".nb-tools.docked")?.getBoundingClientRect().top ?? Infinity);
+  const up = bottom - a.bottom < 150;
+  const left = Math.max(8, Math.min((a.left + b.right) / 2 - 130, innerWidth - 268));
+  spellPop.value = { word, from: d.from, to: d.to, list: null, left, top: up ? null : a.bottom + 8, bottom: up ? innerHeight - a.top + 8 : null };
+  const list = await suggestions(word).catch(() => []);
+  if (spellPop.value?.word === word && spellPop.value.from === d.from) spellPop.value = { ...spellPop.value, list };
+}
+function spellUse(s) {
+  const p = spellPop.value, ed = editor.value; spellPop.value = null;
+  if (!p || !ed || ed.state.doc.textBetween(p.from, p.to) !== p.word) return;
+  ed.chain().focus().insertContentAt({ from: p.from, to: p.to }, s).run();
+}
+function spellAdd() { const p = spellPop.value; spellPop.value = null; if (p) addWord(p.word); editor.value?.commands.focus(); }
+function spellIgnore() { const p = spellPop.value; spellPop.value = null; if (p) ignoreWord(p.word); editor.value?.commands.focus(); }
+const spellAway = (e) => { if (spellPop.value && !e.target.closest?.(".nb-spellpop")) spellPop.value = null; };
+addEventListener("pointerdown", spellAway, true);
+onBeforeUnmount(() => removeEventListener("pointerdown", spellAway, true));
+// the right-click menu's spelling part, in a browser (the desktop app gives the computer's own): the word under the
+// pointer, if it has the red line, with its corrections
+async function spellItemsAt(x, y) {
+  const ed = editor.value; if (!ed || !ownChecker()) return [];
+  const at = ed.view.posAtCoords({ left: x, top: y })?.pos; if (at == null) return [];
+  const d = spellKey.getState(ed.state)?.find(at, at).find((x) => x.from <= at && at <= x.to); if (!d) return [];
+  const word = d.spec.word, list = await suggestions(word).catch(() => []);
+  const put = (s) => () => { if (ed.state.doc.textBetween(d.from, d.to) === word) ed.chain().focus().insertContentAt({ from: d.from, to: d.to }, s).run(); };
+  return [...(list.length ? list.slice(0, 4).map((s) => ({ label: s, icon: "spell", run: put(s) })) : [{ note: true, label: "No suggestions" }]),
+    { label: `Add “${word}” to your words`, icon: "plus", run: () => addWord(word) }, { label: "Ignore", icon: "blank", run: () => ignoreWord(word) }];
+}
 addEventListener("pagehide", flush, true);
 onBeforeUnmount(() => removeEventListener("pagehide", flush, true));
 
@@ -492,7 +532,7 @@ async function pasteHere(plain = false) {
 const selectAll = () => editor.value?.chain().focus().selectAll().run();
 const history = (redo) => (redo ? editor.value?.commands.redo() : editor.value?.commands.undo());
 const focusKeep = () => editor.value?.commands.focus();
-defineExpose({ focus, find, findStep, replaceOne, replaceEvery, findInfo, textItems, pasteHere, selectAll, focusKeep, history });
+defineExpose({ spellItemsAt, focus, find, findStep, replaceOne, replaceEvery, findInfo, textItems, pasteHere, selectAll, focusKeep, history });
 </script>
 
 <template>
@@ -518,6 +558,20 @@ defineExpose({ focus, find, findStep, replaceOne, replaceEvery, findInfo, textIt
         <div v-if="slash && slash.items.length" class="nb-slash glass-pop" role="listbox" aria-label="Add" :style="{ top: slash.top != null ? slash.top + 'px' : null, bottom: slash.bottom != null ? slash.bottom + 'px' : null, left: slash.left + 'px', maxHeight: slash.max ? slash.max + 'px' : null }" @mousedown.prevent>
           <button v-for="(x, i) in slash.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === slash.at }" :aria-selected="i === slash.at" @pointermove="slash.at = i" @click="slash.pick(x)"><Icon :name="x.icon" :size="17" />{{ x.label }}</button>
         </div>
+        <!-- (R) a word with the red line, tapped: its corrections, then Add to your words and Ignore -->
+        <Transition name="nb-spellpop">
+          <div v-if="spellPop" class="nb-spellpop glass-pop" role="menu" :aria-label="`Spelling of ${spellPop.word}`" :style="{ left: spellPop.left + 'px', top: spellPop.top != null ? spellPop.top + 'px' : null, bottom: spellPop.bottom != null ? spellPop.bottom + 'px' : null }" @mousedown.prevent>
+            <div class="nb-spell-list">
+              <span v-if="spellPop.list === null" class="nb-spell-note">Looking…</span>
+              <span v-else-if="!spellPop.list.length" class="nb-spell-note">No suggestions</span>
+              <button v-for="x in spellPop.list ?? []" :key="x" type="button" role="menuitem" class="nb-spell-s" dir="auto" @click="spellUse(x)">{{ x }}</button>
+            </div>
+            <div class="nb-spell-acts">
+              <button type="button" role="menuitem" class="nb-spell-a" @click="spellAdd"><Icon name="plus" :size="15" />Add word</button>
+              <button type="button" role="menuitem" class="nb-spell-a" @click="spellIgnore">Ignore</button>
+            </div>
+          </div>
+        </Transition>
       </Teleport>
     </div>
     <EditorContent :editor="editor" class="nb-doc" @pointerdown.capture="snapItems" @keydown.capture.space="snapItems" />
