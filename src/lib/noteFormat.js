@@ -47,9 +47,11 @@ const Titles = Heading.extend({ renderMarkdown(...a) { return keepAddresses(this
 // (R) Code blocks with colours (lowlight, the languages most used): the language is kept with the block ("```js");
 // without one, it's guessed from the code. The editor gives each block a language list and Copy (CodeBlockView.vue).
 export const lowlight = createLowlight(common);
+// (R, Round B) a diagram (Mermaid) and a formula (LaTeX) are drawn, not coloured: their words stay plain (lib/drawn.js)
+lowlight.registerAlias({ plaintext: ["mermaid", "math", "latex"] });
 export const CodeBlock = CodeBlockLowlight.configure({ lowlight, defaultLanguage: null, HTMLAttributes: { spellcheck: "false" } });
 export const LANGUAGES = { "": "Auto", plaintext: "Plain text", bash: "Shell", javascript: "JavaScript", typescript: "TypeScript", json: "JSON", python: "Python", xml: "HTML / XML", css: "CSS", scss: "SCSS",
-  sql: "SQL", yaml: "YAML", markdown: "Markdown", java: "Java", kotlin: "Kotlin", c: "C", cpp: "C++", csharp: "C#", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby", swift: "Swift", ini: "INI / TOML", diff: "Diff", makefile: "Makefile", lua: "Lua", perl: "Perl", r: "R", graphql: "GraphQL", shell: "Shell session" };
+  sql: "SQL", yaml: "YAML", markdown: "Markdown", java: "Java", kotlin: "Kotlin", c: "C", cpp: "C++", csharp: "C#", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby", swift: "Swift", ini: "INI / TOML", diff: "Diff", makefile: "Makefile", lua: "Lua", perl: "Perl", r: "R", graphql: "GraphQL", shell: "Shell session", mermaid: "Diagram (Mermaid)", math: "Formula (LaTeX)" };
 
 export const formatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) => [
   codeBlock,

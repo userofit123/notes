@@ -19,6 +19,7 @@ import { DoneLast } from "../../lib/doneLast.js";
 import { TextDirection, directionAt } from "../../lib/textDirection.js";
 import { todayName, accountNow, notebook, noteById, newNote, editNote } from "../../stores/notebook.js";
 import { NoteLinks, linkChoices } from "../../lib/noteLinks.js";
+import { MathMarks } from "../../lib/mathMarks.js";
 import { SpellMarks, spellKey } from "../../lib/spellMarks.js";
 import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../core/spell.js";
 
@@ -107,6 +108,8 @@ const SLASH = [
   { k: "task", label: "Checklist", icon: "checklist", also: "todo tasks checkbox", run: (c) => c.toggleTaskList().run() },
   { k: "quote", label: "Quote", icon: "quote", also: "blockquote", run: (c) => c.toggleBlockquote().run() },
   { k: "code", label: "Code block", icon: "codeblock", also: "snippet", run: (c) => c.toggleCodeBlock().run() },
+  { k: "diagram", label: "Diagram", icon: "diagram", also: "mermaid flowchart chart graph", run: (c) => c.insertContent({ type: "codeBlock", attrs: { language: "mermaid" }, content: [{ type: "text", text: "graph TD\n  A[Start] --> B[Next]" }] }).run() },
+  { k: "math", label: "Formula", icon: "formula", also: "math latex equation katex", run: (c) => c.insertContent({ type: "codeBlock", attrs: { language: "math" }, content: [{ type: "text", text: "E = mc^2" }] }).run() },
   { k: "table", label: "Table", icon: "table", also: "grid", run: (c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   { k: "pic", label: "Picture", icon: "image", also: "image photo", off: () => !props.pictures, run: (c) => { c.run(); picker.value?.click(); } },
   { k: "rtl", label: "Right to left", icon: "dirrtl", also: "rtl direction right", run: (c) => c.setTextDirection("rtl").run() },
@@ -188,7 +191,7 @@ const editor = useEditor({
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
-    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret, SpellMarks.configure({ ver: () => spelling.ver * 2 + (ownChecker() ? 1 : 0) }),
+    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret, MathMarks, SpellMarks.configure({ ver: () => spelling.ver * 2 + (ownChecker() ? 1 : 0) }),
     ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender }), NoteLinks.configure({ items: linkItems, render: linkRender })] : [])],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,

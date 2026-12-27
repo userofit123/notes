@@ -1331,3 +1331,19 @@ html.phone .nb-dets-link { min-height: 44px; }
 .nb-tag .n-box.on .n-bi { color: inherit; }
 .nb-tagsec { margin-top: 8px; }
 .nb-tagnote { padding-inline-start: calc(12px + (var(--lvl, 1)) * 18px); }
+
+/* (R, Round B) a diagram or formula: drawn under its code while writing, alone when the note is read */
+.nb-drawn { padding: 12px 14px; border-top: 1px solid var(--ol); overflow-x: auto; }
+.nb-drawn-svg { display: flex; justify-content: center; }
+.nb-drawn-svg svg { max-width: 100%; height: auto; }
+.nb-drawn-math { overflow-x: auto; color: var(--tx); }
+.nb-drawn-wait { margin: 0; color: var(--tx3, var(--tx2)); font-size: var(--fs-label); }
+.nb-drawn-err { display: flex; gap: 6px; align-items: flex-start; margin: 0; color: var(--tx2); font-size: var(--fs-label); line-height: 1.4; }
+.nb-drawn-err .icon { flex: none; margin-top: 2px; color: var(--warn, var(--tx2)); }
+.ProseMirror[contenteditable="false"] .nb-code.drawn { border-color: transparent; background: none; }
+.ProseMirror[contenteditable="false"] .nb-code.drawn > pre, .ProseMirror[contenteditable="false"] .nb-code.drawn > .nb-code-bar { display: none; }
+.ProseMirror[contenteditable="false"] .nb-code.drawn > .nb-drawn { border-top: 0; padding-inline: 0; }
+.nb-math-src { display: none; }
+.nb-math { display: inline-block; vertical-align: middle; }
+.nb-math-b { display: block; margin: .6em 0; text-align: center; overflow-x: auto; }
+.nb-math.bad { color: var(--tx2); font-family: var(--mono, ui-monospace, monospace); font-size: .92em; }
