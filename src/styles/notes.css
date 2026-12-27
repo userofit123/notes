@@ -1735,3 +1735,9 @@ html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-
 .nb.stack.peek > .n-list { z-index: 1; pointer-events: none; }
 .nb.stack.peek > .n-read { z-index: 2; box-shadow: -12px 0 32px color-mix(in srgb, #000 18%, transparent); }
 :root[dir=rtl] .nb.stack.peek > .n-read { box-shadow: 12px 0 32px color-mix(in srgb, #000 18%, transparent); }
+/* (R) the phone sidebar lies over busy text: more blur and less see-through than the bars, so what's behind it reads
+   only as colour and soft shapes, never as words. The Blur and See-through settings still move it, within that range. */
+.nb.stack .n-nav.nb-drawer, html[data-surf="glass"] .nb.stack .n-nav.nb-drawer {
+  background: color-mix(in srgb, var(--bg) calc(clamp(.8, var(--gop, .45) + .38, .94) * 100%), transparent);
+  -webkit-backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5); backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5); }
+@media (prefers-reduced-transparency: reduce) { .nb.stack .n-nav.nb-drawer, html[data-surf="glass"] .nb.stack .n-nav.nb-drawer { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }
