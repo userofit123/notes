@@ -37,6 +37,15 @@ async function seed() {
   const para = (k) => Array.from({ length: 8 }, (_, j) => `<p>Section ${k}, line ${j + 1}: words to keep the headings apart.</p>`).join("");
   await note("Outline test", `<h1>Plan</h1>${para(1)}<h2>Goals</h2>${para(2)}<h3>This week</h3>${para(3)}<h1>المصادر</h1>${para(4)}<h2>The end</h2>${para(5)}`, null, "rich");
   for (let k = 1; k <= 30; k++) await note(`Note ${k}`, `Text of note ${k}`, ["Work", "Recipes", "Health", null][k % 4]);
+  // (Round B) tags, a diagram and a formula, and a note with earlier versions (three sittings, hours apart)
+  await note("Sprint notes", "<p>Agenda for #work/meetings and #ideas</p>", "Work", "rich");
+  await note("Diagram note", '<p>Area is $\\pi r^2$ and it costs $5.</p><pre><code class="language-mermaid">graph LR\n  A --&gt; B</code></pre>', null, "rich");
+  const hid = uid(), h = 3_600_000;
+  let rev = 0;
+  for (const [body, ago] of [["<p>First words</p>", 30 * h], ["<p>Second words</p>", 5 * h], ["<p>Third words</p>", 60e3]]) {
+    const r = await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id: hid, title: "History note", body, type: "rich", folder: null, pinned: false, at: now - ago, created: now - 30 * h }, base: rev }) });
+    rev = (await r.json()).rev;
+  }
 }
 
 (async () => {
@@ -385,6 +394,92 @@ async function seed() {
     const serverAfter = await (await fetch(URL + "api/notebook")).json();
     check("settings changed on the phone don't reach the server", JSON.stringify(serverAfter.settings ?? null) === JSON.stringify(serverBefore.settings ?? null) && JSON.stringify(serverAfter.prefs ?? null) === JSON.stringify(serverBefore.prefs ?? null), [serverBefore.settings, serverAfter.settings]);
     await a.c.close(); await d.c.close();
+  }
+
+  // ---- (Round B) links, version history, tags, diagrams, Claude access; Save to Notes on a phone ----
+  {
+    const { c, p } = await ctx({ viewport: { width: 1440, height: 900 } });
+    const w = "round B";
+    // [[ in a rich note: the list, the link, and Linked from in the other note's Details
+    await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().click(); await sleep(700);
+    await p.locator(".nb-body p").last().click(); await p.keyboard.press("End"); await p.keyboard.press("Enter");
+    await p.keyboard.type("See [[Shopp", { delay: 25 }); await sleep(400);
+    const offered = await p.locator(".nb-linkpick .nb-slash-i").allInnerTexts();
+    await p.keyboard.press("Enter"); await sleep(400);
+    const linked = await p.evaluate(() => [...document.querySelectorAll('.nb-body a[href^="#note="]')].map((a) => a.textContent));
+    check(`${w}: [[ offers notes by name and puts in a link`, offered[0]?.includes("Shopping list") && linked.includes("Shopping list"), { offered, linked });
+    await sleep(1200);
+    await p.locator('.nb-body a[href^="#note="]', { hasText: "Shopping list" }).click({ modifiers: ["Control"] }); await sleep(800);
+    await p.keyboard.press("Control+."); await sleep(600);
+    const from = await p.locator(".nb-dets-links").innerText().catch(() => "");
+    check(`${w}: Details lists the notes that link here`, /Outline test/.test(from), from);
+    await p.keyboard.press("Control+."); await sleep(400);
+    // tags in the sidebar, and a tag's notes
+    const tags = await p.locator(".nb-tag .n-box").allInnerTexts();
+    await p.locator(".nb-tag .n-box", { hasText: "work" }).first().click(); await sleep(600);
+    const tagged = await p.locator(".n-list .n-item").allInnerTexts();
+    check(`${w}: the sidebar lists tags, and a tag shows its notes`, tags.some((t) => t.startsWith("work")) && tagged.length === 1 && /Sprint notes/.test(tagged[0]), { tags, tagged });
+    // version history: two earlier versions; one goes back in, and what was there becomes a version
+    await p.locator(".nb-tag .n-box", { hasText: "work" }).first().click({ button: "right" }); await sleep(200); await p.keyboard.press("Escape");
+    await p.getByText("All notes", { exact: true }).first().click(); await sleep(500);
+    await p.locator(".n-list .n-item", { hasText: "History note" }).first().click(); await sleep(700);
+    await p.locator(".n-rbar [aria-label='More for this note']").click(); await sleep(300);
+    await p.locator(".ctx [role=menuitem]", { hasText: "Version history" }).click(); await sleep(1500);
+    const versions = await p.locator(".vh-row").count();
+    await p.locator(".vh-row").nth(1).click(); await sleep(800);
+    const older = await p.locator(".vh-show .nb-body").innerText().catch(() => "");
+    await p.locator(".vh-foot .btn", { hasText: "Put this version back" }).click(); await sleep(300);
+    await p.locator(".ask-catch button, .ask button", { hasText: "Put it back" }).first().click(); await sleep(2500);
+    const now = await p.locator(".n-read .nb-body").innerText();
+    check(`${w}: Version history lists earlier versions and puts one back`, versions === 2 && /First words/.test(older) && /First words/.test(now), { versions, older, now });
+    // a diagram and a formula: drawn under the code while writing, alone in View mode; money stays money
+    await p.locator(".n-list .n-item", { hasText: "Diagram note" }).first().click(); await sleep(2500);
+    const editing = await p.evaluate(() => ({ svg: !!document.querySelector(".nb-drawn-svg svg"), code: !!document.querySelector(".nb-code.drawn pre")?.offsetHeight }));
+    await p.keyboard.press("Control+e"); await sleep(1500);
+    const reading = await p.evaluate(() => ({ svg: !!document.querySelector(".nb-drawn-svg svg"), code: !!document.querySelector(".nb-code.drawn pre")?.offsetHeight, math: document.querySelectorAll(".nb-math .katex").length, money: document.querySelector(".nb-body p")?.textContent.includes("$5") }));
+    await p.keyboard.press("Control+e"); await sleep(400);
+    // (review RC-2) "/" Diagram: its sample goes in selected, so typing replaces it
+    await p.locator(".nb-body p").first().click(); await p.keyboard.press("End"); await p.keyboard.press("Enter");
+    await p.keyboard.type("/diagr", { delay: 30 }); await sleep(300); await p.keyboard.press("Enter"); await sleep(300);
+    await p.keyboard.type("graph LR\nX-->Y", { delay: 10 }); await sleep(1200);
+    const typed = await p.evaluate(() => [...document.querySelectorAll('.nb-code[data-lang="mermaid"] code')].map((c) => c.textContent));
+    check(`${w}: "/" Diagram's sample is replaced by what's typed`, typed.some((t) => t === "graph LR\nX-->Y"), typed);
+    await p.keyboard.press("Control+z"); await p.keyboard.press("Control+z"); await p.keyboard.press("Control+z"); await sleep(300);
+    check(`${w}: a diagram is drawn under its code, and alone in View mode`, editing.svg && editing.code && reading.svg && !reading.code, { editing, reading });
+    check(`${w}: $…$ draws a formula in View mode, and $5 stays money`, reading.math === 1 && reading.money, reading);
+    // (review) a #tag in a note, read: a tap opens that tag's notes
+    await p.locator(".n-list .n-item", { hasText: "Sprint notes" }).first().click().catch(async () => { await p.getByText("All notes", { exact: true }).first().click(); await p.locator(".n-list .n-item", { hasText: "Sprint notes" }).first().click(); }); await sleep(700);
+    const marked = await p.locator(".nb-body .nb-tagmark").count();
+    await p.keyboard.press("Control+e"); await sleep(500);
+    await p.locator(".nb-body .nb-tagmark", { hasText: "#ideas" }).first().click(); await sleep(700);
+    const head = await p.locator(".n-lhead").innerText().catch(() => "");
+    await p.keyboard.press("Control+e"); await sleep(300);
+    check(`${w}: tags in a note are marked, and a tap opens the tag's notes`, marked === 2 && /#ideas/.test(head), { marked, head });
+    await c.close();
+    // Claude access: off until a key is made; then only the chosen folders, and never from a web page
+    const api = (path, method = "GET", body) => fetch(URL + "api/" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
+    const off = await api("claude");
+    const { key } = await api("claude/key", "POST", { folders: [] });
+    const folders = (await (await fetch(URL + "api/notebook")).json()).folders;
+    await api("claude/folders", "PUT", { folders: [folders.find((f) => f.name === "Work").id] });
+    const mcp = (body, headers = {}) => fetch(URL + "mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}`, ...headers }, body: JSON.stringify(body) });
+    const found = JSON.parse((await (await mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_notes", arguments: { query: "agenda" } } })).json()).result.content[0].text);
+    const hidden = (await (await mcp({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_notes", arguments: { query: "policy" } } })).json()).result.content[0].text;
+    const page = (await mcp({ jsonrpc: "2.0", id: 3, method: "tools/list" }, { origin: "https://example.com" })).status;
+    await api("claude/off", "POST", {});
+    const after = (await mcp({ jsonrpc: "2.0", id: 4, method: "tools/list" })).status;
+    check("Claude access: off at first; reads only the chosen folders; never from a page; the key stops when turned off", !off.on && found.length === 1 && /No note/.test(hidden) && page === 403 && after === 401, { off: off.on, found: found.length, hidden, page, after });
+    // a phone: something shared to Notes opens Save to Notes; Save makes the note and opens it
+    const ph = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const pp = await ph.newPage(); pp.setDefaultTimeout(8000); pp.on("pageerror", (e) => errs.push(`share: ${e.message}`));
+    await pp.goto(URL + "?e2e&share&title=Soup%20idea&text=" + encodeURIComponent("Try it\nhttps://example.com/soup")); await sleep(1500);
+    const sheet = await pp.locator(".ss").count();
+    const small = await buttons(pp, ".ss", 40);
+    await pp.locator(".ss-foot .btn").tap(); await sleep(1200);
+    const made = { title: await pp.locator(".nb-title").inputValue().catch(() => ""), link: await pp.locator('.nb-body a[href="https://example.com/soup"]').count() };
+    check("390: Save to Notes opens for something shared, and makes the note", sheet === 1 && made.title === "Soup idea" && made.link === 1, { sheet, made });
+    check("390: Save to Notes' buttons are clear and big enough", !small.length, small);
+    await ph.close();
   }
 
   // ---- computers ----

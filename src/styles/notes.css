@@ -1300,3 +1300,71 @@ html[data-surf="glass"] { --frost-bg: color-mix(in srgb, var(--bg) calc(clamp(.3
 html.phone .nb.stack :is(.n-lhead, .n-rbar) { background: var(--frost-bg); -webkit-backdrop-filter: var(--frost-fx); backdrop-filter: var(--frost-fx); }
 html.phone .nb.stack .n-rbar::before { display: none; }
 .nb .n-nav.nb-drawer { background: var(--frost-bg); -webkit-backdrop-filter: var(--frost-fx); backdrop-filter: var(--frost-fx); }
+/* (R, Round B) [[ : the notes to link to, by the cursor; each with its folder, then "New note …" */
+.nb-linkpick { width: min(280px, calc(100vw - 16px)); }
+.nb-slash-h { margin: 4px 10px 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: var(--tx3); }
+.nb-linkpick .nb-slash-i { min-width: 0; }
+.nb-lp-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.nb-lp-f { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--tx3); }
+.nb-linkpick .nb-slash-i.new { color: var(--acc); }
+.nb-linkpick .nb-slash-i.new .icon { color: var(--acc); }
+/* a link to another note reads as one: the accent colour, a soft underline, no "opens elsewhere" look */
+.nb-body a[href^="#note="], .nb-md a[href^="#note="], .n-read .md a[href^="#note="] { color: var(--acc); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--acc) 40%, transparent); text-underline-offset: 3px; border-radius: 3px; }
+.nb-body a[href^="#note="]:hover { background: color-mix(in srgb, var(--acc) 10%, transparent); }
+/* (R, Round B) Details: "Linked from", the notes that link here (a tap opens one) */
+.nb-dets-links { display: grid; gap: 6px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.nb-dets-links h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); }
+.nb-dets-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: color-mix(in srgb, var(--acc) 14%, transparent); color: var(--acc); font-size: 11px; line-height: 18px; text-align: center; }
+.nb-dets-none { margin: 0 0 0 21px; color: var(--tx3); font-size: var(--fs-small); line-height: 1.45; }
+.nb-dets-links ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.nb-dets-link { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 8px; margin-inline-start: 13px; width: calc(100% - 13px); border: 0; border-radius: var(--r-sm); background: none; color: var(--tx); font: inherit; font-size: var(--fs-small); text-align: start; cursor: pointer; transition: background var(--dur-1) var(--ease-out); }
+.nb-dets-link:hover, .nb-dets-link:focus-visible { background: color-mix(in srgb, var(--tx) 6%, transparent); }
+.nb-dets-link .icon { flex: none; color: var(--tx2); }
+.nb-dets-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-dets-link small { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 12px; }
+html.phone .nb-dets-link { min-height: 44px; }
+/* (R, Round B) Tags in the sidebar: the section folds with its arrow (down when open), rows line up with the folders */
+.nb-tagfold .icon { transform: rotate(90deg); transition: transform var(--dur-2) var(--ease-out); }
+.nb-tagfold.shut .icon { transform: none; }
+:dir(rtl) .nb-tagfold.shut .icon { transform: scaleX(-1); }
+.nb-tag .n-bi { color: var(--tx2); }
+.nb-tag .n-box.on .n-bi { color: inherit; }
+.nb-tagsec { margin-top: 8px; }
+.nb-tagnote { padding-inline-start: calc(12px + (var(--lvl, 1)) * 18px); }
+
+/* (R, Round B) a diagram or formula: drawn under its code while writing, alone when the note is read */
+.nb-drawn { padding: 12px 14px; border-top: 1px solid var(--ol); overflow-x: auto; }
+.nb-drawn-svg { display: flex; justify-content: center; }
+.nb-drawn-svg svg { max-width: 100%; height: auto; }
+.nb-drawn-math { overflow-x: auto; color: var(--tx); }
+.nb-drawn-wait { margin: 0; color: var(--tx3, var(--tx2)); font-size: var(--fs-label); }
+.nb-drawn-err { display: flex; gap: 6px; align-items: flex-start; margin: 0; color: var(--tx2); font-size: var(--fs-label); line-height: 1.4; }
+.nb-drawn-err .icon { flex: none; margin-top: 2px; color: var(--warn, var(--tx2)); }
+.ProseMirror[contenteditable="false"] .nb-code.drawn { border-color: transparent; background: none; }
+.ProseMirror[contenteditable="false"] .nb-code.drawn > pre, .ProseMirror[contenteditable="false"] .nb-code.drawn > .nb-code-bar { display: none; }
+.ProseMirror[contenteditable="false"] .nb-code.drawn > .nb-drawn { border-top: 0; padding-inline: 0; }
+.nb-math-src { display: none; }
+.nb-math { display: inline-block; vertical-align: middle; }
+.nb-math-b { display: block; margin: .6em 0; text-align: center; overflow-x: auto; }
+.nb-math.bad { color: var(--tx2); font-family: var(--mono, ui-monospace, monospace); font-size: .92em; }
+/* the Tags heading's arrow keeps its 44px touch area around itself (not over the rows); a phone opens a tag's menu with
+   a long press, so its ⋮ stays hidden there, as on the folders, and the counts and arrows line up with theirs */
+.nb-tagfold { position: relative; }
+.nb-tag { position: relative; }
+html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
+
+/* (review) a #tag in a note reads as a tag: accent colour on a soft tint; a tap shows its notes */
+.nb-tagmark { color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); border-radius: 4px; padding: 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ProseMirror[contenteditable="false"] .nb-tagmark { cursor: pointer; }
+.ProseMirror[contenteditable="false"] .nb-tagmark:hover { background: color-mix(in srgb, var(--acc) 18%, transparent); }
+
+/* (coordinator) a tag row keeps its count where it is: the ⋯ gets a slot of its own after it (and the arrow, in Panels,
+   one after that), so nothing in the row's end moves on hover */
+.nb.desk .nb-tag > .n-box { padding-inline-end: 70px; }
+.nb.desk .nb-tag:is(:hover, :has(:focus-visible)) > .n-box { padding-inline-end: 70px; }
+.nb.desk .nb-tag:is(:hover, :has(:focus-visible)) .n-count { display: inline-block; visibility: visible; }
+.nb.desk .nb-tag:has(.n-more:focus-visible) .n-count { visibility: visible; }
+.nb.desk .nb-tag > .n-more { inset-inline-end: 34px; }
+.nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-box { padding-inline-end: 38px; }
+.nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-box .nb-tchev { margin-inline-start: 6px; }
+.nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-more { inset-inline-end: 4px; }

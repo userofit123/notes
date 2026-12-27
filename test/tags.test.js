@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { tagsOf, tagTree, under } from "../src/lib/tags.js";
+
+test("tags in a note: #word and #a/b; not headings, code, web addresses or numbers", () => {
+  assert.deepEqual(tagsOf("Plan for #work and #Work/projects, see #home."), ["work", "Work/projects", "home"]);
+  assert.deepEqual(tagsOf("# Heading\n`#code` and ```\n#block\n``` https://x.com/#frag #123 a#b"), []);
+  assert.deepEqual(tagsOf("<p>Rich #idea</p><pre><code>#no</code></pre>"), ["idea"]);
+  assert.deepEqual(tagsOf("first #ideas/ second"), ["ideas"]);
+});
+test("the tag tree counts each note once under every level; a parent tag holds its children's notes", () => {
+  const notes = [{ id: "a", body: "#work/projects #work" }, { id: "b", body: "#work/admin" }, { id: "c", body: "#home" }];
+  const t = tagTree(notes);
+  assert.deepEqual(t.map((x) => [x.name, x.count]), [["home", 1], ["work", 2]]);
+  assert.deepEqual(t[1].kids.map((x) => [x.path, x.count]), [["work/admin", 1], ["work/projects", 1]]);
+  assert.equal(under(["Work/Projects"], "work"), true);
+  assert.equal(under(["workshop"], "work"), false);
+});
+
+import { tagRanges } from "../src/lib/tags.js";
+test("where the tags are in a line, for marking them", () => {
+  assert.deepEqual(tagRanges("see #work/plan, and https://x.com/#no"), [{ from: 4, to: 14, tag: "work/plan" }]);
+});

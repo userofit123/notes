@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => ({
         background_color: "#111218",
         theme_color: "#111218",
         start_url: ".",
+        // (R, Round B) an installed web app shows in the phone's Share as Notes too: text and links (core/incoming.js)
+        share_target: { action: "./?share", method: "GET", params: { title: "title", text: "text", url: "url" } },
+        // (R, Round B) a long press on the app's icon: New note and Today's note
+        shortcuts: [{ name: "New note", url: "./?new", icons: [{ src: "icon-192.png", sizes: "192x192" }] }, { name: "Today's note", url: "./?today", icons: [{ src: "icon-192.png", sizes: "192x192" }] }],
         icons: [
           { src: "icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
           { src: "icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

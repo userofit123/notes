@@ -14,6 +14,9 @@ import { haptic } from "../../core/haptic.js";
 import { forApp } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
 import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
+import { linkChoices, linksTo, mdLinkQuery } from "../../lib/noteLinks.js";
+import { caretRect } from "../../lib/caretRect.js";
+import { tagsOf, tagTree, under } from "../../lib/tags.js";
 import { toast, notes } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
@@ -30,6 +33,9 @@ import NoteDetails from "./NoteDetails.vue";
 import NoteSide from "./NoteSide.vue";
 import FileBrowser from "./FileBrowser.vue";
 import RecentlyDeleted from "./RecentlyDeleted.vue";
+import VersionHistory from "./VersionHistory.vue";
+import SaveShared from "./SaveShared.vue";
+import { onIncoming } from "../../core/incoming.js";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
@@ -156,6 +162,10 @@ addEventListener("notes:view", (e) => setView(e.detail)); // (Settings, Notes)
 // a link to another note (a [[link]] from Obsidian): it opens here
 const openNoteLink = (e) => { if (noteById(e.detail)) open(e.detail); else toast("That note isn't here any more", { level: "warn" }); };
 addEventListener("notes:open-note", openNoteLink);
+// (review) a #tag tapped in a note: that tag's notes (on a phone, the list comes back into view)
+const openTagLink = (e) => { pick("tag:" + e.detail); if (stack.value) win.nlevel = 1; };
+addEventListener("notes:open-tag", openTagLink);
+onUnmounted(() => removeEventListener("notes:open-tag", openTagLink));
 onUnmounted(() => removeEventListener("notes:open-note", openNoteLink));
 // From the sidebar's switch. A computer: the panes change width into their new places (glide), the open note stays as
 // it is. A phone: the whole list cross-fades from one look to the other (M-7).
@@ -270,13 +280,61 @@ const canHold = (id) => roomInside(folders.value, id);
 const pathName = (id) => (folderOf(id) ? chainUp(id).map((x) => folderName(x)).join(" › ") : null);
 const inFolder = computed(() => (win.nbox.kind === "folder" && folderOf(win.nbox.id) ? win.nbox.id : null));
 const pinnedBox = computed(() => win.nbox.kind === "pinned");
+// (R, Round B) a tag's notes (lib/tags.js): every note with that #tag, or a tag inside it, wherever it's kept
+const tagBox = computed(() => (win.nbox.kind === "tag" && win.nbox.tag ? win.nbox.tag : null));
+// The sidebar's Tags: every tag in the readable notes, as a tree (a tag's tags open under it). Which are open, and
+// whether the section is folded, is this device's (localStorage).
+const TAGS_OPEN = "notes:tags-open", TAGS_HIDDEN = "notes:tags-hidden";
+const tagsOpen = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(TAGS_OPEN) ?? "[]"); } catch { return []; } })()));
+const tagsHidden = ref(localStorage.getItem(TAGS_HIDDEN) === "1");
+const tagKey = (p) => p.toLowerCase();
+function tagToggle(path) { const k = tagKey(path), s = new Set(tagsOpen.value); if (s.has(k)) s.delete(k); else s.add(k); tagsOpen.value = s; localStorage.setItem(TAGS_OPEN, JSON.stringify([...s])); }
+function toggleTags() { tagsHidden.value = !tagsHidden.value; localStorage.setItem(TAGS_HIDDEN, tagsHidden.value ? "1" : "0"); }
+const tagTop = computed(() => tagTree(all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)))));
+const tagRows = computed(() => {
+  const out = [];
+  const walk = (list) => { for (const t of list) { const open = tagsOpen.value.has(tagKey(t.path)); out.push({ ...t, open }); if (open && !tree.value) walk(t.kids); else if (open && tree.value) { walk(t.kids); } } };
+  walk(tagTop.value);
+  return out;
+});
+// in the tree, an open tag shows its own notes under it (as a folder shows its notes)
+const tagNotes = (path) => all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)) && tagsOf(n.body).some((t) => tagKey(t) === tagKey(path))).sort(SORTS[sortBy.value] ?? SORTS.edited);
+const tagOn = (path) => !!tagBox.value && tagKey(tagBox.value) === tagKey(path);
+// (coordinator) a tag picked: its notes; in the tree it also opens (or folds, when it's the one already picked)
+function tagClick(t) {
+  if (!tree.value) return pick("tag:" + t.path);
+  const was = tagOn(t.path);
+  pick("tag:" + t.path);
+  if (!t.open || was) tagToggle(t.path);
+}
+// Rename a tag everywhere it's written (and the tags inside it): #old becomes #new, #old/x becomes #new/x
+async function renameTag(t) {
+  const name = await askText(`Rename #${t.path}`, "Every note with this tag gets the new name, and so do the tags inside it.", "Rename", { value: t.path, placeholder: "Tag name" });
+  const to = String(name ?? "").trim().replace(/^#+/, "").replace(/\s+/g, "-").replace(/\/+$/, "");
+  if (!to || to === t.path || !/^[\p{L}][\p{L}\p{N}_-]*(\/[\p{L}\p{N}_-]+)*$/u.test(to)) { if (to && to !== t.path) toast("That can't be a tag", { message: "A tag starts with a letter, and holds letters, digits, - and _, with / between levels.", level: "warn" }); return; }
+  const esc = t.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // (only where a tag can start: after a space, a bracket, a stop or a tag's end; never in a web address or a link to a note)
+  const re = new RegExp(`(^|[\\s(\\[{,;:!?“‘>])#${esc}(?=$|[^\\p{L}\\p{N}_=-])`, "giu");
+  let changed = 0;
+  for (const n of all.value.filter((x) => !shut(x) && !x.link && !x.readonly && tagsOf(x.body).some((k) => tagKey(k) === tagKey(t.path) || tagKey(k).startsWith(tagKey(t.path) + "/")))) {
+    const body = n.body.replace(re, (m, pre) => `${pre}#${to}`);
+    if (body !== n.body) { editNote(n.id, { body }); changed++; }
+  }
+  if (tagOn(t.path) || tagBox.value?.toLowerCase().startsWith(tagKey(t.path) + "/")) win.nbox = { kind: "tag", tag: to + (tagBox.value.slice(t.path.length) || "") };
+  toast(`#${t.path} is now #${to}`, { message: `In ${changed} ${changed === 1 ? "note" : "notes"}.`, key: "tag", life: 3000 });
+}
+const tagMenu = (e, t, opts) => openMenu(e, [
+  { label: "Show its notes", icon: "tag", run: () => pick("tag:" + t.path) },
+  t.kids.length && { label: t.open ? "Fold the tags in it" : "Show the tags in it", icon: "chevron", run: () => tagToggle(t.path) },
+  { label: "Rename tag…", icon: "edit", run: () => renameTag(t) },
+].filter(Boolean), opts);
 // (Explorer) every note, whatever folder: its "All notes" tile. (Its top level is the notes in no folder.)
 const everyBox = computed(() => browse.value && win.nbox.kind === "every");
 // (Explorer) its top level: All notes and Pinned first, then the folders, then the notes in no folder
-const xTop = computed(() => browse.value && !inFolder.value && !pinnedBox.value && !everyBox.value && !q.value.trim());
-const boxName = computed(() => folderName(inFolder.value) ?? (pinnedBox.value ? "Pinned" : everyBox.value ? "All notes" : browse.value ? whereName.value : "All notes"));
+const xTop = computed(() => browse.value && !inFolder.value && !pinnedBox.value && !everyBox.value && !tagBox.value && !q.value.trim());
+const boxName = computed(() => folderName(inFolder.value) ?? (tagBox.value ? `#${tagBox.value}` : pinnedBox.value ? "Pinned" : everyBox.value ? "All notes" : browse.value ? whereName.value : "All notes"));
 // (D-9) one place lit in the sidebar at a time: All notes isn't, while Files is open or a note is lit in the tree
-const allLit = computed(() => !inFolder.value && !pinnedBox.value && !browsing.value && !(tree.value && note.value));
+const allLit = computed(() => !inFolder.value && !pinnedBox.value && !tagBox.value && !browsing.value && !(tree.value && note.value));
 // the path along the top of the browser: Notes › Work › Clients
 const crumbs = computed(() => [{ id: null, name: "Notes" }, ...chainUp(inFolder.value).map((id) => ({ id, name: folderName(id) }))]);
 // The notes as the list shows them (D-1): read without tracking each note, and taken in again when something that
@@ -331,6 +389,7 @@ const folderLock = (id) => lockOf({ folder: id, set: {} });
 const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !vault.own.has(l.owner)); };
 const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
 async function pick(id) {
+  if (typeof id === "string" && id.startsWith("tag:")) { win.nbox = { kind: "tag", tag: id.slice(4) }; q.value = ""; win.nlevel = 1; return; }
   if (id && id !== "pinned" && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
   win.nbox = id === "pinned" ? { kind: "pinned" } : id === "every" ? { kind: "every" } : id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && id !== "pinned") for (const a of ancestors(folders.value, id)) if (closed.value.has(a)) toggleOpen(a);
   if (id && id !== "pinned" && folderOf(id)?.link) refreshFolder(id);
@@ -543,13 +602,13 @@ const sealedCount = computed(() => notebook.notes.filter((n) => n.sealed && n.en
 const visible = computed(() => all.value.filter((n) => !(n.folder && folderShut(n.folder))));
 const list = computed(() => {
   if (q.value.trim()) return findNotes(visible.value.filter((n) => !shut(n)), q.value);
-  const mine = pinnedBox.value ? (x) => x.pinned : everyBox.value ? () => true : browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
+  const mine = tagBox.value ? (x) => !shut(x) && under(tagsOf(x.body), tagBox.value) : pinnedBox.value ? (x) => x.pinned : everyBox.value ? () => true : browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
   return visible.value.filter(mine).sort(SORTS[sortBy.value] ?? SORTS.edited);
 });
 // Pinned notes come first under their own heading, so pinning is something you can see; the rest under "Notes".
 const pinnedCount = computed(() => all.value.filter((n) => n.pinned).length);
 const sections = computed(() => {
-  if (q.value.trim() || pinnedBox.value) return [{ head: null, notes: list.value }];
+  if (q.value.trim() || pinnedBox.value || tagBox.value) return [{ head: null, notes: list.value }];
   const pin = list.value.filter((n) => n.pinned), rest = list.value.filter((n) => !n.pinned);
   // (a folder with folders in it: its folders, then "Notes", so the two read as their own sections)
   return pin.length ? [{ head: "Pinned", notes: pin }, { head: "Notes", notes: rest }].filter((x) => x.notes.length) : [{ head: subList.value.length && rest.length ? "Notes" : null, notes: rest }];
@@ -686,7 +745,7 @@ const listMenu = (e) => openMenu(e, [
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
 // A folder's own folders, above its notes: in every view (R: "I should see all subfolders in it, and all the notes in it,
 // both in their own section"), except the tree, which shows them in the sidebar.
-const subList = computed(() => (q.value.trim() || pinnedBox.value || everyBox.value ? [] : browse.value ? subsOf(inFolder.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
+const subList = computed(() => (q.value.trim() || pinnedBox.value || everyBox.value || tagBox.value ? [] : browse.value ? subsOf(inFolder.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
 // Kept on this device or not: the note's own choice, else its folder's, else the account's (Settings, Notes)
 const offlineOf = (n) => effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings });
@@ -866,6 +925,20 @@ async function openFiles() {
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
+const versionsOf = ref(null); // (R, Round B) Version history of this note: VersionHistory.vue
+// (R, Round B) from outside Notes (core/incoming.js): Share from another app opens "Save to Notes"; the widget and the
+// icon's shortcuts open a new note or today's note, ready to type
+const shared = ref(null);
+onMounted(() => {
+  if (props.solo) return;
+  const stop = onIncoming((item) => {
+    if (item.kind === "share") shared.value = item;
+    else if (item.kind === "today") openToday();
+    else if (item.kind === "new") add();
+  });
+  onUnmounted(stop);
+});
+const sharedSaved = (id) => { shared.value = null; open(id); };
 // (R) Ctrl+O: go to a note or folder; Ctrl+P: every action by name (Palette.vue)
 const palette = ref(null); // "notes" | "commands" | null
 const palNotes = computed(() => visible.value.map((n) => ({ id: n.id, title: titleOf(n), where: pathName(n.folder) ?? "", locked: shut(n) })));
@@ -883,6 +956,7 @@ const palCommands = computed(() => {
     { id: "find", label: "Find and replace in this note", icon: "find", keys: `${MOD}+F`, off: !here, run: () => openFind(true) },
     { id: "view", label: viewing.value ? "Edit this note" : "View this note", icon: viewing.value ? "edit" : "eye", keys: `${MOD}+E`, off: !here, run: () => setViewing(!viewing.value) },
     { id: "copy", label: "Copy note", icon: "copy", keys: `${MOD}+Shift+C`, off: !here, run: () => copyNote(n) },
+    { id: "versions", label: "Version history of this note", icon: "history", also: "versions restore earlier undo", off: !here || !!n?.link, run: () => (versionsOf.value = n.id) },
     { id: "pin", label: n?.pinned ? "Unpin this note" : "Pin this note", icon: "pin", off: !here, run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
     { id: "details", label: "Show or hide Details", icon: "info", keys: `${MOD}+.`, off: !here || !desk.value, run: () => setDetailsPanel(!detailsPanel.value) },
     { id: "outline", label: "Show or hide the outline", icon: "toc", keys: `${MOD}+Shift+O`, off: !here || !heads.value.length, run: () => (desk.value && outlineRoom.value ? setOutline(!outlineOn.value) : null) },
@@ -985,6 +1059,38 @@ function mdIgnore() { const p = mdPop.value; mdPop.value = null; if (p) ignoreWo
 const mdAway = (e) => { if (mdPop.value && !e.target.closest?.(".nb-spellpop")) mdPop.value = null; };
 addEventListener("pointerdown", mdAway, true);
 onUnmounted(() => removeEventListener("pointerdown", mdAway, true));
+// ---- (R, Round B) [[ in a Markdown note: the notes to link to, by the cursor; the pick goes in as [name](#note=<id>) ----
+const mdLink = ref(null); // { items, at, from, to, left, top, bottom, max }
+function mdLinkLook() {
+  const a = area.value, n = note.value; if (!a || !n || a.selectionStart !== a.selectionEnd) { mdLink.value = null; return; }
+  const q = mdLinkQuery(a.value, a.selectionStart); if (!q) { mdLink.value = null; return; }
+  const items = linkChoices(notebook.notes, q.query, n.id, nameOf).map((x) => ({ k: x.id, id: x.id, name: nameOf(x), label: nameOf(x), sub: folderOf(x.folder)?.name ?? "", icon: "file" }));
+  const words = q.query.trim();
+  if (words && !items.some((x) => x.name.toLowerCase() === words.toLowerCase())) items.push({ k: "new", name: words, label: `New note “${words}”`, icon: "plus", make: true });
+  const r = caretRect(a, q.from), vv = window.visualViewport, visBottom = (vv ? vv.height + vv.offsetTop : innerHeight) - 6;
+  const topEdge = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--st")) || 0) + 62;
+  const below = visBottom - (r.bottom + 6), above = r.top - 6 - topEdge, up = below < 220 && above > below;
+  mdLink.value = { items, at: Math.min(mdLink.value?.at ?? 0, Math.max(0, items.length - 1)), from: q.from, to: q.to, left: Math.max(8, Math.min(r.left, innerWidth - 288)),
+    top: up ? null : r.bottom + 6, bottom: up ? innerHeight - r.top + 6 : null, max: Math.max(96, Math.min(300, up ? above : below)) };
+}
+function mdLinkUse(x) {
+  const p = mdLink.value, a = area.value, n = note.value; mdLink.value = null;
+  if (!p || !a || !n) return;
+  const id = x.make ? (() => { const id = newNote({ folder: n.folder ?? null }); editNote(id, { title: x.name }); return id; })() : x.id;
+  const text = `[${x.name.replace(/[[\]]/g, "")}](#note=${id}) `;
+  a.focus({ preventScroll: true }); a.setSelectionRange(p.from, a.selectionStart);
+  if (!document.execCommand("insertText", false, text)) { a.setRangeText(text, p.from, a.selectionStart, "end"); a.dispatchEvent(new Event("input", { bubbles: true })); }
+  mdLink.value = null;
+}
+function mdLinkKey(e) {
+  const p = mdLink.value; if (!p || !p.items.length) return;
+  if (e.key === "ArrowDown") { p.at = (p.at + 1) % p.items.length; e.preventDefault(); }
+  else if (e.key === "ArrowUp") { p.at = (p.at - 1 + p.items.length) % p.items.length; e.preventDefault(); }
+  else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); mdLinkUse(p.items[p.at]); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); mdLink.value = null; }
+}
+const mdLinkBlur = () => setTimeout(() => { if (document.activeElement !== area.value) mdLink.value = null; }, 150);
+watch(() => win.nitem, () => { mdLink.value = null; });
 const source = ref(false); // a rich note's Markdown, to read and copy
 const save = (patch) => editNote(note.value.id, patch);
 const vFocus = { mounted: (el) => el.focus({ preventScroll: true }) };
@@ -998,7 +1104,9 @@ const detailsPop = ref(null);
 function setDetailsPanel(on) { detailsPanel.value = !!on; localStorage.setItem(DETS, on ? "1" : "0"); }
 function showDetails(n, inBar) { if (inBar && desk.value && !overlay.value && n.id === win.nitem) setDetailsPanel(!detailsPanel.value); else detailsPop.value = n.id; }
 const stateOf = (n) => (!n?.dirty ? "saved" : notebook.state === "failed" ? "failed" : notebook.state === "here" ? "here" : "saving");
-const detailsOf = (n) => ({ note: n, server: whereName.value, device: thisDevice, folder: pathName(n.folder) ?? "", offline: !!offlineOf(n).value, state: stateOf(n) });
+// (R, Round B) "Linked from": the notes whose words link to this one, most recently edited first
+const linkedFrom = (n) => linksTo(notebook.notes, n.id, isShut).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).map((x) => ({ id: x.id, name: nameOf(x), folder: folderName(x.folder) ?? "" }));
+const detailsOf = (n) => ({ note: n, server: whereName.value, device: thisDevice, folder: pathName(n.folder) ?? "", offline: !!offlineOf(n).value, state: stateOf(n), linked: linkedFrom(n) });
 // (R8) on a phone the sheet has a handle and a drag down closes it, like the menu sheets
 const detBox = ref(null);
 const detSwipe = useSheetSwipe(() => (phone.value ? detBox.value : null), () => { detailsPop.value = null; }, { handle: ".nb-dets-h" });
@@ -1084,6 +1192,7 @@ const noteItems = (n, inBar) => groups(
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
     !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
+    !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
     !n.sealed && !shut(n) && inBar && { label: "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
     !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
@@ -1323,6 +1432,7 @@ const here = computed(() => {
   if (note.value && desk.value) return [top, ...folderPath(note.value.folder), { id: "note:" + note.value.id, name: titleOf(note.value), note: true }];
   if (note.value) return [top, ...folderPath(note.value.folder)];
   if (pinnedBox.value) return [top, { id: "pinned", name: "Pinned" }];
+  if (tagBox.value) return [top, ...tagBox.value.split("/").map((p, i, a) => ({ id: "tag:" + a.slice(0, i + 1).join("/"), name: (i ? "" : "#") + p }))];
   if (everyBox.value) return [top, { id: "every", name: "All notes" }];
   return [top, ...folderPath(inFolder.value)];
 });
@@ -1836,6 +1946,26 @@ function onKey(e) {
             <button class="ib n-more" :aria-label="`More for ${f.name}`" aria-haspopup="menu" data-tip="More" @click="folderMenu($event, f, below($event))"><Icon name="more" :size="16" /></button>
           </div>
       </template>
+      <!-- (R, Round B) Tags: every #tag in the notes, a tag's tags under it; a tag shows its notes (in the tree: under it) -->
+      <template v-if="tagTop.length">
+        <div class="nb-navsec nb-tagsec"><span>Tags</span>
+          <span class="nb-navsec-acts"><button class="ib sm nb-tagfold" :class="{ shut: tagsHidden }" :aria-expanded="!tagsHidden" :aria-label="tagsHidden ? 'Show the tags' : 'Hide the tags'" :data-tip="tagsHidden ? 'Show the tags' : 'Hide the tags'" @click="toggleTags"><Icon name="chevron" :size="15" /></button></span></div>
+        <template v-if="!tagsHidden">
+          <template v-for="t in tagRows" :key="'tag-' + t.path">
+            <div class="n-src nb-fold nb-tag" :class="{ sub: t.depth }" :style="{ '--lvl': t.depth }" v-bind="longPress((e) => tagMenu(e, t))" @contextmenu.prevent="tagMenu($event, t)">
+              <button class="n-box" :class="{ on: tagOn(t.path) && !browsing }" :aria-current="tagOn(t.path) && !browsing ? 'true' : undefined" :aria-expanded="tree ? t.open : undefined" @click="tagClick(t)">
+                <span class="n-bi"><Icon name="tag" :size="17" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ t.name }}</span><span class="n-count">{{ t.count }}</span>
+                <Icon v-if="tree" name="chevron" :size="13" class="nb-tchev" :class="{ open: t.open }" />
+              </button>
+              <button v-if="t.kids.length && !tree" class="ib sm nb-twist" :class="{ shut: !t.open }" :aria-expanded="t.open" :aria-label="`${t.open ? 'Hide' : 'Show'} the tags in #${t.path}`" @click.stop="tagToggle(t.path)"><Icon name="chevron" :size="14" /></button>
+              <button class="ib n-more" :aria-label="`More for #${t.path}`" aria-haspopup="menu" data-tip="More" @click="tagMenu($event, t, below($event))"><Icon name="more" :size="16" /></button>
+            </div>
+            <template v-if="tree && t.open">
+              <button v-for="n in tagNotes(t.path)" :key="'tn-' + t.path + n.id" class="nb-tnote nb-tagnote" :style="{ '--lvl': t.depth + 1 }" :class="{ on: n.id === win.nitem }" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)"><Icon name="file" :size="15" /><bdi dir="auto">{{ titleOf(n) }}</bdi></button>
+            </template>
+          </template>
+        </template>
+      </template>
       <p v-if="!folders.length" class="nb-hint">Folders keep notes together, like Recipes or Work.</p>
       <div v-if="stack" class="nb-drawfoot">
         <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
@@ -1957,7 +2087,7 @@ function onKey(e) {
         <button class="n-box" @click="emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
       </div>
       <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
-      <button v-if="stack && !solo && !pinnedBox" class="nb-fab" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
+      <button v-if="stack && !solo && !pinnedBox && !tagBox" class="nb-fab" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
     </section>
     </Transition>
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
@@ -2029,7 +2159,7 @@ function onKey(e) {
           <div v-if="note.type === 'plain' && !preview" class="nb-plainwrap">
           <div v-if="mdSegs.length" class="nb-plainmarks" aria-hidden="true" dir="auto"><template v-for="(g, i) in mdSegs" :key="i"><mark v-if="g.bad" class="nb-miss" :data-at="g.at">{{ g.t }}</mark><template v-else>{{ g.t }}</template></template>{{ "\n" }}</div>
           <textarea ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" :spellcheck="ownChecker() ? 'false' : 'true'"
-                    @click="mdTap" @input="save({ body: $event.target.value }); mdSoon()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
+                    @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="save({ body: $event.target.value }); mdSoon(); mdLinkLook()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
           <textarea v-if="!(note.type === 'plain' && !preview) && source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
           <NoteEditor v-else-if="!(note.type === 'plain' && !preview)" :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
         </div>
@@ -2053,7 +2183,7 @@ function onKey(e) {
     </Transition>
     <NoteSide v-if="beside" :id="beside" @close="win.split = null" @main="swapBeside" />
     <Transition :css="false" @enter="detsIn" @leave="detsOut">
-      <aside v-if="desk && !overlay && detailsPanel && note && !beside" class="nb-detpanel"><NoteDetails v-bind="detailsOf(note)" panel @close="setDetailsPanel(false)" /></aside>
+      <aside v-if="desk && !overlay && detailsPanel && note && !beside" class="nb-detpanel"><NoteDetails v-bind="detailsOf(note)" panel @close="setDetailsPanel(false)" @open="open" /></aside>
     </Transition>
     <Teleport to="body"><Transition name="nb-spellpop">
       <div v-if="mdPop" class="nb-spellpop glass-pop" role="menu" :aria-label="`Spelling of ${mdPop.word}`" :style="{ left: mdPop.left + 'px', top: mdPop.top != null ? mdPop.top + 'px' : null, bottom: mdPop.bottom != null ? mdPop.bottom + 'px' : null }" @mousedown.prevent>
@@ -2068,14 +2198,22 @@ function onKey(e) {
         </div>
       </div>
     </Transition></Teleport>
+    <Teleport to="body">
+      <div v-if="mdLink && mdLink.items.length" class="nb-slash nb-linkpick glass-pop" role="listbox" aria-label="Link to a note" :style="{ top: mdLink.top != null ? mdLink.top + 'px' : null, bottom: mdLink.bottom != null ? mdLink.bottom + 'px' : null, left: mdLink.left + 'px', maxHeight: mdLink.max + 'px' }" @mousedown.prevent>
+        <p class="nb-slash-h">Link to a note</p>
+        <button v-for="(x, i) in mdLink.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === mdLink.at, new: x.make }" :aria-selected="i === mdLink.at" @pointermove="mdLink.at = i" @click="mdLinkUse(x)"><Icon :name="x.icon" :size="17" /><span class="nb-lp-t" dir="auto">{{ x.label }}</span><small v-if="x.sub" class="nb-lp-f" dir="auto">{{ x.sub }}</small></button>
+      </div>
+    </Teleport>
     <Teleport to="body"><Transition name="nb-detpop">
       <div v-if="popNote" class="nb-detpop" :class="{ sheet: phone }" @pointerdown.self="detailsPop = null" @keydown.esc.stop="detailsPop = null">
-        <div ref="detBox" class="nb-detpop-box glass-pop" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" v-focus @touchstart="detSwipe.onStart" @touchmove="detSwipe.onMove" @touchend="detSwipe.onEnd" @touchcancel="detSwipe.onEnd"><NoteDetails v-bind="detailsOf(popNote)" @close="detailsPop = null" /></div>
+        <div ref="detBox" class="nb-detpop-box glass-pop" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" v-focus @touchstart="detSwipe.onStart" @touchmove="detSwipe.onMove" @touchend="detSwipe.onEnd" @touchcancel="detSwipe.onEnd"><NoteDetails v-bind="detailsOf(popNote)" @close="detailsPop = null" @open="(id) => { detailsPop = null; open(id); }" /></div>
       </div>
     </Transition></Teleport>
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     <Transition name="nb-fset"><FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" /></Transition>
     <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen" @close="trashOpen = false" /></Transition>
+    <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
+    <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
   </div>

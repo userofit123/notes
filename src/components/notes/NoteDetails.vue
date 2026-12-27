@@ -5,9 +5,10 @@
 import { computed } from "vue";
 import Icon from "../Icon.vue";
 import { noServer } from "../../core/server.js";
+import { onDevice } from "../../core/device.js";
 
-const props = defineProps({ note: Object, server: String, device: String, folder: String, offline: Boolean, state: String, panel: Boolean });
-defineEmits(["close"]);
+const props = defineProps({ note: Object, server: String, device: String, folder: String, offline: Boolean, state: String, panel: Boolean, linked: { type: Array, default: () => [] } });
+defineEmits(["close", "open"]);
 
 // "your server", or the server by its nickname ("the server Home")
 const srv = computed(() => (!props.server || /^this server$/i.test(props.server) ? "your server" : `the server ${props.server}`));
@@ -32,8 +33,8 @@ const rows = computed(() => {
     { icon: n.link ? "linkfile" : noServer() ? "devices" : "server", label: "Stored", value: kept.value },
     n.link && { icon: "file", label: "File", value: [n.link.root, n.link.path || n.link.name].filter(Boolean).join("/").replace(/\/{2,}/g, "/"), mono: true },
     { icon: "folder", label: "Folder", value: props.folder || "No folder" },
-    { icon: "clock", label: "Created", value: [when(n.created), n.by?.made && `on ${n.by.made}`].filter(Boolean).join(", ") },
-    { icon: "edit", label: "Last edited", value: [when(n.at), n.by?.edited && `on ${n.by.edited}`].filter(Boolean).join(", ") },
+    { icon: "clock", label: "Created", value: [when(n.created), n.by?.made && onDevice(n.by.made)].filter(Boolean).join(", ") },
+    { icon: "edit", label: "Last edited", value: [when(n.at), n.by?.edited && onDevice(n.by.edited)].filter(Boolean).join(", ") },
     saved.value && { icon: props.state === "saved" ? "check" : "sync", label: "This note", value: saved.value },
     { icon: n.type === "plain" ? "code" : "file", label: "Kind", value: n.type === "plain" ? "Markdown" : "Rich text" },
   ].filter(Boolean);
@@ -53,5 +54,13 @@ const rows = computed(() => {
         <dd :class="{ mono: r.mono }" dir="auto">{{ r.value }}</dd>
       </div>
     </dl>
+    <!-- (R, Round B) the notes that link here; a tap opens one. Type [[ in a note to link to another. -->
+    <section class="nb-dets-links" aria-label="Linked from">
+      <h3><Icon name="link" :size="15" />Linked from<span v-if="linked.length" class="nb-dets-n">{{ linked.length }}</span></h3>
+      <p v-if="!linked.length" class="nb-dets-none">No notes link here yet. Type [[ in another note to link to this one.</p>
+      <ul v-else>
+        <li v-for="l in linked" :key="l.id"><button type="button" class="nb-dets-link" @click="$emit('open', l.id)"><Icon name="file" :size="15" /><span dir="auto">{{ l.name }}</span><small v-if="l.folder" dir="auto">{{ l.folder }}</small></button></li>
+      </ul>
+    </section>
   </section>
 </template>

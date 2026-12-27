@@ -4,4 +4,8 @@
     <string name="title_activity_main">Notes</string>
     <string name="package_name">app.notes.android</string>
     <string name="custom_url_scheme">app.notes.android</string>
+    <string name="widget_new">+ New note</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_description">Start a new note, or open today\'s note</string>
+    <string name="share_label">Save to Notes</string>
 </resources>

@@ -66,6 +66,10 @@ export function cleanVault(v) {
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DAY = 86_400_000;
 export const KEEP_DELETED = 30 * DAY;
+// (R, Round B) Version history: a note's earlier versions, kept on the server under v/<id>/ (list.json and <at>.md).
+// One version per sitting: when a save comes and the note was last saved more than SESSION ago, the note as it was is
+// kept first. Up to KEEP_VERSIONS, none older than VERSION_AGE. A locked note's versions stay locked (kept as given).
+export const SESSION = 10 * 60_000, KEEP_VERSIONS = 50, VERSION_AGE = 180 * DAY;
 // The pictures a text uses. The same as src/lib/notebook.js (the server ships without src; test/notebook.test.js keeps them alike).
 export const pictureIds = (md) => [...new Set([...md.matchAll(/note-image:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g)].map((m) => m[1]))];
 
@@ -92,6 +96,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     const b = {
       dir, db,
       text: (id) => { try { return fs.readFileSync(path.join(dir, "n", id + ".md"), "utf8"); } catch { return ""; } },
+      versions: (id) => { try { const l = JSON.parse(fs.readFileSync(path.join(dir, "v", id, "list.json"), "utf8")); return Array.isArray(l) ? l : []; } catch { return []; } },
       full: (id) => (db.notes[id] ? { id, ...db.notes[id], body: b.text(id) } : null),
       // written beside, then swapped in, so a crash never leaves half a file
       write(f, data) { const to = path.join(dir, f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to + ".tmp", data, { mode: 0o600 }); fs.renameSync(to + ".tmp", to); },
@@ -108,13 +113,50 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     for (const [id, n] of Object.entries(b.db.trash.notes)) if (now() - n.deleted > KEEP_DELETED) { delete b.db.trash.notes[id]; fs.rmSync(path.join(b.dir, "t", id + ".md"), { force: true }); changed = true; }
     for (const [id, f] of Object.entries(b.db.trash.folders)) if (now() - f.deleted > KEEP_DELETED) { delete b.db.trash.folders[id]; changed = true; }
     // a deleted note's pictures stay while it can still come back
-    const used = new Set([...Object.values(b.db.notes), ...Object.values(b.db.trash.notes)].flatMap((n) => n.pictures ?? []));
+    const used = new Set([...Object.values(b.db.notes), ...Object.values(b.db.trash.notes)].flatMap((n) => n.pictures ?? []).concat(tidyVersions(b)));
     for (const [id, p] of Object.entries(b.db.pictures)) {
       if (used.has(id)) { if (p.free) { delete p.free; changed = true; } continue; }
       if (!p.free) { p.free = now(); changed = true; }
       else if (now() - p.free > DAY) { fs.rmSync(path.join(b.dir, "p", id), { force: true }); delete b.db.pictures[id]; changed = true; }
     }
     return changed;
+  }
+  // The note as it was, kept as a version before this save, when the last save was a sitting ago and the words or name change
+  function keepVersion(b, id, old, next, body, now_ = false) {
+    // locked from now on (encryption turned on, or a lock of its own): no readable copy of it may stay behind
+    if (next.enc && !old.enc) {
+      const list = b.versions(id), keep = list.filter((v) => v.enc);
+      for (const v of list.filter((x) => !x.enc)) fs.rmSync(path.join(b.dir, "v", id, `${v.at}.md`), { force: true });
+      if (keep.length !== list.length) b.write(`v/${id}/list.json`, JSON.stringify(keep));
+      return;
+    }
+    if (!now_ && now() - (old.at ?? 0) < SESSION) return;
+    const was = b.text(id);
+    if (was === body && (old.title ?? "") === (next.title ?? "")) return;
+    if (!was.trim() && !old.title) return;
+    const list = b.versions(id), at = old.at ?? now();
+    if (list.some((v) => v.at === at)) return;
+    b.write(`v/${id}/${at}.md`, was);
+    list.unshift({ at, by: old.by?.edited ?? null, title: old.title ?? "", type: old.type, enc: old.enc ?? 0, lock: old.lock ?? null, size: was.length, pictures: old.pictures ?? [] });
+    for (const v of list.splice(KEEP_VERSIONS)) fs.rmSync(path.join(b.dir, "v", id, `${v.at}.md`), { force: true });
+    b.write(`v/${id}/list.json`, JSON.stringify(list));
+  }
+  // Old versions go after VERSION_AGE, and all of a note's once the note has gone for good
+  function tidyVersions(b) {
+    let ids = [];
+    try { ids = fs.readdirSync(path.join(b.dir, "v")); } catch { return []; }
+    const pics = [];
+    for (const id of ids) {
+      if (!ID.test(id)) continue;
+      if (!Object.hasOwn(b.db.notes, id) && !Object.hasOwn(b.db.trash.notes, id)) { fs.rmSync(path.join(b.dir, "v", id), { recursive: true, force: true }); continue; }
+      const list = b.versions(id), keep = list.filter((v) => now() - v.at <= VERSION_AGE);
+      if (keep.length !== list.length) {
+        for (const v of list.filter((x) => !keep.includes(x))) fs.rmSync(path.join(b.dir, "v", id, `${v.at}.md`), { force: true });
+        b.write(`v/${id}/list.json`, JSON.stringify(keep));
+      }
+      for (const v of keep) pics.push(...(v.pictures ?? []));
+    }
+    return pics;
   }
   function tidyAll() {
     let users = [];
@@ -158,7 +200,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       }
       reply(200, { notes });
     }),
-    "PUT /api/notebook/note": change((b, { note: n, base, from }, reply, user) => {
+    "PUT /api/notebook/note": change((b, { note: n, base, from, keep }, reply, user) => {
       if (!n || !ID.test(n.id) || typeof n.body !== "string") return reply(400, { error: "bad-request" });
       if (n.body.length > LIMITS.text) return reply(413, { error: "too-big" });
       const old = Object.hasOwn(b.db.notes, n.id) ? b.db.notes[n.id] : null;
@@ -177,6 +219,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       // (a locked note's pictures are named beside it: its text can't be read here)
       next.pictures = enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)).slice(0, 500) : []) : pictureIds(n.body);
       next.rev = (old?.rev ?? 0) + 1;
+      if (old) keepVersion(b, n.id, old, next, n.body, keep === true);
       b.write(`n/${n.id}.md`, n.body);
       b.db.notes[n.id] = next;
       if (b.db.trash.notes[n.id]) { delete b.db.trash.notes[n.id]; fs.rmSync(path.join(b.dir, "t", n.id + ".md"), { force: true }); }
@@ -184,6 +227,21 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       told(user, { from, id: n.id });
       reply(200, { rev: next.rev, missing: missing() });
     }),
+    // (R, Round B) a note's earlier versions, newest first (without their words), and one version with its words
+    "GET /api/notebook/versions": (req, res, url, send) => {
+      const b = book(req.user.id), id = url.searchParams.get("id");
+      if (!ID.test(id ?? "") || !(Object.hasOwn(b.db.notes, id) || Object.hasOwn(b.db.trash.notes, id))) return send(res, 404, { error: "not-found" });
+      send(res, 200, { versions: b.versions(id).map(({ pictures, ...v }) => v) });
+    },
+    "GET /api/notebook/version": (req, res, url, send) => {
+      const b = book(req.user.id), id = url.searchParams.get("id"), at = Number(url.searchParams.get("at"));
+      const v = ID.test(id ?? "") ? b.versions(id).find((x) => x.at === at) : null;
+      if (!v) return send(res, 404, { error: "not-found" });
+      let body = "";
+      try { body = fs.readFileSync(path.join(b.dir, "v", id, `${at}.md`), "utf8"); } catch { return send(res, 404, { error: "not-found" }); }
+      const { pictures, ...meta } = v;
+      send(res, 200, { ...meta, body });
+    },
     "POST /api/notebook/delete": change((b, { id, base, from }, reply, user) => {
       const old = typeof id === "string" && Object.hasOwn(b.db.notes, id) ? b.db.notes[id] : null;
       if (!old) return reply(200, { ok: true });
@@ -324,5 +382,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   };
   Object.defineProperty(routes, "removeUser", { value: (id) => { books.delete(id); fs.rmSync(dirOf(id), { recursive: true, force: true }); } });
   Object.defineProperty(routes, "tidy", { value: tidyAll });
+  // (R, Round B) for Claude access (claude.js): a person's notebook, to read only
+  Object.defineProperty(routes, "readBook", { value: (user) => { const b = book(user); return { db: b.db, text: b.text }; } });
   return routes;
 }
