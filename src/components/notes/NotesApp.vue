@@ -296,6 +296,9 @@ const subsOf = (id) => folders.value.filter((f) => (f.parent ?? null) === id && 
 // and the same folder linked from the disk read as one folder twice when they were mixed together
 const tops = computed(() => { const t = folders.value.filter((f) => !f.parent || !folderOf(f.parent)); return [...t.filter((f) => !f.link), ...t.filter((f) => f.link)]; });
 const firstLinked = computed(() => tops.value.find((f) => f.link)?.id ?? null);
+// Explorer's top level: your own folders, then the notes in no folder, then the linked folders under their heading
+const tileFolders = computed(() => (xTop.value ? subList.value.filter((f) => !f.link) : subList.value));
+const tileLinked = computed(() => (xTop.value ? subList.value.filter((f) => f.link) : []));
 // "Work › Clients": a subfolder named with its folder
 // a folder and the folders it's in, top first (folders go up to 8 levels deep: src/lib/folders.js)
 const chainUp = (id) => (folderOf(id) ? [...ancestors(folders.value, id).reverse(), id] : []);
@@ -824,6 +827,23 @@ function openWindow(id) {
 // note off the list: it stays in its folder, with everything typed in it. Closing the note on screen shows the next
 // open note, or the list when none is left.
 const openNotesOn = ref(false);
+// (review) the phone's note bar: its place and edit time are never cut. Where they wouldn't fit beside the buttons,
+// the least-used buttons move into ⋮, one at a time: Outline, then Pin, then View, then Open notes
+const barFold = ref(0);
+let barFitting = 0;
+async function fitBar() {
+  const run = ++barFitting;
+  barFold.value = 0;
+  for (let k = 0; k < 4; k++) {
+    await nextTick();
+    if (run !== barFitting || !stack.value) return;
+    const w = root.value?.querySelector(".n-rbar .nb-nwhere");
+    if (!w) return;
+    const cut = [...w.children].some((x) => x.scrollWidth > x.clientWidth + 1);
+    if (!cut) return;
+    barFold.value++;
+  }
+}
 const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x) && (x !== win.nitem || lvl.value === 2)) : tabs.value));
 const recentCount = computed(() => openIds.value.length);
 function shutNote(id) {
@@ -1242,7 +1262,12 @@ const move = (n, folder) => editNote(n.id, { folder }, { touch: false });
 // The note's ⋮, in groups: where it lives, what's kept and locked, opening, sharing, its kind, and Delete last.
 const noteMenu = (e, n, opts) => openMenu(e, noteItems(n, !!e?.currentTarget?.closest?.(".n-rbar")), opts);
 const noteItems = (n, inBar) => groups(
-  [null, [{ label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
+  [null, [
+    // (review) a phone's note bar moves its least-used buttons here when the place and time wouldn't fit beside them
+    inBar && stack.value && barFold.value >= 4 && recentCount.value > 1 && { label: `Open notes (${recentCount.value})`, icon: "tabs", run: () => (openNotesOn.value = true) },
+    inBar && stack.value && barFold.value >= 3 && !shut(n) && { label: viewing.value ? "Edit" : "View", icon: viewing.value ? "edit" : "eye", run: () => setViewing(!viewing.value) },
+    inBar && stack.value && barFold.value >= 1 && heads.value.length && !shut(n) && { label: "Outline", icon: "toc", run: () => setTimeout(() => { const bar = root.value?.querySelector(".n-rbar"), r = bar?.getBoundingClientRect(); outlineMenu({ preventDefault() {}, stopPropagation() {}, at: r, clientX: r?.right ?? 0, clientY: r?.bottom ?? 0, type: "click", detail: 1 }); }) },
+    { label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
     !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
@@ -1556,8 +1581,9 @@ const treeRows = computed(() => {
     for (const c of subsOf(f.id)) walk(c, lvl + 1);
     for (const n of notesIn(f.id)) out.push({ k: "n", id: n.id, n, lvl: lvl + 1 });
   };
-  for (const f of tops.value) { if (f.id === firstLinked.value) out.push({ k: "h", id: "linked", lvl: 0 }); walk(f, 0); }
+  for (const f of tops.value) if (!f.link) walk(f, 0);
   for (const n of notesIn(null)) out.push({ k: "n", id: n.id, n, lvl: 0 });
+  if (firstLinked.value) { out.push({ k: "h", id: "linked", lvl: 0 }); for (const f of tops.value) if (f.link) walk(f, 0); }
   return out;
 });
 const treePage = paged(() => [view.value, sideHidden.value]);
@@ -1889,6 +1915,7 @@ function deskKeys(e) {
   else if ((e.key === "w" || e.key === "W") && !e.shiftKey && win.nitem) { e.preventDefault(); e.stopPropagation(); closeTab(win.nitem); }
 }
 onMounted(() => addEventListener("keydown", deskKeys, true));
+onMounted(() => watch(() => [width.value, win.nitem, lvl.value, recentCount.value, heads.value.length, viewing.value, note.value?.at, note.value?.folder, noteStateKey.value, nowAt.value, note.value ? shut(note.value) : false], () => { if (stack.value) fitBar(); }, { immediate: true }));
 onUnmounted(() => removeEventListener("keydown", deskKeys, true));
 
 function onKey(e) {
@@ -2108,14 +2135,14 @@ function onKey(e) {
           <div class="nb-tile-w nb-fold-w"><button class="nb-tile fold nb-tile-all" v-bind="dropProps(null)" @click="pick('every')"><span class="nb-tile-ic"><Icon name="inbox" :size="22" /></span><span class="nb-tile-n">All notes</span><span class="nb-tile-s">{{ all.length }} {{ all.length === 1 ? "note" : "notes" }}, every folder</span></button></div>
           <div v-if="pinnedCount" class="nb-tile-w nb-fold-w"><button class="nb-tile fold" @click="pick('pinned')"><span class="nb-tile-ic"><Icon name="pin" :size="22" /></span><span class="nb-tile-n">Pinned</span><span class="nb-tile-s">{{ pinnedCount }} {{ pinnedCount === 1 ? "note" : "notes" }}</span></button></div>
         </template>
-        <h3 v-if="subList.length" class="nb-tsec"><Icon name="folder" :size="13" />Folders</h3>
-        <div v-for="f in subList" :key="f.id" class="nb-tile-w nb-fold-w" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
+        <h3 v-if="tileFolders.length" class="nb-tsec"><Icon name="folder" :size="13" />Folders</h3>
+        <div v-for="f in tileFolders" :key="f.id" class="nb-tile-w nb-fold-w" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
           <button class="nb-tile fold" :class="rowCls(f.id)" v-bind="{ ...dropProps(f.id), ...dragProps(f) }" @click="pick(f.id)">
             <span class="nb-tile-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="22" /></span>
             <span class="nb-tile-n" dir="auto">{{ f.name }}<Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="nb-tile-s">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span>
           </button>
         </div>
-        <h3 v-if="list.length && (subList.length || xTop)" class="nb-tsec"><Icon name="file" :size="13" />{{ xTop ? "Notes not in a folder" : "Notes" }}</h3>
+        <h3 v-if="list.length && (tileFolders.length || xTop)" class="nb-tsec"><Icon name="file" :size="13" />{{ xTop ? "Notes not in a folder" : "Notes" }}</h3>
         <div v-for="n in list.slice(0, tilesShown)" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :dir="textDir(titleOf(n))" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
             <span class="nb-tile-n"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
@@ -2125,6 +2152,14 @@ function onKey(e) {
           </button>
         </div>
         <div v-if="list.length > tilesShown" ref="tilesMore" class="nb-tile-more" aria-hidden="true" />
+        <h3 v-if="tileLinked.length" class="nb-tsec nb-linksec"><Icon name="linkfile" :size="13" />Linked folders</h3>
+        <div v-for="f in tileLinked" :key="f.id" class="nb-tile-w nb-fold-w" @contextmenu="folderMenu($event, f)" v-bind="longPress((e) => folderMenu(e, f))">
+          <button class="nb-tile fold" :class="rowCls(f.id)" v-bind="{ ...dropProps(f.id), ...dragProps(f) }" @click="pick(f.id)">
+            <span class="nb-tile-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="22" /></span>
+            <span class="nb-tile-n" dir="auto">{{ f.name }}<Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="nb-tile-s">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span>
+          </button>
+        </div>
+        
       </div>
       <component :is="rowMotion ? TransitionGroup : 'ul'" v-else-if="list.length || subList.length" :key="boxKey" v-bind="rowMotion ? { tag: 'ul', name: rowMotion, onBeforeLeave: pinLeave } : {}" class="n-items" :class="{ ramp: rowsRamping }" :data-fdir="fdir">
         <li v-if="subList.length" key="h-folders" class="nb-sechead" role="presentation"><Icon name="folder" :size="13" />Folders</li>
@@ -2190,11 +2225,11 @@ function onKey(e) {
           <button v-if="desk && note.type === 'plain' && !preview && !note.link" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
           <button v-if="source" class="btn tonal sm" @click="source = false">Back to the note</button>
           <button v-if="desk && !shut(note) && !note.sealed" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
-          <button v-if="!source && !shut(note)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
-          <button v-if="!source" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
-          <button v-if="stack && !solo && recentCount > 1" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="tabs" :size="19" /><span class="nb-recent-n" aria-hidden="true">{{ recentCount }}</span></button>
+          <button v-if="!source && !shut(note) && !(stack && barFold >= 3)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
+          <button v-if="!source && !(stack && barFold >= 2)" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
+          <button v-if="stack && !solo && recentCount > 1 && barFold < 4" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="tabs" :size="19" /><span class="nb-recent-n" aria-hidden="true">{{ recentCount }}</span></button>
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
-          <button v-if="heads.length && !shut(note)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
+          <button v-if="heads.length && !shut(note) && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>

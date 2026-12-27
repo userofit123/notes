@@ -32,6 +32,8 @@ async function seed() {
   // four folders deep, for Back one level at a time
   let up = F.Work;
   for (const name of ["Projects", "Website", "Launch", "Checklist"]) { const id = uid(); await put("folder", { id, name, parent: up }); await put("note", { note: { id: uid(), title: `In ${name}`, body: "x", type: "plain", folder: id, pinned: false, at: now, created: now } }); up = id; }
+  // (R) a folder linked from the disk, named like one of your own: it goes under its own heading
+  await put("folder", { id: uid(), name: "Recipes", parent: null, link: { where: "server", root: "Docs", path: "/recipes", name: "recipes" } });
   await note("Shopping list", "- [ ] Milk\n- [x] Bread", null, "plain", true);
   await note("نص تجريبي", "سطر أول، سطر ثان", null); // a right-to-left title and text (neutral sample)
   const para = (k) => Array.from({ length: 8 }, (_, j) => `<p>Section ${k}, line ${j + 1}: words to keep the headings apart.</p>`).join("");
@@ -163,7 +165,10 @@ async function seed() {
     check(`${tag}: no outline button on a note without headings`, (await p.locator(".n-rbar .nb-olbtn").count()) === 0);
     await p.goBack().catch(() => {}); await sleep(700);
     await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
-    await p.locator(".n-rbar .nb-olbtn").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    // (the outline button, or, where the bar is full, Outline in its ⋮ menu)
+    if (await p.locator(".n-rbar .nb-olbtn").count()) await p.locator(".n-rbar .nb-olbtn").tap({ timeout: 3000 }).catch(() => {});
+    else { await p.locator(".n-rbar [aria-label='More for this note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(500); await p.locator(".ctx [role=menuitem]", { hasText: "Outline" }).first().tap({ timeout: 3000 }).catch(() => {}); }
+    await sleep(600);
     const ol = await p.locator(".ctx [role=menuitem]").allInnerTexts().catch(() => []);
     check(`${tag}: the outline lists the note's headings`, ol.length === 5 && ol[3].trim() === "المصادر", ol);
     await p.locator(".ctx [role=menuitem]").nth(3).tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
@@ -245,7 +250,8 @@ async function seed() {
       check(`${tag}: Tiles in ${where} scroll with a finger`, t > 0 && (!s || s.room <= 4 || s.top > 0), { tiles: t, s });
     }
     check(`${tag}: the sidebar button shows in a folder (Tiles)`, await sideBtn());
-    await p.locator(".n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await p.locator(".n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {});
+    await p.waitForSelector(".ctx .seg button.on", { timeout: 2500 }).catch(() => {}); await sleep(300);
     // the menu's switch is the same switch as everywhere: a capsule, the highlight inside it at the same gap all round
     const segOk = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length).map((s) => {
       const T = s.getBoundingClientRect(), st = getComputedStyle(s), pb = getComputedStyle(s, "::before"), on = s.querySelector("button.on");
@@ -649,6 +655,19 @@ async function seed() {
     await c.close();
   }
 
+  // ---- (review) the phone's note bar: its place and edit time are never cut, with every button it can have ----
+  for (const w of [360, 390, 430]) {
+    const { c, p } = await ctx({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    for (const t of ["Long note", "Shopping list"]) { await p.locator(".n-list .n-item", { hasText: t }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(800); await p.evaluate(() => window.notesBack?.()); await sleep(700); }
+    await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(1200);
+    const bar = await p.evaluate(() => { const w = document.querySelector(".n-rbar .nb-nwhere"); return { cut: w ? [...w.children].some((x) => x.scrollWidth > x.clientWidth + 1) : true, text: w?.textContent.trim(), buttons: [...document.querySelectorAll(".n-rbar > .ib, .n-rbar > button")].filter((b) => b.getClientRects().length).map((b) => b.getAttribute("aria-label")?.split(" ")[0]) }; });
+    check(`${w}: the note bar's place and edit time are never cut (less-used buttons move into ⋮)`, !bar.cut, bar);
+    await p.locator(".n-rbar [aria-label='More for this note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    const items = await p.locator(".ctx [role=menuitem]").allTextContents();
+    const lost = ["Outline", "Pin", "View", "Open notes"].filter((k) => !bar.buttons.some((b) => b && k.toLowerCase().startsWith(b.toLowerCase().slice(0, 4))) && !items.some((x) => x.includes(k) || (k === "Pin" && /Unpin/.test(x)) || (k === "View" && /^Edit/.test(x))));
+    check(`${w}: a button that leaves the note bar is in its ⋮ menu`, !lost.length, { lost, buttons: bar.buttons });
+    await c.close();
+  }
   // ---- (R) phone fixes, more: sheets reach the bottom edge (under the phone's own buttons), Open notes closes notes ----
   {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
@@ -722,6 +741,17 @@ async function seed() {
     check("1440: on hover a row keeps its count, and the ⋮ sits before it", rg.count && rg.moreBeforeCount, rg);
     const ind = await p.evaluate(() => { const x = (t) => { const r = [...document.querySelectorAll(".n-nav .n-src.nb-fold")].find((e) => e.textContent.trim().startsWith(t)); return r ? Math.round(r.querySelector(".n-bi").getBoundingClientRect().left) : null; }; return { work: x("Work"), projects: x("Projects"), website: x("Website") }; });
     check("1440: folders inside folders still step in, level by level", ind.work != null && ind.projects > ind.work + 10 && ind.website > ind.projects + 10, ind);
+    // a row with no arrow ends its count at the row's padding (as far from the edge as its icon starts)
+    const ends = await p.evaluate(() => [...document.querySelectorAll(".n-nav .n-src.nb-fold:not(.sub)")].filter((r) => r.querySelector(".n-count") && !r.querySelector(":scope > .nb-twist")).slice(0, 4).map((r) => { const b = r.getBoundingClientRect(), i = r.querySelector(".n-bi svg").getBoundingClientRect(), c = r.querySelector(".n-count").getBoundingClientRect(); return [Math.round(i.left - b.left), Math.round(b.right - c.right)]; }));
+    check("1440: a row with no arrow: its count ends as far from the edge as its icon starts", ends.length > 0 && ends.every(([l, r]) => Math.abs(l - r) <= 3), ends);
+    // linked folders: after your own, under their heading, in Panels, the Tree and Explorer
+    const order = async () => p.evaluate(() => [...document.querySelectorAll(".n-nav .nb-navsec, .n-nav .n-src.nb-fold:not(.sub), .nb-tree > li > .nb-trow, .nb-tree > li > .nb-linksec, .nb-tree > li > .nb-tnote.top, .nb-tiles > .nb-tsec, .nb-tiles > .nb-tile-w")].filter((e) => e.getClientRects().length)
+      .map((e) => (e.matches(".nb-linksec") ? "LINKED" : e.matches(".nb-tsec") ? "#" + e.textContent.trim() : e.matches(".nb-navsec") ? "#" + e.textContent.trim() : e.matches(".nb-tnote") ? "note" : e.textContent.trim().replace(/\d+$/, "").replace(/\s.*$/, ""))));
+    const linkedOk = (o) => { const h = o.indexOf("LINKED"); return h > 0 && o.slice(h + 1).includes("Recipes") && o.slice(0, h).includes("Recipes") && !o.slice(h + 1).some((x) => x === "note"); };
+    const panelsOrder = await order();
+    await view(0); const treeOrder = await order();
+    await view(2); const xOrder = await order(); await view(1);
+    check("1440: linked folders come after your own, under their heading (Panels, Tree, Explorer)", linkedOk(panelsOrder) && linkedOk(treeOrder) && linkedOk(xOrder), { panelsOrder: panelsOrder.slice(-6), treeOrder: treeOrder.slice(-6), xOrder: xOrder.slice(-6) });
     const handle = await p.evaluate(() => { const n = document.querySelector(".n-nav").getBoundingClientRect(), h = document.querySelector(".nb-navsize").getBoundingClientRect(); return { border: n.right - 0.5, mid: (h.left + h.right) / 2 }; });
     check("1440: the folders' edge handle sits on the border", Math.abs(handle.mid - handle.border) <= 1.5, handle);
     // Ctrl+W closes the note's tab; a #tag opened from the Tree turns it to Panels

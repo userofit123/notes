@@ -1399,7 +1399,8 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
    only where some row has an arrow). The ⋮ shows on hover or focus just before the count, over the end of the name
    (which fades out under it), so it never takes room of its own and never hides the count. */
 .nb.desk .n-nav { --rpad: 11px; --tail: 0px; }
-.nb.desk .n-nav:has(.nb-twist) { --tail: 26px; }
+/* (review) only a row that opens keeps room for its arrow; any other row's count ends at the row's own padding */
+.nb.desk .n-nav .nb-fold:has(> .nb-twist) { --tail: 26px; }
 .nb.desk .n-nav :is(.n-src, .nb-fold) > .n-box, .nb.desk .n-nav .n-boxes > .n-box,
 .nb.desk .n-nav .nb-fold:has(> .nb-twist) > .n-box, .nb.desk .n-nav .nb-fold:has(> .nb-twist):is(:hover, :has(:focus-visible)) > .n-box { padding-inline: var(--rpad) calc(var(--rpad) + var(--tail)); }
 .nb.desk .n-nav .n-box .n-count { min-width: 22px; margin-inline-start: auto; text-align: end; visibility: visible !important; }
@@ -1425,3 +1426,8 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb-recent-n { position: absolute; top: 3px; inset-inline-end: 1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--acc); color: var(--on);
   font-size: 10.5px; font-weight: var(--fw-semibold, 600); line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 .nb.desk .n-nav .nb-fold.sub > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist) > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist):is(:hover, :has(:focus-visible)) > .n-box { padding-inline-start: calc(var(--rpad) + var(--lvl, 0) * 22px); }
+
+/* the phone's sidebar on the same rule: a row's count ends at its padding, unless the row has an arrow after it */
+.nb.stack .n-nav :is(.n-boxes > .n-box, .n-src > .n-box, .nb-fold > .n-box) { padding-inline-end: 12px; }
+.nb.stack .n-nav .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: calc(var(--chev) + 4px); }
+.nb.stack .n-nav .n-boxes > .n-box.on { padding-inline-end: 12px; }
