@@ -1739,22 +1739,33 @@ function isCut(el) {
   return r.getBoundingClientRect().width > box + 0.1; // (text drawn to 1/64 px: a hair over is not cut; 0.4px is)
 }
 // (coordinator) tabs that don't fit: the strip scrolls, the open one stays in view, and a ▾ lists them all
-const tabsOver = ref(false);
+const tabRoom = ref(Infinity), tabMin = ref(136), tabGap = ref(2);
+let lastStart = 0;
+const tabWin = computed(() => {
+  const n = tabs.value.length, room = tabRoom.value, min = tabMin.value, gap = tabGap.value;
+  if (n < 2 || n * min + (n - 1) * gap <= room) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
+  const k = Math.max(1, Math.floor((room - 32 + gap) / (min + gap))), i = Math.max(0, tabs.value.indexOf(win.nitem));
+  let st = Math.min(lastStart, Math.max(0, n - k));
+  if (i < st) st = i; else if (i >= st + k) st = i - k + 1;
+  lastStart = st;
+  return { s: st, k, over: true };
+});
+const tabsOver = computed(() => tabWin.value.over);
 let tabsRo = null;
 // ▾ shows only while the tabs don't all fit. A tab on its way out doesn't count (it's still in the strip for a
 // moment while it fades), and the strip is measured again once the move has ended.
+// (coordinator) Tabs show whole or not at all: as many as fit at a readable width (about 12 letters of title) are
+// shown, always including the open one, and the rest wait in ▾. Nothing scrolls, so no half tab or lone ✕ shows.
 function tabsFit() {
-  const t = document.querySelector(".nb-top .nb-tabs"), wrap = t?.parentElement;
-  if (!t || tabs.value.length < 2) { tabsOver.value = false; }
-  else {
-    const kids = [...t.children].filter((k) => k.classList.contains("nb-tab") && !k.classList.contains("nb-tab-leave-active"));
-    const gap = parseFloat(getComputedStyle(t).columnGap) || 0, plus = wrap.querySelector(".nb-tab-new")?.offsetWidth ?? 0;
-    const need = kids.reduce((w, k) => w + parseFloat(getComputedStyle(k).minWidth || 0) + gap, 0);
-    tabsOver.value = need > wrap.clientWidth - plus - 4;
-  }
+  const t = document.querySelector(".nb-top .nb-tabs"), wrap = t?.parentElement; if (!t) return;
+  const one = t.querySelector(".nb-tab:not(.nb-tab-leave-active)");
+  if (one) tabMin.value = parseFloat(getComputedStyle(one).minWidth) || 136;
+  tabGap.value = parseFloat(getComputedStyle(t).columnGap) || 0;
+  tabRoom.value = wrap.clientWidth - (wrap.querySelector(".nb-tab-new")?.offsetWidth ?? 28) - 6;
   // a tab whose title is cut shows it whole when the mouse rests on it
-  for (const b of t?.querySelectorAll(".nb-tab-b") ?? []) { const cut = b.scrollWidth > b.clientWidth + 1 || (b.firstElementChild && b.firstElementChild.scrollWidth > b.clientWidth + 1); if (cut) b.dataset.tip = b.textContent.trim(); else delete b.dataset.tip; }
+  nextTick(() => { for (const b of t.querySelectorAll(".nb-tab-b")) { const c = b.firstElementChild ?? b; if (c.scrollWidth > c.clientWidth + 1) b.dataset.tip = b.textContent.trim(); else delete b.dataset.tip; } });
 }
+const tabShown = (i) => i >= tabWin.value.s && i < tabWin.value.s + tabWin.value.k;
 let tabsFitT = 0;
 // ▾ coming or going changes the strip's width: keep the open tab in view
 watch(tabsOver, () => nextTick(() => document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" })));
@@ -1763,7 +1774,7 @@ watch(() => [tabs.value.length, win.nitem, desk.value], () => nextTick(() => {
   tabsFit(); clearTimeout(tabsFitT); tabsFitT = setTimeout(() => { tabsFit(); document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }); }, 320);
   const t = document.querySelector(".nb-top .nb-tabs"); if (!t) return;
   if (!tabsRo) { tabsRo = new ResizeObserver(tabsFit); }
-  tabsRo.disconnect(); tabsRo.observe(t);
+  tabsRo.disconnect(); tabsRo.observe(t.parentElement ?? t);
   t.querySelector(".nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }), { immediate: true });
 onUnmounted(() => tabsRo?.disconnect());
@@ -2196,7 +2207,7 @@ function onKey(e) {
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
       <div class="nb-tabwrap">
       <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
-        <div v-for="t in tabs" :key="slotOf(t)" class="nb-tab" :class="{ on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
+        <div v-for="(t, ti) in tabs" :key="slotOf(t)" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
           <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>

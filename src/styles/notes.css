@@ -1747,3 +1747,8 @@ html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-
 .nb.desk .nb-top .nb-tab .nb-tab-b { overflow: hidden; }
 .nb.desk .nb-top .nb-tab .nb-tab-b > bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container ntop (max-width: 540px) { .nb.desk .nb-top .nb-tabwrap:has(.nb-tab-list) .nb-tab-new { display: inline-flex; } }
+/* (coordinator) whole tabs only, about 12 letters of title at the least; the rest are in ▾ */
+.nb.desk .nb-top .nb-tab, .nb.desk .nb-top.many .nb-tab { min-width: 136px; }
+.nb.desk .nb-top .nb-tab.tab-off { display: none; }
+.nb.desk .nb-top .nb-tabwrap > .nb-tabs { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
+@container ntop (max-width: 540px) { .nb.desk .nb-top .nb-tab { min-width: 120px; } }
