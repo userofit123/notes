@@ -95,7 +95,7 @@ async function copy() {
       </div>
       <footer v-if="pick && shown && !shown.shut && !shown.error" class="rd-foot vh-foot">
         <button class="btn ghost sm" @click="copy"><Icon name="copy" :size="15" />Copy</button>
-        <button class="btn sm" :disabled="busy" @click="putBack"><Icon name="undo" :size="15" />Put this version back</button>
+        <button class="btn filled sm" :disabled="busy" @click="putBack"><Icon name="undo" :size="15" />Put this version back</button>
       </footer>
     </section>
   </div>

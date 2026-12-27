@@ -10,7 +10,7 @@ const STORES = ["notes", "folders", "pictures", "versions"];
 const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 function open(name) {
   const r = indexedDB.open(name, 2);
-  r.onupgradeneeded = () => STORES.forEach((s) => { if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: "id" }); });
+  r.onupgradeneeded = () => STORES.forEach((s) => { if (!r.result.objectStoreNames?.contains?.(s)) r.result.createObjectStore(s, { keyPath: "id" }); });
   return ask(r);
 }
 

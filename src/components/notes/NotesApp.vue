@@ -33,6 +33,8 @@ import NoteSide from "./NoteSide.vue";
 import FileBrowser from "./FileBrowser.vue";
 import RecentlyDeleted from "./RecentlyDeleted.vue";
 import VersionHistory from "./VersionHistory.vue";
+import SaveShared from "./SaveShared.vue";
+import { onIncoming } from "../../core/incoming.js";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
@@ -870,6 +872,19 @@ async function openFiles() {
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
 const versionsOf = ref(null); // (R, Round B) Version history of this note: VersionHistory.vue
+// (R, Round B) from outside Notes (core/incoming.js): Share from another app opens "Save to Notes"; the widget and the
+// icon's shortcuts open a new note or today's note, ready to type
+const shared = ref(null);
+onMounted(() => {
+  if (props.solo) return;
+  const stop = onIncoming((item) => {
+    if (item.kind === "share") shared.value = item;
+    else if (item.kind === "today") openToday();
+    else if (item.kind === "new") add();
+  });
+  onUnmounted(stop);
+});
+const sharedSaved = (id) => { shared.value = null; open(id); };
 // (R) Ctrl+O: go to a note or folder; Ctrl+P: every action by name (Palette.vue)
 const palette = ref(null); // "notes" | "commands" | null
 const palNotes = computed(() => visible.value.map((n) => ({ id: n.id, title: titleOf(n), where: pathName(n.folder) ?? "", locked: shut(n) })));
@@ -2123,6 +2138,7 @@ function onKey(e) {
     <Transition name="nb-fset"><FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" /></Transition>
     <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen" @close="trashOpen = false" /></Transition>
     <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
+    <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
   </div>
