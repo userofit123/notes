@@ -632,14 +632,18 @@ function pullMove(e) {
   const d = Math.max(0, t.clientY - pullFrom.y);
   pull.value = { ...pull.value, y: Math.round(d < PULL_AT * 1.5 ? d * 0.55 : PULL_AT * 0.825 + (d - PULL_AT * 1.5) * 0.25) };
 }
+// (review) let go far enough: the page settles a little lower and stays there, the spinner turning in the room above it
+// (never over the title), until the refresh is done; then both glide back up together. Not far enough: it glides back.
+const PULL_HOLD = 52;
+const pullEase = ref(false);
+let easeT = 0;
+const easeFor = (ms) => { clearTimeout(easeT); pullEase.value = true; easeT = setTimeout(() => { pullEase.value = false; }, ms); };
 function pullEnd() {
   if (!pull.value.on) { pullFrom = null; return; }
   const from = pull.value.y, go = from >= PULL_AT * 0.75;
-  const at = pull.value.at;
-  pull.value = { y: 0, on: false, held: pull.value.held, turn: Math.round(from * 4), at, bar: pull.value.bar };
   pullFrom = null;
-  const back = at === "note" ? [...(readEl.value?.querySelectorAll(":scope > :not(.n-rbar, .nb-pull)") ?? [])] : [...(pullBody.value?.querySelectorAll(":scope > :not(.n-lhead)") ?? [])];
-  if (moves()) for (const el of back) animate(el, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });
+  easeFor(go ? 60_000 : 400);
+  pull.value = { ...pull.value, y: go ? PULL_HOLD : 0, on: false, turn: Math.round(from * 4) };
   if (go) holdPull();
 }
 async function holdPull() {
@@ -648,13 +652,13 @@ async function holdPull() {
   const t0 = Date.now();
   try { refreshUpdate().catch(() => {}); await syncNotebook(); }
   catch { toast("Couldn't refresh your notes", { message: "The server isn't answering. You're seeing the notes kept on this device.", level: "warn" }); }
-  finally { setTimeout(() => (pull.value = { ...pull.value, held: false }), Math.max(0, 700 - (Date.now() - t0))); }
+  finally { setTimeout(() => { easeFor(400); pull.value = { ...pull.value, held: false, y: 0 }; }, Math.max(0, 700 - (Date.now() - t0))); }
 }
 // (R) the bars stay where they are: only what is under them follows the finger, and the mark turns just under the bar
 const pullStyle = computed(() => {
   const p = pull.value, k = Math.min(1, p.y / (PULL_AT * 0.75)), top = { top: (p.bar ?? 0) + "px" };
   if (p.on) return { ...top, opacity: k, transform: `translate(-50%, ${p.y / 2 - 19}px) rotate(${Math.round(p.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
-  return p.held ? { ...top, opacity: 1, transform: `translate(-50%, 14px) rotate(${p.turn}deg)` } : { ...top, opacity: 0, transform: `translate(-50%, -19px) rotate(${p.turn}deg) scale(.6)` };
+  return p.held ? { ...top, opacity: 1, transform: `translate(-50%, ${PULL_HOLD / 2 - 19}px) rotate(${p.turn}deg)` } : { ...top, opacity: 0, transform: `translate(-50%, -19px) rotate(${p.turn}deg) scale(.6)` };
 });
 const bodyShift = computed(() => (pull.value.y && pull.value.at === "list" ? { "--pull-y": pull.value.y + "px" } : null));
 const noteShift = computed(() => (pull.value.y && pull.value.at === "note" ? { "--pull-y": pull.value.y + "px" } : null));
@@ -1856,7 +1860,7 @@ function onKey(e) {
              @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd"
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop" @dblclick="listDbl">
       <div v-if="stack" class="nb-pull" :class="{ spin: pull.held && pull.at === 'list' }" :style="pull.at === 'list' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
-      <div ref="pullBody" class="nb-pullbody" :class="{ 'nb-pulling': !!bodyShift }" :style="bodyShift">
+      <div ref="pullBody" class="nb-pullbody" :class="{ 'nb-pulling': !!bodyShift, 'nb-pull-ease': pullEase && pull.at === 'list' }" :style="bodyShift">
       <!-- a computer: the list's own row, plain text with its buttons: what it is, how many, the order, the folder's menu -->
       <!-- the explorer is the whole sidebar: the view switch on its own top row, in the very place the other views have it -->
       <div v-if="browse && !stack" class="nb-navtop nb-xtop">
@@ -1960,7 +1964,7 @@ function onKey(e) {
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @pointercancel="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
     <Transition :name="push" :css="stack">
-    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
+    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
              @touchstart.passive="pullStart($event, 'note')" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
       <div v-if="stack && note" class="nb-pull nb-pull-note" :class="{ spin: pull.held && pull.at === 'note' }" :style="pull.at === 'note' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <template v-if="note">

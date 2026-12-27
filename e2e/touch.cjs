@@ -271,7 +271,11 @@ async function seed() {
     let barTop = [];
     for (let k = 1; k <= 12; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: w / 2, y: rb.y + rb.height + 60 + k * 14 }] }); await sleep(16); barTop.push(Math.round((await p.locator(".n-rbar").boundingBox()).y)); }
     const pulled = await p.evaluate(() => { const m = document.querySelector(".nb-pull-note"); return m ? +getComputedStyle(m).opacity : 0; });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(1400);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(350);
+    // (review) while it refreshes, the note waits under the spinner: the spinner never sits over the title
+    const held = await p.evaluate(() => { const sp = document.querySelector(".nb-pull-note"), t = document.querySelector(".n-read .nb-title"); return sp && t ? { spin: Math.round(sp.getBoundingClientRect().bottom), title: Math.round(t.getBoundingClientRect().top), shown: +getComputedStyle(sp).opacity } : null; });
+    check(`${tag}: while it refreshes, the note waits under the spinner`, held && held.shown > 0.5 && held.spin <= held.title, held);
+    await sleep(1400);
     const still = await p.evaluate(() => { const r = document.querySelector(".n-read"); return !!r && r.getClientRects().length > 0 && !!r.querySelector(".n-rbar"); });
     check(`${tag}: pull to refresh in a note: the bar stays, the mark shows, the note stays open`, new Set(barTop).size === 1 && pulled > 0.5 && still, { barTop: [...new Set(barTop)], pulled, still });
     // Details sheet swipes down
@@ -329,8 +333,10 @@ async function seed() {
   //      it, in a rich note and a Markdown note (a tiny made-up dictionary stands in for a real one, so no download) ----
   {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
-    await c.route("https://cdn.jsdelivr.net/npm/**", (r) => r.fulfill({ status: 200, contentType: "text/plain",
-      body: r.request().url().endsWith(".aff") ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" }));
+    // (the dictionary comes from the Notes server, which fetches it once from the package site: here a tiny one stands in)
+    const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain",
+      body: /index\.aff/.test(r.request().url()) ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" });
+    await c.route("**/api/dictionary?**", tiny); await c.route("https://cdn.jsdelivr.net/npm/**", tiny);
     const p = await c.newPage(); p.setDefaultTimeout(8000);
     p.on("pageerror", (e) => errs.push(`spelling: ${e.message}`));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");

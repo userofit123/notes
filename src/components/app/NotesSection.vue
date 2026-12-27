@@ -1,4 +1,5 @@
 <script setup>
+import Icon from "../Icon.vue";
 import { ref } from "vue";
 import { noServer } from "../../core/server.js";
 import { computed } from "vue";
@@ -13,6 +14,9 @@ function toggleLang(code) {
   const i = spelling.langs.indexOf(code);
   if (i >= 0) { if (spelling.langs.length > 1) spelling.langs.splice(i, 1); } else spelling.langs.push(code);
 }
+// every dictionary, A to Z, narrowed by the search (its English name, its own name or its code)
+const langQ = ref(""), allLangs = ref(false);
+const langRows = computed(() => { const q = langQ.value.trim().toLowerCase(); return Object.entries(LANGS).map(([code, l]) => ({ code, ...l })).filter((l) => !q || l.label.toLowerCase().includes(q) || l.own.toLowerCase().includes(q) || l.code.startsWith(q)).sort((a, b) => a.label.localeCompare(b.label)); });
 async function clearWords() { if (await ask(`Forget your ${spelling.words.length} added ${spelling.words.length === 1 ? "word" : "words"}?`, "They get the red line again where they're spelt that way.", "Forget them")) forgetWords(); }
 
 // The account's defaults for every folder and note (src/lib/settings.js): a folder or note can set its own. The view is
@@ -84,9 +88,17 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
           <input type="checkbox" v-model="spelling.on" /></label>
         <div v-if="spelling.on" class="srow col">
           <span class="lbl"><b>Languages</b><small class="wrap">Pick two or more for notes that mix them. Each is downloaded once, the first time, then works offline.</small></span>
-          <div class="sp-langs" role="group" aria-label="Spelling languages">
-            <button v-for="(l, code) in LANGS" :key="code" type="button" class="chip sp-lang" :class="{ on: spelling.langs.includes(code) }" :aria-pressed="spelling.langs.includes(code)" @click="toggleLang(code)">{{ l.label }}</button>
+          <div class="sp-langs" role="group" aria-label="Chosen languages">
+            <button v-for="code in spelling.langs" :key="code" type="button" class="chip sp-lang on" :aria-label="`${LANGS[code].label}: remove`" :disabled="spelling.langs.length === 1" @click="toggleLang(code)">{{ LANGS[code].label }}<Icon v-if="spelling.langs.length > 1" name="close" :size="13" /></button>
           </div>
+          <label class="sp-find"><Icon name="search" :size="15" /><input v-model="langQ" type="search" placeholder="Find a language" aria-label="Find a language" autocomplete="off" /></label>
+          <button v-if="!langQ.trim() && !allLangs" type="button" class="btn ghost sm sp-all" @click="allLangs = true">Show every language ({{ Object.keys(LANGS).length }})</button>
+          <ul v-if="langQ.trim() || allLangs" class="sp-list" role="listbox" aria-multiselectable="true" aria-label="Every language">
+            <li v-for="l in langRows" :key="l.code" role="option" :aria-selected="spelling.langs.includes(l.code)" class="sp-row" :class="{ on: spelling.langs.includes(l.code) }" @click="toggleLang(l.code)">
+              <span class="sp-check"><Icon v-if="spelling.langs.includes(l.code)" name="check" :size="15" /></span><span class="sp-name">{{ l.label }}<small v-if="l.own" dir="auto">{{ l.own }}</small></span>
+            </li>
+            <li v-if="!langRows.length" class="sp-none">No language by that name</li>
+          </ul>
           <small v-if="spelling.state === 'loading'" class="muted" role="status">Getting the dictionaries…</small>
           <small v-else-if="spelling.state === 'failed'" class="sp-err" role="alert">Couldn't get a dictionary: this device needs a connection the first time a language is used.</small>
         </div>
@@ -100,6 +112,17 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
 <style>
 .sp-langs { display: flex; flex-wrap: wrap; gap: 8px; }
 .sp-lang { min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--ol); background: none; color: var(--tx); font: inherit; font-size: var(--fs-small); cursor: pointer; }
-.sp-lang.on { border-color: transparent; background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); font-weight: var(--fw-medium); }
+.sp-lang.on { display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: color-mix(in srgb, var(--acc) 16%, transparent); color: var(--acc); font-weight: var(--fw-medium); }
+.sp-find { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--tx) 6%, transparent); color: var(--tx2); }
+.sp-find input, .sp-find input:focus { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0 !important; background: none !important; box-shadow: none !important; outline: none; color: var(--tx); font: inherit; }
+.sp-all { justify-self: start; }
+.sp-list { margin: 0; padding: 4px; list-style: none; border-radius: var(--r-sm); border: 1px solid var(--ol); }
+.sp-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: calc(var(--r-sm) - 2px); cursor: pointer; }
+.sp-row:active, .sp-row:hover { background: color-mix(in srgb, var(--tx) 6%, transparent); }
+.sp-row.on { color: var(--acc); }
+.sp-check { display: grid; place-items: center; width: 20px; flex: none; }
+.sp-name { display: grid; min-width: 0; }
+.sp-name small { color: var(--tx2); font-size: var(--fs-label); }
+.sp-none { padding: 12px 8px; color: var(--tx2); font-size: var(--fs-small); }
 .sp-err { color: var(--down); }
 </style>

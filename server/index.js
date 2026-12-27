@@ -1,5 +1,6 @@
 // Notes server: serves the app, keeps the owner's notes, folders and pictures (notebook.js), and tells every open page
 // about a change straight away, so a note written on one device shows on the others.
+import { createDictionaries } from "./dictionaries.js";
 import http from "node:http";
 import https from "node:https";
 import fs from "node:fs";
@@ -36,6 +37,8 @@ setInterval(() => { for (const res of listeners) res.write(": still here\n\n"); 
 // The newest release, so the apps can say there is a newer version (Settings → About).
 const VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
 const release = createRelease(DATA, { current: VERSION, isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });
+// spelling dictionaries, fetched once and kept here for every device (server/dictionaries.js)
+const dictionaries = createDictionaries(DATA);
 
 // Other apps and the Android app ask from another origin, so every answer says it may be read. A browser never sends
 // cookies with "*", and with sign-in on only a real key gets in.
@@ -148,7 +151,7 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
   if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req)) return send(res, 403, { error: "not-from-app" });
-  const route = routes[key] ?? notebook[key] ?? files[key] ?? release[key] ?? auth.routes[key];
+  const route = routes[key] ?? notebook[key] ?? files[key] ?? release[key] ?? dictionaries[key] ?? auth.routes[key];
   if (route) {
     // Everything needs a signed-in person, except signing in itself.
     req.user = auth.who(req, url);

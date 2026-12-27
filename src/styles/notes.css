@@ -1284,3 +1284,5 @@ html.phone .nb.stack .nb-findbar { top: calc(var(--nb-bar) + var(--st, 0px)); }
 .nb-plainmarks { position: absolute; inset: 0; margin-top: 16px; padding: 0 0 48px; pointer-events: none; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere;
   font: var(--fs-row)/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; unicode-bidi: plaintext; text-align: start; overflow: hidden; }
 .nb-plainmarks .nb-miss { background: none; color: transparent; text-decoration: underline wavy color-mix(in srgb, #e5484d 85%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+/* (review) the page under a pull settles to its waiting place and back up with the spinner, together */
+.nb .n-read.nb-pull-ease > :not(.n-rbar, .nb-pull), .nb .nb-pullbody.nb-pull-ease > :not(.n-lhead) { transition: transform var(--dur-3) var(--ease-drawer); }

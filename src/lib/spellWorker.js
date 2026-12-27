@@ -7,20 +7,22 @@ const CDN = "https://cdn.jsdelivr.net/npm/";
 const spellers = new Map(); // code → { sp, rtl }
 let personal = [];
 
+let from = { url: null };
 async function file(pkg, name) {
-  const url = `${CDN}${pkg}/${name}`;
+  const key = `${CDN}${pkg}/${name}`; // kept under one name wherever it came from
   let cache = null;
-  try { cache = await caches.open("notes-dictionaries"); const hit = await cache.match(url); if (hit) return await hit.text(); } catch { cache = null; }
-  const r = await fetch(url);
+  try { cache = await caches.open("notes-dictionaries"); const hit = await cache.match(key); if (hit) return await hit.text(); } catch { cache = null; }
+  // from your Notes server when there is one (it fetched the file once and keeps it), else from the package site
+  const r = from.url ? await fetch(`${from.url}?pkg=${encodeURIComponent(pkg)}&file=${encodeURIComponent(name)}`, { headers: from.headers ?? {} }) : await fetch(key);
   if (!r.ok) throw new Error(`The ${pkg.split("@")[0]} dictionary couldn't be fetched (${r.status})`);
-  if (cache) try { await cache.put(url, r.clone()); } catch { /* full or not allowed: fetched again next time */ }
+  if (cache) try { await cache.put(key, r.clone()); } catch { /* full or not allowed: fetched again next time */ }
   return r.text();
 }
 
-// which dictionaries a word belongs to, by its letters: a Hebrew word is only looked up in the Hebrew one, a Latin or
-// Cyrillic word in the others
-const HEB = /[\u0590-\u05ff]/, CYR = /[\u0400-\u04ff]/;
-const fits = (code, w) => (code === "he" ? HEB.test(w) : code === "ru" ? CYR.test(w) : !HEB.test(w) && !CYR.test(w));
+// which dictionaries a word belongs to, by its alphabet: a word is only looked up in the dictionaries written in it
+const SCRIPT = { he: "Hebrew", fa: "Arabic", ru: "Cyrillic", uk: "Cyrillic", bg: "Cyrillic", mk: "Cyrillic", sr: "Cyrillic", mn: "Cyrillic", el: "Greek", "el-polyton": "Greek", ka: "Georgian", hy: "Armenian", hyw: "Armenian", ko: "Hangul", ne: "Devanagari" };
+const scriptOf = (w) => { for (const s of ["Hebrew", "Arabic", "Cyrillic", "Greek", "Georgian", "Armenian", "Hangul", "Devanagari"]) if (new RegExp(`\\p{Script=${s}}`, "u").test(w)) return s; return "Latin"; };
+const fits = (code, w) => (SCRIPT[code] ?? "Latin") === scriptOf(w);
 
 function correct(w) {
   const mine = spellers.size === 0 || personal.includes(w) || personal.includes(w.toLowerCase());
@@ -39,6 +41,7 @@ self.onmessage = async (e) => {
   try {
     if (m.t === "load") {
       personal = m.words ?? [];
+      from = m.from ?? { url: null };
       for (const code of [...spellers.keys()]) if (!m.langs.some((l) => l.code === code)) spellers.delete(code);
       for (const l of m.langs) {
         if (spellers.has(l.code)) continue;

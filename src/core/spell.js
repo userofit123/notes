@@ -4,34 +4,44 @@
 // languages, and the words you added.
 import { reactive, watch } from "vue";
 
-// the dictionaries on offer (Hunspell files from the public "dictionary-*" npm packages, fetched when first chosen)
-export const LANGS = {
-  "en-US": { label: "English (US)", pkg: "dictionary-en@4.0.0" },
-  "en-GB": { label: "English (UK)", pkg: "dictionary-en-gb@3.0.0" },
-  he: { label: "Hebrew", pkg: "dictionary-he@2.0.0", rtl: true },
-  es: { label: "Spanish", pkg: "dictionary-es@4.0.0" },
-  fr: { label: "French", pkg: "dictionary-fr@3.0.0" },
-  de: { label: "German", pkg: "dictionary-de@3.0.0" },
-  ru: { label: "Russian", pkg: "dictionary-ru@3.0.0" },
-};
+// (review) every dictionary there is (the Hunspell "dictionary-*" packages, wooorm/dictionaries), not a short list:
+// "code@major", where the code is the package's name after "dictionary-" (en is US English)
+export const DICTS = "bg@2 br@2 ca@3 ca-valencia@3 cs@4 cy@2 da@6 de@3 de-at@3 de-ch@3 el@4 el-polyton@2 en@4 en-au@3 en-ca@3 en-gb@3 en-za@3 eo@2 es@4 es-ar@2 es-bo@2 es-cl@2 es-co@2 es-cr@2 es-cu@2 es-do@2 es-ec@2 es-gt@2 es-hn@2 es-mx@2 es-ni@2 es-pa@2 es-pe@2 es-ph@2 es-pr@2 es-py@2 es-sv@2 es-us@2 es-uy@2 es-ve@2 et@2 eu@4 fa@2 fo@3 fr@3 fur@2 fy@2 ga@3 gd@2 gl@3 he@2 hr@2 hu@3 hy@2 hyw@2 ia@2 ie@2 is@2 it@2 ka@2 ko@2 la@2 lb@4 lt@2 ltg@2 lv@2 mk@2 mn@3 nb@3 nds@2 ne@2 nl@2 nn@3 oc@2 pl@2 pt@4 pt-pt@2 ro@3 ru@3 rw@2 sk@2 sl@3 sr@4 sr-latn@4 sv@4 sv-fi@2 tk@3 tlh@2 tlh-latn@2 tr@2 uk@4 vi@3".split(" ").map((x) => { const [code, major] = x.split("@"); return { code, pkg: `dictionary-${code}@${major}.0.0` }; });
+// a dictionary's name, in English and in its own language (for the search), from the browser's list of languages
+const SPECIAL = { en: "English (United States)", "ca-valencia": "Catalan (Valencian)", "el-polyton": "Greek (polytonic)", "sr-latn": "Serbian (Latin)", tlh: "Klingon", "tlh-latn": "Klingon (Latin)", hyw: "Western Armenian", ltg: "Latgalian", ie: "Interlingue", ia: "Interlingua", nds: "Low German", fur: "Friulian" };
+const tag = (code) => code.replace("-latn", "-Latn").replace(/-([a-z]{2})$/, (_, r) => "-" + r.toUpperCase());
+function named(code, inLang = "en") {
+  if (inLang === "en" && SPECIAL[code]) return SPECIAL[code];
+  try { return new Intl.DisplayNames([inLang], { type: "language" }).of(tag(code)) || code; } catch { return SPECIAL[code] ?? code; }
+}
+export const LANGS = Object.fromEntries(DICTS.map((d) => { const label = named(d.code), own = named(d.code, tag(d.code)); return [d.code, { label, own: own !== label ? own : "", pkg: d.pkg }]; }));
 const KEY = "notes:spelling";
 const desktopApp = () => typeof window !== "undefined" && !!window.notesApp && !window.notesApp.android;
+import { api, noServer, token } from "./server.js";
+// (coordinator) where dictionaries come from: your own Notes server, which fetches each one once and keeps it; only a
+// device with no server (the phone's own account) asks the public package site itself
+function source() {
+  if (noServer()) return { url: null };
+  return { url: new URL(api("dictionary"), location.href).href, headers: token() ? { authorization: "Bearer " + token() } : {} };
+}
 
 // the device's own languages, as far as Notes has dictionaries for them (English when none fits)
 function fromDevice() {
   const out = [];
   for (const l of (typeof navigator !== "undefined" ? navigator.languages ?? [navigator.language] : []) ?? []) {
     const low = String(l).toLowerCase();
-    const code = low.startsWith("en-gb") ? "en-GB" : low.startsWith("en") ? "en-US" : low.startsWith("he") || low.startsWith("iw") ? "he" : ["es", "fr", "de", "ru"].find((c) => low.startsWith(c));
+    const exact = low.replace("_", "-"), base = exact.split("-")[0] === "iw" ? "he" : exact.split("-")[0];
+    const code = LANGS[exact] ? exact : base === "en" ? (exact === "en-us" ? "en" : LANGS[exact] ? exact : "en") : LANGS[base] ? base : null;
     if (code && !out.includes(code)) out.push(code);
   }
-  return out.length ? out : ["en-US"];
+  return out.length ? out : ["en"];
 }
 function load() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch { return null; } }
 const saved = load();
 export const spelling = reactive({
   on: saved?.on ?? true,
-  langs: (saved?.langs ?? fromDevice()).filter((c) => LANGS[c]),
+  // (the first version named English "en-US" and "en-GB")
+  langs: (saved?.langs ?? fromDevice()).map((c) => ({ "en-US": "en", "en-GB": "en-gb" })[c] ?? c).filter((c) => LANGS[c]),
   words: saved?.words ?? [],
   state: "idle", // idle | loading | ready | failed
   error: "",
@@ -62,7 +72,7 @@ async function ready() {
   if (loaded === want && spelling.state === "ready") return true;
   spelling.state = "loading"; spelling.error = "";
   try {
-    await post({ t: "load", langs: spelling.langs.map((code) => ({ code, pkg: LANGS[code].pkg })), words: [...spelling.words] });
+    await post({ t: "load", langs: spelling.langs.map((code) => ({ code, pkg: LANGS[code].pkg })), words: [...spelling.words], from: source() });
     loaded = want; known.clear(); spelling.state = "ready"; spelling.ver++;
     return true;
   } catch (e) { spelling.state = "failed"; spelling.error = e.message; return false; }
