@@ -61,7 +61,7 @@ const canPassword = () => session.status === "in" && session.via === "password" 
         <section v-if="session.status === 'in' && !isLocalApp()" class="set-sec" aria-labelledby="set-acc">
           <h3 id="set-acc">Your account</h3>
           <p class="set-who"><Icon name="user" :size="18" /><span>Signed in as <b dir="auto">{{ session.user?.name }}</b></span></p>
-          <p v-if="!inApp" class="set-who"><Icon name="server" :size="18" /><span>This server is called <b dir="auto">{{ serverName(activeAccount()?.name) }}</b></span>
+          <p v-if="!inApp" class="set-who"><Icon name="server" :size="18" /><span v-if="!/^this server$/i.test(serverName(activeAccount()?.name))">Server nickname: <b dir="auto">{{ serverName(activeAccount()?.name) }}</b></span><span v-else>This server has no nickname yet</span>
             <button class="btn ghost sm" @click="nickname(null)"><Icon name="edit" :size="15" />Nickname</button></p>
           <template v-if="canPassword()">
             <button v-if="!pw" class="btn ghost sm" @click="openPw"><Icon name="key" :size="15" />Change password</button>

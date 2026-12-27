@@ -68,6 +68,8 @@
     </application>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- (audit P-M8) a short buzz on a long press and on delete -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- unlocking Notes with a fingerprint (NotesBiometricPlugin) -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- "Only on Wi-Fi" for updates: whether the connection now is mobile data (NotesUpdaterPlugin.metered) -->

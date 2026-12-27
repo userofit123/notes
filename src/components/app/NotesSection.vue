@@ -10,6 +10,7 @@ import { phone } from "../../core/device.js";
 import { spelling, LANGS, forgetWords } from "../../core/spell.js";
 import { ask } from "../../core/ask.js";
 import ClaudeAccess from "./ClaudeAccess.vue";
+import PickButton from "./PickButton.vue";
 // (R) spelling, this device's own: on or off, its languages (one or more, for notes in two languages), your own words
 function toggleLang(code) {
   const i = spelling.langs.indexOf(code);
@@ -49,13 +50,10 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
           <button v-for="(l, v) in SORTS" :key="v" role="radio" :class="{ on: accountNow.sort === v }" :aria-checked="accountNow.sort === v" @click="saveSettings({ sort: v })">{{ l }}</button>
         </div>
       </div>
-      <label class="srow">
+      <div class="srow">
         <span class="lbl"><b>New notes start from</b><small class="wrap">{{ templates.length ? "A note in your Templates folder. A folder can choose its own." : "Save a note as a template, from its ⋮ menu, to pick it here." }}</small></span>
-        <select class="pf sel" :value="accountNow.template ?? ''" :disabled="!templates.length" aria-label="New notes start from" @change="saveSettings({ template: $event.target.value || null })">
-          <option value="">An empty note</option>
-          <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.title || "Untitled" }}</option>
-        </select>
-      </label>
+        <PickButton :model-value="accountNow.template ?? null" :options="[{ value: null, label: 'An empty note' }, ...templates.map((t) => ({ value: t.id, label: t.title || 'Untitled' }))]" :disabled="!templates.length" label="New notes start from" @update:model-value="(v) => saveSettings({ template: v || null })" />
+      </div>
       <label class="srow tog"><span class="lbl"><b>Ticked items go to the bottom</b><small class="wrap">In a checklist, an item you tick moves under the ones still open.</small></span>
         <input type="checkbox" :checked="!!accountNow.doneLast" @change="saveSettings({ doneLast: $event.target.checked })" /></label>
     </div>

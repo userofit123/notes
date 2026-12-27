@@ -208,14 +208,14 @@ function switchView(v) {
   if (overlay.value && desk.value) drawer.value = false; // (D-11) the drawer makes way for the new view
   if (desk.value) { pendingView.value = v; return switchDesk(v).finally(() => { if (pendingView.value === v) pendingView.value = null; }); }
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "off";
-  if (!document.startViewTransition || still) return setView(v);
-  // (a phone, M-7: the whole list cross-fades from one look to the other)
-  const h = document.documentElement, fade = stack.value;
-  if (fade) h.classList.add("vt-fade");
-  const t = document.startViewTransition(async () => { setView(v); await nextTick(); });
-  // a cross-fade the browser gives up on (a page in the background, a slow frame) is no error: the view has changed
-  t.ready.catch(() => {}); t.updateCallbackDone.catch(() => {});
-  t.finished.catch(() => {}).finally(() => h.classList.remove("vt-fade"));
+  setView(v);
+  if (still) return;
+  // (audit P-L3) a phone: the new look fades in where the old one was (a page cross-fade wasn't run while the menu
+  // closed, so the list just swapped). The list's place doesn't move; only its contents change.
+  nextTick(() => {
+    const body = root.value?.querySelector(".n-list .nb-pullbody") ?? root.value?.querySelector(".n-list");
+    body?.animate([{ opacity: 0, transform: "scale(.985)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(.23, 1, .32, 1)" });
+  });
 }
 const note = computed(() => noteById(win.nitem));
 // A note opened beside the list comes in from just below, once: only when another note is opened, never on a save,
@@ -252,6 +252,26 @@ let keepDrawer = false;
 watch(() => [lvl.value, win.nbox], () => { if (keepDrawer) { keepDrawer = false; return; } drawer.value = false; });
 useBack(() => drawer.value, () => { drawer.value = false; });
 const navScroll = ref(null);
+// (audit P-L18, P-L20) the floating + steps aside while the list scrolls down, so it doesn't sit on rows being read or
+// held, and comes back as soon as the list scrolls up or stops at the top
+const fabAway = ref(false);
+let fabY = 0;
+function fabScroll(e) {
+  const el = e.target; if (!(el instanceof Element) || !el.closest?.(".n-list")) return;
+  const y = el.scrollTop; if (Math.abs(y - fabY) < 6) return;
+  fabAway.value = y > fabY && y > 40; fabY = y;
+}
+onMounted(() => document.addEventListener("scroll", fabScroll, { capture: true, passive: true }));
+// (audit P-M4) a phone: a tap on the empty part of a top bar scrolls that page back to its top
+function barToTop(e) {
+  if (!stack.value) return;
+  const bar = e.target.closest?.(".n-lhead, .n-rbar"); if (!bar || e.target.closest("button, input, a, label, [role=button]")) return;
+  const pane = bar.closest(".n-list, .n-read"); if (!pane) return;
+  const sc = [pane, ...pane.querySelectorAll("*")].find((x) => x.scrollHeight > x.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(x).overflowY) && x.scrollTop > 0);
+  sc?.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+onMounted(() => root.value?.addEventListener("click", barToTop));
+onUnmounted(() => document.removeEventListener("scroll", fabScroll, { capture: true }));
 const navEl = ref(null), sideBtn = ref(null), topSideBtn = ref(null);
 watch(drawer, async (on) => {
   await nextTick();
@@ -352,7 +372,8 @@ async function showTag(path) {
   pick("tag:" + path);
   if (stack.value) win.nlevel = 1;
 }
-function tagClick(t) { showTag(t.path); }
+// (audit D-L12) the picked tag scrolls into view, never left under the sidebar's foot
+function tagClick(t) { showTag(t.path); nextTick(() => setTimeout(() => navScroll.value?.querySelector(".nb-tag .n-box.on, .nb-trow.on")?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 60)); }
 // Rename a tag everywhere it's written (and the tags inside it): #old becomes #new, #old/x becomes #new/x
 async function renameTag(t) {
   const name = await askText(`Rename #${t.path}`, "Every note with this tag gets the new name, and so do the tags inside it.", "Rename", { value: t.path, placeholder: "Tag name" });
@@ -851,7 +872,9 @@ function closeTab(id) {
 const itemClick = (e, id) => open(id, { tab: e.ctrlKey || e.metaKey || e.button === 1 });
 // what a row of the list asks of the page (one object, so a row's props stay the same between draws: NoteRow.vue)
 const rowFx = { click: (e, id) => itemClick(e, id), tab: (id) => open(id, { tab: true }), menu: (e, n) => noteMenu(e, noteById(n.id) ?? n), drag: (e, n) => noteDrag(e, n),
-  title: (n) => titleOf(n), shut: (n) => shut(n), path: (id) => pathName(id), marks: (n) => marks(n) };
+  title: (n) => titleOf(n), shut: (n) => shut(n), path: (id) => pathName(id), marks: (n) => marks(n),
+  // (audit P-M1) a phone: swipe a row right to pin or unpin it, left to delete it (with Undo)
+  pin: (n) => editNote(n.id, { pinned: !n.pinned }, { touch: false }), del: (n) => remove(noteById(n.id) ?? n) };
 // beside: a second note next to the open one, where there's room
 win.split ??= null;
 const besideRoom = computed(() => !stack.value && !props.solo && width.value >= 1100);
@@ -1041,6 +1064,9 @@ async function openFiles() {
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
 const versionsOf = ref(null); // (R, Round B) Version history of this note: VersionHistory.vue
+// (audit D-B7) Files and Recently deleted take the same place: opening one closes the other, so neither opens behind
+watch(trashOpen, (v) => { if (v) browsing.value = false; });
+watch(browsing, (v) => { if (v) trashOpen.value = false; });
 // (R, Round B) from outside Notes (core/incoming.js): Share from another app opens "Save to Notes"; the widget and the
 // icon's shortcuts open a new note or today's note, ready to type
 const shared = ref(null);
@@ -1076,7 +1102,7 @@ const palCommands = computed(() => {
     { id: "details", label: "Show or hide Details", icon: "info", keys: `${MOD}+.`, off: !here || !desk.value, run: () => setDetailsPanel(!detailsPanel.value) },
     { id: "outline", label: "Show or hide the outline", icon: "toc", keys: `${MOD}+Shift+O`, off: !here || !heads.value.length, run: () => (desk.value && outlineRoom.value ? setOutline(!outlineOn.value) : null) },
     { id: "delete", label: "Delete this note", icon: "trash", off: !here, run: () => remove(n) },
-    { id: "side", label: sideHidden.value ? "Show the folders" : "Hide the folders", icon: "sidebar", keys: `${MOD}+\\`, off: !desk.value, run: () => toggleSide() },
+    { id: "side", label: sideHidden.value ? "Show the sidebar" : "Hide the sidebar", icon: "sidebar", keys: `${MOD}+\\`, off: !desk.value, run: () => toggleSide() },
     { id: "tree", label: "View: Tree", icon: "list", off: !desk.value, run: () => switchDesk("tree") },
     { id: "panels", label: "View: Panels", icon: "panels", off: !desk.value, run: () => switchDesk("panel") },
     { id: "explorer", label: "View: Explorer", icon: "grid", off: !desk.value, run: () => switchDesk("browse") },
@@ -1258,6 +1284,10 @@ watch(() => [source.value, note.value?.body], async ([on]) => { if (on && note.v
 // plain Markdown (title, a blank line, the note; checklists as - [ ] and - [x]). The button shows a tick for a moment.
 const copiedId = ref(null);
 let copiedTimer = 0;
+async function shareNote(n) {
+  const md = await asMarkdown(n), title = titleOf(n);
+  try { await navigator.share({ title: title || "Note", text: (n.title ? `${title}\n\n` : "") + md }); } catch { /* closed, or not allowed here */ }
+}
 async function copyNote(n) {
   if (!n || n.sealed || shut(n)) return;
   const fmt = await import("../../lib/noteFormat.js");
@@ -1297,6 +1327,7 @@ function remove(n) {
   if (win.nitem === n.id) { win.nitem = null; if (win.nlevel === 2) win.nlevel = 1; }
   deleteNote(n.id);
   if (next && !win.nitem) open(next.id);
+  haptic(); // (audit P-M8)
   if (was.title.trim() || was.body.trim()) toast(`Deleted “${name}”`, { message: "It waits in Recently deleted for 30 days.", action: { label: "Undo", run: () => undelete(was) } });
 }
 const move = (n, folder) => editNote(n.id, { folder }, { touch: false });
@@ -1312,8 +1343,10 @@ const noteItems = (n, inBar) => groups(
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
     !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
+    // (audit P-M9) share a note to another app, where the system offers sharing (a phone's browser, some computers)
+    !n.sealed && !shut(n) && typeof navigator.share === "function" && { label: "Share…", icon: "share", run: () => shareNote(n) },
     !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
-    !n.sealed && !shut(n) && inBar && { label: "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
+    !n.sealed && !shut(n) && (inBar || (desk.value && n.id === win.nitem)) && { label: "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
     !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
@@ -1997,7 +2030,7 @@ function onKey(e) {
 <template>
   <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
     <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
-    <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the folders' : 'Show the folders'" :aria-expanded="shows(0)" :data-tip="`Folders · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
+    <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="shows(0)" :data-tip="`Sidebar · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
     <header v-if="desk" class="nb-top">
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
@@ -2259,7 +2292,7 @@ function onKey(e) {
         <button class="n-box" @click="emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
       </div>
       <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
-      <button v-if="stack && !solo && !pinnedBox && !tagBox" class="nb-fab" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
+      <button v-if="stack && !solo && !pinnedBox && !tagBox" class="nb-fab" :class="{ away: fabAway }" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
     </section>
     </Transition>
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
@@ -2278,7 +2311,7 @@ function onKey(e) {
           <!-- a phone: where the note is and when it changed, in its own bar (the title stays clean) -->
           <div v-if="!desk" class="nb-nwhere">
             <span class="nb-nwhere-f"><Icon v-if="lockOf(note).value !== 'none'" name="lock" :size="12" aria-label="Locked" /><Icon v-else-if="note.enc" name="shield" :size="12" aria-label="Encrypted" /><Icon v-if="!note.link && !noServer() && !offlineOf(note).value" name="cloud" :size="12" aria-label="Online only" /><bdi dir="auto">{{ pathName(note.folder) ?? "No folder" }}</bdi></span>
-            <span class="nb-nwhere-s" :class="noteStateKey"><template v-if="noteStateKey !== 'saved'">{{ state[1] }} · </template>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</span>
+            <span class="nb-nwhere-s" :class="noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
           </div>
           <!-- (R) a computer: the open note's place in the note bar, under the tabs -->
           <!-- where you are: the server's nickname (a click goes to the top), then the folders; with a note open, its own place and when it changed -->
@@ -2297,7 +2330,7 @@ function onKey(e) {
           <span v-else-if="noteStateKey === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else-if="desk && !blankNote(note)" class="nb-state" :class="noteStateKey" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
           <!-- a computer: when the note changed, in its own bar beside its saved state (R: not in the app's top bar) -->
-          <span v-if="desk && hereEdited && !hereNoEdit" class="nb-edited">{{ hereEdited }}</span>
+          <span v-if="desk && hereEdited && !hereNoEdit && noteStateKey === 'saved'" class="nb-edited">{{ hereEdited }}</span>
           <template v-if="desk">
             <span v-if="lockOf(note).value !== 'none'" class="nb-chip"><Icon name="lock" :size="12" />Locked</span>
             <span v-else-if="note.enc" class="nb-chip"><Icon name="shield" :size="12" />Encrypted</span>

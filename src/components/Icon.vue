@@ -129,6 +129,7 @@ const P = {
   toc: "M4 6h16M8 11h12M8 16h12M12 21h8M4 6v0", // an outline: headings, the lower ones further in
   download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14",
   upload: "M12 15V4M7.5 8.5L12 4l4.5 4.5M5 20h14",
+  share: "M12 3v12M7.5 7.5L12 3l4.5 4.5M6 11H5v9h14v-9h-1",
   arrowdown: "M12 5v14M6.5 13.5L12 19l5.5-5.5",
   arrowup: "M12 19V5M6.5 10.5L12 5l5.5 5.5",
   plug: "M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21",

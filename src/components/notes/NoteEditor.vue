@@ -160,8 +160,9 @@ function listRender(target) {
     const dock = document.querySelector(".nb-tools.docked")?.getBoundingClientRect();
     const visBottom = Math.min(vv ? vv.height + vv.offsetTop : innerHeight, dock && dock.height ? dock.top : Infinity) - 6;
     const roomBelow = visBottom - (r.bottom + 6), roomAbove = r.top - 6 - topEdge;
-    const up = roomBelow < Math.min(300, 220) && roomAbove > roomBelow;
-    const max = Math.max(96, Math.min(300, up ? roomAbove : roomBelow));
+    // (audit P-L9) under the line being typed whenever three choices fit there; above it, kept short, only when they don't
+    const up = roomBelow < 150 && roomAbove > roomBelow;
+    const max = Math.max(96, Math.min(up ? 232 : 300, up ? roomAbove : roomBelow));
     const left = Math.max(8, Math.min(r.left, innerWidth - (target === linkPick ? 288 : 248)));
     return up ? { top: null, bottom: innerHeight - r.top + 6, left, max } : { top: r.bottom + 6, bottom: null, left, max };
   };
@@ -346,7 +347,7 @@ async function changeLink() {
 }
 
 // ---- the toolbar ----
-const picker = ref(null);
+const picker = ref(null), camera = ref(null);
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const key = (k) => (mac ? k.replace("Ctrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥") : k);
 const go = (fn) => () => fn(editor.value.chain().focus()).run();
@@ -524,6 +525,8 @@ const insertMenu = (e) => pick(e, groups(
     { label: "Line across", icon: "hr", run: go((c) => c.setHorizontalRule()) },
     { label: "Link…", icon: "link", run: changeLink },
     props.pictures && { label: "Picture…", icon: "image", run: () => picker.value.click() },
+    // (audit P-M6) a phone: a photo straight from the camera
+    props.pictures && phone.value && { label: "Take a photo", icon: "camera", run: () => camera.value?.click() },
   ]],
 ));
 const PHONE_TOOLS = doc ? [[
@@ -583,7 +586,7 @@ defineExpose({ spellItemsAt, focus, find, findStep, replaceOne: touching(replace
 
 <template>
   <div class="nb-edit" @keydown.capture="touch" @beforeinput.capture="touch" @paste.capture="touch" @cut.capture="touch" @drop.capture="touch" @pointerdown.capture="touch">
-    <div v-if="!readonly" v-show="toolsShown && !viewing" ref="toolsEl" class="nb-tools" :class="{ docked: phone, up: phone && toolsShown && !viewing, wide: phoneWide }" role="toolbar" aria-label="Formatting">
+    <div v-if="!readonly" v-show="toolsShown && (!viewing || !phone)" ref="toolsEl" class="nb-tools" :class="{ off: viewing && !phone, docked: phone, up: phone && toolsShown && !viewing, wide: phoneWide }" role="toolbar" aria-label="Formatting">
       <div v-for="(group, i) in (narrowPhone ? PHONE_TOOLS : [...TOOLS, ...(hidden.length ? [[{ menu: moreMenu, name: `More tools (${hidden.length})`, icon: 'plus' }]] : []), ALWAYS])" :key="i" class="nb-tgroup" :class="{ end: !narrowPhone && i === TOOLS.length + (hidden.length ? 1 : 0) }">
         <template v-for="(t, j) in group" :key="j">
           <!-- a list: the text shown now (Heading 1, Serif, 16) or an icon, and a small arrow -->
@@ -600,6 +603,7 @@ defineExpose({ spellItemsAt, focus, find, findStep, replaceOne: touching(replace
         </template>
       </div>
       <input ref="picker" type="file" accept="image/*" multiple hidden @change="picked" />
+      <input ref="camera" type="file" accept="image/*" capture="environment" hidden @change="picked" />
       <Teleport to="body">
         <div v-if="slash && slash.items.length" class="nb-slash glass-pop" role="listbox" aria-label="Add" :style="{ top: slash.top != null ? slash.top + 'px' : null, bottom: slash.bottom != null ? slash.bottom + 'px' : null, left: slash.left + 'px', maxHeight: slash.max ? slash.max + 'px' : null }" @mousedown.prevent>
           <button v-for="(x, i) in slash.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === slash.at }" :aria-selected="i === slash.at" @pointermove="slash.at = i" @click="slash.pick(x)"><Icon :name="x.icon" :size="17" />{{ x.label }}</button>

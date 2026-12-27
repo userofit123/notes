@@ -35,6 +35,9 @@ const day = (t) => { const d = new Date(t), now = new Date(), y = new Date(now);
   const same = (a, b) => a.toDateString() === b.toDateString();
   return same(d, now) ? "Today" : same(d, y) ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" }); };
 const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+// (audit D-L18) versions saved in the same minute read apart: their seconds show
+const sameMin = (a, b) => Math.floor(a / 60000) === Math.floor(b / 60000);
+const clockIn = (t, all) => (all.some((o) => o.at !== t && sameMin(o.at, t)) ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }) : clock(t));
 const words = (s) => (plainText(String(s ?? "")).match(/\S+/g) ?? []).length;
 const nowWords = computed(() => words(note.value?.body));
 const change = computed(() => {
@@ -75,7 +78,7 @@ async function copy() {
             <li><span class="vh-now"><b>Now</b><small>{{ nowWords }} {{ nowWords === 1 ? "word" : "words" }}</small></span></li>
             <li v-for="v in list" :key="v.at">
               <button type="button" class="vh-row" :class="{ on: pick?.at === v.at }" :aria-current="pick?.at === v.at ? 'true' : null" @click="choose(v)">
-                <span><b>{{ day(v.at) }}, {{ clock(v.at) }}</b><small>{{ v.by ? Cap(onDevice(v.by)) : "Earlier version" }}<template v-if="v.enc"> · locked</template></small></span>
+                <span><b>{{ day(v.at) }}, {{ clockIn(v.at, list) }}</b><small>{{ v.by ? Cap(onDevice(v.by)) : "Earlier version" }}<template v-if="v.enc"> · locked</template></small></span>
                 <Icon v-if="phone" name="chevron" :size="16" />
               </button>
             </li>

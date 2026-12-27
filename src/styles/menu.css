@@ -101,3 +101,8 @@ html.phone .nb-detpop.sheet .nb-detpop-box { border-radius: var(--r-sheet) var(-
 /* (only while that bar shows: a hidden bar of a note in the background had lifted every sheet off the bottom edge,
    leaving a grey band over the phone's own buttons) */
 html.phone:has(.nb-tools.docked.up) .ctx { bottom: calc(var(--kb, 0px) + var(--dock-h, 53px)); max-height: calc(100dvh - var(--kb, 0px) - var(--dock-h, 53px) - var(--st, 0px) - 24px); }
+/* (audit D-L6) a frosted menu fades itself out: an ancestor's opacity doesn't fade a backdrop blur in Chromium, so the
+   menu stayed fully visible and then vanished. The catch layer only times the leave. */
+.menu-leave-to { opacity: 1; }
+.menu-leave-active .ctx { transition: opacity calc(var(--dur-1) * .8) var(--ease-out), transform calc(var(--dur-1) * .8) var(--ease-out); }
+.menu-leave-to .ctx { opacity: 0; transform: scale(.98); }

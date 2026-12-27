@@ -8,6 +8,7 @@ import { notebook, saveFolder, templateNotes } from "../../stores/notebook.js";
 import { effective, ownSet } from "../../lib/settings.js";
 import { ancestors, canNest } from "../../lib/folders.js";
 import FolderSecurity from "./FolderSecurity.vue";
+import PickButton from "../app/PickButton.vue";
 import { openMenu } from "../../core/menu.js";
 
 // A folder's own settings: its name, the folder it's in, its colour, and what it does differently from its parent
@@ -63,10 +64,7 @@ const choose = (e, k) => openMenu(e, [
               <input ref="nameEl" v-model="name" class="fld-in" maxlength="80" dir="auto" @blur="rename" @keydown.enter.prevent="$event.target.blur()" /></label>
             <div class="srow col">
               <span class="lbl"><b>Inside</b><small class="wrap">Folders go up to 8 levels deep.</small></span>
-              <select class="fld-in" :value="f.parent ?? ''" aria-label="Inside" @change="saveFolder(null, f.id, { parent: $event.target.value || null })">
-                <option value="">The top (no folder)</option>
-                <option v-for="o in others" :key="o.id" :value="o.id">{{ o.path }}</option>
-              </select>
+              <PickButton class="fld-in" :model-value="f.parent ?? null" :options="[{ value: null, label: 'The top (no folder)' }, ...others.map((o) => ({ value: o.id, label: o.path }))]" label="Inside" @update:model-value="(v) => saveFolder(null, f.id, { parent: v || null })" />
             </div>
             <div class="srow col">
               <span class="lbl"><b>Colour</b></span>

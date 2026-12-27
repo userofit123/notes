@@ -1157,7 +1157,7 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .nb-outline-i.l0 { color: var(--tx); font-weight: var(--fw-medium); }
 @media (hover: hover) and (pointer: fine) { .nb-outline-i:hover { background: color-mix(in srgb, var(--tx) 6%, transparent); color: var(--tx); } }
 .nb-outline-i.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); }
-.nb-outline-i.on::before { content: ""; position: absolute; inset-block: 7px; inset-inline-start: 2px; width: 3px; border-radius: 2px; background: var(--acc); }
+/* (audit D-L21) the current heading: its colour and a soft fill, no side bar */
 /* (outline send-back) a right-to-left heading keeps its row's start edge and indent; only its words read right to left */
 .nb-outline-i:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .nb .nb-olbtn.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
@@ -1575,3 +1575,83 @@ html.frameless .nb.desk .nb-top .nb-tabs { -webkit-app-region: no-drag; }
 .nb.desk .nb-top .nb-tabwrap { overflow: hidden; } .nb.desk .nb-top .nb-tabwrap > .nb-tabs { flex: 0 1 auto; min-width: 0; }
 @container ntop (max-width: 760px) { .nb.desk > .nb-top > .nb-topfind { width: 168px; } .nb.desk .nb-top .nb-top-search input { padding-inline-end: 8px; } }
 @container ntop (max-width: 540px) { .nb.desk > .nb-top > .nb-topfind { width: 36px; } }
+/* (audit D-B8) a found word stays one word: the title is one line of text, not a row of boxes */
+.nb-sres-t { display: block; } .nb-sres-t > .icon { display: inline-block; vertical-align: -2px; margin-inline-end: 6px; }
+/* (audit D-B5) Explorer's foot (Files, Recently deleted, Settings) stays at the bottom of its panel, like the sidebar's */
+.nb.desk > .n-list > .nb-navend.nb-xend { position: sticky; bottom: 0; z-index: 3; }
+.nb.desk > .n-list:has(> .nb-xend) > .nb-pullbody { min-height: 0; }
+/* (audit D-L4) Files, Recently deleted, Open notes and Version history open and close like Settings: a short fade with
+   the window growing in from 96%, and leaving at once when closed (no hold) */
+.nb-files-enter-active { transition: opacity var(--dur-2) var(--ease-out); }
+.nb-files-enter-active > .set { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.nb-files-leave-active > .set { transition: opacity calc(var(--dur-2) * .7) var(--ease-out), transform calc(var(--dur-2) * .7) var(--ease-out); }
+.nb-files-enter-from { opacity: 0; }
+html:not(.phone) :is(.nb-files-enter-from, .nb-files-leave-to) > .set { opacity: 0; transform: scale(.96); }
+html.phone .nb-files-enter-active > .set { transition: transform var(--dur-3) var(--ease-drawer); }
+html.phone .nb-files-enter-from > .set { transform: translateY(100%); }
+/* (audit P-B2) a phone turned sideways: the drawer's foot becomes one row of icons, so the folders keep the height */
+@media (max-height: 520px) {
+  .nb.stack .nb-drawfoot { display: flex; justify-content: space-around; gap: 4px; padding-block: 4px; }
+  .nb.stack .nb-drawfoot .nb-drawact { flex: 1; justify-content: center; min-height: 44px; gap: 0; padding: 0; }
+  .nb.stack .nb-drawfoot .nb-drawact > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* (audit D-L9) a long folder name ends in "…" before the header's buttons */
+.nb.desk .nb-lhead-d > .nb-ltt { flex: 0 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.nb.desk .nb-lhead-d > .nb-ltt .nb-count { flex: none; }
+/* (audit D-L10, P-L14) the Undo notice never covers the bars: on a computer it sits at the bottom right; on a phone it
+   keeps clear of the + button */
+html:not(.phone) .toasts { top: auto !important; bottom: 20px; }
+html.phone:has(.nb.stack .nb-fab) .toasts { bottom: calc(var(--sb, 0px) + 92px + var(--upd-bar-h, 0px)); }
+
+/* (audit D-L13, P-L19) the folder list fades out under the sidebar's foot instead of ending on a cut row */
+.nb .nb-navscroll { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }
+/* (audit D-L14) the selected folder's count keeps a gap from its name */
+.nb .n-nav .n-box .n-bn { margin-inline-end: 6px; }
+.nb .nb-navscroll { scroll-padding-block: 8px 28px; }
+/* (audit D-L3) View on a computer: the formatting bar fades out and keeps its place, so the text doesn't jump */
+.nb-tools { transition: opacity var(--dur-1, 120ms) var(--ease-out), visibility 0s; }
+.nb-tools.off { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-1, 120ms) var(--ease-out), visibility 0s linear var(--dur-1, 120ms); }
+/* (audit D-L4/L5) Settings, Files, Recently deleted, Version history: the window fades and shrinks itself while the dim
+   layer behind it fades its colour. (The dim layer used to fade its own opacity, which Chromium doesn't apply to the
+   frosted window inside it: it stayed whole ~130 ms and then vanished.) */
+:is(.set-enter-active, .set-leave-active, .nb-files-enter-active, .nb-files-leave-active).set-catch { transition: background-color var(--dur-2) var(--ease-out) !important; }
+:is(.set-enter-from, .set-leave-to, .nb-files-enter-from, .nb-files-leave-to).set-catch { opacity: 1 !important; background-color: transparent !important; }
+/* (audit P-L1, P-L2) frosted, not see-through: the bars and the sidebar keep at least 55% of their colour and a strong
+   blur, so text under them reads as soft shapes, never as words (the See-through setting still moves it, from there) */
+html[data-surf="glass"] { --frost-bg: color-mix(in srgb, var(--bg) calc(clamp(.55, var(--gop, .45) + .15, .88) * 100%), transparent); --frost-fx: blur(max(16px, var(--gbl, 12px) + 4px)) saturate(1.7); }
+:root { --frost-bg: color-mix(in srgb, var(--bg) 72%, transparent); --frost-fx: blur(22px) saturate(1.6); }
+/* (audit P-L4) tiles: every tile in a row as tall as the row, folder names on up to two lines before "…" */
+.nb-tiles > .nb-tile-w { display: flex; } .nb-tiles > .nb-tile-w > .nb-tile { flex: 1; height: auto; }
+.nb-tile.fold .nb-tile-n { white-space: normal; -webkit-line-clamp: 2; }
+.nb.stack .nb-tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+/* (audit P-L8) the colours stay on one line: the dots share the row's width (28 to 32px each) */
+.nb-swatches { flex-wrap: nowrap; justify-content: space-between; gap: 4px; width: 100%; }
+.nb-sw { flex: 0 1 30px; width: auto; aspect-ratio: 1; min-width: 24px; height: auto; }
+html.phone .nb-slash-i { height: 44px; min-height: 0; }
+/* (audit P-L11) one switch height on a phone: 44px, icon and word side by side */
+html.phone .seg:not(.wrap) { min-height: 44px; height: 44px; }
+html.phone .seg > button { flex-direction: row; gap: 6px; min-height: 0; }
+html.phone .seg.fb-tabs { height: 44px; }
+/* (audit P-L12) one corner scale: windows and sheets share --r-lg, cards --r-md, rows --r-sm, and every button,
+   the floating + included, is a full pill */
+.nb .nb-fab { border-radius: 999px; }
+html.phone .set-catch > .set { border-radius: var(--r-lg); }
+html.phone .set-catch > .set.sheet, html.phone .set { border-start-start-radius: var(--r-lg); border-start-end-radius: var(--r-lg); }
+/* (audit P-L15, D-L20) section headings in sentence case, like every other heading in the app */
+.nb-navsec, .nb-outline-h, .nb-sechead { text-transform: none; letter-spacing: 0; font-weight: var(--fw-medium); }
+/* (audit P-L16) Version history's line under each time: readable, and starting where the time starts */
+.vh-row > span, .vh-now { display: grid; gap: 2px; justify-items: start; text-align: start; }
+.vh-row small, .vh-now small { font-size: var(--fs-small); color: var(--tx2); }
+.nb.stack .nb-fab.away { transform: translateY(calc(100% + 32px + var(--sb, 0px))); pointer-events: none; }
+/* (audit P-L13) a phone sideways with the keyboard up: the note's top bar steps aside so the text has the height */
+@media (max-height: 500px) { html.phone .nb.stack:has(.nb-tools.docked.up) .n-read .n-rbar { display: none; } }
+.n-prog { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 6px; color: var(--tx2); font-variant-numeric: tabular-nums; }
+.n-prog.all { color: var(--acc); }
+/* (audit P-M1) swipe a row: it slides over its action, which shows underneath in the action's colour */
+.nb.stack .n-items > li { position: relative; }
+.nb.stack .n-items > li.swiped > .n-item { transform: translateX(var(--dx, 0)); background: var(--bg); }
+.nb.stack .n-items > li > .n-item { transition: transform 220ms var(--ease-out); }
+.nb.stack .n-items > li > .n-item.swiping { transition: none; }
+.n-swipe { position: absolute; inset: 2px 0; display: flex; align-items: center; gap: 8px; padding-inline: 20px; border-radius: var(--r-sm); color: #fff; font-weight: var(--fw-medium); }
+.n-swipe.pin { background: var(--acc); color: var(--on); justify-content: flex-start; }
+.n-swipe.del { background: var(--down, #d33); justify-content: flex-end; }
