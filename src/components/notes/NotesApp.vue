@@ -1941,7 +1941,7 @@ function onKey(e) {
           <span class="nb-navsec-acts"><button class="ib sm nb-tagfold" :class="{ shut: tagsHidden }" :aria-expanded="!tagsHidden" :aria-label="tagsHidden ? 'Show the tags' : 'Hide the tags'" :data-tip="tagsHidden ? 'Show the tags' : 'Hide the tags'" @click="toggleTags"><Icon name="chevron" :size="15" /></button></span></div>
         <template v-if="!tagsHidden">
           <template v-for="t in tagRows" :key="'tag-' + t.path">
-            <div class="n-src nb-tag" :class="{ sub: t.depth }" :style="{ '--lvl': t.depth }" v-bind="longPress((e) => tagMenu(e, t))" @contextmenu.prevent="tagMenu($event, t)">
+            <div class="n-src nb-fold nb-tag" :class="{ sub: t.depth }" :style="{ '--lvl': t.depth }" v-bind="longPress((e) => tagMenu(e, t))" @contextmenu.prevent="tagMenu($event, t)">
               <button class="n-box" :class="{ on: tagOn(t.path) && !browsing }" :aria-current="tagOn(t.path) && !browsing ? 'true' : undefined" :aria-expanded="tree ? t.open : undefined" @click="tree ? tagToggle(t.path) : pick('tag:' + t.path)">
                 <span class="n-bi"><Icon name="tag" :size="17" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ t.name }}</span><span class="n-count">{{ t.count }}</span>
                 <Icon v-if="tree" name="chevron" :size="13" class="nb-tchev" :class="{ open: t.open }" />

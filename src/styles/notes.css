@@ -1347,3 +1347,8 @@ html.phone .nb-dets-link { min-height: 44px; }
 .nb-math { display: inline-block; vertical-align: middle; }
 .nb-math-b { display: block; margin: .6em 0; text-align: center; overflow-x: auto; }
 .nb-math.bad { color: var(--tx2); font-family: var(--mono, ui-monospace, monospace); font-size: .92em; }
+/* the Tags heading's arrow keeps its 44px touch area around itself (not over the rows); a phone opens a tag's menu with
+   a long press, so its ⋮ stays hidden there, as on the folders, and the counts and arrows line up with theirs */
+.nb-tagfold { position: relative; }
+.nb-tag { position: relative; }
+html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
