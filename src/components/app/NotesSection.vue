@@ -9,6 +9,7 @@ import { isDesktopApp } from "../../core/platform.js";
 import { phone } from "../../core/device.js";
 import { spelling, LANGS, forgetWords } from "../../core/spell.js";
 import { ask } from "../../core/ask.js";
+import ClaudeAccess from "./ClaudeAccess.vue";
 // (R) spelling, this device's own: on or off, its languages (one or more, for notes in two languages), your own words
 function toggleLang(code) {
   const i = spelling.langs.indexOf(code);
@@ -79,6 +80,7 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
       </template>
     </div>
   </section>
+  <ClaudeAccess v-if="!noServer()" />
   <section class="grp">
     <h3>Spelling</h3>
     <div class="sbox">

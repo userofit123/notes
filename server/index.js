@@ -9,6 +9,7 @@ import zlib from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAuth } from "./auth.js";
+import { createClaude } from "./claude.js";
 import { createNotebook } from "./notebook.js";
 import { createRelease } from "./release.js";
 import { createFiles } from "./files.js";
@@ -60,6 +61,7 @@ const ownPage = (req) => /^application\/json\b/i.test(req.headers["content-type"
 // The notes, folders and pictures (notebook.js). A change made on one device is told to the person's other pages.
 const notebook = createNotebook(DATA, { broadcast, ownPage, sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
 // Files already on the server, shown without moving them (files.js, NOTES_FILES)
+const claude = createClaude(DATA, { readBook: notebook.readBook, version: VERSION, ownPage });
 const files = createFiles(process.env.NOTES_FILES ?? "", { sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
 
 // Sent smaller when the asker takes it (brotli, else gzip): a list of events is a fifteenth of its size that way, which
@@ -150,8 +152,10 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   // Requests from another origin with a key are checked first (preflight), remembered for 2 hours.
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
+  // (R, Round B) Claude access: its own key, never a sign-in (claude.js)
+  if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) return claude.mcp(req, res, url);
   if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req)) return send(res, 403, { error: "not-from-app" });
-  const route = routes[key] ?? notebook[key] ?? files[key] ?? release[key] ?? dictionaries[key] ?? auth.routes[key];
+  const route = routes[key] ?? notebook[key] ?? claude[key] ?? files[key] ?? release[key] ?? dictionaries[key] ?? auth.routes[key];
   if (route) {
     // Everything needs a signed-in person, except signing in itself.
     req.user = auth.who(req, url);

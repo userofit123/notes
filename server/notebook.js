@@ -382,5 +382,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   };
   Object.defineProperty(routes, "removeUser", { value: (id) => { books.delete(id); fs.rmSync(dirOf(id), { recursive: true, force: true }); } });
   Object.defineProperty(routes, "tidy", { value: tidyAll });
+  // (R, Round B) for Claude access (claude.js): a person's notebook, to read only
+  Object.defineProperty(routes, "readBook", { value: (user) => { const b = book(user); return { db: b.db, text: b.text }; } });
   return routes;
 }
