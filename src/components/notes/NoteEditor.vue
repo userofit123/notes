@@ -287,13 +287,34 @@ function belowEnd(e) {
 // ---- (R) spelling: the corrections for a word with the red line, in a small pop-up by the word ----
 const spellPop = ref(null); // { word, from, to, list, top, left, up }
 watch(() => spelling.ver * 2 + (ownChecker() ? 1 : 0), () => { const ed = editor.value; if (ed && !ed.isDestroyed) ed.view.dispatch(ed.state.tr.setMeta("spellPoke", true).setMeta("addToHistory", false)); });
-async function spellOpen(view, d) {
-  const word = d.spec.word ?? view.state.doc.textBetween(d.from, d.to);
-  const a = view.coordsAtPos(d.from), b = view.coordsAtPos(d.to);
+// where the pop-up goes: under the word, or over it when there's no room above the keyboard and the formatting bar
+function spellWhere(view, from, to) {
+  const a = view.coordsAtPos(from), b = view.coordsAtPos(to);
   const vv = window.visualViewport, bottom = Math.min(vv ? vv.height + vv.offsetTop : innerHeight, document.querySelector(".nb-tools.docked")?.getBoundingClientRect().top ?? Infinity);
   const up = bottom - a.bottom < 150;
   const left = Math.max(8, Math.min((a.left + b.right) / 2 - 130, innerWidth - 268));
-  spellPop.value = { word, from: d.from, to: d.to, list: null, left, top: up ? null : a.bottom + 8, bottom: up ? innerHeight - a.top + 8 : null };
+  return { left, top: up ? null : a.bottom + 8, bottom: up ? innerHeight - a.top + 8 : null };
+}
+// (R) one tap on a red word with the keyboard down: the keyboard comes up and the page moves, and the pop-up stays
+// open and moves with the word (it used to be left where the word was, under the keyboard)
+let spellRaf = 0;
+function spellFollow() {
+  cancelAnimationFrame(spellRaf);
+  spellRaf = requestAnimationFrame(() => {
+    const p = spellPop.value, ed = editor.value; if (!p || !ed || ed.isDestroyed || p.to > ed.state.doc.content.size) return;
+    // the word went under the keyboard: bring it up into view first, as the phone does for the cursor
+    const vv = window.visualViewport, a = ed.view.coordsAtPos(p.from), seen = vv ? vv.height + vv.offsetTop : innerHeight;
+    if (a.bottom > seen - 60 || a.top < 0) { const at = ed.view.domAtPos(p.from).node; (at.nodeType === 1 ? at : at.parentElement)?.scrollIntoView({ block: "center" }); }
+    Object.assign(p, spellWhere(ed.view, p.from, p.to)); spellPop.value = { ...p };
+  });
+}
+window.visualViewport?.addEventListener("resize", spellFollow); window.visualViewport?.addEventListener("scroll", spellFollow);
+addEventListener("scroll", spellFollow, true); addEventListener("resize", spellFollow);
+onBeforeUnmount(() => { window.visualViewport?.removeEventListener("resize", spellFollow); window.visualViewport?.removeEventListener("scroll", spellFollow); removeEventListener("scroll", spellFollow, true); removeEventListener("resize", spellFollow); });
+async function spellOpen(view, d) {
+  const word = d.spec.word ?? view.state.doc.textBetween(d.from, d.to);
+  spellPop.value = { word, from: d.from, to: d.to, list: null, ...spellWhere(view, d.from, d.to) };
+  for (const ms of [150, 350, 600]) setTimeout(spellFollow, ms); // the keyboard takes a moment to come up
   const list = await suggestions(word).catch(() => []);
   if (spellPop.value?.word === word && spellPop.value.from === d.from) spellPop.value = { ...spellPop.value, list };
 }

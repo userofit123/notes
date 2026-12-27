@@ -161,8 +161,11 @@ async function seed() {
     check(`${tag}: a long press on an empty place opens the app's menu`, held.includes("New note") && held.includes("Settings"), held);
     await p.keyboard.press("Escape"); await sleep(400);
     await p.locator(".n-list .n-item", { hasText: "Insurance" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
-    // the outline: no button on a note without headings; on one with headings, a list from the note's bar that jumps
-    check(`${tag}: no outline button on a note without headings`, (await p.locator(".n-rbar .nb-olbtn").count()) === 0);
+    // the outline: (R) its button is on every note, so the bar never changes; a note without headings says so
+    { const ob = p.locator(".n-rbar .nb-olbtn, .n-rbar [aria-label='More for this note']").first(); await ob.tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
+      if (await p.locator(".n-rbar .nb-olbtn").count()) { const t = await p.locator(".ctx").innerText().catch(() => ""); check(`${tag}: the outline button is there on a note without headings, and says so`, /No headings yet/.test(t), t.slice(0, 80)); }
+      else { const t = await p.locator(".ctx").innerText().catch(() => ""); check(`${tag}: the outline button is there on a note without headings, and says so`, /Outline/.test(t), t.slice(0, 80)); }
+      await p.keyboard.press("Escape"); await sleep(300); }
     await p.goBack().catch(() => {}); await sleep(700);
     await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
     // (the outline button, or, where the bar is full, Outline in its ⋮ menu)
@@ -385,6 +388,11 @@ async function seed() {
     check("spelling: tapping it shows its corrections", /hello/.test(pop) && /Add word/.test(pop), pop.slice(0, 80));
     const box = await p.locator(".nb-spellpop").boundingBox().catch(() => null);
     check("spelling: the corrections sit inside the screen", box && box.y >= 0 && box.y + box.height <= 844 && box.x >= 0 && box.x + box.width <= 390, box);
+    // (R) the keyboard coming up (the screen gets shorter) doesn't close the corrections: they move with the word
+    await p.setViewportSize({ width: 390, height: 470 }); await sleep(900);
+    const kb = await p.locator(".nb-spellpop").boundingBox().catch(() => null);
+    check("spelling: the corrections stay open when the keyboard comes up, inside what's left of the screen", kb && kb.y >= 0 && kb.y + kb.height <= 470, kb);
+    await p.setViewportSize({ width: 390, height: 844 }); await sleep(600);
     await p.locator(".nb-spell-s", { hasText: "hello" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     check("spelling: picking a correction fixes the word", await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("hello sample")));
     await p.goBack().catch(() => {}); await sleep(700);
@@ -670,6 +678,20 @@ async function seed() {
     await go("back to All notes", () => p.evaluate(() => window.notesBack?.()));
     check(`${tag}: after every page change only the new page shows`, steps.every((x) => !x.left.length), steps.filter((x) => x.left.length));
     check(`${tag}: halfway through a page change the old page has mostly faded`, steps.every((x) => x.mid <= 0.2), steps.map((x) => [x.name, x.mid]));
+    // (R) swiping an open note to the right: it follows the finger with the list under it; a short swipe springs
+    // back, a long one goes back to the list
+    {
+      const cdp = await c.newCDPSession(p);
+      const sw = async (to, n, ms) => { const tr = await p.locator(".panes > .n-read .nb-title").first().boundingBox().catch(() => null); const y = tr ? tr.y + tr.height / 2 : h * 0.3, x0 = w * 0.3;
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
+        for (let i = 1; i <= n; i++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((to - x0) * i) / n, y }] }); await sleep(ms); }
+        const mid = await p.evaluate(() => { const r = document.querySelector(".panes > .n-read"), l = document.querySelector(".panes > .n-list"); return { read: Math.round(r.getBoundingClientRect().left), list: getComputedStyle(l).display !== "none" }; });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(800);
+        return { mid, note: await p.evaluate(() => getComputedStyle(document.querySelector(".panes > .n-read")).display !== "none") }; };
+      await p.locator(".nb-tile:not(.fold), .n-list .n-item").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+      const short = await sw(w * 0.45, 8, 30), long = await sw(w * 0.92, 10, 16);
+      check(`${tag}: swiping a note follows the finger; a short swipe springs back, a long one goes back`, short.mid.read > 20 && short.mid.list && short.note && long.mid.read > w * 0.4 && !long.note, { short, long });
+    }
     await c.close();
   }
 

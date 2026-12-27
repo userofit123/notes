@@ -1702,3 +1702,36 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
 .nb.desk .nb-top .nb-tab-enter-from { flex-basis: 0 !important; min-width: 0 !important; opacity: 0; transform: none; }
 /* the off-screen editor made once at start (audit P-L17): never seen, never in the way */
 .nb-warm { position: fixed; left: -10000px; top: 0; width: 320px; height: 200px; overflow: hidden; visibility: hidden; pointer-events: none; contain: strict; }
+/* (R) the open-notes button read as a numbered box. Its count is now a small badge on the stack's corner, like an
+   unread count, so the glyph reads as "notes open" and never as a version number */
+.nb .nb-recent .nb-recent-n { left: auto; top: 3px; inset-inline-end: 1px; translate: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--acc); color: var(--onacc, #fff); font-size: 10px; line-height: 16px; box-shadow: 0 0 0 2px var(--bar-bg, var(--bg)); }
+/* (R) "the sidebar's outline jumps into place first, then its content". A frosted (blurred) panel that moves can have
+   its blur drawn where it ends up before it gets there. So the frosted box itself never moves: it's revealed from its
+   edge (clip), while its content and its edge line slide in with that edge, all on one curve, so box, edge and
+   content arrive as one. Keyframes start in the very first frame. Closing is the same, reversed. */
+.nb.stack .n-nav.nb-drawer { border-inline-end-color: transparent; }
+.nb.stack .n-nav.nb-drawer::after { content: ""; position: fixed; inset-block: 0; inset-inline-start: calc(min(86vw, 320px) - 1px); width: 1px; background: var(--ol); pointer-events: none; z-index: 1; }
+.nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: none; translate: none; }
+.nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to), :root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to) { translate: none; }
+.nb.stack .n-nav.nb-drawer-enter-active { animation: dr-reveal var(--dur-3) var(--ease-drawer) both; }
+.nb.stack .n-nav.nb-drawer-leave-active { animation: dr-reveal calc(var(--dur-3) * .7) var(--ease-drawer) reverse both; }
+.nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > *, .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active)::after { animation: dr-slide var(--dur-3) var(--ease-drawer) both; }
+.nb.stack .n-nav.nb-drawer-leave-active > *, .nb.stack .n-nav.nb-drawer-leave-active::after { animation-duration: calc(var(--dur-3) * .7); animation-direction: reverse; }
+@keyframes dr-reveal { from { clip-path: inset(0 100% 0 0); box-shadow: none; } to { clip-path: inset(0 0 0 0); } }
+@keyframes dr-slide { from { translate: calc(-1 * min(86vw, 320px)) 0; } to { translate: none; } }
+:root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation-name: dr-reveal-rtl; }
+:root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > *, :root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active)::after { animation-name: dr-slide-rtl; }
+@keyframes dr-reveal-rtl { from { clip-path: inset(0 0 0 100%); box-shadow: none; } to { clip-path: inset(0 0 0 0); } }
+@keyframes dr-slide-rtl { from { translate: min(86vw, 320px) 0; } to { translate: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active), .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > *, .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active)::after { animation: none; }
+  .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: opacity var(--d-s) var(--ease-out); }
+  .nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to) { opacity: 0; }
+}
+html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active), html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > * { animation: none; }
+/* (R) swiping a note back: while the finger holds it, the list lies under the note, both filling the screen */
+.nb.stack.peek > :is(.n-list, .n-read) { position: absolute; inset: 0; width: 100%; }
+.nb.stack.peek > .n-list { z-index: 1; pointer-events: none; }
+.nb.stack.peek > .n-read { z-index: 2; box-shadow: -12px 0 32px color-mix(in srgb, #000 18%, transparent); }
+:root[dir=rtl] .nb.stack.peek > .n-read { box-shadow: 12px 0 32px color-mix(in srgb, #000 18%, transparent); }

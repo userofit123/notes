@@ -264,7 +264,7 @@ const lvl = computed(() => { const l = win.nlevel === 2 && !note.value ? 1 : win
 const hideSide = computed(() => desk.value && !overlay.value && sideHidden.value);
 // (the list keeps its rows while the sidebar is only hidden: it comes back as it went, nothing drawn again)
 const listLive = computed(() => !desk.value || shows(1) || gliding.value || (hideSide.value && !tree.value));
-const shows = (lv) => (props.solo ? lv === 2 : stack.value ? (lv === 0 ? drawer.value : lvl.value === lv)
+const shows = (lv) => (props.solo ? lv === 2 : stack.value ? (lv === 0 ? drawer.value : lvl.value === lv || (lv === 1 && peeking.value && lvl.value === 2))
   : lv === 0 ? (overlay.value ? drawer.value : !hideSide.value && !browse.value)
   : lv === 1 ? (overlay.value ? true : !tree.value && !hideSide.value)
   : true);
@@ -273,7 +273,62 @@ watch(() => win.nlevel, (n, o) => (dir.value = n > o ? "fwd" : "back"));
 /* (R) the page that leaves must be gone when the move ends: end the move on a timer, not on the browser's own
    "transition ended" signal, which the Android WebView can skip (the old page then stayed on screen, half faded) */
 const pushMs = () => { const ms = motionMs(dir.value === "fwd" ? 320 : 256) + 30; return { enter: ms, leave: ms }; };
-const push = computed(() => (stack.value ? (dir.value === "fwd" ? "m-push-fwd" : "m-push-back") : "n-none"));
+const push = computed(() => (stack.value && !peeking.value && !peekQuiet.value ? (dir.value === "fwd" ? "m-push-fwd" : "m-push-back") : "n-none"));
+// (R) A phone: swipe an open note to the right to go back. The note follows the finger with the list showing under
+// it (a little to the left and dimmed, coming forward as the note goes), the same picture as the Back button's slide.
+// Let go past a third of the way, or with a flick, and the note slides out; otherwise it springs back. Not while
+// typing (the keyboard is up), selecting text, or in something that scrolls sideways (a table, code, a diagram).
+const peeking = ref(false), peekQuiet = ref(false);
+let peek = null;
+const NOSWIPE = "pre, table, .nb-tools, input:focus, textarea:focus, select, .nb-drawn, .ctx, [data-noswipe], .tableWrapper, .nb-find";
+function peekStart(e) {
+  if (!stack.value || lvl.value !== 2 || peeking.value || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  if (e.target.closest?.(NOSWIPE) || document.documentElement.classList.contains("kb-open") || (window.visualViewport && window.visualViewport.height < innerHeight - 120)) return;
+  peek = { x: t.clientX, y: t.clientY, dx: 0, on: false, v: 0, lt: performance.now(), lx: t.clientX };
+}
+function peekMove(e) {
+  if (!peek) return;
+  const t = e.touches[0], rtl = document.documentElement.dir === "rtl";
+  const dx = (t.clientX - peek.x) * (rtl ? -1 : 1), dy = t.clientY - peek.y;
+  if (!peek.on) {
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { peek = null; return; }
+    if (dx < 14 || dx < Math.abs(dy) * 1.6) return;
+    const sel = getSelection(); if (sel && !sel.isCollapsed) { peek = null; return; }
+    peek.on = true; peek.x += 14 * (rtl ? -1 : 1); peeking.value = true;
+  }
+  e.preventDefault();
+  const now = performance.now(), W = root.value.clientWidth;
+  peek.v = ((t.clientX - peek.lx) * (rtl ? -1 : 1)) / Math.max(1, now - peek.lt); peek.lt = now; peek.lx = t.clientX;
+  peek.dx = Math.max(0, Math.min(W, (t.clientX - peek.x) * (rtl ? -1 : 1)));
+  peekPaint(peek.dx / W, rtl);
+}
+function peekPaint(p, rtl = document.documentElement.dir === "rtl") {
+  const W = root.value.clientWidth, s = rtl ? -1 : 1;
+  if (readEl.value) { readEl.value.style.transition = "none"; readEl.value.style.translate = `${s * p * W}px 0`; }
+  if (listEl.value) { listEl.value.style.transition = "none"; listEl.value.style.translate = `${s * -25 * (1 - p)}% 0`; listEl.value.style.opacity = String(0.35 + 0.65 * p); }
+}
+function peekEnd() {
+  if (!peek) return;
+  const { on, dx, v } = peek; peek = null;
+  if (!on) return;
+  const W = root.value.clientWidth, rtl = document.documentElement.dir === "rtl", s = rtl ? -1 : 1, p = dx / W;
+  const go = p > 1 / 3 || v > 0.5;
+  const ms = still() ? 0 : Math.round((go ? 1 - p : p) * 300 + 80), ease = "cubic-bezier(.2, .8, .2, 1)";
+  const r = readEl.value, l = listEl.value;
+  const a1 = r?.animate([{ translate: `${s * dx}px 0` }, { translate: go ? `${s * W}px 0` : "0 0" }], { duration: ms, easing: ease, fill: "forwards" });
+  l?.animate([{ translate: `${s * -25 * (1 - p)}% 0`, opacity: 0.35 + 0.65 * p }, go ? { translate: "0 0", opacity: 1 } : { translate: `${s * -25}% 0`, opacity: 0.35 }], { duration: ms, easing: ease, fill: "forwards" });
+  const clear = () => { for (const el of [r, l]) if (el) { for (const a of el.getAnimations()) if (a.effect?.getKeyframes?.().some((k) => "translate" in k)) a.cancel(); el.style.translate = ""; el.style.opacity = ""; el.style.transition = ""; } };
+  (a1?.finished ?? Promise.resolve()).catch(() => {}).then(async () => {
+    if (go) {
+      peekQuiet.value = true; dir.value = "back";
+      win.nlevel = 1; peeking.value = false;
+      await nextTick();
+      if (l) { for (const a of l.getAnimations()) a.cancel(); l.style.translate = ""; l.style.opacity = ""; l.style.transition = ""; }
+      setTimeout(() => { if (r) { for (const a of r.getAnimations()) a.cancel(); r.style.translate = ""; r.style.transition = ""; } peekQuiet.value = false; }, pushMs().leave + 40);
+    } else { peeking.value = false; await nextTick(); clear(); }
+  });
+}
 const paneClass = (lv) => stack.value && lv > 0 && { "m-push-top": lvl.value === lv, "m-push-under": lvl.value === lv + 1 };
 watch(overlay, (on) => { if (!on) drawer.value = false; });
 // (in the tree, opening a folder only opens it there: the sidebar stays until a note is picked)
@@ -1041,7 +1096,7 @@ function findIn(el, done) {
   const ms = motionMs(200);
   if (!ms) return done();
   el.style.overflow = "hidden";
-  animate(el, [{ height: "0px", opacity: 0, paddingBlock: "0px" }, { height: h + "px", opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2, 0, 0, 1)" }).finished.then(() => { el.style.overflow = ""; done(); }, done);
+  animate(el, [{ height: "0px", opacity: 0, paddingBlock: "0px" }, { height: h + "px", opacity: 1 }], { duration: 260, easing: "cubic-bezier(.25, .8, .25, 1)" }).finished.then(() => { el.style.overflow = ""; done(); }, done);
 }
 function findOut(el, done) {
   readEl.value?.style.setProperty("--find-h", "0px");
@@ -1416,9 +1471,9 @@ const noteMenu = (e, n, opts) => openMenu(e, noteItems(n, !!e?.currentTarget?.cl
 const noteItems = (n, inBar) => groups(
   [null, [
     // (review) a phone's note bar moves its least-used buttons here when the place and time wouldn't fit beside them
-    inBar && stack.value && barFold.value >= 4 && recentCount.value > 1 && { label: `Open notes (${recentCount.value})`, icon: "opennotes", run: () => (openNotesOn.value = true) },
+    inBar && stack.value && barFold.value >= 4 && { label: `Open notes (${recentCount.value})`, icon: "opennotes", run: () => (openNotesOn.value = true) },
     inBar && stack.value && barFold.value >= 3 && !shut(n) && { label: viewing.value ? "Edit" : "View", icon: viewing.value ? "edit" : "eye", run: () => setViewing(!viewing.value) },
-    inBar && stack.value && barFold.value >= 1 && heads.value.length && !shut(n) && { label: "Outline", icon: "toc", run: () => setTimeout(() => { const bar = root.value?.querySelector(".n-rbar"), r = bar?.getBoundingClientRect(); outlineMenu({ preventDefault() {}, stopPropagation() {}, at: r, clientX: r?.right ?? 0, clientY: r?.bottom ?? 0, type: "click", detail: 1 }); }) },
+    inBar && stack.value && barFold.value >= 1 && !shut(n) && { label: "Outline", icon: "toc", run: () => setTimeout(() => { const bar = root.value?.querySelector(".n-rbar"), r = bar?.getBoundingClientRect(); outlineMenu({ preventDefault() {}, stopPropagation() {}, at: r, clientX: r?.right ?? 0, clientY: r?.bottom ?? 0, type: "click", detail: 1 }); }) },
     { label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
@@ -1562,7 +1617,8 @@ function trackHead() {
   });
 }
 watch(() => [note.value?.id, heads.value.length], () => { outAt.value = 0; nextTick(trackHead); });
-const outlineMenu = (e) => openMenu(e, [{ head: "Outline" }, ...heads.value.map((h) => ({ ol: true, lvl: h.depth, on: h.i === outAt.value, label: h.text, run: () => goHead(h) }))], below(e));
+// (R) the outline button is on every note, so the bar never changes; a note with no headings says so
+const outlineMenu = (e) => openMenu(e, [{ head: "Outline" }, ...(heads.value.length ? [] : [{ note: "No headings yet. Start a line with a heading (Heading 1 to 3, or # in Markdown) and it shows here." }]), ...heads.value.map((h) => ({ ol: true, lvl: h.depth, on: h.i === outAt.value, label: h.text, run: () => goHead(h) }))], below(e));
 // the outline comes in from the left edge as the note moves over for it, and goes back the same way
 function olIn(el, done) { if (still()) return done(); el.animate([{ opacity: 0, transform: "translateX(-12px)" }, { opacity: 1, transform: "none" }], { duration: PANE_MS, easing: PANE_EASE }).finished.then(done, done); }
 function olOut(el, done) { if (still()) return done(); el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-12px)" }], { duration: PANE_MS * 0.7, easing: PANE_EASE, fill: "forwards" }).finished.then(done, done); }
@@ -2126,7 +2182,7 @@ function onKey(e) {
 </script>
 
 <template>
-  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
+  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, peek: peeking, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
     <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
     <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="shows(0)" :data-tip="`Sidebar · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
@@ -2409,7 +2465,7 @@ function onKey(e) {
 
     <Transition :name="push" :css="stack" :duration="pushMs()">
     <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
-             @touchstart.passive="pullStart($event, 'note')" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
+             @touchstart.passive="pullStart($event, 'note'); peekStart($event)" @touchmove="peeking || peek ? peekMove($event) : null; !peeking && pullMove($event)" @touchend="pullEnd(); peekEnd()" @touchcancel="pullEnd(); peekEnd()">
       <div v-if="stack && note" class="nb-pull nb-pull-note" :class="{ spin: pull.held && pull.at === 'note' }" :style="pull.at === 'note' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <template v-if="note">
         <Teleport defer to="#nb-notebar" :disabled="!desk || solo">
@@ -2452,9 +2508,9 @@ function onKey(e) {
           <button v-if="desk && !shut(note) && !note.sealed" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
           <button v-if="!source && !shut(note) && !(stack && barFold >= 3)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
           <button v-if="!source && !(stack && barFold >= 2)" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
-          <button v-if="stack && !solo && recentCount > 1 && barFold < 4" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
+          <button v-if="stack && !solo && barFold < 4" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
-          <button v-if="heads.length && !shut(note) && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
+          <button v-if="!shut(note) && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom && heads.length ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>

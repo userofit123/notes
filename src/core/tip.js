@@ -145,3 +145,23 @@ addEventListener("scroll", () => { if (target) hide(true); }, true);
 addEventListener("blur", () => { held = false; hide(true); });
 addEventListener("resize", () => hide(true));
 addEventListener("notes:menu", () => { if (target) hide(true, true); });
+
+// (R) Touch: holding an icon button (half a second, finger still) shows its name, as on a phone's own apps. Letting go
+// then doesn't press the button; the name stays a moment and fades. A row or a text box keeps its own long press.
+const HOLD = 450;
+let holdT = 0, holdAt = null, holdOn = null, eatClick = false;
+const holdable = (n) => n?.closest?.("button.ib[data-tip], button.nb-tool[data-tip]");
+addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType !== "touch") return;
+  const t = holdable(ev.target); if (!t) return;
+  holdAt = [ev.clientX, ev.clientY]; holdOn = t; clearTimeout(holdT);
+  holdT = setTimeout(() => { if (holdOn !== t) return; held = false; open = true; show(t); eatClick = true; navigator.vibrate?.(8); }, HOLD);
+}, true);
+addEventListener("pointermove", (ev) => { if (holdAt && Math.hypot(ev.clientX - holdAt[0], ev.clientY - holdAt[1]) > 10) { clearTimeout(holdT); holdOn = null; } }, true);
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => {
+  clearTimeout(holdT); holdAt = null;
+  if (eatClick) setTimeout(() => hide(), 1200);
+  holdOn = null;
+}, true);
+addEventListener("click", (ev) => { if (!eatClick) return; eatClick = false; ev.preventDefault(); ev.stopPropagation(); }, true);
+addEventListener("contextmenu", (ev) => { if (holdable(ev.target) && ev.pointerType !== "mouse" && !ev.button) ev.preventDefault(); }, true);
