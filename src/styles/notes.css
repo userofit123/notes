@@ -1741,3 +1741,9 @@ html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-
   background: color-mix(in srgb, var(--bg) calc(clamp(.8, var(--gop, .45) + .38, .94) * 100%), transparent);
   -webkit-backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5); backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5); }
 @media (prefers-reduced-transparency: reduce) { .nb.stack .n-nav.nb-drawer, html[data-surf="glass"] .nb.stack .n-nav.nb-drawer { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+/* (review) the strip of tabs scrolls on its own; + and ▾ after it never scroll away */
+.nb.desk .nb-top .nb-tabwrap > .nb-tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scroll-padding-inline: 8px; }
+.nb.desk .nb-top .nb-tabwrap > .nb-tab-new { flex: none; margin-inline-start: 2px; }
+.nb.desk .nb-top .nb-tab .nb-tab-b { overflow: hidden; }
+.nb.desk .nb-top .nb-tab .nb-tab-b > bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container ntop (max-width: 540px) { .nb.desk .nb-top .nb-tabwrap:has(.nb-tab-list) .nb-tab-new { display: inline-flex; } }

@@ -813,6 +813,14 @@ async function seed() {
     const tabs0 = await p.locator(".nb-tab").count();
     await p.keyboard.press("Control+w"); await sleep(500);
     check("1440: Ctrl+W closes the note's tab", tabs0 === 2 && (await p.locator(".nb-tab").count()) === 1, { tabs0, now: await p.locator(".nb-tab").count() }); // (R) every note has a tab, one too
+    // (R) every click opens a tab; (review) with many tabs, + and ▾ stay in view and the open tab is always whole
+    for (let i = 0; i < 9; i++) { await p.locator(".n-list .n-item").nth(i).click(); await sleep(350); }
+    await sleep(500);
+    const many = await p.evaluate(() => { const t = document.querySelector(".nb-top .nb-tabs"), tr = t.getBoundingClientRect(), wr = t.parentElement.getBoundingClientRect();
+      const inside = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= wr.left - 1 && r.right <= wr.right + 1; };
+      const on = t.querySelector(".nb-tab.on")?.getBoundingClientRect();
+      return { n: t.querySelectorAll(".nb-tab").length, plus: inside(document.querySelector(".nb-top .nb-tab-new")), list: inside(document.querySelector(".nb-top .nb-tab-list")), whole: !!on && on.left >= tr.left - 1 && on.right <= tr.right + 1 }; });
+    check("1440: with many tabs, + and ▾ stay in view and the open tab shows whole", many.n >= 8 && many.plus && many.list && many.whole, many);
     await view(0);
     await p.evaluate(() => dispatchEvent(new CustomEvent("notes:open-tag", { detail: "ideas" }))); await sleep(900);
     const tagged = await p.evaluate(() => ({ panels: document.querySelector(".nb-viewseg [role=radio]:nth-child(2)")?.getAttribute("aria-checked"), head: document.querySelector(".n-lhead")?.textContent ?? "" }));

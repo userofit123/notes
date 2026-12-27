@@ -1744,14 +1744,20 @@ let tabsRo = null;
 // ▾ shows only while the tabs don't all fit. A tab on its way out doesn't count (it's still in the strip for a
 // moment while it fades), and the strip is measured again once the move has ended.
 function tabsFit() {
-  const t = document.querySelector(".nb-top .nb-tabs");
-  if (!t || tabs.value.length < 2) { tabsOver.value = false; return; }
-  const kids = [...t.children].filter((k) => k.classList.contains("nb-tab") && !k.classList.contains("nb-tab-leave-active"));
-  const gap = parseFloat(getComputedStyle(t).columnGap) || 0, plus = t.querySelector(".nb-tab-new");
-  const need = kids.reduce((w, k) => w + parseFloat(getComputedStyle(k).minWidth || 0) + gap, 0) + (plus ? plus.offsetWidth : 0);
-  tabsOver.value = need > t.clientWidth + 1;
+  const t = document.querySelector(".nb-top .nb-tabs"), wrap = t?.parentElement;
+  if (!t || tabs.value.length < 2) { tabsOver.value = false; }
+  else {
+    const kids = [...t.children].filter((k) => k.classList.contains("nb-tab") && !k.classList.contains("nb-tab-leave-active"));
+    const gap = parseFloat(getComputedStyle(t).columnGap) || 0, plus = wrap.querySelector(".nb-tab-new")?.offsetWidth ?? 0;
+    const need = kids.reduce((w, k) => w + parseFloat(getComputedStyle(k).minWidth || 0) + gap, 0);
+    tabsOver.value = need > wrap.clientWidth - plus - 4;
+  }
+  // a tab whose title is cut shows it whole when the mouse rests on it
+  for (const b of t?.querySelectorAll(".nb-tab-b") ?? []) { const cut = b.scrollWidth > b.clientWidth + 1 || (b.firstElementChild && b.firstElementChild.scrollWidth > b.clientWidth + 1); if (cut) b.dataset.tip = b.textContent.trim(); else delete b.dataset.tip; }
 }
 let tabsFitT = 0;
+// ▾ coming or going changes the strip's width: keep the open tab in view
+watch(tabsOver, () => nextTick(() => document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" })));
 function tabList(e) { openMenu(e, tabs.value.map((t) => ({ label: titleOf(noteById(t)), icon: t === win.nitem ? "check" : "opennotes", run: () => open(t) }))); }
 watch(() => [tabs.value.length, win.nitem, desk.value], () => nextTick(() => {
   tabsFit(); clearTimeout(tabsFitT); tabsFitT = setTimeout(() => { tabsFit(); document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }); }, 320);
@@ -2196,8 +2202,9 @@ function onKey(e) {
           <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
           <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
         </div>
-        <button key="tab-new" class="ib nb-tab-new" aria-label="New note in a new tab" :data-tip="`New note in a new tab · ${MOD}+T`" @click="newTabNote"><Icon name="plus" :size="15" /></button>
       </TransitionGroup></Transition>
+        <!-- (review) + and ▾ sit outside the strip that scrolls, so they stay in view however many tabs there are -->
+        <button v-if="tabs.length && desk && !solo" class="ib nb-tab-new" aria-label="New note in a new tab" :data-tip="`New note in a new tab · ${MOD}+T`" @click="newTabNote"><Icon name="plus" :size="15" /></button>
         <button v-if="tabsOver" class="ib nb-tab-list" :aria-label="`All open notes (${tabs.length})`" data-tip="All open notes" aria-haspopup="menu" @click="tabList"><Icon name="chevron" :size="15" class="nb-down" /></button>
       </div>
       <div class="nb-topfind" @focusout="dqOut">

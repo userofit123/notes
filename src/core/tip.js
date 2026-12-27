@@ -68,8 +68,9 @@ function place(t) {
   tip.dataset.side = side;
 }
 
-function show(t) {
-  const text = t.dataset.tip;
+function show(t, touch = false) {
+  // on touch a held button shows its name only: keyboard shortcuts mean nothing on a phone
+  const text = touch ? t.dataset.tip?.split(" · ")[0] : t.dataset.tip;
   if (!text || !t.isConnected || held) return;
   const e = el();
   const instant = open || performance.now() - hiddenAt < WARM;
@@ -155,7 +156,7 @@ addEventListener("pointerdown", (ev) => {
   if (ev.pointerType !== "touch") return;
   const t = holdable(ev.target); if (!t) return;
   holdAt = [ev.clientX, ev.clientY]; holdOn = t; clearTimeout(holdT);
-  holdT = setTimeout(() => { if (holdOn !== t) return; held = false; open = true; show(t); eatClick = true; navigator.vibrate?.(8); }, HOLD);
+  holdT = setTimeout(() => { if (holdOn !== t) return; held = false; open = true; show(t, true); eatClick = true; navigator.vibrate?.(8); }, HOLD);
 }, true);
 addEventListener("pointermove", (ev) => { if (holdAt && Math.hypot(ev.clientX - holdAt[0], ev.clientY - holdAt[1]) > 10) { clearTimeout(holdT); holdOn = null; } }, true);
 for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => {
