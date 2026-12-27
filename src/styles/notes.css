@@ -1135,7 +1135,8 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 /* (R: a long note was slow to take the cursor and to type in) The browser laid out the whole note, every block, on each
    key and click (about 6,000 boxes, 30-40ms in a long note). Blocks out of sight are now skipped until they come near
    the window; each keeps the height it last had, so nothing jumps. */
-.nb-body > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table, .tableWrapper, .nb-code, hr) { content-visibility: auto; contain-intrinsic-size: auto 1.7em; }
+/* only in a long note (40 blocks or more: it has .nb-long), and never the blocks around the cursor (lib/nearCaret.js) */
+.nb-body.nb-long > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table, .tableWrapper, .nb-code, hr):not(.nb-near) { content-visibility: auto; contain-intrinsic-size: auto 1.7em; }
 /* (R8) A right-to-left name in a row with an icon (Tree, folders, Panels) sits right beside its icon, like every other
    name; the name itself still reads right to left. A note's row in the list, and its tile, take their way from the
    note's name (dir on the row), so its name, words and date line up together. */
