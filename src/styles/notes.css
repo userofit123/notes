@@ -717,9 +717,9 @@ html.vt-side::view-transition-new(nb-nav) { animation: nb-nav-in calc(280ms * va
 /* ===== phone QA round 1 (mobile-tasks.md) ===== */
 /* M-9: the list keeps a pull to itself: the browser doesn't stretch or scroll the page under it */
 .nb.stack .n-list { overscroll-behavior-y: contain; }
-/* M-10: the list behind a note being opened dims as it's covered, and doesn't vanish before it is */
-.panes.stack.nb .m-push-fwd-leave-to { opacity: .4; }
-.panes.stack.nb .m-push-back-enter-from { opacity: .4; }
+/* (M-10 had the list behind a note dim to 40% as the note came over it. Since the pages are see-through over the one
+   wallpaper (Round A), that 40% showed through the note, and stayed there whenever the browser didn't finish the move:
+   R saw the old tiles behind an open note. The page that leaves now fades out fully; panes.css.) */
 /* M-11: a press shows at once on rows (notes, folders, the sidebar), only where a finger rests, not while scrolling */
 .nb :is(.n-item, .n-box, .nb-tfold, .nb-tnote) { transition: background-color var(--d-hover) ease, transform var(--d-press) var(--ease-out); }
 .nb :is(.n-item, .n-box, .nb-tfold, .nb-tnote):active { transform: scale(.985); }
@@ -997,16 +997,15 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
    (300). Explorer: one pane as wide as Panels' two (540). ☰ slides the whole block out to the left and back
    (NotesApp slideSide()); a view switch changes what's in it, in place (switchDesk()). Nothing here animates by itself:
    the motion is all in those two. ===== */
-.nb.desk { --nb-navw: 240px; --nb-listw: 300px; --nb-treew: 300px; }
+.nb.desk { --nb-navw: 280px; --nb-listw: 300px; }
 .nb.desk > .n-nav { width: var(--nb-navw); }
-.nb.desk.tree > .n-nav { width: var(--nb-treew); }
+/* (R) the leftmost panel has one width in Tree, Panels and Explorer alike */
 .nb.desk > .n-list { --lw: var(--nb-listw); width: var(--lw); min-width: 0; }
 .nb.desk.browse > .n-list { --lw: calc(var(--nb-navw) + var(--nb-listw)); }
 .nb.desk:not(.float) > :is(.n-nav, .n-list).gone { width: 0 !important; min-width: 0 !important; padding-inline: 0 !important; border-inline-end-width: 0; overflow: hidden; visibility: hidden; }
 /* what's in a pane keeps its own width while the pane changes (it's cut, never squeezed or wrapped again) */
 .nb.desk > :is(.n-nav, .n-list) { overflow-x: hidden; }
 .nb.desk:not(.float) > .n-nav > :not(.nb-navsize) { min-width: calc(var(--nb-navw) - 16px); }
-.nb.desk.tree:not(.float) > .n-nav > :not(.nb-navsize) { min-width: calc(var(--nb-treew) - 16px); }
 .nb.desk > .n-list > :is(.nb-pullbody, .nb-xend) { min-width: var(--lw); }
 /* the view switch: the same size, in the same place, in every view (the top of the sidebar, at its start) */
 .nb.desk .nb-navtop { display: flex; align-items: center; height: var(--nb-bar); flex: none; }
@@ -1368,3 +1367,61 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-box { padding-inline-end: 38px; }
 .nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-box .nb-tchev { margin-inline-start: 6px; }
 .nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-more { inset-inline-end: 4px; }
+/* ===== (R) phone and desktop round after 0.1.14 ===== */
+/* the sidebar: the view switch on top and Files/Recently deleted/Settings at the foot stay put, and only the folders
+   between them scroll, edge to edge (no gap beside the foot, and the list can't run on under it) */
+.nb .n-nav { overflow: hidden; }
+.nb .nb-navscroll { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: inherit; overflow-x: hidden; overflow-y: auto;
+  overscroll-behavior: contain; margin-inline: -8px; padding-inline: 8px; scrollbar-gutter: auto; }
+.nb.desk .nb-navscroll { padding-bottom: 8px; }
+.nb.desk .nb-navend { position: static; flex: none; }
+.nb.desk:not(.float) > .n-nav > .nb-navscroll > :not(.nb-navsize) { min-width: calc(var(--nb-navw) - 16px); }
+.nb .n-nav.nb-drawer .nb-navscroll { margin-inline: calc(-8px - var(--sl, 0px)) -8px; padding-inline: calc(8px + var(--sl, 0px)) 8px; }
+.nb .n-nav.nb-drawer > .nb-drawfoot { flex: none; }
+/* the folders linked from a disk, under their own heading */
+.nb .nb-linksec { margin-top: 10px; }
+/* (R) "frosted like the top bar, not muted": the dimming stops at the sidebar's edge, so the sidebar blurs the page as
+   it is (as the top bar does) instead of blurring the dimmed page, which turned it grey */
+.nb.stack .nb-scrim { inset-inline-start: min(86vw, 320px); }
+/* (R) the outline and the note sit together as one centred group, the outline just before the note's text, instead
+   of the outline at the window's edge and the note far off in the middle */
+.nb.desk .n-read.has-outline .nb-page { margin-inline: max(var(--olw), (100% - 776px - var(--olw)) / 2 + var(--olw)) auto; }
+.nb.desk .n-read.has-outline .nb-outline { inset-inline-start: max(8px, (100% - 776px - var(--olw)) / 2 + 8px); }
+/* (R) "the drag is not on the actual border": the folders' edge handle straddles the border (5px each side), and its
+   line is the border itself, so the line, the cursor and the drag are all in one place */
+.nb.desk > .n-nav:not(.gone) { overflow: visible; }
+.nb.desk > .n-nav > .nb-navsize { inset-inline-end: -5px; width: 10px; }
+.nb.desk > .n-nav > .nb-navsize::after, .nb.desk > .n-nav > .nb-navsize:is(:hover, .on, :focus-visible)::after { inset-inline-end: auto; inset-inline-start: 4px; }
+.nb.desk > .n-nav > .nb-navsize:is(:hover, .on, :focus-visible)::after { inset-inline-start: 3px; }
+.nb.desk.nb-anim > .n-nav { overflow: hidden; }
+/* (R) A sidebar row's end mirrors its start: the count and then the open/close arrow are always the last things in the
+   row, the arrow ending as far from the edge as the icon starts. The counts make one column (it leaves the arrow's room
+   only where some row has an arrow). The ⋮ shows on hover or focus just before the count, over the end of the name
+   (which fades out under it), so it never takes room of its own and never hides the count. */
+.nb.desk .n-nav { --rpad: 11px; --tail: 0px; }
+.nb.desk .n-nav:has(.nb-twist) { --tail: 26px; }
+.nb.desk .n-nav :is(.n-src, .nb-fold) > .n-box, .nb.desk .n-nav .n-boxes > .n-box,
+.nb.desk .n-nav .nb-fold:has(> .nb-twist) > .n-box, .nb.desk .n-nav .nb-fold:has(> .nb-twist):is(:hover, :has(:focus-visible)) > .n-box { padding-inline: var(--rpad) calc(var(--rpad) + var(--tail)); }
+.nb.desk .n-nav .n-box .n-count { min-width: 22px; margin-inline-start: auto; text-align: end; visibility: visible !important; }
+.nb.desk .n-nav .n-boxes > .n-box.on .n-count { min-width: 0; text-align: center; }
+.nb.desk .n-nav .nb-fold > .nb-twist { inset-inline-start: auto; inset-inline-end: calc(var(--rpad) - 5px); width: 26px; height: 26px; }
+.nb.desk .n-nav :is(.n-src, .nb-fold) > .n-more, .nb.desk .n-nav .nb-fold:has(> .nb-twist) > .n-more, .nb.desk .n-nav .nb-tag > .n-more {
+  inset-inline-end: calc(var(--rpad) + var(--tail) + 26px); width: 28px; height: 28px; }
+.nb.desk .n-nav :is(.n-src, .nb-fold):is(:hover, :has(:focus-visible), .menu-on) > .n-box .n-bn {
+  -webkit-mask-image: linear-gradient(to left, transparent 30px, #000 48px); mask-image: linear-gradient(to left, transparent 30px, #000 48px); }
+:root[dir=rtl] .nb.desk .n-nav :is(.n-src, .nb-fold):is(:hover, :has(:focus-visible), .menu-on) > .n-box .n-bn {
+  -webkit-mask-image: linear-gradient(to right, transparent 30px, #000 48px); mask-image: linear-gradient(to right, transparent 30px, #000 48px); }
+.nb.desk .n-nav :is(.n-src, .nb-fold, .n-boxes) .n-box .n-count { display: inline-block; padding-inline: 0; }
+.nb.desk .n-nav .n-boxes > .n-box.on .n-count { padding-inline: 7px; }
+/* the Tree's rows on the same rule: count and arrow stay at the end, + and ⋮ show before them over the name's end */
+.nb-trow .nb-tfold .n-count { min-width: 22px; padding-inline: 0; text-align: end; margin-inline-start: auto; }
+.nb-trow:is(:hover, :has(:focus-visible)) .nb-tfold .n-count { visibility: visible !important; opacity: 1 !important; }
+.nb-trow:is(:hover, :has(:focus-visible)) .nb-tchev { visibility: visible; }
+.nb-trow .nb-tacts { inset-inline-end: calc(8px + 13px + 8px + 22px + 2px); }
+.nb-trow:is(:hover, :has(:focus-visible)) .nb-tfold .n-bn { -webkit-mask-image: linear-gradient(to left, transparent 50px, #000 66px); mask-image: linear-gradient(to left, transparent 50px, #000 66px); }
+:root[dir=rtl] .nb-trow:is(:hover, :has(:focus-visible)) .nb-tfold .n-bn { -webkit-mask-image: linear-gradient(to right, transparent 50px, #000 66px); mask-image: linear-gradient(to right, transparent 50px, #000 66px); }
+/* (R) the phone's Open notes button: stacked pages with how many notes are open */
+.nb .nb-recent { position: relative; }
+.nb-recent-n { position: absolute; top: 3px; inset-inline-end: 1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--acc); color: var(--on);
+  font-size: 10.5px; font-weight: var(--fw-semibold, 600); line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.nb.desk .n-nav .nb-fold.sub > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist) > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist):is(:hover, :has(:focus-visible)) > .n-box { padding-inline-start: calc(var(--rpad) + var(--lvl, 0) * 22px); }

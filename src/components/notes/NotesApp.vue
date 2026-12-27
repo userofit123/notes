@@ -33,6 +33,7 @@ import NoteDetails from "./NoteDetails.vue";
 import NoteSide from "./NoteSide.vue";
 import FileBrowser from "./FileBrowser.vue";
 import RecentlyDeleted from "./RecentlyDeleted.vue";
+import OpenNotes from "./OpenNotes.vue";
 import VersionHistory from "./VersionHistory.vue";
 import SaveShared from "./SaveShared.vue";
 import { onIncoming } from "../../core/incoming.js";
@@ -128,18 +129,33 @@ function toggleSide(e) {
 // tree is narrower), its edge moves to the new width, with the note beside it; nothing comes in from a side.
 async function switchDesk(v) {
   if (sideHidden.value) { setView(v); slideSide(); return; }
-  const before = sidePanes().reduce((t, el) => t + el.getBoundingClientRect().width, 0);
+  // (R) The leftmost panel is the same panel, at the same width, in every view: it never resizes, moves or fades.
+  // Only a panel to its right comes or goes: Panels → Tree folds the notes' column shut first (the note beside it
+  // takes the room), Tree → Panels opens it from nothing. Panels ⇄ Explorer keep the same overall width (Explorer is
+  // the two columns as one), so only what's inside changes.
+  const was = sidePanes(), list = was.find((el) => el.classList.contains("n-list"));
+  const kind = (el) => (el.classList.contains("n-nav") ? "nav" : "list");
+  const listGoes = !still() && list && was.length > 1 && v === "tree";
+  if (listGoes) {
+    settle(PANE_MS);
+    const w = list.getBoundingClientRect().width;
+    await list.animate([{ width: `${w}px`, minWidth: "0px", opacity: 1 }, { width: "0px", minWidth: "0px", opacity: 0 }], { duration: PANE_MS, easing: PANE_EASE }).finished.catch(() => {});
+  }
+  const before = new Map(was.map((el) => [kind(el), el.getBoundingClientRect().width]));
   setView(v);
   await nextTick();
-  if (still()) return;
-  const panes = sidePanes(), after = panes.reduce((t, el) => t + el.getBoundingClientRect().width, 0);
+  if (still() || listGoes) return;
+  const panes = sidePanes();
   settle(PANE_MS);
-  for (const el of panes) for (const c of el.querySelectorAll(":scope > :not(.nb-navtop, .nb-navend, .nb-navsize, .nb-pullbody), :scope > .nb-pullbody > :not(.nb-xtop)"))
-    c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
-  const last = panes.at(-1);
-  if (last && Math.abs(after - before) > 1) {
-    const w = last.getBoundingClientRect().width, from = Math.max(0, w - (after - before));
-    last.animate([{ width: `${from}px`, minWidth: "0px", maxWidth: "none" }, { width: `${w}px`, minWidth: "0px", maxWidth: "none" }], { duration: PANE_MS, easing: PANE_EASE });
+  for (const el of panes) {
+    const k = kind(el), w = el.getBoundingClientRect().width, had = before.get(k);
+    if (k === "nav" && had != null) continue; // the leftmost panel stays exactly as it was
+    for (const c of el.querySelectorAll(":scope > :not(.nb-navtop, .nb-navend, .nb-navsize, .nb-xend, .nb-pullbody), :scope > .nb-pullbody > :not(.nb-xtop)"))
+      c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+    // a column that is new opens from nothing; one that only got wider or narrower glides to its width
+    const from = had == null ? (panes.length > 1 ? 0 : null) : had;
+    if (from != null && Math.abs(w - from) > 1)
+      el.animate([{ width: `${from}px`, minWidth: "0px", maxWidth: "none" }, { width: `${w}px`, minWidth: "0px", maxWidth: "none" }], { duration: PANE_MS, easing: PANE_EASE });
   }
 }
 function flipSide() {
@@ -163,7 +179,7 @@ addEventListener("notes:view", (e) => setView(e.detail)); // (Settings, Notes)
 const openNoteLink = (e) => { if (noteById(e.detail)) open(e.detail); else toast("That note isn't here any more", { level: "warn" }); };
 addEventListener("notes:open-note", openNoteLink);
 // (review) a #tag tapped in a note: that tag's notes (on a phone, the list comes back into view)
-const openTagLink = (e) => { pick("tag:" + e.detail); if (stack.value) win.nlevel = 1; };
+const openTagLink = (e) => showTag(e.detail);
 addEventListener("notes:open-tag", openTagLink);
 onUnmounted(() => removeEventListener("notes:open-tag", openTagLink));
 onUnmounted(() => removeEventListener("notes:open-note", openNoteLink));
@@ -207,6 +223,9 @@ const shows = (lv) => (props.solo ? lv === 2 : stack.value ? (lv === 0 ? drawer.
   : true);
 const dir = ref("fwd");
 watch(() => win.nlevel, (n, o) => (dir.value = n > o ? "fwd" : "back"));
+/* (R) the page that leaves must be gone when the move ends: end the move on a timer, not on the browser's own
+   "transition ended" signal, which the Android WebView can skip (the old page then stayed on screen, half faded) */
+const pushMs = () => { const ms = motionMs(dir.value === "fwd" ? 320 : 256) + 30; return { enter: ms, leave: ms }; };
 const push = computed(() => (stack.value ? (dir.value === "fwd" ? "m-push-fwd" : "m-push-back") : "n-none"));
 const paneClass = (lv) => stack.value && lv > 0 && { "m-push-top": lvl.value === lv, "m-push-under": lvl.value === lv + 1 };
 watch(overlay, (on) => { if (!on) drawer.value = false; });
@@ -214,6 +233,7 @@ watch(overlay, (on) => { if (!on) drawer.value = false; });
 let keepDrawer = false;
 watch(() => [lvl.value, win.nbox], () => { if (keepDrawer) { keepDrawer = false; return; } drawer.value = false; });
 useBack(() => drawer.value, () => { drawer.value = false; });
+const navScroll = ref(null);
 const navEl = ref(null), sideBtn = ref(null), topSideBtn = ref(null);
 watch(drawer, async (on) => {
   await nextTick();
@@ -272,7 +292,10 @@ const folderOf = (id) => folders.value.find((f) => f.id === id);
 const folderName = (id) => folderOf(id)?.name;
 const parentOf = (id) => folderOf(id)?.parent ?? null;
 const subsOf = (id) => folders.value.filter((f) => (f.parent ?? null) === id && (id === null || folderOf(id)));
-const tops = computed(() => folders.value.filter((f) => !f.parent || !folderOf(f.parent)));
+// (R) your own folders first, then the folders linked from a disk, under their own heading: a folder copied into Notes
+// and the same folder linked from the disk read as one folder twice when they were mixed together
+const tops = computed(() => { const t = folders.value.filter((f) => !f.parent || !folderOf(f.parent)); return [...t.filter((f) => !f.link), ...t.filter((f) => f.link)]; });
+const firstLinked = computed(() => tops.value.find((f) => f.link)?.id ?? null);
 // "Work › Clients": a subfolder named with its folder
 // a folder and the folders it's in, top first (folders go up to 8 levels deep: src/lib/folders.js)
 const chainUp = (id) => (folderOf(id) ? [...ancestors(folders.value, id).reverse(), id] : []);
@@ -301,12 +324,14 @@ const tagRows = computed(() => {
 const tagNotes = (path) => all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)) && tagsOf(n.body).some((t) => tagKey(t) === tagKey(path))).sort(SORTS[sortBy.value] ?? SORTS.edited);
 const tagOn = (path) => !!tagBox.value && tagKey(tagBox.value) === tagKey(path);
 // (coordinator) a tag picked: its notes; in the tree it also opens (or folds, when it's the one already picked)
-function tagClick(t) {
-  if (!tree.value) return pick("tag:" + t.path);
-  const was = tagOn(t.path);
-  pick("tag:" + t.path);
-  if (!t.open || was) tagToggle(t.path);
+// (R) a tag's notes show as a list: from the Tree, the sidebar turns to Panels (the Tree has no list beside it); its
+// arrow in the Tree still opens it in place
+async function showTag(path) {
+  if (tree.value) { switchView("panel"); await nextTick(); }
+  pick("tag:" + path);
+  if (stack.value) win.nlevel = 1;
 }
+function tagClick(t) { showTag(t.path); }
 // Rename a tag everywhere it's written (and the tags inside it): #old becomes #new, #old/x becomes #new/x
 async function renameTag(t) {
   const name = await askText(`Rename #${t.path}`, "Every note with this tag gets the new name, and so do the tags inside it.", "Rename", { value: t.path, placeholder: "Tag name" });
@@ -553,7 +578,7 @@ const explorerMenu = (e) => openMenu(e, [
   (!inFolder.value || canHold(inFolder.value)) && { label: inFolder.value ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder() },
   inFolder.value && { label: "This folder…", icon: "folder", items: [
     { label: "Move to…", icon: "folder", run: () => moveFolderTo(folderOf(inFolder.value)) },
-    { label: "Folder settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
+    { label: "Folder settings…", icon: "sliders", run: () => (editing.value = inFolder.value) },
     { label: "Rename…", icon: "edit", run: () => renameFolder(folderOf(inFolder.value)) },
     { label: "Delete folder…", icon: "trash", danger: true, run: () => removeFolder(folderOf(inFolder.value)) },
   ] },
@@ -567,7 +592,7 @@ const folderMenuAt = (e, f, opts) => openMenu(e, [
   "-",
   { label: "Move to…", icon: "folder", run: () => moveFolderTo(f) },
   subsOf(f.id).length ? { label: "Flatten…", icon: "flatten", run: () => flatten(f) } : null,
-  { label: "Folder settings…", icon: "settings", run: () => { pick(f.id); editing.value = f.id; } },
+  { label: "Folder settings…", icon: "sliders", run: () => { pick(f.id); editing.value = f.id; } },
   { label: "Rename…", icon: "edit", run: () => renameFolder(f) },
   "-",
   { label: "Delete folder…", icon: "trash", danger: true, run: () => removeFolder(f) },
@@ -737,7 +762,7 @@ const listMenu = (e) => openMenu(e, [
   { label: "New Markdown note", icon: "code", run: () => add("plain") },
   { label: inFolder.value && canHold(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
   { label: "Import files…", icon: "import", run: openFiles },
-  ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
+  ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "sliders", run: () => (editing.value = inFolder.value) },
   ] : []),
   "-",
   { label: "Settings", icon: "settings", run: () => emit("settings") },
@@ -745,7 +770,7 @@ const listMenu = (e) => openMenu(e, [
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
 // A folder's own folders, above its notes: in every view (R: "I should see all subfolders in it, and all the notes in it,
 // both in their own section"), except the tree, which shows them in the sidebar.
-const subList = computed(() => (q.value.trim() || pinnedBox.value || everyBox.value || tagBox.value ? [] : browse.value ? subsOf(inFolder.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
+const subList = computed(() => (q.value.trim() || pinnedBox.value || everyBox.value || tagBox.value ? [] : browse.value ? (inFolder.value ? subsOf(inFolder.value) : tops.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
 // Kept on this device or not: the note's own choice, else its folder's, else the account's (Settings, Notes)
 const offlineOf = (n) => effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings });
@@ -794,9 +819,38 @@ function openWindow(id) {
   if (window.notesApp?.noteWindow) window.notesApp.noteWindow(id);
   else window.open(`${location.pathname}#note=${id}`, "_blank", "noopener");
 }
-// the phone: the notes opened lately, to go back to one
-const recentMenu = (e) => openMenu(e, win.recent.filter((x) => x !== win.nitem && noteById(x)).map((x) => ({ label: titleOf(noteById(x)), icon: shut(noteById(x)) ? "lock" : "file", run: () => open(x) })), below(e));
-const recentCount = computed(() => win.recent.filter((x) => x !== win.nitem && noteById(x)).length);
+// (R) Open notes: a phone keeps the notes you opened (the list behind its Open notes button), a computer its tabs.
+// Close one (its ✕, a swipe on a phone, middle-click or Ctrl+W on a tab), Close others, Close all. Closing only takes a
+// note off the list: it stays in its folder, with everything typed in it. Closing the note on screen shows the next
+// open note, or the list when none is left.
+const openNotesOn = ref(false);
+const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x) && (x !== win.nitem || lvl.value === 2)) : tabs.value));
+const recentCount = computed(() => openIds.value.length);
+function shutNote(id) {
+  if (!stack.value) return closeTab(id);
+  const rest = openIds.value.filter((x) => x !== id);
+  win.recent = win.recent.filter((x) => x !== id);
+  if (win.nitem === id && lvl.value === 2) { if (rest[0]) open(rest[0]); else win.nlevel = 1; }
+  if (!rest.length) openNotesOn.value = false;
+}
+function shutOthers(id) {
+  if (!stack.value) { for (const t of tabs.value) if (t !== id) dropEmpty(t); win.tabs = [id]; if (win.nitem !== id) open(id); return; }
+  win.recent = [id];
+  if (win.nitem !== id || lvl.value !== 2) open(id);
+}
+function shutAll() {
+  openNotesOn.value = false;
+  if (!stack.value) { for (const t of tabs.value) if (t !== win.nitem) dropEmpty(t); win.tabs = []; win.nitem = null; win.nlevel = Math.min(win.nlevel, 1); return; }
+  win.recent = [];
+  if (lvl.value === 2) win.nlevel = 1;
+}
+const openRowMenu = (e, id) => openMenu(e, [
+  { label: "Open", icon: "file", run: () => { openNotesOn.value = false; open(id); } },
+  { label: "Close", icon: "close", run: () => shutNote(id) },
+  ...(openIds.value.length > 1 ? [{ label: "Close others", icon: "close", run: () => shutOthers(id) }, { label: "Close all", icon: "close", run: shutAll }] : []),
+]);
+// a tab's own menu: closing first, then the note's own menu
+const tabMenu = (e, id) => { e.preventDefault(); e.stopPropagation(); openRowMenu(e, id); };
 
 watch(() => [lvl.value, win.nitem], ([l], [was, id]) => { if (stack.value && was === 2 && l < 2 && id) dropEmpty(id); });
 watch(() => win.nitem, () => { source.value = false; }, { flush: "sync" });
@@ -890,7 +944,7 @@ function goTop() {
   if (tree.value) {
     treeOpen.value = new Set(); localStorage.setItem(TREE, "[]");
     if (overlay.value) drawer.value = true; else if (sideHidden.value) slideSide();
-    nextTick(() => navEl.value?.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
+    nextTick(() => navScroll.value?.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
   }
 }
 async function goTo(id) {
@@ -1502,7 +1556,7 @@ const treeRows = computed(() => {
     for (const c of subsOf(f.id)) walk(c, lvl + 1);
     for (const n of notesIn(f.id)) out.push({ k: "n", id: n.id, n, lvl: lvl + 1 });
   };
-  for (const f of tops.value) walk(f, 0);
+  for (const f of tops.value) { if (f.id === firstLinked.value) out.push({ k: "h", id: "linked", lvl: 0 }); walk(f, 0); }
   for (const n of notesIn(null)) out.push({ k: "n", id: n.id, n, lvl: 0 });
   return out;
 });
@@ -1596,7 +1650,7 @@ const listW = ref(Number(localStorage.getItem(LISTW)) || 0);
 // (R2) The folders' column (Panels and Tree alike) is as wide as its edge was dragged to (280px at first; 220 to 440)
 const NAVW = "notes:navw";
 const navW = ref(Number(localStorage.getItem(NAVW)) || 0);
-const listStyle = computed(() => (desk.value ? { ...(listW.value && !browse.value ? { "--nb-listw": `${listW.value}px` } : {}), ...(navW.value ? { "--nb-navw": `${navW.value}px` } : {}) } : null));
+const listStyle = computed(() => (desk.value ? { ...(listW.value ? { "--nb-listw": `${listW.value}px` } : {}), ...(navW.value ? { "--nb-navw": `${navW.value}px` } : {}) } : null));
 let navSizing = null;
 const keepNavW = () => { if (navW.value) localStorage.setItem(NAVW, String(navW.value)); else localStorage.removeItem(NAVW); };
 function navSizeStart(e) {
@@ -1624,14 +1678,17 @@ function sizeStart(e) {
 }
 function sizeMove(e) {
   if (!sizing) return;
-  listW.value = Math.round(Math.min(560, Math.max(260, sizing.w + (e.clientX - sizing.x) * (sizing.rtl ? -1 : 1))));
+  const want = sizing.w + (e.clientX - sizing.x) * (sizing.rtl ? -1 : 1);
+  // (R) in Explorer the column is the folders' width and the list's together: dragging changes the list's share
+  listW.value = Math.round(Math.min(560, Math.max(260, want - (browse.value ? navPx() : 0))));
 }
+const navPx = () => navW.value || parseFloat(getComputedStyle(root.value).getPropertyValue("--nb-navw")) || 280;
 function sizeEnd(e) { if (!sizing) return; sizing = null; e.currentTarget.classList.remove("on"); localStorage.setItem(LISTW, String(listW.value)); }
 function sizeKey(e) {
   const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
   if (!step) return;
   e.preventDefault();
-  const now = listW.value || root.value.querySelector(".n-list").getBoundingClientRect().width;
+  const now = listW.value || root.value.querySelector(".n-list").getBoundingClientRect().width - (browse.value ? navPx() : 0);
   listW.value = Math.round(Math.min(560, Math.max(260, now + step))); localStorage.setItem(LISTW, String(listW.value));
 }
 const sizeReset = () => { listW.value = 0; localStorage.removeItem(LISTW); };
@@ -1829,6 +1886,7 @@ function deskKeys(e) {
   else if ((e.key === "D" || e.key === "d") && e.shiftKey) { e.preventDefault(); openToday(); }
   else if (e.key === "." && note.value && !overlay.value) { e.preventDefault(); setDetailsPanel(!detailsPanel.value); }
   else if (e.key === "\\") { e.preventDefault(); toggleSide(e); }
+  else if ((e.key === "w" || e.key === "W") && !e.shiftKey && win.nitem) { e.preventDefault(); e.stopPropagation(); closeTab(win.nitem); }
 }
 onMounted(() => addEventListener("keydown", deskKeys, true));
 onUnmounted(() => removeEventListener("keydown", deskKeys, true));
@@ -1901,6 +1959,8 @@ function onKey(e) {
           <button v-for="[v, ic, tip] in VIEWS" :key="v" role="radio" :class="{ on: view === v }" :aria-checked="view === v" :aria-label="tip.split(':')[0]" :data-tip="tip" @click="switchView(v)"><Icon :name="ic" :size="16" /></button>
         </div>
       </div>
+      <!-- (R) the folders scroll in their own area; the view switch above and Files/Settings below stay put -->
+      <div ref="navScroll" class="nb-navscroll">
       <!-- (the tree is all your notes already: it has a Pinned group in place of these two) -->
       <div v-if="!tree" class="n-boxes">
         <button class="n-box" :class="[{ on: allLit }, dropCls(null)]" :aria-current="allLit ? 'true' : undefined" v-bind="dropProps(null)" @click="pick(null)">
@@ -1919,11 +1979,11 @@ function onKey(e) {
             <span>Pinned</span><span class="nb-tpin-n">{{ pinnedCount }}</span><Icon name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
           </button>
           <div v-else-if="r.k === 's'" class="nb-tsep" role="presentation" />
+          <div v-else-if="r.k === 'h'" class="nb-navsec nb-linksec" role="presentation"><span>Linked folders</span></div>
           <div v-else-if="r.k === 'f'" :data-fid="r.f.id" class="nb-trow" :class="[{ on: inFolder === r.f.id && !note && !browsing, flash: flashed === r.f.id }, rowCls(r.f.id)]" v-bind="dropProps(r.f.id, true)" @contextmenu="folderMenu($event, r.f)">
             <button class="nb-tfold" role="treeitem" :aria-level="r.lvl + 1" :aria-expanded="r.open" v-bind="dragProps(r.f)" @click="treePick(r.f)">
               <span class="n-bi" :style="colorOf(r.f) && { color: colorOf(r.f) }"><Icon name="folder" :size="17" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ r.f.name }}</span>
               <Icon v-if="lockedHere(r.f)" :name="folderShut(r.f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" />
-              <Icon v-if="r.f.link" name="linkfile" :size="13" class="nb-lk" :aria-label="`Linked folder: ${r.f.link.name}`" />
               <span v-if="countIn(r.f.id) && !folderShut(r.f.id)" class="n-count">{{ countIn(r.f.id) }}</span>
               <Icon v-if="subsOf(r.f.id).length || countIn(r.f.id)" name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
             </button>
@@ -1935,11 +1995,11 @@ function onKey(e) {
         <li v-if="treeRows.length > treeShown" key="tree-more" ref="treeMore" class="n-more-row" role="none" aria-hidden="true"></li>
       </TransitionGroup>
       <template v-for="{ f, lvl } in (tree ? [] : navRows)" :key="f.id">
+          <div v-if="!lvl && f.id === firstLinked" class="nb-navsec nb-linksec"><span>Linked folders</span></div>
           <div class="n-src nb-fold" :class="[{ sub: lvl }, rowCls(f.id)]" :style="{ '--lvl': lvl }" v-bind="{ ...dropProps(f.id, true), ...longPress((e) => folderMenu(e, f)) }" @contextmenu="folderMenu($event, f)">
             <button class="n-box" :class="{ on: inFolder === f.id && !browsing }" v-bind="dragProps(f)" :aria-current="inFolder === f.id && !browsing ? 'true' : undefined" @click="pick(f.id)">
               <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ f.name }}</span>
               <Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" :aria-label="folderShut(f.id) ? 'Locked' : 'Unlocked'" />
-              <Icon v-if="f.link" name="linkfile" :size="13" class="nb-lk" :aria-label="`Linked folder: ${f.link.name}`" />
               <span v-if="countIn(f.id) && !folderShut(f.id)" class="n-count">{{ countIn(f.id) }}</span>
                 </button>
             <button v-if="subsOf(f.id).length" class="ib sm nb-twist" :class="{ shut: closed.has(f.id) }" :aria-expanded="!closed.has(f.id)" :aria-label="`${closed.has(f.id) ? 'Show' : 'Hide'} the folders in ${f.name}`" @click.stop="toggleOpen(f.id)"><Icon name="chevron" :size="14" /></button>
@@ -1967,6 +2027,7 @@ function onKey(e) {
         </template>
       </template>
       <p v-if="!folders.length" class="nb-hint">Folders keep notes together, like Recipes or Work.</p>
+      </div>
       <div v-if="stack" class="nb-drawfoot">
         <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
         <button class="nb-drawact" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>Files</span></button>
@@ -1985,7 +2046,7 @@ function onKey(e) {
     </nav>
     </Transition>
 
-    <Transition :name="push" :css="stack">
+    <Transition :name="push" :css="stack" :duration="pushMs()">
     <section v-show="desk || shows(1)" ref="listEl" class="n-list" :class="[paneClass(1), { dropping, gone: desk && !shows(1) }]" :inert="desk && !shows(1) ? true : undefined" :aria-label="boxName"
              @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd"
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop" @dblclick="listDbl">
@@ -2093,7 +2154,7 @@ function onKey(e) {
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @pointercancel="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
-    <Transition :name="push" :css="stack">
+    <Transition :name="push" :css="stack" :duration="pushMs()">
     <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
              @touchstart.passive="pullStart($event, 'note')" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
       <div v-if="stack && note" class="nb-pull nb-pull-note" :class="{ spin: pull.held && pull.at === 'note' }" :style="pull.at === 'note' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
@@ -2109,7 +2170,7 @@ function onKey(e) {
           </div>
           <!-- a computer: the notes open in tabs, in the note's own bar, when there are two or more -->
           <Transition name="nb-strip"><TransitionGroup v-if="tabs.length > 1 && desk" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
-            <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem }" @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="noteMenu($event, noteById(t))">
+            <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem }" @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
               <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
               <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
             </div>
@@ -2131,7 +2192,7 @@ function onKey(e) {
           <button v-if="desk && !shut(note) && !note.sealed" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
           <button v-if="!source && !shut(note)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
           <button v-if="!source" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
-          <button v-if="stack && !solo && recentCount" class="ib nb-recent" :aria-label="`Notes opened lately (${recentCount})`" data-tip="Opened lately" aria-haspopup="menu" @click="recentMenu"><Icon name="history" :size="19" /></button>
+          <button v-if="stack && !solo && recentCount > 1" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="tabs" :size="19" /><span class="nb-recent-n" aria-hidden="true">{{ recentCount }}</span></button>
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
           <button v-if="heads.length && !shut(note)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
@@ -2212,6 +2273,8 @@ function onKey(e) {
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     <Transition name="nb-fset"><FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" /></Transition>
     <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen" @close="trashOpen = false" /></Transition>
+    <Transition name="nb-files"><OpenNotes v-if="openNotesOn" :ids="openIds" :current="lvl === 2 || !stack ? win.nitem : null" :title="(id) => titleOf(noteById(id))" :where="(id) => pathName(noteById(id)?.folder) || whereName" :shut="(id) => shut(noteById(id))"
+      @close="openNotesOn = false" @open="(id) => { openNotesOn = false; open(id); }" @shut="shutNote" @shut-all="shutAll" @menu="openRowMenu" /></Transition>
     <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
     <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />

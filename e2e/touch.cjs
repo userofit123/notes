@@ -231,7 +231,7 @@ async function seed() {
       return { flat: s.borderTopRightRadius === "0px" && s.borderBottomRightRadius === "0px", full: Math.round(R.top) === 0 && Math.round(R.bottom) === innerHeight, frost: s.backdropFilter !== "none", counts: [...new Set(counts)], twists: [...new Set(twists)], more }; });
     check(`${tag}: the sidebar is flat, full height and frosted`, dr.flat && dr.full && dr.frost, dr);
     check(`${tag}: the sidebar's counts and arrows line up on every row`, dr.counts.length <= 1 && dr.twists.length <= 1 && dr.more === 0, dr);
-    await p.locator(".nb-scrim").tap({ position: { x: w - 10, y: h / 2 }, timeout: 3000 }).catch(() => {}); await sleep(500);
+    await p.locator(".nb-scrim").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
     // tiles scroll with a finger, on All notes and in a folder
     await p.locator(".n-lhead [aria-label='More for this list'], .n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
     await p.locator(".ctx .seg button", { hasText: "Tiles" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
@@ -501,7 +501,7 @@ async function seed() {
         const rtl = getComputedStyle(el).direction === "rtl";
         return { gap: Math.round(rtl ? a.left - z.right : z.left - a.right), slot: Math.round(slot), wraps: gs.some((x) => x.offsetTop > gs[0].offsetTop + 2) };
       });
-      check(`${w}${withDetails ? " with Details" : ""}: the formatting bar has no gap before Undo`, g && !g.wraps && g.gap >= 0 && g.gap <= g.slot, g);
+      check(`${w}${withDetails ? " with Details" : ""}: the formatting bar has no gap before Undo`, g && !g.wraps && g.gap >= 0 && g.gap <= g.slot + 9, g); // (one slot, with the divider a new group needs)
     }
     check(`${w}: Details shows beside the note`, (await p.locator(".nb-detpanel").count()) === 1);
     await p.keyboard.press("Escape"); await sleep(500);
@@ -616,6 +616,124 @@ async function seed() {
       check(`${w}: a deleted note waits in Recently deleted and comes back`, inTrash > 0 && (await p.locator(".n-list .n-item", { hasText: "Note 30" }).count()) > 0, { inTrash });
     }
     await shot(p, `touch-desk-${w}`);
+    await c.close();
+  }
+
+  // ---- (R) phone fixes: the page you left never stays on screen. The browser's "move ended" signal is switched off
+  //      here on purpose (the Android WebView can skip it); each page must still be gone when its move ends ----
+  for (const [w, h] of [[360, 640], [390, 844]]) {
+    const tag = `${w}x${h}`;
+    const { c, p } = await ctx({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    await p.evaluate(() => window.addEventListener("transitionend", (e) => e.stopImmediatePropagation(), true));
+    await p.locator(".n-lhead [aria-label='More for this list'], .n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await p.locator(".ctx .seg button", { hasText: "Tiles" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
+    await p.keyboard.press("Escape"); await sleep(400);
+    // what still shows of the pages that aren't the page you're on
+    const others = () => p.evaluate(() => [...document.querySelectorAll(".panes > .n-list, .panes > .n-read")].filter((e) => !e.classList.contains("m-push-top") || e.matches("[class*=leave]"))
+      .map((e) => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return { pane: e.classList[0], shows: s.display !== "none" && s.visibility !== "hidden" && +s.opacity > 0.02 && r.width > 0 && r.right > 0 && r.left < innerWidth }; })
+      .filter((x) => x.shows));
+    // halfway through a move the page that leaves has mostly faded
+    const midway = () => p.evaluate(() => new Promise((res) => { const t0 = performance.now();
+      const look = () => { const e = document.querySelector(".panes > [class*=m-push-fwd-leave]"); if (e) return setTimeout(() => res(+getComputedStyle(e).opacity), 200); if (performance.now() - t0 > 1500) return res(0); requestAnimationFrame(look); };
+      requestAnimationFrame(look); }));
+    const steps = [];
+    const go = async (name, act) => { const mid = midway(); await act(); const m = await mid; await sleep(700); steps.push({ name, mid: Math.round(m * 100) / 100, left: await others() }); };
+    await go("open a note from Tiles", () => p.locator(".nb-tile").first().tap({ timeout: 3000 }).catch(() => {}));
+    await go("back to Tiles", () => p.evaluate(() => window.notesBack?.()));
+    await go("open a folder", async () => { await p.locator(".n-lhead .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600); await p.locator(".n-nav .n-box", { hasText: "Work" }).first().tap({ timeout: 3000 }).catch(() => {}); });
+    await go("open a note in the folder", () => p.locator(".nb-tile:not(.fold), .n-list .n-item").last().tap({ timeout: 3000 }).catch(() => {}));
+    await go("back to the folder", () => p.evaluate(() => window.notesBack?.()));
+    await go("back to All notes", () => p.evaluate(() => window.notesBack?.()));
+    check(`${tag}: after every page change only the new page shows`, steps.every((x) => !x.left.length), steps.filter((x) => x.left.length));
+    check(`${tag}: halfway through a page change the old page has mostly faded`, steps.every((x) => x.mid <= 0.2), steps.map((x) => [x.name, x.mid]));
+    await c.close();
+  }
+
+  // ---- (R) phone fixes, more: sheets reach the bottom edge (under the phone's own buttons), Open notes closes notes ----
+  {
+    const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    await p.evaluate(() => document.documentElement.style.setProperty("--nsb", "48px")); await sleep(300);
+    // open a note and come back, so a hidden note (and its formatting bar) is still there behind the list
+    await p.locator(".n-list .n-item").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    await p.evaluate(() => window.notesBack?.()); await sleep(900);
+    const sheetAt = () => p.evaluate(() => { const e = document.querySelector(".ctx, .set"); if (!e) return null; const r = e.getBoundingClientRect(), s = getComputedStyle(e); return { bottom: Math.round(r.bottom), pad: parseFloat(s.paddingBottom), h: innerHeight }; });
+    await p.locator(".n-lhead [aria-label='More for this list'], .n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    const s1 = await sheetAt();
+    check("390: a menu sheet runs to the bottom edge, its rows clear of the phone's buttons", s1 && s1.bottom >= s1.h - 1 && s1.pad >= 48, s1);
+    await p.keyboard.press("Escape"); await sleep(500);
+    // Open notes: three notes opened, the button counts them, ✕ closes one, Close all closes the rest
+    for (const k of [0, 1, 2]) { await p.locator(".n-list .n-item").nth(k).tap({ timeout: 3000 }).catch(() => {}); await sleep(800); if (k < 2) { await p.evaluate(() => window.notesBack?.()); await sleep(800); } }
+    const badge = await p.locator(".n-rbar .nb-recent-n").textContent().catch(() => null);
+    check("390: the note bar's Open notes button counts the open notes (not a clock)", badge === "3" && (await p.locator(".n-rbar .nb-recent [aria-label], .n-rbar .nb-recent").first().getAttribute("aria-label"))?.startsWith("Open notes"), badge);
+    await p.locator(".n-rbar .nb-recent").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    const rows = await p.locator(".on-row").count();
+    await p.locator(".on-row").nth(1).locator(".on-x").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    const after = await p.locator(".on-row").count();
+    const sh = await sheetAt();
+    check("390: Open notes lists them, each with a close button that closes it", rows === 3 && after === 2, { rows, after });
+    check("390: the Open notes sheet runs to the bottom edge", sh && sh.bottom >= sh.h - 1, sh);
+    await p.locator(".on-notes button", { hasText: "Close all" }).tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    const back = await p.evaluate(() => ({ sheet: !!document.querySelector(".on-notes"), list: !!document.querySelector(".n-list.m-push-top, .panes > .n-list:not([style*='display: none'])"), notes: document.querySelectorAll(".n-list .n-item").length }));
+    check("390: Close all closes them and shows the list (the notes stay)", !back.sheet && back.notes > 3, back);
+    await c.close();
+  }
+  // ---- (R) a computer: the leftmost panel keeps one width in every view and never moves; the sidebar's folders scroll
+  //      on their own, the foot stays put; rows end like they start; the Explorer's edge drags; Ctrl+W closes a tab ----
+  {
+    const { c, p } = await ctx({ viewport: { width: 1440, height: 640 } });
+    const view = async (k) => { await p.locator(".nb-viewseg:visible [role=radio]").nth(k).click(); await sleep(700); };
+    const w = (sel) => p.evaluate((sel) => { const e = document.querySelector(sel); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect().width) : 0; }, sel);
+    await view(1); const panels = await w(".n-nav"), panelsList = await w(".n-list");
+    // Panels → Tree, frame by frame: the leftmost panel's width and place never change
+    await p.evaluate(() => { window.__nav = []; const t0 = performance.now(); const f = () => { const e = document.querySelector(".n-nav").getBoundingClientRect(); window.__nav.push([Math.round(e.left), Math.round(e.width)]); if (performance.now() - t0 < 600) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+    await p.locator(".nb-viewseg:visible [role=radio]").nth(0).click(); await sleep(800);
+    const frames = await p.evaluate(() => window.__nav);
+    const tree = await w(".n-nav");
+    check("1440: the leftmost panel is as wide in Tree as in Panels", tree === panels, { tree, panels });
+    check("1440: switching Panels to Tree, the leftmost panel doesn't move or resize on any frame", new Set(frames.map((x) => x.join())).size === 1, [...new Set(frames.map((x) => x.join()))]);
+    await view(2); const explorer = await w(".n-list");
+    check("1440: Explorer is as wide as Panels' two columns", Math.abs(explorer - (panels + panelsList)) <= 2, { explorer, panels, panelsList });
+    // the Explorer's edge drags
+    const edge = await p.locator(".nb-resize:not(.nb-navsize)").boundingBox();
+    if (edge) { await p.mouse.move(edge.x + edge.width / 2, edge.y + 200); await p.mouse.down(); await p.mouse.move(edge.x + edge.width / 2 + 80, edge.y + 200, { steps: 6 }); await p.mouse.up(); await sleep(300); }
+    const dragged = await w(".n-list");
+    check("1440: the edge beside Explorer drags", dragged >= explorer + 70, { explorer, dragged });
+    await p.locator(".nb-resize:not(.nb-navsize)").dblclick().catch(() => {}); await sleep(300);
+    // Panels: the folders scroll in their own area, the foot stays put, and the list scrolls back up
+    await view(1);
+    const sc = await p.evaluate(() => { const s = document.querySelector(".n-nav .nb-navscroll"), f = document.querySelector(".n-nav .nb-navend"), n = document.querySelector(".n-nav"); if (!s || !f) return null;
+      return { room: s.scrollHeight - s.clientHeight, inside: s.contains(f), footRight: Math.round(n.getBoundingClientRect().right - f.getBoundingClientRect().right), gap: Math.round(f.getBoundingClientRect().top - s.getBoundingClientRect().bottom) }; });
+    check("1440: the sidebar's foot is outside the folders' scroll, full width, right under it", sc && !sc.inside && sc.footRight <= 1 && sc.gap >= -1 && sc.gap <= 1, sc);
+    const nav = await p.locator(".n-nav .nb-navscroll").boundingBox(), foot = await p.locator(".n-nav .nb-navend").boundingBox();
+    let ups = 0;
+    for (let k = 0; k < 6; k++) {
+      await p.mouse.move(nav.x + 80, nav.y + 60); await p.mouse.wheel(0, 2000); await sleep(150);
+      await p.mouse.move(foot.x + 80, foot.y + 10); await p.mouse.wheel(0, -2000); await sleep(150);
+      await p.mouse.move(nav.x + 80, nav.y + 60); await p.mouse.wheel(0, -2000); await sleep(200);
+      if ((await p.evaluate(() => document.querySelector(".n-nav .nb-navscroll").scrollTop)) === 0) ups++;
+    }
+    check("1440: the sidebar scrolls down and always back up", ups === 6, { ups });
+    // rows: the end mirrors the start; on hover the count stays and the ⋮ comes before it
+    const row = p.locator(".n-nav .n-src.nb-fold", { hasText: "Recipes" }).first();
+    await row.hover(); await sleep(300);
+    const rg = await row.evaluate((r) => { const b = r.getBoundingClientRect(), c = r.querySelector(".n-count"), m = r.querySelector(".n-more"), i = r.querySelector(".n-bi svg").getBoundingClientRect();
+      const cv = c && getComputedStyle(c).visibility === "visible" && getComputedStyle(c).display !== "none" ? c.getBoundingClientRect() : null, mr = m.getBoundingClientRect();
+      return { left: Math.round(i.left - b.left), count: !!cv, moreBeforeCount: cv ? mr.right <= cv.left + 1 : false }; });
+    check("1440: on hover a row keeps its count, and the ⋮ sits before it", rg.count && rg.moreBeforeCount, rg);
+    const ind = await p.evaluate(() => { const x = (t) => { const r = [...document.querySelectorAll(".n-nav .n-src.nb-fold")].find((e) => e.textContent.trim().startsWith(t)); return r ? Math.round(r.querySelector(".n-bi").getBoundingClientRect().left) : null; }; return { work: x("Work"), projects: x("Projects"), website: x("Website") }; });
+    check("1440: folders inside folders still step in, level by level", ind.work != null && ind.projects > ind.work + 10 && ind.website > ind.projects + 10, ind);
+    const handle = await p.evaluate(() => { const n = document.querySelector(".n-nav").getBoundingClientRect(), h = document.querySelector(".nb-navsize").getBoundingClientRect(); return { border: n.right - 0.5, mid: (h.left + h.right) / 2 }; });
+    check("1440: the folders' edge handle sits on the border", Math.abs(handle.mid - handle.border) <= 1.5, handle);
+    // Ctrl+W closes the note's tab; a #tag opened from the Tree turns it to Panels
+    await p.locator(".n-list .n-item").first().click(); await sleep(600);
+    await p.locator(".n-list .n-item").nth(1).click({ modifiers: ["Control"] }); await sleep(600);
+    const tabs0 = await p.locator(".nb-tab").count();
+    await p.keyboard.press("Control+w"); await sleep(500);
+    check("1440: Ctrl+W closes the note's tab", tabs0 === 2 && (await p.locator(".nb-tab").count()) === 0, { tabs0, now: await p.locator(".nb-tab").count() });
+    await view(0);
+    await p.evaluate(() => dispatchEvent(new CustomEvent("notes:open-tag", { detail: "ideas" }))); await sleep(900);
+    const tagged = await p.evaluate(() => ({ panels: document.querySelector(".nb-viewseg [role=radio]:nth-child(2)")?.getAttribute("aria-checked"), head: document.querySelector(".n-lhead")?.textContent ?? "" }));
+    check("1440: a #tag opened from the Tree shows its notes in Panels", tagged.panels === "true" && /#ideas/.test(tagged.head), tagged);
     await c.close();
   }
 

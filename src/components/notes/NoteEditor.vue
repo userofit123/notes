@@ -569,7 +569,7 @@ defineExpose({ spellItemsAt, focus, find, findStep, replaceOne, replaceEvery, fi
 
 <template>
   <div class="nb-edit">
-    <div v-if="!readonly" v-show="toolsShown && !viewing" ref="toolsEl" class="nb-tools" :class="{ docked: phone, wide: phoneWide }" role="toolbar" aria-label="Formatting">
+    <div v-if="!readonly" v-show="toolsShown && !viewing" ref="toolsEl" class="nb-tools" :class="{ docked: phone, up: phone && toolsShown && !viewing, wide: phoneWide }" role="toolbar" aria-label="Formatting">
       <div v-for="(group, i) in (narrowPhone ? PHONE_TOOLS : [...TOOLS, ...(hidden.length ? [[{ menu: moreMenu, name: `More tools (${hidden.length})`, icon: 'plus' }]] : []), ALWAYS])" :key="i" class="nb-tgroup" :class="{ end: !narrowPhone && i === TOOLS.length + (hidden.length ? 1 : 0) }">
         <template v-for="(t, j) in group" :key="j">
           <!-- a list: the text shown now (Heading 1, Serif, 16) or an icon, and a small arrow -->

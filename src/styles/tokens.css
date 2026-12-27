@@ -167,9 +167,10 @@ html[data-mode="dark"][data-surf="raised"] { --card-sh: inset 0 1px 0 color-mix(
   --panel-sh: 0 0 36px -4px color-mix(in srgb,#000 75%,transparent); }
 html[data-surf="glass"] {
   --card: color-mix(in srgb,var(--s1) calc(var(--gop) * 100%),transparent);
-  --card-bd: 1px solid color-mix(in srgb,var(--tx) 10%,transparent);
-  /* no inset top highlight: on top of the 1px border it drew a second line along the top edge only */
-  --card-sh: 0 8px 32px -12px color-mix(in srgb,#000 30%,transparent);
+  /* (R) the edge is a ring drawn inside the card's own shape (not a border beside the see-through blur), so the
+     rounded corners stay clean: a border there left a darker grey rim at each corner */
+  --card-bd: 1px solid transparent;
+  --card-sh: inset 0 0 0 1px color-mix(in srgb,var(--tx) 8%,transparent), 0 8px 32px -12px color-mix(in srgb,#000 30%,transparent);
   --card-fx: blur(var(--gbl)) saturate(1.5);
   --panel: var(--card); --panel-line: color-mix(in srgb,var(--tx) 10%,transparent); --panel-fx: var(--card-fx);
   --pop: color-mix(in srgb,var(--bg) 78%,transparent);

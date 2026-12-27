@@ -225,4 +225,7 @@
 @media (prefers-reduced-motion: reduce) {
   .n-row-enter-from, .n-swap-enter-from, .n-row-leave-to { transform: none; }
   .n-row-move { transition: none; }
-}
+}/* (R) the page that leaves is hidden outright at the end of its move, so it can never stay visible behind the new one,
+   even where a browser leaves its fade unfinished; the page that comes is drawn on top of it */
+.panes.stack :is(.m-push-fwd-leave-active, .m-push-back-leave-active) { pointer-events: none; }
+.panes.stack :is(.m-push-fwd-leave-to, .m-push-back-leave-to) { visibility: hidden; transition-property: transform, opacity, visibility !important; }
