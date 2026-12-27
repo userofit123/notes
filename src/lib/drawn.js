@@ -39,7 +39,9 @@ export async function drawDiagram(code) {
     return { svg };
   } catch (e) {
     document.getElementById(`dnb-dg-${n}`)?.remove(); // what Mermaid leaves behind on a mistake
-    return { error: String(e?.message ?? e).split("\n").slice(0, 3).join(" ").slice(0, 240) };
+    // (review) in plain words: which line has the mistake, not the parser's own message
+    const msg = String(e?.message ?? e), line = /line (\d+)/i.exec(msg)?.[1];
+    return { error: line ? `there's a mistake on line ${line}` : /no diagram type/i.test(msg) ? "the first line should name the kind of diagram, like graph TD" : "check how it's written" };
   }
 }
 // A formula's markup, or { error }

@@ -44,7 +44,7 @@ const change = computed(() => {
 });
 async function putBack() {
   const s = shown.value, n = note.value; if (!s || s.shut || !n) return;
-  if (!(await ask("Put this version back?", `The note goes back to how it was ${day(pick.value.at).toLowerCase() === "today" ? "today" : "on " + day(pick.value.at)} at ${clock(pick.value.at)}. What's there now is kept as a version, so you can come back to it.`, "Put it back"))) return;
+  if (!(await ask("Put this version back?", `The note goes back to how it was ${day(pick.value.at).toLowerCase() === "today" ? "today" : "on " + day(pick.value.at)} at ${clock(pick.value.at)}. What's there now is kept as a version, so you can come back to it.`, "Put it back", { danger: false }))) return;
   busy.value = true;
   restoreVersion(n, s);
   toast("This version is back", { message: "What was there is in Version history.", key: "version", life: 3500 });

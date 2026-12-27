@@ -2,8 +2,8 @@
 // (POST /mcp), with a key of its own. Off until you make a key (Settings → Claude access); read only; never a locked
 // folder's notes or an encrypted note (the server can't read those anyway); the key can be removed at any time.
 //   DATA_DIR/claude.json  { keys: { <sha256 of the key>: { user, folders: [ids, "none" for notes in no folder], at, used } } }
-// The key goes with each request as "Authorization: Bearer <key>", or in the address (POST /mcp/<key>), for apps
-// that can't send a header. Only its hash is kept here.
+// The key goes with each request as "Authorization: Bearer <key>", never in the address (a proxy's logs could keep
+// it). Use HTTPS, so the key never crosses the network as plain text. Only its hash is kept here.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -31,17 +31,22 @@ export function createClaude(dataDir, { readBook, version = "0", ownPage = () =>
 
   // a folder's chain (itself and the folders it's in)
   const chain = (db, id) => { const out = []; let f = id; for (let i = 0; f && db.folders[f] && i < 20; i++) { out.push(f); f = db.folders[f].parent ?? null; } return out; };
-  const locked = (db, id) => chain(db, id).some((f) => ["app", "own"].includes(db.folders[f]?.set?.lock));
-  const encrypted = (db, id) => { for (const f of chain(db, id)) { const v = db.folders[f]?.set?.encrypt; if (v !== undefined) return !!v; } return !!db.settings?.encrypt; };
+  // (review RC-1) locked or encrypted by its settings, whether or not a device has locked its words yet: a folder, any
+  // folder it's in, or the whole notebook (for a note in no folder too)
+  const LOCKS = ["app", "own"];
+  const bookLocked = (db) => LOCKS.includes(db.settings?.lock);
+  const locked = (db, id) => bookLocked(db) || (id ? chain(db, id).some((f) => LOCKS.includes(db.folders[f]?.set?.lock)) : false);
+  const encrypted = (db, id) => { if (id) for (const f of chain(db, id)) if (db.folders[f]?.set?.encrypt === true) return true; return !!db.settings?.encrypt; };
+  const closed = (db, id) => locked(db, id) || encrypted(db, id);
   const pathOf = (db, id) => (id ? chain(db, id).reverse().map((f) => db.folders[f]?.name ?? "").join(" / ") : "No folder");
   // the folders a person may share: not locked, not encrypted, not a linked folder
-  const shareable = (db, id) => id === "none" || (Object.hasOwn(db.folders, id) && !locked(db, id) && !encrypted(db, id) && !db.folders[id].link);
+  const shareable = (db, id) => (id === "none" ? !closed(db, null) : Object.hasOwn(db.folders, id) && !closed(db, id) && !db.folders[id].link);
   // the notes a key may read: in a chosen folder or one inside it, not locked or encrypted, not linked to a file
   function readable(k) {
     const { db, text } = readBook(k.user);
     const chosen = new Set(k.folders.filter((f) => shareable(db, f)));
     const inChosen = (folder) => (folder ? chain(db, folder).some((f) => chosen.has(f)) : chosen.has("none"));
-    const notes = Object.entries(db.notes).filter(([, n]) => !n.enc && !n.link && n.set?.lock !== "app" && n.set?.lock !== "own" && inChosen(n.folder) && !(n.folder && locked(db, n.folder)))
+    const notes = Object.entries(db.notes).filter(([, n]) => !n.enc && !n.link && !LOCKS.includes(n.set?.lock) && inChosen(n.folder) && !closed(db, n.folder ?? null))
       .map(([id, n]) => ({ id, title: n.title || "", folder: n.folder ?? null, at: n.at, type: n.type }));
     return { db, text, notes, chosen };
   }
@@ -104,8 +109,9 @@ export function createClaude(dataDir, { readBook, version = "0", ownPage = () =>
     // a web page in a browser never gets in (it would carry an Origin); Claude's own apps send none
     if (req.headers.origin) return out(403, { error: "no-browser" });
     if (req.method !== "POST") return out(405, { error: "post-only" }, { allow: "POST" });
-    const fromPath = url.pathname.slice(5), bearer = /^bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1] ?? "";
-    const key = fromPath || bearer;
+    // (review) the key only in the Authorization header: an address can end up in a proxy's logs
+    if (url.pathname !== "/mcp") return out(404, { error: "not-found" });
+    const key = /^bearer\s+(\S+)$/i.exec(req.headers.authorization ?? "")?.[1] ?? "";
     const h = KEY.test(key) ? hash(key) : null, k = h ? store.keys[h] : null;
     if (!k) return out(401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This key isn't known. Make a new one in Notes: Settings, Claude access." } }, { "www-authenticate": "Bearer" });
     const r = rate.get(h) ?? { at: now(), n: 0 };

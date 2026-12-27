@@ -42,7 +42,7 @@ test("off until a key is made; with one, Claude reads only the chosen folders", 
   assert.equal((await t.mcp(key, { jsonrpc: "2.0", method: "notifications/initialized" })).status, 202);
   const found = JSON.parse((await t.mcp(key, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_notes", arguments: { query: "search" } } })).data.result.content[0].text);
   assert.deepEqual(found.map((x) => x.name), ["Roadmap"], "not the note in no folder, not the encrypted one");
-  const read = JSON.parse((await t.mcp(key, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "read_note", arguments: { id: id(1) } } }, { inPath: true })).data.result.content[0].text);
+  const read = JSON.parse((await t.mcp(key, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "read_note", arguments: { id: id(1) } } })).data.result.content[0].text);
   assert.equal(read.text, "Ship the search first");
   assert.equal((await t.mcp(key, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "read_note", arguments: { id: id(2) } } })).data.result.isError, true);
   await t.app(t.cl, "PUT /api/claude/folders", { folders: [id(10), "none"] });
@@ -54,4 +54,32 @@ test("off until a key is made; with one, Claude reads only the chosen folders", 
 });
 test("a rich note reads as plain text", () => {
   assert.equal(textOf("<h1>Plan</h1><ul><li><p>One &amp; two</p></li></ul>"), "Plan\n- One & two");
+});
+
+test("(review RC-1) a note whose folder, any folder above it, or the notebook is set to encrypt or lock is never read, encrypted yet or not", async () => {
+  const t = make(); await seed(t);
+  await t.app(t.nb, "PUT /api/notebook/folder", { id: id(12), name: "Projects", parent: id(10), set: { encrypt: true } });
+  await t.app(t.nb, "PUT /api/notebook/folder", { id: id(13), name: "Deep", parent: id(12) });
+  await t.app(t.nb, "PUT /api/notebook/note", { note: { id: id(5), title: "Sprint backlog", body: "plain words not locked yet", type: "plain", folder: id(12), at: 9 }, base: 0 });
+  await t.app(t.nb, "PUT /api/notebook/note", { note: { id: id(6), title: "Deeper", body: "plain words too", type: "plain", folder: id(13), at: 10 }, base: 0 });
+  const { key } = (await t.app(t.cl, "POST /api/claude/key", { folders: [] })).data;
+  await t.app(t.cl, "PUT /api/claude/folders", { folders: [id(10), id(12), "none"] });
+  const ask = async (name, args = {}) => (await t.mcp(key, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })).data.result;
+  const listed = JSON.parse((await ask("list_notes")).content[0].text).map((x) => x.name);
+  assert.deepEqual(listed.sort(), ["Loose", "Roadmap"]);
+  assert.equal((await ask("read_note", { id: id(5) })).isError, true);
+  assert.equal((await ask("read_note", { id: id(6) })).isError, true, "a folder inside an encrypted one");
+  assert.match((await ask("search_notes", { query: "plain words" })).content[0].text, /No note/);
+  const counts = JSON.parse((await ask("list_folders")).content[0].text);
+  assert.deepEqual(counts.map((f) => [f.name, f.notes]).sort(), [["Notes in no folder", 1], ["Work", 1]]);
+  // the whole notebook set to encrypt: notes in no folder are never read either
+  await t.app(t.nb, "PUT /api/notebook/settings", { settings: { encrypt: true } });
+  assert.deepEqual(JSON.parse((await ask("list_notes")).content[0].text), []);
+  assert.deepEqual((await t.app(t.cl, "GET /api/claude")).data.blocked.length > 0, true);
+});
+test("(review) the key goes only in the Authorization header, never in the address", async () => {
+  const t = make(); await seed(t);
+  const { key } = (await t.app(t.cl, "POST /api/claude/key", { folders: [id(10)] })).data;
+  assert.equal((await t.mcp(key, { jsonrpc: "2.0", id: 1, method: "tools/list" }, { inPath: true })).status, 404);
+  assert.equal((await t.mcp(key, { jsonrpc: "2.0", id: 1, method: "tools/list" })).status, 200);
 });

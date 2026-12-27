@@ -16,3 +16,8 @@ test("the tag tree counts each note once under every level; a parent tag holds i
   assert.equal(under(["Work/Projects"], "work"), true);
   assert.equal(under(["workshop"], "work"), false);
 });
+
+import { tagRanges } from "../src/lib/tags.js";
+test("where the tags are in a line, for marking them", () => {
+  assert.deepEqual(tagRanges("see #work/plan, and https://x.com/#no"), [{ from: 4, to: 14, tag: "work/plan" }]);
+});

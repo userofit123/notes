@@ -1352,3 +1352,8 @@ html.phone .nb-dets-link { min-height: 44px; }
 .nb-tagfold { position: relative; }
 .nb-tag { position: relative; }
 html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
+
+/* (review) a #tag in a note reads as a tag: accent colour on a soft tint; a tap shows its notes */
+.nb-tagmark { color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); border-radius: 4px; padding: 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.ProseMirror[contenteditable="false"] .nb-tagmark { cursor: pointer; }
+.ProseMirror[contenteditable="false"] .nb-tagmark:hover { background: color-mix(in srgb, var(--acc) 18%, transparent); }

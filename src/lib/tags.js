@@ -19,6 +19,17 @@ export function tagsOf(body) {
   cache.set(key, out);
   return out;
 }
+// Where the tags are in one line of text (for marking them in the note): [{ from, to, tag }]; not in web addresses
+export function tagRanges(text) {
+  const t = String(text ?? ""), out = [];
+  const urls = [...t.matchAll(/https?:\/\/\S+/g)].map((m) => [m.index, m.index + m[0].length]);
+  for (const m of t.matchAll(TAG)) {
+    const from = m.index + m[1].length, tag = m[2].replace(/\/+$/, "");
+    if (tag.length > 60 || urls.some(([a, b]) => from >= a && from < b)) continue;
+    out.push({ from, to: from + 1 + tag.length, tag });
+  }
+  return out;
+}
 // does a note with these tags sit under this tag (itself, or a tag inside it)?
 export const under = (tags, tag) => { const t = tag.toLowerCase(); return tags.some((x) => { const k = x.toLowerCase(); return k === t || k.startsWith(t + "/"); }); };
 // The tags as a tree, for the sidebar: [{ path, name, depth, count (notes under it), kids }], by name

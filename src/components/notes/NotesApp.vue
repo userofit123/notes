@@ -162,6 +162,10 @@ addEventListener("notes:view", (e) => setView(e.detail)); // (Settings, Notes)
 // a link to another note (a [[link]] from Obsidian): it opens here
 const openNoteLink = (e) => { if (noteById(e.detail)) open(e.detail); else toast("That note isn't here any more", { level: "warn" }); };
 addEventListener("notes:open-note", openNoteLink);
+// (review) a #tag tapped in a note: that tag's notes (on a phone, the list comes back into view)
+const openTagLink = (e) => { pick("tag:" + e.detail); if (stack.value) win.nlevel = 1; };
+addEventListener("notes:open-tag", openTagLink);
+onUnmounted(() => removeEventListener("notes:open-tag", openTagLink));
 onUnmounted(() => removeEventListener("notes:open-note", openNoteLink));
 // From the sidebar's switch. A computer: the panes change width into their new places (glide), the open note stays as
 // it is. A phone: the whole list cross-fades from one look to the other (M-7).

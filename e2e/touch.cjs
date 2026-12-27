@@ -438,8 +438,23 @@ async function seed() {
     await p.keyboard.press("Control+e"); await sleep(1500);
     const reading = await p.evaluate(() => ({ svg: !!document.querySelector(".nb-drawn-svg svg"), code: !!document.querySelector(".nb-code.drawn pre")?.offsetHeight, math: document.querySelectorAll(".nb-math .katex").length, money: document.querySelector(".nb-body p")?.textContent.includes("$5") }));
     await p.keyboard.press("Control+e"); await sleep(400);
+    // (review RC-2) "/" Diagram: its sample goes in selected, so typing replaces it
+    await p.locator(".nb-body p").first().click(); await p.keyboard.press("End"); await p.keyboard.press("Enter");
+    await p.keyboard.type("/diagr", { delay: 30 }); await sleep(300); await p.keyboard.press("Enter"); await sleep(300);
+    await p.keyboard.type("graph LR\nX-->Y", { delay: 10 }); await sleep(1200);
+    const typed = await p.evaluate(() => [...document.querySelectorAll('.nb-code[data-lang="mermaid"] code')].map((c) => c.textContent));
+    check(`${w}: "/" Diagram's sample is replaced by what's typed`, typed.some((t) => t === "graph LR\nX-->Y"), typed);
+    await p.keyboard.press("Control+z"); await p.keyboard.press("Control+z"); await p.keyboard.press("Control+z"); await sleep(300);
     check(`${w}: a diagram is drawn under its code, and alone in View mode`, editing.svg && editing.code && reading.svg && !reading.code, { editing, reading });
     check(`${w}: $…$ draws a formula in View mode, and $5 stays money`, reading.math === 1 && reading.money, reading);
+    // (review) a #tag in a note, read: a tap opens that tag's notes
+    await p.locator(".n-list .n-item", { hasText: "Sprint notes" }).first().click().catch(async () => { await p.getByText("All notes", { exact: true }).first().click(); await p.locator(".n-list .n-item", { hasText: "Sprint notes" }).first().click(); }); await sleep(700);
+    const marked = await p.locator(".nb-body .nb-tagmark").count();
+    await p.keyboard.press("Control+e"); await sleep(500);
+    await p.locator(".nb-body .nb-tagmark", { hasText: "#ideas" }).first().click(); await sleep(700);
+    const head = await p.locator(".n-lhead").innerText().catch(() => "");
+    await p.keyboard.press("Control+e"); await sleep(300);
+    check(`${w}: tags in a note are marked, and a tap opens the tag's notes`, marked === 2 && /#ideas/.test(head), { marked, head });
     await c.close();
     // Claude access: off until a key is made; then only the chosen folders, and never from a web page
     const api = (path, method = "GET", body) => fetch(URL + "api/" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());

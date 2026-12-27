@@ -20,6 +20,7 @@ import { TextDirection, directionAt } from "../../lib/textDirection.js";
 import { todayName, accountNow, notebook, noteById, newNote, editNote } from "../../stores/notebook.js";
 import { NoteLinks, linkChoices } from "../../lib/noteLinks.js";
 import { MathMarks } from "../../lib/mathMarks.js";
+import { TagMarks } from "../../lib/tagMarks.js";
 import { SpellMarks, spellKey } from "../../lib/spellMarks.js";
 import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../core/spell.js";
 
@@ -108,8 +109,8 @@ const SLASH = [
   { k: "task", label: "Checklist", icon: "checklist", also: "todo tasks checkbox", run: (c) => c.toggleTaskList().run() },
   { k: "quote", label: "Quote", icon: "quote", also: "blockquote", run: (c) => c.toggleBlockquote().run() },
   { k: "code", label: "Code block", icon: "codeblock", also: "snippet", run: (c) => c.toggleCodeBlock().run() },
-  { k: "diagram", label: "Diagram", icon: "diagram", also: "mermaid flowchart chart graph", run: (c) => c.insertContent({ type: "codeBlock", attrs: { language: "mermaid" }, content: [{ type: "text", text: "graph TD\n  A[Start] --> B[Next]" }] }).run() },
-  { k: "math", label: "Formula", icon: "formula", also: "math latex equation katex", run: (c) => c.insertContent({ type: "codeBlock", attrs: { language: "math" }, content: [{ type: "text", text: "E = mc^2" }] }).run() },
+  { k: "diagram", label: "Diagram", icon: "diagram", also: "mermaid flowchart chart graph", run: (c, ed) => sampleBlock(c, ed, "mermaid", "graph TD\n  A[Start] --> B[Next]") },
+  { k: "math", label: "Formula", icon: "formula", also: "math latex equation katex", run: (c, ed) => sampleBlock(c, ed, "math", "E = mc^2") },
   { k: "table", label: "Table", icon: "table", also: "grid", run: (c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   { k: "pic", label: "Picture", icon: "image", also: "image photo", off: () => !props.pictures, run: (c) => { c.run(); picker.value?.click(); } },
   { k: "rtl", label: "Right to left", icon: "dirrtl", also: "rtl direction right", run: (c) => c.setTextDirection("rtl").run() },
@@ -117,6 +118,14 @@ const SLASH = [
   { k: "hr", label: "Line across", icon: "hr", also: "divider separator rule", run: (c) => c.setHorizontalRule().run() },
   { k: "date", label: "Today's date", icon: "calendar", also: "date today", run: (c) => c.insertContent(todayName() + " ").run() },
 ];
+// (review RC-2) a diagram or formula block goes in with its sample selected, so what's typed next replaces it
+function sampleBlock(c, ed, language, sample) {
+  const at = ed.state.selection.from;
+  c.insertContent({ type: "codeBlock", attrs: { language }, content: [{ type: "text", text: sample }] }).run();
+  let found = null;
+  ed.state.doc.nodesBetween(Math.max(0, at - 2), ed.state.doc.content.size, (node, pos) => { if (found !== null) return false; if (node.type.name === "codeBlock" && node.attrs.language === language && node.textContent === sample) { found = pos; return false; } });
+  if (found !== null) ed.chain().focus().setTextSelection({ from: found + 1, to: found + 1 + sample.length }).run();
+}
 const slash = ref(null); // { items, at, top, left, pick }
 function slashItems(query) {
   const q = String(query ?? "").toLowerCase();
@@ -191,7 +200,7 @@ const editor = useEditor({
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
-    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret, MathMarks, SpellMarks.configure({ ver: () => spelling.ver * 2 + (ownChecker() ? 1 : 0) }),
+    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret, MathMarks, TagMarks, SpellMarks.configure({ ver: () => spelling.ver * 2 + (ownChecker() ? 1 : 0) }),
     ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender }), NoteLinks.configure({ items: linkItems, render: linkRender })] : [])],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,
@@ -225,6 +234,14 @@ const editor = useEditor({
       // (R) "touching a misspelt word should open the corrections": a tap on a word with the red line
       const miss = !props.readonly && !props.viewing && spellKey.getState(view.state)?.find(pos, pos).find((d) => d.from <= pos && pos <= d.to);
       if (miss) { spellOpen(view, miss); return false; }
+      // (review) a #tag: reading, or with Ctrl/⌘, a tap opens its notes; while writing, a small menu offers that
+      const tg = e.target.closest?.(".nb-tagmark");
+      if (tg) {
+        const open = () => dispatchEvent(new CustomEvent("notes:open-tag", { detail: tg.dataset.tag }));
+        if (props.readonly || props.viewing || e.ctrlKey || e.metaKey) { e.preventDefault(); open(); return true; }
+        openMenu(e, [{ label: `Show #${tg.dataset.tag} notes`, icon: "tag", run: open }], { at: tg.getBoundingClientRect() });
+        return false;
+      }
       const a = e.target.closest?.("a[href]");
       if (!a) return false;
       const href = safeLink(a.getAttribute("href"));

@@ -68,6 +68,9 @@ public class NotesSharePlugin extends Plugin {
             int skipped = 0;
             for (Uri u : uris) {
                 if (pictures.length() >= MAX_PICTURES) { skipped++; continue; }
+                // (review) never Notes' own files (its file provider): only what another app shares
+                if (u.getAuthority() != null && u.getAuthority().startsWith(getContext().getPackageName())) { skipped++; continue; }
+                if (!"content".equals(u.getScheme())) { skipped++; continue; }
                 String type = getContext().getContentResolver().getType(u);
                 if (type == null || !type.startsWith("image/")) { skipped++; continue; }
                 byte[] data = read(u);
