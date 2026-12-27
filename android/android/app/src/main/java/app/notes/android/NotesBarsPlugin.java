@@ -40,11 +40,11 @@ public class NotesBarsPlugin extends Plugin {
         ViewCompat.setOnApplyWindowInsetsListener(web, (v, insets) -> {
             Insets bars = Insets.max(insets.getInsets(WindowInsetsCompat.Type.systemBars()),
                 insets.getInsets(WindowInsetsCompat.Type.displayCutout()));
-            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            Insets kb = insets.getInsets(WindowInsetsCompat.Type.ime());
             boolean typing = insets.isVisible(WindowInsetsCompat.Type.ime());
             // only the keyboard shrinks the page; the bars are the page's to pad
             ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
-            int b = typing ? ime.bottom : 0;
+            int b = typing ? kb.bottom : 0;
             if (lp.leftMargin != 0 || lp.rightMargin != 0 || lp.bottomMargin != b) {
                 lp.setMargins(0, 0, 0, b);
                 v.setLayoutParams(lp);
