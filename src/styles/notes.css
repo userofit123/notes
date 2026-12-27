@@ -331,7 +331,7 @@ select.fld-in:disabled { opacity: .6; }
   box-shadow: 0 4px 14px -4px color-mix(in srgb, #000 30%, transparent), 0 1px 3px color-mix(in srgb, #000 16%, transparent);
   transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out); }
 .nb .nb-fab:active { transform: scale(.94); }
-.nb.stack .n-items, .nb.stack .nb-tiles { padding-bottom: calc(var(--sb, 0px) + 88px); }
+.nb.stack .n-items, .nb.stack .nb-tiles { padding-bottom: calc(var(--sb, 0px) + 104px); } /* the last row scrolls well clear of the + button */
 /* pull to refresh (as in Calendar): the list follows the finger down, the icon turns in the room it leaves */
 .nb .nb-pull { position: absolute; top: 0; left: 50%; z-index: 6; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
   background: color-mix(in srgb, var(--acc) 12%, var(--bg)); color: var(--acc); box-shadow: 0 0 0 1px var(--ol), 0 6px 18px -6px #0007; pointer-events: none;
@@ -538,7 +538,7 @@ body:has(.nb-resize.on) { cursor: col-resize; user-select: none; }
    over it, so neither covers the other, and the list leaves room for both */
 .nb.stack .nb-fab { transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out), translate var(--dur-3) var(--ease-drawer); }
 .nb.stack:has(> .upd.bar) .nb-fab { translate: 0 calc(-1 * (var(--upd-bar-h, 56px) + 4px)); }
-.nb.stack:has(> .upd.bar) :is(.n-items, .nb-tiles) { padding-bottom: calc(var(--sb, 0px) + 100px + var(--upd-bar-h, 56px)); }
+.nb.stack:has(> .upd.bar) :is(.n-items, .nb-tiles) { padding-bottom: calc(var(--sb, 0px) + 112px + var(--upd-bar-h, 56px)); }
 @media (prefers-reduced-motion: reduce) { .nb.stack .nb-fab { transition: transform 160ms var(--ease-out); } }
 /* the phone's notices come up above New note (and the update bar, when it shows), not over them */
 html.phone:has(.nb.stack .nb-fab) .toasts { bottom: calc(var(--sb, 0px) + 84px + var(--upd-bar-h, 0px)); }
@@ -1158,7 +1158,7 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 @media (hover: hover) and (pointer: fine) { .nb-outline-i:hover { background: color-mix(in srgb, var(--tx) 6%, transparent); color: var(--tx); } }
 .nb-outline-i.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); }
 .nb-outline-i.on::before { content: ""; position: absolute; inset-block: 7px; inset-inline-start: 2px; width: 3px; border-radius: 2px; background: var(--acc); }
-.nb-outline-i:dir(rtl), .nb-outline-i[dir=auto]:dir(rtl) { text-align: right; }
+/* (outline send-back) a right-to-left heading keeps its row's start edge and indent; only its words read right to left */
 .nb-outline-i:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .nb .nb-olbtn.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
 @media (prefers-reduced-motion: reduce) { .nb.desk .n-read .nb-page { transition: none; } }

@@ -1626,7 +1626,7 @@ function onKey(e) {
         <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
           <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
             <p class="nb-outline-h">Outline</p>
-            <button v-for="h in heads" :key="h.i + ':' + h.text" class="nb-outline-i" :class="['l' + h.depth, { on: h.i === outAt }]" :aria-current="h.i === outAt ? 'location' : null" dir="auto" :data-tip="h.text.length > 28 ? h.text : null" @click="goHead(h)">{{ h.text }}</button>
+            <button v-for="h in heads" :key="h.i + ':' + h.text" class="nb-outline-i" :class="['l' + h.depth, { on: h.i === outAt }]" :aria-current="h.i === outAt ? 'location' : null" :data-tip="h.text.length > 28 ? h.text : null" @click="goHead(h)"><bdi>{{ h.text }}</bdi></button>
           </nav>
         </Transition></div>
         <div v-if="shut(note)" class="n-empty nb-thin"><Icon name="lock" :size="28" /><p><b>This note is locked.</b></p>
