@@ -14,6 +14,8 @@ import { haptic } from "../../core/haptic.js";
 import { forApp } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
 import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
+import { linkChoices, linksTo, mdLinkQuery } from "../../lib/noteLinks.js";
+import { caretRect } from "../../lib/caretRect.js";
 import { toast, notes } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
@@ -985,6 +987,38 @@ function mdIgnore() { const p = mdPop.value; mdPop.value = null; if (p) ignoreWo
 const mdAway = (e) => { if (mdPop.value && !e.target.closest?.(".nb-spellpop")) mdPop.value = null; };
 addEventListener("pointerdown", mdAway, true);
 onUnmounted(() => removeEventListener("pointerdown", mdAway, true));
+// ---- (R, Round B) [[ in a Markdown note: the notes to link to, by the cursor; the pick goes in as [name](#note=<id>) ----
+const mdLink = ref(null); // { items, at, from, to, left, top, bottom, max }
+function mdLinkLook() {
+  const a = area.value, n = note.value; if (!a || !n || a.selectionStart !== a.selectionEnd) { mdLink.value = null; return; }
+  const q = mdLinkQuery(a.value, a.selectionStart); if (!q) { mdLink.value = null; return; }
+  const items = linkChoices(notebook.notes, q.query, n.id, nameOf).map((x) => ({ k: x.id, id: x.id, name: nameOf(x), label: nameOf(x), sub: folderOf(x.folder)?.name ?? "", icon: "file" }));
+  const words = q.query.trim();
+  if (words && !items.some((x) => x.name.toLowerCase() === words.toLowerCase())) items.push({ k: "new", name: words, label: `New note “${words}”`, icon: "plus", make: true });
+  const r = caretRect(a, q.from), vv = window.visualViewport, visBottom = (vv ? vv.height + vv.offsetTop : innerHeight) - 6;
+  const topEdge = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--st")) || 0) + 62;
+  const below = visBottom - (r.bottom + 6), above = r.top - 6 - topEdge, up = below < 220 && above > below;
+  mdLink.value = { items, at: Math.min(mdLink.value?.at ?? 0, Math.max(0, items.length - 1)), from: q.from, to: q.to, left: Math.max(8, Math.min(r.left, innerWidth - 288)),
+    top: up ? null : r.bottom + 6, bottom: up ? innerHeight - r.top + 6 : null, max: Math.max(96, Math.min(300, up ? above : below)) };
+}
+function mdLinkUse(x) {
+  const p = mdLink.value, a = area.value, n = note.value; mdLink.value = null;
+  if (!p || !a || !n) return;
+  const id = x.make ? (() => { const id = newNote({ folder: n.folder ?? null }); editNote(id, { title: x.name }); return id; })() : x.id;
+  const text = `[${x.name.replace(/[[\]]/g, "")}](#note=${id}) `;
+  a.focus({ preventScroll: true }); a.setSelectionRange(p.from, a.selectionStart);
+  if (!document.execCommand("insertText", false, text)) { a.setRangeText(text, p.from, a.selectionStart, "end"); a.dispatchEvent(new Event("input", { bubbles: true })); }
+  mdLink.value = null;
+}
+function mdLinkKey(e) {
+  const p = mdLink.value; if (!p || !p.items.length) return;
+  if (e.key === "ArrowDown") { p.at = (p.at + 1) % p.items.length; e.preventDefault(); }
+  else if (e.key === "ArrowUp") { p.at = (p.at - 1 + p.items.length) % p.items.length; e.preventDefault(); }
+  else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); mdLinkUse(p.items[p.at]); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); mdLink.value = null; }
+}
+const mdLinkBlur = () => setTimeout(() => { if (document.activeElement !== area.value) mdLink.value = null; }, 150);
+watch(() => win.nitem, () => { mdLink.value = null; });
 const source = ref(false); // a rich note's Markdown, to read and copy
 const save = (patch) => editNote(note.value.id, patch);
 const vFocus = { mounted: (el) => el.focus({ preventScroll: true }) };
@@ -998,7 +1032,9 @@ const detailsPop = ref(null);
 function setDetailsPanel(on) { detailsPanel.value = !!on; localStorage.setItem(DETS, on ? "1" : "0"); }
 function showDetails(n, inBar) { if (inBar && desk.value && !overlay.value && n.id === win.nitem) setDetailsPanel(!detailsPanel.value); else detailsPop.value = n.id; }
 const stateOf = (n) => (!n?.dirty ? "saved" : notebook.state === "failed" ? "failed" : notebook.state === "here" ? "here" : "saving");
-const detailsOf = (n) => ({ note: n, server: whereName.value, device: thisDevice, folder: pathName(n.folder) ?? "", offline: !!offlineOf(n).value, state: stateOf(n) });
+// (R, Round B) "Linked from": the notes whose words link to this one, most recently edited first
+const linkedFrom = (n) => linksTo(notebook.notes, n.id, isShut).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).map((x) => ({ id: x.id, name: nameOf(x), folder: folderName(x.folder) ?? "" }));
+const detailsOf = (n) => ({ note: n, server: whereName.value, device: thisDevice, folder: pathName(n.folder) ?? "", offline: !!offlineOf(n).value, state: stateOf(n), linked: linkedFrom(n) });
 // (R8) on a phone the sheet has a handle and a drag down closes it, like the menu sheets
 const detBox = ref(null);
 const detSwipe = useSheetSwipe(() => (phone.value ? detBox.value : null), () => { detailsPop.value = null; }, { handle: ".nb-dets-h" });
@@ -2029,7 +2065,7 @@ function onKey(e) {
           <div v-if="note.type === 'plain' && !preview" class="nb-plainwrap">
           <div v-if="mdSegs.length" class="nb-plainmarks" aria-hidden="true" dir="auto"><template v-for="(g, i) in mdSegs" :key="i"><mark v-if="g.bad" class="nb-miss" :data-at="g.at">{{ g.t }}</mark><template v-else>{{ g.t }}</template></template>{{ "\n" }}</div>
           <textarea ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" :spellcheck="ownChecker() ? 'false' : 'true'"
-                    @click="mdTap" @input="save({ body: $event.target.value }); mdSoon()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
+                    @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="save({ body: $event.target.value }); mdSoon(); mdLinkLook()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
           <textarea v-if="!(note.type === 'plain' && !preview) && source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
           <NoteEditor v-else-if="!(note.type === 'plain' && !preview)" :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
         </div>
@@ -2053,7 +2089,7 @@ function onKey(e) {
     </Transition>
     <NoteSide v-if="beside" :id="beside" @close="win.split = null" @main="swapBeside" />
     <Transition :css="false" @enter="detsIn" @leave="detsOut">
-      <aside v-if="desk && !overlay && detailsPanel && note && !beside" class="nb-detpanel"><NoteDetails v-bind="detailsOf(note)" panel @close="setDetailsPanel(false)" /></aside>
+      <aside v-if="desk && !overlay && detailsPanel && note && !beside" class="nb-detpanel"><NoteDetails v-bind="detailsOf(note)" panel @close="setDetailsPanel(false)" @open="open" /></aside>
     </Transition>
     <Teleport to="body"><Transition name="nb-spellpop">
       <div v-if="mdPop" class="nb-spellpop glass-pop" role="menu" :aria-label="`Spelling of ${mdPop.word}`" :style="{ left: mdPop.left + 'px', top: mdPop.top != null ? mdPop.top + 'px' : null, bottom: mdPop.bottom != null ? mdPop.bottom + 'px' : null }" @mousedown.prevent>
@@ -2068,9 +2104,15 @@ function onKey(e) {
         </div>
       </div>
     </Transition></Teleport>
+    <Teleport to="body">
+      <div v-if="mdLink && mdLink.items.length" class="nb-slash nb-linkpick glass-pop" role="listbox" aria-label="Link to a note" :style="{ top: mdLink.top != null ? mdLink.top + 'px' : null, bottom: mdLink.bottom != null ? mdLink.bottom + 'px' : null, left: mdLink.left + 'px', maxHeight: mdLink.max + 'px' }" @mousedown.prevent>
+        <p class="nb-slash-h">Link to a note</p>
+        <button v-for="(x, i) in mdLink.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === mdLink.at, new: x.make }" :aria-selected="i === mdLink.at" @pointermove="mdLink.at = i" @click="mdLinkUse(x)"><Icon :name="x.icon" :size="17" /><span class="nb-lp-t" dir="auto">{{ x.label }}</span><small v-if="x.sub" class="nb-lp-f" dir="auto">{{ x.sub }}</small></button>
+      </div>
+    </Teleport>
     <Teleport to="body"><Transition name="nb-detpop">
       <div v-if="popNote" class="nb-detpop" :class="{ sheet: phone }" @pointerdown.self="detailsPop = null" @keydown.esc.stop="detailsPop = null">
-        <div ref="detBox" class="nb-detpop-box glass-pop" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" v-focus @touchstart="detSwipe.onStart" @touchmove="detSwipe.onMove" @touchend="detSwipe.onEnd" @touchcancel="detSwipe.onEnd"><NoteDetails v-bind="detailsOf(popNote)" @close="detailsPop = null" /></div>
+        <div ref="detBox" class="nb-detpop-box glass-pop" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" v-focus @touchstart="detSwipe.onStart" @touchmove="detSwipe.onMove" @touchend="detSwipe.onEnd" @touchcancel="detSwipe.onEnd"><NoteDetails v-bind="detailsOf(popNote)" @close="detailsPop = null" @open="(id) => { detailsPop = null; open(id); }" /></div>
       </div>
     </Transition></Teleport>
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />

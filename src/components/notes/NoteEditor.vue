@@ -8,7 +8,7 @@ import Placeholder from "@tiptap/extension-placeholder";
 import Icon from "../Icon.vue";
 import { off } from "../../lib/why.js";
 import { formatting, documentFormatting, Picture, CodeBlock, isHtml, FONTS, SIZES, COLORS, MARKS } from "../../lib/noteFormat.js";
-import { pictureId, safeLink, safePicture, typedLink, NOTE_LINK } from "../../lib/notebook.js";
+import { pictureId, safeLink, safePicture, typedLink, NOTE_LINK, nameOf } from "../../lib/notebook.js";
 import { addPicture, pictureUrl } from "../../stores/notebook.js";
 import { askText } from "../../core/ask.js";
 import { openMenu, groups } from "../../core/menu.js";
@@ -17,7 +17,8 @@ import { FindReplace, findKey } from "../../lib/findReplace.js";
 import { SlashMenu } from "../../lib/slashMenu.js";
 import { DoneLast } from "../../lib/doneLast.js";
 import { TextDirection, directionAt } from "../../lib/textDirection.js";
-import { todayName, accountNow } from "../../stores/notebook.js";
+import { todayName, accountNow, notebook, noteById, newNote, editNote } from "../../stores/notebook.js";
+import { NoteLinks, linkChoices } from "../../lib/noteLinks.js";
 import { SpellMarks, spellKey } from "../../lib/spellMarks.js";
 import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../core/spell.js";
 
@@ -118,7 +119,18 @@ function slashItems(query) {
   const q = String(query ?? "").toLowerCase();
   return SLASH.filter((x) => !x.off?.() && (!q || x.label.toLowerCase().includes(q) || x.also.includes(q) || x.k.startsWith(q)));
 }
-function slashRender() {
+function slashRender() { return listRender(slash); }
+// (R, Round B) [[ : the notes to link to (lib/noteLinks.js), then "New note …" for words that name none
+const linkPick = ref(null);
+const folderName = (id) => (id ? notebook.folders.find((f) => f.id === id)?.name ?? "" : "");
+function linkItems(query) {
+  const q = String(query ?? "").trim();
+  const list = linkChoices(notebook.notes, q, props.id, nameOf).map((n) => ({ k: n.id, id: n.id, name: nameOf(n), label: nameOf(n), sub: folderName(n.folder), icon: "file" }));
+  if (q && !list.some((x) => x.name.toLowerCase() === q.toLowerCase())) list.push({ k: "new", name: q, label: `New note “${q}”`, icon: "plus", make: () => { const id = newNote({ folder: noteById(props.id)?.folder ?? null }); editNote(id, { title: q }); return id; } });
+  return list;
+}
+function linkRender() { return listRender(linkPick); }
+function listRender(target) {
   // (review RA-3) the list opens on whichever side of the line has more room, never past the top bar or below what's
   // visible over the keyboard and the formatting bar, and scrolls inside when it's taller than that room
   const place = (p) => {
@@ -130,22 +142,22 @@ function slashRender() {
     const roomBelow = visBottom - (r.bottom + 6), roomAbove = r.top - 6 - topEdge;
     const up = roomBelow < Math.min(300, 220) && roomAbove > roomBelow;
     const max = Math.max(96, Math.min(300, up ? roomAbove : roomBelow));
-    const left = Math.max(8, Math.min(r.left, innerWidth - 248));
+    const left = Math.max(8, Math.min(r.left, innerWidth - (target === linkPick ? 288 : 248)));
     return up ? { top: null, bottom: innerHeight - r.top + 6, left, max } : { top: r.bottom + 6, bottom: null, left, max };
   };
   return {
-    onStart: (p) => { slash.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
-    onUpdate: (p) => { if (!slash.value) return; slash.value = { ...slash.value, items: p.items, at: Math.min(slash.value.at, Math.max(0, p.items.length - 1)), ...place(p), pick: (x) => p.command(x) }; },
+    onStart: (p) => { target.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
+    onUpdate: (p) => { if (!target.value) return; target.value = { ...target.value, items: p.items, at: Math.min(target.value.at, Math.max(0, p.items.length - 1)), ...place(p), pick: (x) => p.command(x) }; },
     onKeyDown: ({ event }) => {
-      const s = slash.value; if (!s) return false;
-      if (event.key === "Escape") { slash.value = null; return true; }
+      const s = target.value; if (!s) return false;
+      if (event.key === "Escape") { target.value = null; return true; }
       if (!s.items.length) return false;
       if (event.key === "ArrowDown") { s.at = (s.at + 1) % s.items.length; return true; }
       if (event.key === "ArrowUp") { s.at = (s.at - 1 + s.items.length) % s.items.length; return true; }
       if (event.key === "Enter" || event.key === "Tab") { s.pick(s.items[s.at]); return true; }
       return false;
     },
-    onExit: () => { slash.value = null; },
+    onExit: () => { target.value = null; },
   };
 }
 // (R) find and replace (lib/findReplace.js): what the bar shows, "3 of 12"
@@ -177,7 +189,7 @@ const editor = useEditor({
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
     DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret, SpellMarks.configure({ ver: () => spelling.ver * 2 + (ownChecker() ? 1 : 0) }),
-    ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender })] : [])],
+    ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender }), NoteLinks.configure({ items: linkItems, render: linkRender })] : [])],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,
   editorProps: {
@@ -557,6 +569,10 @@ defineExpose({ spellItemsAt, focus, find, findStep, replaceOne, replaceEvery, fi
       <Teleport to="body">
         <div v-if="slash && slash.items.length" class="nb-slash glass-pop" role="listbox" aria-label="Add" :style="{ top: slash.top != null ? slash.top + 'px' : null, bottom: slash.bottom != null ? slash.bottom + 'px' : null, left: slash.left + 'px', maxHeight: slash.max ? slash.max + 'px' : null }" @mousedown.prevent>
           <button v-for="(x, i) in slash.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === slash.at }" :aria-selected="i === slash.at" @pointermove="slash.at = i" @click="slash.pick(x)"><Icon :name="x.icon" :size="17" />{{ x.label }}</button>
+        </div>
+        <div v-if="linkPick && linkPick.items.length" class="nb-slash nb-linkpick glass-pop" role="listbox" aria-label="Link to a note" :style="{ top: linkPick.top != null ? linkPick.top + 'px' : null, bottom: linkPick.bottom != null ? linkPick.bottom + 'px' : null, left: linkPick.left + 'px', maxHeight: linkPick.max ? linkPick.max + 'px' : null }" @mousedown.prevent>
+          <p class="nb-slash-h">Link to a note</p>
+          <button v-for="(x, i) in linkPick.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === linkPick.at, new: x.make }" :aria-selected="i === linkPick.at" @pointermove="linkPick.at = i" @click="linkPick.pick(x)"><Icon :name="x.icon" :size="17" /><span class="nb-lp-t" dir="auto">{{ x.label }}</span><small v-if="x.sub" class="nb-lp-f" dir="auto">{{ x.sub }}</small></button>
         </div>
         <!-- (R) a word with the red line, tapped: its corrections, then Add to your words and Ignore -->
         <Transition name="nb-spellpop">
