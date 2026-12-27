@@ -25,3 +25,15 @@ const ua = navigator.userAgent || "";
 const os = /Android/i.test(ua) ? "Android" : /iPhone|iPad/i.test(ua) ? "iPhone" : /Mac/i.test(ua) ? "Mac" : /Win/i.test(ua) ? "Windows" : /Linux|X11|CrOS/i.test(ua) ? "Linux" : "";
 const host = typeof window !== "undefined" ? window.notesApp : null;
 export const deviceName = host?.android ? "Android phone" : host ? `${os || "This"} computer`.replace("Mac computer", "Mac") : os ? `Browser on ${os}` : "A browser";
+// (R) Where something was made or changed, in plain words: "in this browser", "on this phone", "in a browser on
+// Linux", "on a Linux computer", "on an Android phone", "on a Mac". Starts in lower case (Cap() for the start of a line).
+export function onDevice(name) {
+  const n = String(name ?? "").trim();
+  if (!n) return "";
+  if (n === deviceName) return /^(Browser on|A browser)/.test(n) ? "in this browser" : /phone$/i.test(n) ? "on this phone" : "on this computer";
+  if (/^Browser on /.test(n)) return `in a browser on ${n.slice(11)}`;
+  if (n === "A browser") return "in a browser";
+  if (n === "This computer") return "on a computer";
+  return `on ${/^[AEIOU]/i.test(n) ? "an" : "a"} ${n}`;
+}
+export const Cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);

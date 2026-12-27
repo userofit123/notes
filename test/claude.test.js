@@ -75,7 +75,10 @@ test("(review RC-1) a note whose folder, any folder above it, or the notebook is
   // the whole notebook set to encrypt: notes in no folder are never read either
   await t.app(t.nb, "PUT /api/notebook/settings", { settings: { encrypt: true } });
   assert.deepEqual(JSON.parse((await ask("list_notes")).content[0].text), []);
-  assert.deepEqual((await t.app(t.cl, "GET /api/claude")).data.blocked.length > 0, true);
+  const st = (await t.app(t.cl, "GET /api/claude")).data;
+  assert.equal(st.why.none, "notebook-encrypted");
+  assert.equal(st.why[id(13)], "in-encrypted");
+  assert.equal(st.why[id(10)], "notebook-encrypted", "a folder under a notebook set to encrypt says why");
 });
 test("(review) the key goes only in the Authorization header, never in the address", async () => {
   const t = make(); await seed(t);

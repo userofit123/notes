@@ -1357,3 +1357,14 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb-tagmark { color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); border-radius: 4px; padding: 0 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .ProseMirror[contenteditable="false"] .nb-tagmark { cursor: pointer; }
 .ProseMirror[contenteditable="false"] .nb-tagmark:hover { background: color-mix(in srgb, var(--acc) 18%, transparent); }
+
+/* (coordinator) a tag row keeps its count where it is: the ⋯ gets a slot of its own after it (and the arrow, in Panels,
+   one after that), so nothing in the row's end moves on hover */
+.nb.desk .nb-tag > .n-box { padding-inline-end: 70px; }
+.nb.desk .nb-tag:is(:hover, :has(:focus-visible)) > .n-box { padding-inline-end: 70px; }
+.nb.desk .nb-tag:is(:hover, :has(:focus-visible)) .n-count { display: inline-block; visibility: visible; }
+.nb.desk .nb-tag:has(.n-more:focus-visible) .n-count { visibility: visible; }
+.nb.desk .nb-tag > .n-more { inset-inline-end: 34px; }
+.nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-box { padding-inline-end: 38px; }
+.nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-box .nb-tchev { margin-inline-start: 6px; }
+.nb.desk .n-nav:has(.nb-tree) .nb-tag > .n-more { inset-inline-end: 4px; }

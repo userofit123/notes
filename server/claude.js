@@ -40,6 +40,20 @@ export function createClaude(dataDir, { readBook, version = "0", ownPage = () =>
   const closed = (db, id) => locked(db, id) || encrypted(db, id);
   const pathOf = (db, id) => (id ? chain(db, id).reverse().map((f) => db.folders[f]?.name ?? "").join(" / ") : "No folder");
   // the folders a person may share: not locked, not encrypted, not a linked folder
+  // why a folder can't be shared (Settings shows it beside the folder), or null
+  function whyNot(db, id) {
+    if (bookLocked(db)) return "notebook-locked";
+    if (id === "none") return db.settings?.encrypt ? "notebook-encrypted" : null;
+    if (!Object.hasOwn(db.folders, id)) return "gone";
+    if (db.folders[id].link) return "linked";
+    const up = chain(db, id);
+    if (LOCKS.includes(db.folders[id].set?.lock)) return "locked";
+    if (up.slice(1).some((f) => LOCKS.includes(db.folders[f]?.set?.lock))) return "in-locked";
+    if (db.folders[id].set?.encrypt === true) return "encrypted";
+    if (up.slice(1).some((f) => db.folders[f]?.set?.encrypt === true)) return "in-encrypted";
+    if (db.settings?.encrypt) return "notebook-encrypted";
+    return null;
+  }
   const shareable = (db, id) => (id === "none" ? !closed(db, null) : Object.hasOwn(db.folders, id) && !closed(db, id) && !db.folders[id].link);
   // the notes a key may read: in a chosen folder or one inside it, not locked or encrypted, not linked to a file
   function readable(k) {
@@ -130,7 +144,8 @@ export function createClaude(dataDir, { readBook, version = "0", ownPage = () =>
     "GET /api/claude": (req, res, url, send) => {
       const m = mine(req.user.id), { db } = readBook(req.user.id);
       send(res, 200, { on: !!m, folders: m?.[1].folders ?? [], at: m?.[1].at ?? null, used: m?.[1].used ?? null,
-        blocked: Object.keys(db.folders).filter((f) => !shareable(db, f)) });
+        blocked: ["none", ...Object.keys(db.folders)].filter((f) => !shareable(db, f)),
+        why: Object.fromEntries(["none", ...Object.keys(db.folders)].map((f) => [f, whyNot(db, f)]).filter(([, w]) => w)) });
     },
     "PUT /api/claude/folders": async (req, res, url, send) => {
       if (!ownPage(req)) return send(res, 403, { error: "not-from-app" });

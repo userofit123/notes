@@ -5,6 +5,7 @@
 import { computed } from "vue";
 import Icon from "../Icon.vue";
 import { noServer } from "../../core/server.js";
+import { onDevice } from "../../core/device.js";
 
 const props = defineProps({ note: Object, server: String, device: String, folder: String, offline: Boolean, state: String, panel: Boolean, linked: { type: Array, default: () => [] } });
 defineEmits(["close", "open"]);
@@ -32,8 +33,8 @@ const rows = computed(() => {
     { icon: n.link ? "linkfile" : noServer() ? "devices" : "server", label: "Stored", value: kept.value },
     n.link && { icon: "file", label: "File", value: [n.link.root, n.link.path || n.link.name].filter(Boolean).join("/").replace(/\/{2,}/g, "/"), mono: true },
     { icon: "folder", label: "Folder", value: props.folder || "No folder" },
-    { icon: "clock", label: "Created", value: [when(n.created), n.by?.made && `on ${n.by.made}`].filter(Boolean).join(", ") },
-    { icon: "edit", label: "Last edited", value: [when(n.at), n.by?.edited && `on ${n.by.edited}`].filter(Boolean).join(", ") },
+    { icon: "clock", label: "Created", value: [when(n.created), n.by?.made && onDevice(n.by.made)].filter(Boolean).join(", ") },
+    { icon: "edit", label: "Last edited", value: [when(n.at), n.by?.edited && onDevice(n.by.edited)].filter(Boolean).join(", ") },
     saved.value && { icon: props.state === "saved" ? "check" : "sync", label: "This note", value: saved.value },
     { icon: n.type === "plain" ? "code" : "file", label: "Kind", value: n.type === "plain" ? "Markdown" : "Rich text" },
   ].filter(Boolean);

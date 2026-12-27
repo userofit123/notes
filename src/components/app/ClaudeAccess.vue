@@ -23,6 +23,10 @@ const rows = computed(() => [{ id: "none", name: "Notes in no folder", depth: 0 
   ...notebook.folders.filter((f) => !f.gone && !f.link).map((f) => ({ id: f.id, name: f.name, path: pathOf(f.id), depth: chainOf(f.id, notebook.folders).length - 1 }))
     .sort((a, z) => a.path.localeCompare(z.path))]);
 const blocked = (id) => state.value?.blocked?.includes(id);
+// (coordinator) why a folder can't be shared, in plain words
+const WHY = { locked: "Locked", "in-locked": "Inside a locked folder", encrypted: "Set to encrypt", "in-encrypted": "Inside a folder set to encrypt",
+  "notebook-encrypted": "Your notes are set to encrypt (Settings, Security)", "notebook-locked": "Notes is locked with a password", linked: "A linked folder" };
+const whyOf = (id) => WHY[state.value?.why?.[id]] ?? "Locked or encrypted";
 const chosen = (id) => state.value?.folders?.includes(id);
 // a chosen folder shares the folders inside it too: those show ticked and can't be unticked on their own
 const inChosen = (id) => id !== "none" && chainOf(id, notebook.folders).slice(1).some((f) => chosen(f.id));
@@ -81,8 +85,8 @@ const when = (t) => (t ? new Date(t).toLocaleString(undefined, { month: "short",
             <li v-for="r in rows" :key="r.id" :style="{ '--lvl': r.depth }">
               <label class="ca-row" :class="{ off: blocked(r.id) }">
                 <Icon :name="r.id === 'none' ? 'inbox' : blocked(r.id) ? 'lock' : 'folder'" :size="16" /><span dir="auto">{{ r.name }}</span>
-                <small v-if="blocked(r.id)">Locked or encrypted</small><small v-else-if="inChosen(r.id)">With its folder</small>
-                <input type="checkbox" :checked="chosen(r.id) || inChosen(r.id)" :disabled="blocked(r.id) || inChosen(r.id)" :aria-label="`Claude can read ${r.name}`" @change="toggle(r.id, $event.target.checked)" />
+                <small v-if="blocked(r.id)" class="ca-why">{{ whyOf(r.id) }}</small><small v-else-if="inChosen(r.id)">With its folder</small>
+                <input type="checkbox" :checked="!blocked(r.id) && (chosen(r.id) || inChosen(r.id))" :disabled="blocked(r.id) || inChosen(r.id)" :aria-label="`Claude can read ${r.name}`" @change="toggle(r.id, $event.target.checked)" />
               </label>
             </li>
           </ul>
@@ -114,7 +118,8 @@ const when = (t) => (t ? new Date(t).toLocaleString(undefined, { month: "short",
 .ca-row input { flex: none; margin: 0; }
 .ca-row .icon { flex: none; color: var(--tx2); }
 .ca-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ca-row small { flex: none; color: var(--tx3, var(--tx2)); font-size: var(--fs-label); }
+.ca-row small { flex: none; max-width: 55%; color: var(--tx3, var(--tx2)); font-size: var(--fs-label); text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html.phone .ca-row small.ca-why { white-space: normal; }
 .ca-row.off { cursor: default; opacity: .6; }
 html.phone .ca-row { min-height: 46px; }
 html.phone .ca-on { flex-wrap: wrap; }

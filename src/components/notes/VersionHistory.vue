@@ -10,7 +10,7 @@ import { ask } from "../../core/ask.js";
 import { versionList, versionOf, restoreVersion, noteById } from "../../stores/notebook.js";
 import { toast } from "../../stores/notes.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
-import { phone } from "../../core/device.js";
+import { phone, onDevice, Cap } from "../../core/device.js";
 import { nameOf, plainText } from "../../lib/notebook.js";
 
 const props = defineProps({ id: String });
@@ -75,7 +75,7 @@ async function copy() {
             <li><span class="vh-now"><b>Now</b><small>{{ nowWords }} {{ nowWords === 1 ? "word" : "words" }}</small></span></li>
             <li v-for="v in list" :key="v.at">
               <button type="button" class="vh-row" :class="{ on: pick?.at === v.at }" :aria-current="pick?.at === v.at ? 'true' : null" @click="choose(v)">
-                <span><b>{{ day(v.at) }}, {{ clock(v.at) }}</b><small>{{ v.by ? `On ${v.by}` : "Earlier version" }}<template v-if="v.enc"> · locked</template></small></span>
+                <span><b>{{ day(v.at) }}, {{ clock(v.at) }}</b><small>{{ v.by ? Cap(onDevice(v.by)) : "Earlier version" }}<template v-if="v.enc"> · locked</template></small></span>
                 <Icon v-if="phone" name="chevron" :size="16" />
               </button>
             </li>

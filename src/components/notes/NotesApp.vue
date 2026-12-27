@@ -300,6 +300,13 @@ const tagRows = computed(() => {
 // in the tree, an open tag shows its own notes under it (as a folder shows its notes)
 const tagNotes = (path) => all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)) && tagsOf(n.body).some((t) => tagKey(t) === tagKey(path))).sort(SORTS[sortBy.value] ?? SORTS.edited);
 const tagOn = (path) => !!tagBox.value && tagKey(tagBox.value) === tagKey(path);
+// (coordinator) a tag picked: its notes; in the tree it also opens (or folds, when it's the one already picked)
+function tagClick(t) {
+  if (!tree.value) return pick("tag:" + t.path);
+  const was = tagOn(t.path);
+  pick("tag:" + t.path);
+  if (!t.open || was) tagToggle(t.path);
+}
 // Rename a tag everywhere it's written (and the tags inside it): #old becomes #new, #old/x becomes #new/x
 async function renameTag(t) {
   const name = await askText(`Rename #${t.path}`, "Every note with this tag gets the new name, and so do the tags inside it.", "Rename", { value: t.path, placeholder: "Tag name" });
@@ -1946,7 +1953,7 @@ function onKey(e) {
         <template v-if="!tagsHidden">
           <template v-for="t in tagRows" :key="'tag-' + t.path">
             <div class="n-src nb-fold nb-tag" :class="{ sub: t.depth }" :style="{ '--lvl': t.depth }" v-bind="longPress((e) => tagMenu(e, t))" @contextmenu.prevent="tagMenu($event, t)">
-              <button class="n-box" :class="{ on: tagOn(t.path) && !browsing }" :aria-current="tagOn(t.path) && !browsing ? 'true' : undefined" :aria-expanded="tree ? t.open : undefined" @click="tree ? tagToggle(t.path) : pick('tag:' + t.path)">
+              <button class="n-box" :class="{ on: tagOn(t.path) && !browsing }" :aria-current="tagOn(t.path) && !browsing ? 'true' : undefined" :aria-expanded="tree ? t.open : undefined" @click="tagClick(t)">
                 <span class="n-bi"><Icon name="tag" :size="17" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ t.name }}</span><span class="n-count">{{ t.count }}</span>
                 <Icon v-if="tree" name="chevron" :size="13" class="nb-tchev" :class="{ open: t.open }" />
               </button>
