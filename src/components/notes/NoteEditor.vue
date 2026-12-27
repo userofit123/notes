@@ -68,6 +68,13 @@ const Shown = Picture.extend({
 const tidy = (md) => md.replace(/(?:\s|&nbsp;)+$/, "");
 const tidyHtml = (h) => h.replace(/(?:<p><\/p>)+$/, "");
 let known = "", timer = null; // the text as last read in or sent out
+// (audit P-B1) Only a person's own edit saves. Opening a note lets the editor tidy what it read (a direction on each line,
+// a checklist's order, a table's widths): that changed the text and counted as an edit, so each open saved the note again
+// and every other device downloaded it. Until the person types, taps, pastes, drops or runs a command here, what the editor
+// has is only taken as the note's text as read, never sent.
+let touched = false;
+const touch = () => { touched = true; };
+const touching = (f) => (...a) => { touched = true; return f(...a); };
 const doc = !props.readonly; // a rich note (a document, kept as HTML); otherwise a Markdown note's preview
 const now = (ed) => (doc ? (ed.isEmpty ? "" : tidyHtml(ed.getHTML())) : tidy(ed.getMarkdown()));
 const kindOf = (body) => (doc && isHtml(body) ? "html" : "markdown");
@@ -255,7 +262,7 @@ const editor = useEditor({
   // a long text takes a moment to write out: not on every key then
   onTransaction: ({ editor: ed }) => { const f = findKey.getState(ed.state); if (f) findInfo.value = { count: f.matches.length, current: f.matches.length ? f.current + 1 : 0 }; },
   // (R: slow typing in a long note) a long note is written out (to HTML or Markdown) once typing pauses, not on each key
-  onUpdate: ({ editor: ed }) => { if (ed.state.doc.content.size < 8_000) send(); else timer ??= setTimeout(send, 250); },
+  onUpdate: ({ editor: ed }) => { if (!touched) { known = now(ed); return; } if (ed.state.doc.content.size < 8_000) send(); else timer ??= setTimeout(send, 250); },
 });
 const flush = () => { if (timer) send(); };
 // ---- (R) spelling: the corrections for a word with the red line, in a small pop-up by the word ----
@@ -302,7 +309,7 @@ watch(() => props.body, (md) => {
   const { from } = ed.state.selection;
   ed.commands.setContent(md, { contentType: kindOf(md), emitUpdate: false });
   ed.commands.setTextSelection(Math.min(from, ed.state.doc.content.size));
-  known = now(ed);
+  known = now(ed); touched = false; // what came in from another device is not an edit here either
 });
 // (View mode) the same editor, not editable: nothing is drawn again, the page stays where it was scrolled
 watch(() => [props.readonly, props.viewing], ([r, v]) => { editor.value?.setEditable(!r && !v); if (v) editing.value = false; });
@@ -564,11 +571,11 @@ async function pasteHere(plain = false) {
 const selectAll = () => editor.value?.chain().focus().selectAll().run();
 const history = (redo) => (redo ? editor.value?.commands.redo() : editor.value?.commands.undo());
 const focusKeep = () => editor.value?.commands.focus();
-defineExpose({ spellItemsAt, focus, find, findStep, replaceOne, replaceEvery, findInfo, textItems, pasteHere, selectAll, focusKeep, history });
+defineExpose({ spellItemsAt, focus, find, findStep, replaceOne: touching(replaceOne), replaceEvery: touching(replaceEvery), findInfo, textItems, pasteHere: touching(pasteHere), selectAll, focusKeep, history: touching(history), touch });
 </script>
 
 <template>
-  <div class="nb-edit">
+  <div class="nb-edit" @keydown.capture="touch" @beforeinput.capture="touch" @paste.capture="touch" @cut.capture="touch" @drop.capture="touch" @pointerdown.capture="touch">
     <div v-if="!readonly" v-show="toolsShown && !viewing" ref="toolsEl" class="nb-tools" :class="{ docked: phone, up: phone && toolsShown && !viewing, wide: phoneWide }" role="toolbar" aria-label="Formatting">
       <div v-for="(group, i) in (narrowPhone ? PHONE_TOOLS : [...TOOLS, ...(hidden.length ? [[{ menu: moreMenu, name: `More tools (${hidden.length})`, icon: 'plus' }]] : []), ALWAYS])" :key="i" class="nb-tgroup" :class="{ end: !narrowPhone && i === TOOLS.length + (hidden.length ? 1 : 0) }">
         <template v-for="(t, j) in group" :key="j">

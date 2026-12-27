@@ -1505,9 +1505,28 @@ html.frameless .nb.desk .nb-top .nb-tabs { -webkit-app-region: no-drag; }
 .nb.desk .nb-notebar .nb-edited + .ib, .nb.desk .nb-notebar .nb-state:not(:has(+ .nb-edited)) + .ib { margin-inline-start: auto; }
 .nb.desk > .nb-top { grid-template-columns: minmax(0, 1fr) clamp(150px, 16vw, 260px) auto !important; }
 .nb.desk .nb-top .nb-tab { min-width: 96px; }
-@media (max-width: 1240px) { .nb.desk .nb-top .nb-top-search kbd { display: none; } .nb.desk .nb-top .nb-top-search input { padding-inline-end: 10px; } }
+@container ntop (max-width: 1000px) { .nb.desk .nb-top .nb-top-search kbd { display: none; } .nb.desk .nb-top .nb-top-search input { padding-inline-end: 10px; } }
 /* a narrow window: New note keeps its + (and its menu), the word goes, so the tabs keep their room */
-@media (max-width: 1240px) {
+@container ntop (max-width: 1000px) {
   .nb.desk .nb-top .nb-newbtn > .btn:first-child { font-size: 0; gap: 0; padding-inline: 10px; }
   .nb.desk .nb-top .nb-tab { min-width: 84px; }
 }
+/* (R) the list panel is part of the sidebar too: full height, its header level with the sidebar's top row and the tabs.
+   The two bars start at the last sidebar panel's right edge, over the note only. */
+.nb.desk > .n-list { grid-area: 1 / 2 / 4 / 3; } .nb.desk > .nb-resize { grid-area: 1 / 3 / 4 / 4; }
+.nb.desk > .nb-top { grid-area: 1 / 4 / 2 / -1; } .nb.desk > .nb-notebar { grid-area: 2 / 4 / 3 / -1; }
+.nb.desk > .n-read:not(.nb-side) { grid-area: 2 / 4 / 4 / 5; } .nb.desk > .nb-notebar:not(:empty) ~ .n-read:not(.nb-side) { grid-area: 3 / 4 / 4 / 5; }
+.nb.desk > .nb-side { grid-area: 3 / 5 / 4 / 6; } .nb.desk > .nb-detpanel { grid-area: 3 / 6 / 4 / 7; }
+.nb.desk.split > .nb-top { grid-area: 1 / 4 / 2 / -1; }
+.nb.desk:not(:has(> .n-nav:not(.gone))):not(:has(> .n-list:not(.gone))) > .nb-top { padding-inline-start: 52px; }
+.nb.desk:has(> .n-nav:not(.gone)) > .nb-top, .nb.desk:has(> .n-list:not(.gone)) > .nb-top { padding-inline-start: 8px; }
+.nb.desk > .n-list > .n-lhead { height: var(--nb-top); min-height: 0; padding-block: 0; align-content: center; }
+/* the sidebar's top row ends in the same line as the list's header and the tab row */
+.nb.desk > .n-nav::after { content: ""; position: absolute; inset-inline: 0; top: calc(var(--nb-top) - 1px); height: 1px; background: var(--ol); pointer-events: none; }
+.nb.desk > .n-list > .n-lhead { border-bottom: 1px solid var(--ol); }
+.nb.desk > .nb-top { border-bottom: 1px solid var(--ol); }
+.nb.desk > .nb-notebar { border-bottom: 1px solid var(--ol); }
+.nb.desk > .nb-top { container: ntop / inline-size; grid-template-columns: minmax(0, 1fr) clamp(150px, 13vw, 240px) auto !important; }
+.nb.desk > .n-nav::after { z-index: 6; }
+.nb.desk > .n-list > .n-lhead { border-bottom: 0 !important; box-shadow: inset 0 -1px 0 var(--ol) !important; }
+.nb.desk .nb-lhead-d { height: var(--nb-top); box-shadow: inset 0 -1px 0 var(--ol); }

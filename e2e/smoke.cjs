@@ -57,8 +57,8 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.getByRole("button", { name: "View this note" }).click(); // (R) the View button beside Pin shows a Markdown note as it looks
   check("a Markdown note shows as it looks", await d.locator(".nb-body h1, .ProseMirror h1").first().isVisible());
   await d.getByRole("button", { name: /^Viewing/ }).click(); // back to writing
-  // the computer's top bar: the panes' first rows line up, and a second tab doesn't move the note
-  const rows = await d.evaluate(() => [".nb-navtop", ".nb-lhead-d", ".n-rbar"].map((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom)));
+  // (R) the computer's top rows line up: the sidebar's row, the list's header and the tab row end on one line
+  const rows = await d.evaluate(() => [".nb-viewbar", ".nb-lhead-d", ".nb-top"].map((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom)));
   check("the panes' first rows line up", new Set(rows).size === 1, rows);
   const top0 = await d.evaluate(() => document.querySelector(".nb-title").getBoundingClientRect().top);
   await d.locator(".n-nav .n-box", { hasText: "All notes" }).click(); await d.waitForTimeout(300);
@@ -103,6 +103,40 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.keyboard.press("Control+,");
   check("Settings open", await d.locator(".set").isVisible());
   await shot(d, "desk-settings");
+
+  // ---- (audit P-B1) opening a note never saves it: only a real edit does, whatever blocks it holds ----
+  {
+    const api = (path, opt) => fetch(new globalThis.URL(path, URL), opt).then((r) => r.json());
+    const BLOCKS = {
+      heading: "<h2>A heading</h2><p>Text under it.</p>",
+      list: "<ul><li><p>One</p></li><li><p>Two</p></li></ul>",
+      checklist: '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>Done</p></li><li data-type="taskItem" data-checked="false"><p>To do</p></li></ul>',
+      table: "<table><tbody><tr><th><p>A</p></th><th><p>B</p></th></tr><tr><td><p>1</p></td><td><p>2</p></td></tr></tbody></table>",
+      code: '<pre><code class="language-js">const a = 1;</code></pre>',
+      quote: "<blockquote><p>Said once.</p></blockquote>",
+      rtl: "<p>\u0645\u0631\u062d\u0628\u0627 hello</p><p>Line two</p>",
+    };
+    const ids = {};
+    for (const [k, body] of Object.entries(BLOCKS)) {
+      const id = crypto.randomUUID(); ids[k] = id;
+      await api("api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id, title: `Open only ${k}`, body, type: "rich", folder: null, pinned: false, at: Date.now() - 86400e3, created: Date.now() - 86400e3 }, base: null }) });
+    }
+    const revs = async () => Object.fromEntries((await api("api/notebook")).notes.map((n) => [n.id, n.rev]));
+    const before = await revs();
+    await d.goto(URL); await d.waitForSelector(".nb.desk"); await d.waitForTimeout(1500);
+    for (const k of Object.keys(BLOCKS)) {
+      await d.locator(".n-items .n-item", { hasText: `Open only ${k}` }).first().click(); await d.waitForTimeout(1800);
+    }
+    await d.locator(".n-items .n-item").first().click(); await d.waitForTimeout(2500);
+    const after = await revs();
+    const changed = Object.entries(ids).filter(([, id]) => after[id] !== before[id]).map(([k]) => k);
+    check("opening a note saves nothing, whatever blocks it holds", !changed.length, { changed });
+    // and a real edit still saves
+    await d.locator(".n-items .n-item", { hasText: "Open only checklist" }).first().click(); await d.waitForTimeout(800);
+    await d.locator(".nb-doc .ProseMirror p").last().click(); await d.keyboard.type("more"); await d.waitForTimeout(3000);
+    const edited = await revs();
+    check("a real edit still saves", edited[ids.checklist] > after[ids.checklist], { before: after[ids.checklist], now: edited[ids.checklist] });
+  }
 
   // ---- a phone ----
   const ph = await page({ ...devices["Pixel 7"] });
