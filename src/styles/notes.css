@@ -1526,7 +1526,34 @@ html.frameless .nb.desk .nb-top .nb-tabs { -webkit-app-region: no-drag; }
 .nb.desk > .n-list > .n-lhead { border-bottom: 1px solid var(--ol); }
 .nb.desk > .nb-top { border-bottom: 1px solid var(--ol); }
 .nb.desk > .nb-notebar { border-bottom: 1px solid var(--ol); }
-.nb.desk > .nb-top { container: ntop / inline-size; grid-template-columns: minmax(0, 1fr) clamp(150px, 13vw, 240px) auto !important; }
+.nb.desk > .nb-top { container: ntop / inline-size; grid-template-columns: minmax(96px, 1fr) auto auto !important; }
+.nb.desk > .nb-top > .nb-topfind { width: clamp(150px, 22cqw, 240px); }
 .nb.desk > .n-nav::after { z-index: 6; }
 .nb.desk > .n-list > .n-lhead { border-bottom: 0 !important; box-shadow: inset 0 -1px 0 var(--ol) !important; }
 .nb.desk .nb-lhead-d { height: var(--nb-top); box-shadow: inset 0 -1px 0 var(--ol); }
+/* A narrow top row (two side panels on a small window): search folds to its icon and opens over the tabs when used,
+   so the tabs keep their room (the tabs shrink first, then search folds) */
+@container ntop (max-width: 540px) {
+  .nb.desk .nb-top > .nb-topfind { position: relative; width: 36px; }
+  .nb.desk .nb-top .nb-top-search { width: 36px; overflow: hidden; border-radius: var(--r-pill, 999px); }
+  .nb.desk .nb-top .nb-top-search input { padding-inline: 34px 0; }
+  .nb.desk .nb-top .nb-top-search input::placeholder { color: transparent; }
+  .nb.desk .nb-top .nb-top-search:focus-within, .nb.desk .nb-top .nb-top-search:has(input:not(:placeholder-shown)) {
+    position: absolute; z-index: 9; inset-inline-end: 0; top: 0; width: min(320px, 70cqw); overflow: visible; }
+  .nb.desk .nb-top .nb-top-search:focus-within input { padding-inline-end: 10px; }
+  .nb.desk .nb-top .nb-top-search:focus-within input::placeholder { color: var(--tx3, var(--tx2)); }
+  .nb.desk .nb-top .nb-top-search .icon { pointer-events: none; }
+  .nb.desk .nb-top .nb-tab { min-width: 76px; }
+}
+@container ntop (max-width: 540px) { .nb.desk .nb-top .nb-top-acts > .ib { display: none; } }
+.nb.desk > .nb-notebar { container: nbar / inline-size; }
+@container nbar (max-width: 620px) { .nb.desk .nb-notebar .nb-edited, .nb.desk .nb-notebar .nb-copybtn { display: none; } .nb.desk .nb-notebar .nb-state + .ib { margin-inline-start: auto; } }
+/* Explorer is a sidebar of one panel: its header starts after the sidebar button and the view switch over it */
+.nb.desk:has(> .n-nav.gone) > .n-list .nb-lhead-d { padding-inline-start: calc(52px + 180px + 14px); }
+.nb.desk > .nb-top > .nb-topfind { width: clamp(176px, 22cqw, 240px); }
+@container ntop (max-width: 540px) { .nb.desk > .nb-top > .nb-topfind { width: 36px; } }
+/* the path takes the bar's free room (so it knows when every step fits again); Saved · Edited and the buttons sit at its end */
+.nb.desk .nb-notebar .nb-here { flex: 1 1 0; }
+.nb.desk .nb-notebar .nb-edited + .ib, .nb.desk .nb-notebar .nb-state:not(:has(+ .nb-edited)) + .ib, .nb.desk .nb-notebar .nb-state + .ib { margin-inline-start: 8px; }
+.nb.desk .nb-notebar .n-rbar > .grow { display: none; }
+.nb.desk .nb-notebar :is(.nb-edited, .nb-state) { margin-inline-end: 10px; } .nb.desk .nb-notebar .nb-state:has(+ .nb-edited) { margin-inline-end: 0; }
