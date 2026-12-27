@@ -23,3 +23,5 @@ if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIn
 }
 
 createApp(App).mount("#app");
+// (R8) a pane that's scrolling shows its scrollbar (src/styles/shared.css), for a moment after it stops
+{ const t = new WeakMap(); addEventListener("scroll", (e) => { const el = e.target; if (!(el instanceof Element)) return; el.dataset.scrolling = ""; clearTimeout(t.get(el)); t.set(el, setTimeout(() => delete el.dataset.scrolling, 900)); }, { capture: true, passive: true }); }

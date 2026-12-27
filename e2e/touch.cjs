@@ -26,6 +26,8 @@ async function seed() {
   let i = 0;
   const note = (title, body, folder, type = "plain", pinned = false) => put("note", { note: { id: uid(), title, body, type, folder: folder ? F[folder] : null, pinned, at: now - (i++) * 60e3, created: now - i * 60e3 }, base: 0 });
   await note("Long note", Array.from({ length: 80 }, (_, k) => `<p>Line ${k + 1} of a long note, written to fill the screen.</p>`).join(""), null, "rich");
+  // (R) a long note, to check a click into it gives the cursor at once
+  await note("Big guide", Array.from({ length: 160 }, (_, k) => `<h2>Part ${k}</h2><p>${"A paragraph of a long guide, with enough words to wrap over a few lines in the note. ".repeat(4)}</p><ul><li><p>Point one</p></li><li><p>Point two</p></li></ul>`).join(""), null, "rich");
   await note("Shopping list", "- [ ] Milk\n- [x] Bread", null, "plain", true);
   await note("نص تجريبي", "سطر أول، سطر ثان", null); // a right-to-left title and text (neutral sample)
   for (let k = 1; k <= 30; k++) await note(`Note ${k}`, `Text of note ${k}`, ["Work", "Recipes", "Health", null][k % 4]);
@@ -210,6 +212,19 @@ async function seed() {
     await p.keyboard.press("Escape"); await sleep(500);
     check(`${w}: Esc closes Details`, (await p.locator(".nb-detpanel").count()) === 0);
     check(`${w}: the note bar's buttons are clear`, !(await buttons(p, ".n-rbar", 0)).length, await buttons(p, ".n-rbar", 0));
+    // (R) a click into a note that isn't focused gives the cursor at once, and what's typed lands
+    if (w === 1440) for (const [name, sel] of [["Big guide", ".nb-body"], ["Note 4", ".nb-plain"]]) {
+      await p.locator(".n-list .n-item", { hasText: name }).first().click({ timeout: 3000 }).catch(() => {}); await sleep(900);
+      await p.locator(".n-list .n-item").first().focus().catch(() => {}); await sleep(200);
+      const bx = await p.locator(sel).first().boundingBox();
+      await p.evaluate(() => { window.__t0 = performance.now(); });
+      await p.mouse.click(bx.x + 40, bx.y + 14);
+      const focus = await p.evaluate(() => new Promise((res) => { const t0 = window.__t0; const tick = () => { const a = document.activeElement; if (a && (a.isContentEditable || a.tagName === "TEXTAREA") && !a.classList.contains("nb-title")) res(Math.round(performance.now() - t0)); else if (performance.now() - t0 > 3000) res(-1); else requestAnimationFrame(tick); }; tick(); }));
+      await p.keyboard.type("qz");
+      const landed = await p.evaluate(async (s) => { for (let k = 0; k < 100; k++) { const el = document.querySelector(s); if ((el?.value ?? el?.innerText ?? "").includes("qz")) return true; await new Promise((r) => setTimeout(r, 10)); } return false; }, sel);
+      check(`${w}: a click into "${name}" gives the cursor at once, and typing lands`, focus >= 0 && focus <= 150 && landed, { focus, landed });
+      await p.keyboard.press("Backspace"); await p.keyboard.press("Backspace"); await sleep(300);
+    }
     await shot(p, `touch-desk-${w}`);
     await c.close();
   }

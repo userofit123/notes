@@ -42,6 +42,10 @@ const firstLines = (md) => plainText(md).split("\n").map((l) => l.trim()).filter
 export const snippet = (n) => firstLines(String(n.body ?? "").slice(0, 2000)).slice(0, 3).reduce((t, l) => (t ? t + (/[.!?:;,]$/.test(t) ? " " : " · ") + l : l), "").slice(0, 160);
 // A note without a name goes by its first line.
 // (a Markdown heading's marks aren't part of the name: "# Guide" goes by "Guide")
+// (R8) Which way a line of text reads: right to left when its first letter is from a right-to-left script, else left
+// to right. A row of the list takes it from the note's name, so its name, words and date all line up the same way.
+const RTL_FIRST = /^[^\p{L}]*[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
+export const textDir = (s) => (RTL_FIRST.test(String(s ?? "")) ? "rtl" : "ltr");
 export const nameOf = (n) => n.title?.trim().replace(/^#{1,6}\s+/, "") || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
 
 // Pinned first, then the last edited.

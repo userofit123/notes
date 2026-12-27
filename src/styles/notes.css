@@ -652,8 +652,8 @@ html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
 @media (hover: hover) and (pointer: fine) { .n-search input[type=search]::-webkit-search-cancel-button:hover { background: var(--tx); } }
 /* F-8: the steps along the top bar: even room on every side, the name never cut while there's room, and the same
    pill shape as the bar's other buttons */
-.nb-here { gap: 4px; }
-.nb-here-b { height: 32px; padding: 0 12px; max-width: 26ch; border-radius: 999px; gap: 8px; }
+.nb-here { gap: 2px; }
+.nb-here-b { height: 32px; padding: 0 10px; max-width: 26ch; border-radius: 999px; gap: 8px; }
 .nb-here-b.top { padding-inline-start: 10px; }
 .nb-here-b bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nb-here-b:active { transform: scale(0.97); }
@@ -986,7 +986,8 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .n-items.ramp > *, .nb-tree.ramp > * { transition: none !important; animation: none !important; }
 /* a window just over the narrow size: the search box gives up a little width (it stays centred), so where you are
    reads whole before any of its names is cut */
-.nb.desk:not(.float) .nb-top { grid-template-columns: auto minmax(0, 1fr) minmax(200px, min(440px, calc(100vw - 660px))) minmax(0, 1fr); }
+/* (R8 C) up to 1260 wide it gives a little more (down to 280px), so the server, folder and note all read whole at 1200 */
+.nb.desk:not(.float) .nb-top { grid-template-columns: auto minmax(0, 1fr) clamp(280px, calc(100vw - 820px), 440px) minmax(0, 1fr); }
 /* each tile lays out on its own: while its pane is widening, the grid only moves the tiles, not what's inside them */
 .nb-tile-w { contain: layout style; }
 /* rows and tiles off screen aren't laid out (their size is remembered): a pane that's widening only lays out what shows */
@@ -1039,10 +1040,9 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 @media (prefers-reduced-motion: reduce) { .nb-sres-enter-from, .nb-sres-leave-to { transform: none; } }
 /* the open note's name, last on the path: where you are, not a button */
 .nb-here-note { cursor: default; color: var(--tx); font-weight: var(--fw-medium); }
-/* Hebrew (and any right-to-left) names and lines sit to the right, wherever they are */
-.nb :is(.n-bn, .nb-tile-n, .nb-tile-b, .nb-lname, .nb-tnote bdi, .n-title, .n-snip)[dir=auto]:dir(rtl) { text-align: right; }
+/* a right-to-left list heading sits to the right (rows: R8, below; names beside icons stay by their icon) */
+.nb .nb-lname[dir=auto]:dir(rtl) { text-align: right; }
 .nb.desk .nb-navtop.nb-xtop { padding-inline: 10px 8px; }
-.nb-tnote bdi[dir=auto]:dir(rtl) { flex: 1 1 auto; text-align: right; }
 /* the phone's formatting bar comes up with the keyboard (it shows only while the keyboard is open) */
 @keyframes nb-tools-up { from { transform: translateY(100%); } }
 .nb .nb-tools.docked { animation: nb-tools-up 180ms var(--ease-out); }
@@ -1132,3 +1132,12 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 /* (R8) the phone's Details sheet: a handle at its top, like the menu sheets */
 .nb-detpop.sheet .nb-detpop-box { position: relative; padding-top: 14px; }
 .nb-detpop.sheet .nb-detpop-box::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: color-mix(in srgb, var(--tx) 22%, transparent); }
+/* (R: a long note was slow to take the cursor and to type in) The browser laid out the whole note, every block, on each
+   key and click (about 6,000 boxes, 30-40ms in a long note). Blocks out of sight are now skipped until they come near
+   the window; each keeps the height it last had, so nothing jumps. */
+.nb-body > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table, .tableWrapper, .nb-code, hr, div),
+.n-read > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table, hr, div) { content-visibility: auto; contain-intrinsic-size: auto 1.7em; }
+/* (R8) A right-to-left name in a row with an icon (Tree, folders, Panels) sits right beside its icon, like every other
+   name; the name itself still reads right to left. A note's row in the list, and its tile, take their way from the
+   note's name (dir on the row), so its name, words and date line up together. */
+.nb :is(.nb-tnote, .nb-tfold, .n-src, .nb-fold, .nb-tree):dir(ltr) :is(bdi, [dir="auto"]) { text-align: left; }

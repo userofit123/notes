@@ -89,7 +89,7 @@ let blurT = 0;
 const editor = useEditor({
   onFocus: () => { clearTimeout(blurT); editing.value = true; },
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
-  onBlur: () => { clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
+  onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown }) : formatting({ picture: Shown })), Placeholder.configure({ placeholder: "Write something…" })],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,
@@ -129,7 +129,8 @@ const editor = useEditor({
   },
   onCreate: ({ editor: ed }) => { known = now(ed); emit("ready"); },
   // a long text takes a moment to write out: not on every key then
-  onUpdate: ({ editor: ed }) => { if (ed.state.doc.content.size < 40_000) send(); else timer ??= setTimeout(send, 300); },
+  // (R: slow typing in a long note) a long note is written out (to HTML or Markdown) once typing pauses, not on each key
+  onUpdate: ({ editor: ed }) => { if (ed.state.doc.content.size < 8_000) send(); else timer ??= setTimeout(send, 250); },
 });
 const flush = () => { if (timer) send(); };
 addEventListener("pagehide", flush, true);

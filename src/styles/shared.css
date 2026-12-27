@@ -164,3 +164,9 @@ html[data-rad="soft"], html[data-rad="sharp"] { --r-ctl: var(--r-sm); }
 html[data-rad="soft"] :is(.btn, .ib, .seg, .seg button, .seg.glide::before, .n-search input, .chip, .nb-chip, .nb-here-b, .set-navb, .ctx .ctx-seg, .ctx .ctx-seg button, .nb-fab, .n-count),
 html[data-rad="sharp"] :is(.btn, .ib, .seg, .seg button, .seg.glide::before, .n-search input, .chip, .nb-chip, .nb-here-b, .set-navb, .ctx .ctx-seg, .ctx .ctx-seg button, .nb-fab, .n-count) { border-radius: var(--r-ctl); }
 html[data-rad="soft"] .seg button, html[data-rad="sharp"] .seg button, html[data-rad="soft"] .seg.glide::before, html[data-rad="sharp"] .seg.glide::before { border-radius: max(0px, calc(var(--r-ctl) - 3px)); }
+/* (R8) a pane's scrollbar shows only while the pointer is over it or it's scrolling, not as a line at its edge */
+@media (hover: hover) and (pointer: fine) {
+  .nb *::-webkit-scrollbar-thumb, html[data-mode="dark"] .nb *::-webkit-scrollbar-thumb { background-color: transparent; }
+  .nb *:is(:hover, [data-scrolling])::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--tx) 43%, transparent); }
+  html[data-mode="dark"] .nb *:is(:hover, [data-scrolling])::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--tx) 49%, transparent); }
+}
