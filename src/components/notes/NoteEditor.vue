@@ -3,6 +3,7 @@ import { keyboard } from "../../core/keyboard.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useEditor, EditorContent, VueNodeViewRenderer } from "@tiptap/vue-3";
 import CodeBlockView from "./CodeBlockView.vue";
+import { NearCaret } from "../../lib/nearCaret.js";
 import Placeholder from "@tiptap/extension-placeholder";
 import Icon from "../Icon.vue";
 import { off } from "../../lib/why.js";
@@ -160,7 +161,7 @@ const editor = useEditor({
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
   extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
-    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection,
+    DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret,
     ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender })] : [])],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,
@@ -168,7 +169,8 @@ const editor = useEditor({
     // (M-34) while typing, the line with the caret stays clear of the formatting bar that sits on the keyboard
     scrollThreshold: { top: 16, bottom: phone.value ? 72 : 16, left: 0, right: 0 },
     scrollMargin: { top: 72, bottom: phone.value ? 80 : 24, left: 0, right: 0 },
-    attributes: { class: "n-body nb-body", "aria-label": props.label, ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }) },
+    // nb-long: a long note, whose blocks out of sight the browser may skip (notes.css, lib/nearCaret.js)
+    attributes: (state) => ({ class: state.doc.childCount >= 40 ? "n-body nb-body nb-long" : "n-body nb-body", "aria-label": props.label, ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }) }),
     // pictures inside pasted pages: only ones with a web address (a "data:" one would put the whole picture in the text)
     transformPastedHTML(html) {
       const doc = new DOMParser().parseFromString(html, "text/html");
