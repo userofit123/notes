@@ -1436,3 +1436,78 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 /* (review) a tap right after the sidebar starts to close goes to the page under it: the closing sidebar and its fading
    dimming no longer catch taps (a tap on the list's ⋮ in the first ~200ms of the close was lost) */
 .nb .nb-scrim.nb-fade-leave-active, .nb .n-nav.nb-drawer-leave-active { pointer-events: none; }
+/* (R) the one view switch: over the sidebar's top left, above whatever the sidebar shows, at the same place in every
+   view; the views keep its room free (.nb-navtop is an empty strip of its height) */
+.nb.desk { position: relative; }
+.nb.desk > .nb-viewbar { position: absolute; z-index: 7; top: var(--nb-top); inset-inline-start: 10px; height: var(--nb-bar); display: flex; align-items: center; pointer-events: none; }
+.nb.desk > .nb-viewbar .nb-viewseg { width: 220px; display: grid; grid-template-columns: repeat(3, 1fr); pointer-events: auto; }
+.nb.desk > .nb-viewbar .nb-viewseg button { width: auto; height: 30px; }
+.nb.desk:not(.float) .nb-navtop { height: var(--nb-bar); }
+/* (R) the tab row: always there once a note is open; + at its end for a new note in a new tab; drag a tab to reorder */
+.nb.desk .nb-tab-new { flex: none; width: 28px; height: 28px; margin-inline-start: 2px; align-self: center; color: var(--tx2); }
+.nb.desk .nb-tab { cursor: default; }
+.nb.desk .nb-tab.dragging { opacity: .45; }
+.nb.desk .nb-tab:is(.drop-before, .drop-after)::after { content: ""; position: absolute; inset-block: 4px; width: 2px; border-radius: 1px; background: var(--acc); }
+.nb.desk .nb-tab.drop-before::after { inset-inline-start: -2px; }
+.nb.desk .nb-tab.drop-after::after { inset-inline-end: -2px; }
+.nb-tab-move { transition: transform var(--d-m) var(--ease-out); }
+/* (R) the ⋮ sits right beside the count, 4px from its number (--cw: how many digits the count has; 0 with no count) */
+.nb.desk .n-nav { --dig: .62em; }
+.nb.desk .n-nav :is(.n-src, .nb-fold) > .n-more, .nb.desk .n-nav .nb-fold:has(> .nb-twist) > .n-more, .nb.desk .n-nav .nb-tag > .n-more {
+  width: 24px; height: 28px; font-size: var(--fs-label); inset-inline-end: calc(var(--rpad) + var(--tail) + var(--cw, 0) * var(--dig) + 4px); }
+.nb.desk .n-nav :is(.n-src, .nb-fold):is(:hover, :has(:focus-visible), .menu-on) > .n-box .n-bn {
+  -webkit-mask-image: linear-gradient(to left, transparent calc(var(--cw, 0) * var(--dig) + 22px), #000 calc(var(--cw, 0) * var(--dig) + 36px));
+  mask-image: linear-gradient(to left, transparent calc(var(--cw, 0) * var(--dig) + 22px), #000 calc(var(--cw, 0) * var(--dig) + 36px)); }
+.nb-trow .nb-tacts { inset-inline-end: calc(8px + 13px + 8px + var(--cw, 0) * .62em + 4px); font-size: var(--fs-label); }
+.nb-trow .nb-tacts .ib { width: 24px; }
+.nb.desk:not(.float) > .n-nav:not(.gone) { min-width: 240px; }
+/* (coordinator) the selected row's count: a whole, centred pill (it had no side padding and kept the end alignment) */
+.nb.desk .n-nav :is(.n-src, .nb-fold, .n-boxes, .nb-trow) .n-box.on .n-count,
+.nb.desk .nb-trow.on .n-count, .nb.desk .nb-trow .on .n-count { min-width: 22px; padding: 1px 7px; text-align: center; line-height: 18px; box-sizing: border-box; }
+.nb.desk .n-nav .n-box.on { overflow: visible; }
+.nb.desk .n-nav :is(.n-src, .nb-fold):has(> .n-box.on) > .n-more { inset-inline-end: calc(var(--rpad) + var(--tail) + max(22px, var(--cw, 0) * var(--dig) + 14px) + 4px); }
+.nb.desk .n-nav :is(.n-src, .nb-fold):has(> .n-box.on):is(:hover, :has(:focus-visible), .menu-on) > .n-box .n-bn {
+  -webkit-mask-image: linear-gradient(to left, transparent calc(var(--cw, 0) * var(--dig) + 36px), #000 calc(var(--cw, 0) * var(--dig) + 50px));
+  mask-image: linear-gradient(to left, transparent calc(var(--cw, 0) * var(--dig) + 36px), #000 calc(var(--cw, 0) * var(--dig) + 50px)); }
+
+/* (R) The sidebar runs the full height of the window. The two bars start at its right edge and span the list and the note:
+   the top row holds the open notes as tabs, then search, refresh, New note and the window buttons; the second row is the
+   open note's bar (its place on the left, Saved · Edited, then its buttons). Opening the sidebar moves both bars inward with it. */
+.nb.desk { --nb-top: 48px; grid-template-rows: var(--nb-top) auto minmax(0, 1fr) auto; position: relative; }
+.nb.desk > .nb-top { grid-area: 1 / 2 / 2 / -1; height: var(--nb-top); padding-block: 0; padding-inline-start: 8px; column-gap: 8px;
+  grid-template-columns: minmax(0, 1fr) clamp(180px, 16vw, 260px) auto !important; }
+.nb.desk > .nb-notebar { grid-area: 2 / 2 / 3 / -1; min-width: 0; border-bottom: 1px solid var(--ol); }
+.nb.desk > .nb-notebar:empty { display: none; }
+.nb.desk > .n-nav { grid-area: 1 / 1 / 4 / 2; padding-top: var(--nb-top); }
+.nb.desk > .n-list { grid-area: 3 / 2; } .nb.desk > .nb-resize { grid-area: 3 / 3; } .nb.desk > .n-read:not(.nb-side) { grid-area: 3 / 4; }
+.nb.desk > .nb-side { grid-area: 3 / 5; } .nb.desk > .nb-detpanel { grid-area: 3 / 6; } .nb.desk > .upd { grid-area: 4 / 1 / 5 / -1; }
+.nb.desk:not(.float) .nb-topfind { translate: none !important; }
+.nb.desk .nb-top .nb-top-search { width: 100%; }
+/* the sidebar's top row: its button at the window's top left (it stays there when the sidebar is closed), the view switch beside it */
+.nb.desk > .nb-top-side { position: absolute; z-index: 8; top: calc((var(--nb-top) - 36px) / 2); inset-inline-start: 8px; }
+.nb.desk > .nb-viewbar { top: 0; inset-inline-start: 52px; height: var(--nb-top); }
+.nb.desk > .nb-viewbar .nb-viewseg { width: 180px; }
+.nb.desk:not(.float) .nb-navtop { display: none; }
+.nb.desk:has(> .n-nav.gone) > .nb-top { padding-inline-start: 52px; }
+/* tabs: shrink before search does, then scroll with soft edges */
+.nb.desk .nb-top .nb-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; padding: 0; border: 0; overflow-x: auto; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 28px), transparent); }
+.nb.desk .nb-top .nb-tab { flex: 0 1 190px; min-width: 104px; height: 34px; }
+.nb.desk .nb-top .nb-tab-b { flex: 1; min-width: 0; } .nb.desk .nb-top .nb-tab-b bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb.desk .nb-top .nb-tab-new { flex: none; }
+html.frameless .nb.desk .nb-top .nb-tabs { -webkit-app-region: no-drag; }
+/* the note bar */
+.nb.desk .nb-notebar .n-rbar { height: var(--nb-bar); border: 0; padding-inline: 8px 8px; }
+.nb.desk .nb-notebar .nb-here { flex: 0 1 auto; min-width: 0; margin-inline-end: 10px; }
+.nb.desk .nb-notebar .nb-here-b { font-size: var(--fs-small); height: 28px; }
+.nb.desk .nb-notebar .nb-here-note { font-weight: var(--fw-medium); color: var(--tx); }
+.nb.desk .nb-notebar .nb-state { margin-inline: 2px 0; }
+.nb.desk .nb-notebar .nb-edited + .ib, .nb.desk .nb-notebar .nb-state:not(:has(+ .nb-edited)) + .ib { margin-inline-start: auto; }
+.nb.desk > .nb-top { grid-template-columns: minmax(0, 1fr) clamp(150px, 16vw, 260px) auto !important; }
+.nb.desk .nb-top .nb-tab { min-width: 96px; }
+@media (max-width: 1240px) { .nb.desk .nb-top .nb-top-search kbd { display: none; } .nb.desk .nb-top .nb-top-search input { padding-inline-end: 10px; } }
+/* a narrow window: New note keeps its + (and its menu), the word goes, so the tabs keep their room */
+@media (max-width: 1240px) {
+  .nb.desk .nb-top .nb-newbtn > .btn:first-child { font-size: 0; gap: 0; padding-inline: 10px; }
+  .nb.desk .nb-top .nb-tab { min-width: 84px; }
+}
