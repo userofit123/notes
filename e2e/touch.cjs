@@ -220,8 +220,20 @@ async function seed() {
     const { c, p } = await ctx({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const cdp = await c.newCDPSession(p);
     await p.evaluate(() => document.documentElement.style.setProperty("--nst", "28px")); await sleep(300);
-    const openDrawer = async () => { await p.locator(".n-lhead .nb-side-btn, .n-rbar .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600); };
-    const goFolder = async (name) => { await openDrawer(); await p.locator(".n-nav .n-box", { hasText: name }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(800); };
+    // (review) taps wait for the page to settle first: a list still gliding from a swipe takes a tap as "stop", as any
+    // phone does, so the tap after a swipe waits for the scroll to rest; and each step waits for its result to show
+    const settle = () => p.evaluate(() => new Promise((done) => { let last = null, still = 0; const t0 = performance.now();
+      const look = () => { const now = [...document.querySelectorAll(".n-list, .nb-tiles, .nb-navscroll")].map((e) => e.scrollTop).join(); still = now === last ? still + 1 : 0; last = now;
+        if (still >= 6 || performance.now() - t0 > 2500) done(); else requestAnimationFrame(look); }; requestAnimationFrame(look); }));
+    const drawerOpen = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); return !!d && d.getClientRects().length > 0 && !/-active/.test(d.className) && Math.round(d.getBoundingClientRect().left) >= 0; });
+    const openDrawer = async () => {
+      for (let k = 0; k < 3 && !(await drawerOpen()); k++) { await settle(); await p.locator(".n-lhead .nb-side-btn, .n-rbar .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await p.waitForFunction(() => { const d = document.querySelector(".n-nav.nb-drawer"); return d && !/-active/.test(d.className); }, null, { timeout: 2000 }).catch(() => {}); await sleep(150); }
+    };
+    const goFolder = async (name) => {
+      await openDrawer(); await p.locator(".n-nav .n-box", { hasText: name }).first().tap({ timeout: 3000 }).catch(() => {});
+      await p.waitForFunction((name) => !document.querySelector(".n-nav.nb-drawer:not([style*='display: none'])")?.getClientRects().length && (document.querySelector(".n-lhead")?.textContent ?? "").includes(name), name, { timeout: 3000 }).catch(() => {});
+      await settle(); await sleep(200);
+    };
     const sideBtn = () => p.evaluate(() => { const b = [...document.querySelectorAll(".n-lhead .nb-side-btn[aria-label=Folders], .n-rbar .nb-side-btn[aria-label=Folders]")].find((x) => x.getClientRects().length); if (!b) return false; const r = b.getBoundingClientRect(); return r.width >= 40 && r.left >= 0 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".nb-side-btn") === b; });
     // the top bar reaches up under the clock, as one frosted surface
     const bar = await p.evaluate(() => { const e = document.querySelector(".n-lhead"), s = getComputedStyle(e); return { top: Math.round(e.getBoundingClientRect().top), pad: parseFloat(s.paddingTop), fx: s.backdropFilter }; });
@@ -678,6 +690,19 @@ async function seed() {
   {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await p.evaluate(() => document.documentElement.style.setProperty("--nsb", "48px")); await sleep(300);
+    // (review) a tap right as the sidebar starts to close reaches the page under it
+    {
+      const cdp = await c.newCDPSession(p);
+      await p.locator(".n-lhead .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+      await p.locator(".n-nav .n-box", { hasText: "Health" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(80);
+      const m = await p.locator(".n-lhead .ib[aria-haspopup=menu]").last().boundingBox();
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: m.x + m.width / 2, y: m.y + m.height / 2 }] }); await sleep(40);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(700);
+      check("390: a tap as the sidebar closes reaches the page (the list's menu opens)", (await p.locator(".ctx").count()) === 1);
+      await p.keyboard.press("Escape"); await sleep(500);
+      await p.locator(".n-lhead .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+      await p.locator(".n-nav .n-box", { hasText: "All notes" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    }
     // open a note and come back, so a hidden note (and its formatting bar) is still there behind the list
     await p.locator(".n-list .n-item").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
     await p.evaluate(() => window.notesBack?.()); await sleep(900);

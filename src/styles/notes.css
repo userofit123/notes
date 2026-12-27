@@ -1432,3 +1432,6 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb.stack .n-nav :is(.n-boxes > .n-box, .n-src > .n-box, .nb-fold > .n-box) { padding-inline-end: 12px !important; }
 .nb.stack .n-nav .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: calc(var(--chev) + 4px) !important; }
 .nb.stack .n-nav .n-box:not(.on) .n-count { padding-inline-end: 0; }
+/* (review) a tap right after the sidebar starts to close goes to the page under it: the closing sidebar and its fading
+   dimming no longer catch taps (a tap on the list's ⋮ in the first ~200ms of the close was lost) */
+.nb .nb-scrim.nb-fade-leave-active, .nb .n-nav.nb-drawer-leave-active { pointer-events: none; }
