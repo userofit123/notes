@@ -193,18 +193,22 @@
 .panes.is-phone .n-page h1 { font-size: var(--fs-h1); }
 /* The push: going deeper, the new pane slides in from the edge over the old one, which drifts a quarter
    back and fades; going back is the same, reversed and a little quicker. Reduced motion keeps only the fades (motion.css). */
-.panes.stack .m-push-fwd-enter-active { transition: transform var(--dur-3) var(--ease-drawer), opacity var(--dur-2) var(--ease-out); z-index: 2; }
-.panes.stack .m-push-fwd-leave-active { transition: transform var(--dur-3) var(--ease-drawer), opacity calc(var(--dur-2) * .8) var(--ease-out); z-index: 1; }
-.panes.stack .m-push-fwd-enter-from { transform: translateX(100%); opacity: 1; }
-.panes.stack .m-push-fwd-leave-to { transform: translateX(-25%); opacity: 0; }
+/* (audit P-L17) going deeper runs as keyframes, which start in the very frame the page is put in, so the push
+   starts at once (a transition waits one more frame for its start values) */
+.panes.stack .m-push-fwd-enter-active { animation: m-push-in var(--dur-3) var(--ease-drawer) both; z-index: 2; }
+.panes.stack .m-push-fwd-leave-active { animation: m-push-away var(--dur-3) var(--ease-drawer) both; z-index: 1; }
+@keyframes m-push-in { from { transform: translateX(var(--push-in, 100%)); } to { transform: none; } }
+@keyframes m-push-away { from { transform: none; opacity: 1; } 60% { opacity: .35; } to { transform: translateX(var(--push-away, -25%)); opacity: 0; } }
+:root[dir=rtl] .panes.stack { --push-in: -100%; --push-away: 25%; }
 .panes.stack .m-push-back-enter-active { transition: transform calc(var(--dur-3) * .8) var(--ease-drawer), opacity calc(var(--dur-2) * .8) var(--ease-out); z-index: 1; }
 .panes.stack .m-push-back-leave-active { transition: transform calc(var(--dur-3) * .8) var(--ease-drawer), opacity calc(var(--dur-2) * .8) var(--ease-out); z-index: 2; }
 .panes.stack .m-push-back-enter-from { transform: translateX(-25%); opacity: 0; }
 .panes.stack .m-push-back-leave-to { transform: translateX(100%); opacity: 1; }
-:root[dir=rtl] .panes.stack :is(.m-push-fwd-enter-from, .m-push-back-leave-to) { transform: translateX(-100%); }
-:root[dir=rtl] .panes.stack :is(.m-push-fwd-leave-to, .m-push-back-enter-from) { transform: translateX(25%); }
+:root[dir=rtl] .panes.stack .m-push-back-leave-to { transform: translateX(-100%); }
+:root[dir=rtl] .panes.stack .m-push-back-enter-from { transform: translateX(25%); }
 @media (prefers-reduced-motion: reduce) {
-  .panes.stack :is(.m-push-fwd-enter-from, .m-push-fwd-leave-to, .m-push-back-enter-from, .m-push-back-leave-to) { transform: none; }
+  .panes.stack :is(.m-push-back-enter-from, .m-push-back-leave-to) { transform: none; }
+  .panes.stack { --push-in: 0; --push-away: 0; }
   .panes.stack :is(.m-push-fwd-enter-from, .m-push-back-enter-from) { opacity: 0; }
 }
 /* (R) "switching pages shows black background and then the atmosphere": the panes no longer paint a solid ground while

@@ -42,7 +42,7 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
 .set-head h2 { font-size: var(--fs-h2); font-weight: var(--fw-bold); }
 .set-body { overflow-y: auto; overscroll-behavior: contain; padding: 4px 22px calc(var(--sb) + 22px); display: grid; gap: 22px; align-content: start; }
 .set-sec { display: grid; gap: 12px; }
-.set-sec h3 { font-size: var(--fs-small); font-weight: var(--fw-bold); color: var(--tx2); text-transform: uppercase; letter-spacing: .06em; }
+.set-sec h3 { font-size: var(--fs-small); font-weight: var(--fw-bold); color: var(--tx2); text-transform: none; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
 .set-row select { min-width: 150px; height: 38px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--ol); background: var(--s1); }
 .set-who { display: flex; align-items: center; gap: 10px; }

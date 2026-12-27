@@ -28,17 +28,25 @@ export async function katex() {
   katexP ??= Promise.all([import("katex"), import("katex/dist/katex.min.css")]).then(([k]) => k.default);
   return katexP;
 }
-// A diagram's picture (an SVG's markup) or { error }
-export async function drawDiagram(code) {
+// A diagram's picture (an SVG's markup) or { error }. (review) Mermaid keeps state while it draws, so diagrams are
+// drawn one after another, each with its own id: a broken diagram can never mark the one before it as broken.
+let queue = Promise.resolve();
+export function drawDiagram(code) {
+  const run = queue.then(() => drawOne(code));
+  queue = run.catch(() => {});
+  return run;
+}
+async function drawOne(code) {
   const text = String(code ?? "").trim();
   if (!text) return { error: "Write a diagram here, like: graph TD; A-->B" };
+  const id = `nb-dg-${++n}`;
   try {
     const m = await mermaid();
     await m.parse(text);
-    const { svg } = await m.render(`nb-dg-${++n}`, text);
+    const { svg } = await m.render(id, text);
     return { svg };
   } catch (e) {
-    document.getElementById(`dnb-dg-${n}`)?.remove(); // what Mermaid leaves behind on a mistake
+    document.getElementById(`d${id}`)?.remove(); document.getElementById(id)?.remove(); // what Mermaid leaves behind on a mistake
     // (review) in plain words: which line has the mistake, not the parser's own message
     const msg = String(e?.message ?? e), line = /line (\d+)/i.exec(msg)?.[1];
     return { error: line ? `there's a mistake on line ${line}` : /no diagram type/i.test(msg) ? "the first line should name the kind of diagram, like graph TD" : "check how it's written" };

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, toRaw, watch, TransitionGroup } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, toRaw, watch, TransitionGroup } from "vue";
 import Icon from "../Icon.vue";
 import WhyNote from "../WhyNote.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
@@ -54,6 +54,10 @@ import { saveFile, fileName } from "../../lib/saveFile.js";
 // (0 folders, 1 notes, 2 note). nnew: start a new note (Ctrl+N, the desktop app's tray).
 const loadEditor = lazy(() => import("./NoteEditor.vue"));
 const NoteEditor = defineAsyncComponent(loadEditor);
+// (audit P-L17) the very first editor a session makes is slow (the editor sets itself up once), which made the first
+// note open a beat late. One empty, read-only editor is made off screen while nothing else is going on, then dropped.
+const warmEd = ref(false);
+const warmDone = () => requestAnimationFrame(() => (warmEd.value = false));
 // solo: a note in a window of its own (its menu's "Open in a new window"): only that note, nothing around it.
 const props = defineProps({ win: Object, solo: { type: String, default: null } });
 const emit = defineEmits(["settings"]);
@@ -69,7 +73,7 @@ let ro, tick;
 const nowAt = ref(Date.now());
 onMounted(() => {
   ensureNotebook();
-  loadEditor().catch(() => {}); // fetched now, so the first note opens without a wait
+  loadEditor().catch(() => {}).then(() => setTimeout(() => (warmEd.value = true), 1200)); // fetched now, so the first note opens without a wait
   if (notebook.loaded) syncNotebook();
   ro = new ResizeObserver(([e]) => { if (e.contentRect.width) width.value = e.contentRect.width; });
   ro.observe(root.value);
@@ -109,7 +113,10 @@ async function slideSide(instant = false) {
   sliding = panes.map((el, i) => {
     const a = at / W, b = (at + ws[i]) / W, off = `${-ws[i]}px`;
     at += ws[i];
-    let kf = [{ marginInlineStart: "0px", offset: 0 }, { marginInlineStart: "0px", offset: a }, { marginInlineStart: off, offset: b }, { marginInlineStart: off, offset: 1 }];
+    // the margin pulls the pane (and the panes after it) in; once a pane is fully out of view it keeps going left
+    // with the block (translate), so every pane stays joined to its neighbour the whole way, both ways
+    const rest = `${-(W - at)}px 0`;
+    let kf = [{ marginInlineStart: "0px", translate: "0 0", offset: 0 }, { marginInlineStart: "0px", translate: "0 0", offset: a }, { marginInlineStart: off, translate: "0 0", offset: b }, { marginInlineStart: off, translate: rest, offset: 1 }];
     if (!hiding) kf = kf.reverse().map((k) => ({ ...k, offset: 1 - k.offset }));
     return el.animate(kf, { duration: PANE_MS, easing: PANE_EASE, fill: "both" });
   });
@@ -121,6 +128,15 @@ async function slideSide(instant = false) {
     if (!hiding) kf = kf.reverse().map((k) => ({ ...k, offset: 1 - k.offset }));
     if (!hiding) vb.style.display = "";
     sliding.push(vb.animate(kf, { duration: PANE_MS, easing: PANE_EASE, fill: "both" }));
+  }
+  // the tab row: with the sidebar away it starts after ☰ (52px), with it in view at 8px. It moves there along the
+  // same slide, in the last 44px of it, so the tabs glide to their place and never jump at the end
+  const top = root.value?.querySelector(":scope > .nb-top");
+  if (top && panes.length && W > 44) {
+    const c = (W - 44) / W;
+    let kf = [{ paddingInlineStart: "8px", offset: 0 }, { paddingInlineStart: "8px", offset: c }, { paddingInlineStart: "52px", offset: 1 }];
+    if (!hiding) kf = kf.reverse().map((k) => ({ ...k, offset: 1 - k.offset }));
+    sliding.push(top.animate(kf, { duration: PANE_MS, easing: PANE_EASE, fill: "both" }));
   }
   const run = sliding;
   await Promise.all(run.map((a) => a.finished.catch(() => {})));
@@ -136,6 +152,19 @@ function toggleSide(e) {
 // A view switch changes what's in the block, in place: the new view's panes are there at once and what's in them fades
 // in; the switch itself, the foot (Files, Settings) and the top bar don't change. Where the block's width changes (the
 // tree is narrower), its edge moves to the new width, with the note beside it; nothing comes in from a side.
+// (audit L15/L16) The sidebar's right edge moves by moving a pane, never by changing its width, so what's in it never
+// reflows. The notes' column beside the leftmost one slides in from under it, or back under it. Explorer (one pane)
+// keeps its width and is cut along its right edge, with the note beside it following that edge. (The sliding column
+// is cut where the leftmost one ends, so it never shows through the frosted column above it.)
+function moveEdge(pane, dx, closing) {
+  const under = pane.previousElementSibling?.classList.contains("n-nav") && !pane.previousElementSibling.classList.contains("gone");
+  let kf = under
+    ? [{ marginInlineStart: "0px", clipPath: "inset(0 0 0 0)" }, { marginInlineStart: `${-dx}px`, clipPath: `inset(0 0 0 ${dx}px)` }]
+    : [{ marginInlineEnd: "0px", clipPath: "inset(0 0 0 0)" }, { marginInlineEnd: `${-dx}px`, clipPath: `inset(0 ${dx}px 0 0)` }];
+  if (!closing) kf = kf.reverse();
+  if (under) { const nav = pane.previousElementSibling; nav.style.zIndex = "4"; nav.style.position = "relative"; setTimeout(() => { nav.style.zIndex = ""; nav.style.position = ""; }, PANE_MS + 40); }
+  return pane.animate(kf, { duration: PANE_MS, easing: PANE_EASE, fill: closing ? "forwards" : "none" });
+}
 async function switchDesk(v) {
   if (sideHidden.value) { setView(v); slideSide(); return; }
   // (R) A view switch changes the sidebar in place. Its left edge never moves, and the view switch over it stays as it
@@ -155,7 +184,7 @@ async function switchDesk(v) {
     const goes = kind(last) === "list" && !had.has("nav"); // Explorer → Tree: the pane narrows to the column's width as its tiles fade
     const inner = goes ? [...last.querySelectorAll(":scope > .nb-pullbody > :not(.nb-xtop, .nb-xend), :scope > :not(.nb-pullbody, .nb-xend)")] : [];
     for (const c of inner) c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PANE_MS * 0.6, easing: "ease-out", fill: "forwards" });
-    await last.animate([{ width: `${w}px`, minWidth: "0px", maxWidth: "none" }, { width: `${to}px`, minWidth: "0px", maxWidth: "none" }], { duration: PANE_MS, easing: PANE_EASE, fill: "forwards" }).finished.catch(() => {});
+    await moveEdge(last, w - to, true).finished.catch(() => {});
     setView(v); await nextTick();
     for (const a of [...last.getAnimations(), ...inner.flatMap((c) => c.getAnimations())]) a.cancel();
     for (const el of sidePanes()) if (!(kind(el) === "nav" && had.has("nav"))) fadeIn(el);
@@ -170,7 +199,7 @@ async function switchDesk(v) {
   // wider than before (from Tree): the sidebar's right edge glides out from where it was
   if (Tn > Tb + 1 && panes.length) {
     const last = panes.at(-1), w = last.getBoundingClientRect().width, from = Math.max(0, w - (Tn - Tb));
-    last.animate([{ width: `${from}px`, minWidth: "0px", maxWidth: "none" }, { width: `${w}px`, minWidth: "0px", maxWidth: "none" }], { duration: PANE_MS, easing: PANE_EASE });
+    moveEdge(last, w - from, false);
   }
 }
 function flipSide() {
@@ -851,13 +880,15 @@ async function open(id, opts = {}) {
 }
 function openNow(id, { tab = false } = {}) {
   if (nextInTab) { tab = true; nextInTab = false; }
+  // (R) on a computer every note opens in its own tab; a note that's already open goes to its tab
+  if (desk.value) tab = true;
   if (noteById(id)?.link) openLinked(id);
   if (win.nitem && win.nitem !== id && !win.tabs.includes(win.nitem)) dropEmpty(win.nitem);
   if (!stack.value && !props.solo) {
     const tabs = win.tabs.filter((t) => noteById(t));
     if (!tabs.includes(id)) {
       const at = tabs.indexOf(win.nitem);
-      if (tab || at < 0) tabs.splice(at < 0 ? tabs.length : at + 1, 0, id); else { dropEmpty(win.nitem); tabs.splice(at, 1, id); }
+      if (tab || at < 0) tabs.splice(at < 0 ? tabs.length : at + 1, 0, id); else { dropEmpty(win.nitem); tabSlot.set(id, slotOf(win.nitem)); tabs.splice(at, 1, id); }
     }
     win.tabs = tabs;
   }
@@ -866,6 +897,10 @@ function openNow(id, { tab = false } = {}) {
   win.nlevel = 2;
 }
 const tabs = computed(() => win.tabs.filter((t) => noteById(t)));
+// a tab whose note is swapped for another (a click in the list) keeps its place in the strip: same key, so its
+// label changes in the same frame as the note, with no leave and enter between them
+const tabSlot = reactive(new Map());
+const slotOf = (id) => tabSlot.get(id) ?? id;
 // (R) tabs: dragged into a new order; a new note in a new tab (+ at the end, or Ctrl+T); Ctrl+Tab and Ctrl+Shift+Tab
 // go to the next and the one before. The tabs are kept on this device (App.vue keeps win), so they're there after a restart.
 const tabDrag = ref(null), tabOver = ref(null);
@@ -1298,8 +1333,9 @@ const detSwipe = useSheetSwipe(() => (phone.value ? detBox.value : null), () => 
 const popNote = computed(() => (detailsPop.value ? noteById(detailsPop.value) : null));
 useBack(() => !!detailsPop.value, () => { detailsPop.value = null; });
 // the panel comes in from the right edge and goes back out to it; the note beside it only gets narrower or wider
-function detsIn(el, done) { if (still()) return done(); const w = el.getBoundingClientRect().width; el.animate([{ width: "0px", minWidth: "0px" }, { width: `${w}px`, minWidth: "0px" }], { duration: PANE_MS, easing: PANE_EASE }).finished.then(done, done); }
-function detsOut(el, done) { if (still()) return done(); const w = el.getBoundingClientRect().width; el.animate([{ width: `${w}px`, minWidth: "0px" }, { width: "0px", minWidth: "0px" }], { duration: PANE_MS, easing: PANE_EASE, fill: "forwards" }).finished.then(done, done); }
+// the Details panel slides in from the window's right edge and back out (it keeps its width; the note gives it room)
+function detsIn(el, done) { if (still()) return done(); const w = el.getBoundingClientRect().width; el.animate([{ marginInlineEnd: `${-w}px` }, { marginInlineEnd: "0px" }], { duration: PANE_MS, easing: PANE_EASE }).finished.then(done, done); }
+function detsOut(el, done) { if (still()) return done(); const w = el.getBoundingClientRect().width; el.animate([{ marginInlineEnd: "0px" }, { marginInlineEnd: `${-w}px` }], { duration: PANE_MS, easing: PANE_EASE, fill: "forwards" }).finished.then(done, done); }
 // (R3) The open note's own state: "Saved" once this note is on the server, whatever else is still waiting. (Before, the
 // whole notebook's state showed in every note, so one folder not yet sent made every note say it.)
 const noteDirty = computed(() => !!note.value?.dirty);
@@ -1649,10 +1685,20 @@ function isCut(el) {
 // (coordinator) tabs that don't fit: the strip scrolls, the open one stays in view, and a ▾ lists them all
 const tabsOver = ref(false);
 let tabsRo = null;
-function tabsFit() { const t = document.querySelector(".nb-top .nb-tabs"); tabsOver.value = !!t && t.scrollWidth > t.clientWidth + 1; }
+// ▾ shows only while the tabs don't all fit. A tab on its way out doesn't count (it's still in the strip for a
+// moment while it fades), and the strip is measured again once the move has ended.
+function tabsFit() {
+  const t = document.querySelector(".nb-top .nb-tabs");
+  if (!t || tabs.value.length < 2) { tabsOver.value = false; return; }
+  const kids = [...t.children].filter((k) => k.classList.contains("nb-tab") && !k.classList.contains("nb-tab-leave-active"));
+  const gap = parseFloat(getComputedStyle(t).columnGap) || 0, plus = t.querySelector(".nb-tab-new");
+  const need = kids.reduce((w, k) => w + parseFloat(getComputedStyle(k).minWidth || 0) + gap, 0) + (plus ? plus.offsetWidth : 0);
+  tabsOver.value = need > t.clientWidth + 1;
+}
+let tabsFitT = 0;
 function tabList(e) { openMenu(e, tabs.value.map((t) => ({ label: titleOf(noteById(t)), icon: t === win.nitem ? "check" : "opennotes", run: () => open(t) }))); }
 watch(() => [tabs.value.length, win.nitem, desk.value], () => nextTick(() => {
-  tabsFit();
+  tabsFit(); clearTimeout(tabsFitT); tabsFitT = setTimeout(() => { tabsFit(); document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }); }, 320);
   const t = document.querySelector(".nb-top .nb-tabs"); if (!t) return;
   if (!tabsRo) { tabsRo = new ResizeObserver(tabsFit); }
   tabsRo.disconnect(); tabsRo.observe(t);
@@ -2084,11 +2130,11 @@ function onKey(e) {
     <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
     <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="shows(0)" :data-tip="`Sidebar · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
-    <header v-if="desk" class="nb-top">
+    <header v-if="desk" class="nb-top" :class="{ many: tabs.length >= 3 }">
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
       <div class="nb-tabwrap">
       <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
-        <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
+        <div v-for="t in tabs" :key="slotOf(t)" class="nb-tab" :class="{ on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
           <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
@@ -2494,5 +2540,6 @@ function onKey(e) {
     <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
+    <div v-if="warmEd" class="nb-warm" aria-hidden="true" inert><NoteEditor id="warm" body="<p>Warm</p>" :readonly="true" @ready="warmDone" /></div>
   </div>
 </template>
