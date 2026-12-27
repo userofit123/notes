@@ -1423,8 +1423,9 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 :root[dir=rtl] .nb-trow:is(:hover, :has(:focus-visible)) .nb-tfold .n-bn { -webkit-mask-image: linear-gradient(to right, transparent 50px, #000 66px); mask-image: linear-gradient(to right, transparent 50px, #000 66px); }
 /* (R) the phone's Open notes button: stacked pages with how many notes are open */
 .nb .nb-recent { position: relative; }
-.nb-recent-n { position: absolute; top: 3px; inset-inline-end: 1px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--acc); color: var(--on);
-  font-size: 10.5px; font-weight: var(--fw-semibold, 600); line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+/* the count sits inside the front card, like the open-tabs button of a phone's browser */
+.nb-recent-n { position: absolute; left: 50%; top: 50%; translate: calc(-50% - 1px) calc(-50% + 2.5px); min-width: 14px; height: 14px;
+  color: currentColor; font-size: 10.5px; font-weight: var(--fw-semibold, 600); line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; letter-spacing: -.02em; pointer-events: none; }
 .nb.desk .n-nav .nb-fold.sub > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist) > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist):is(:hover, :has(:focus-visible)) > .n-box { padding-inline-start: calc(var(--rpad) + var(--lvl, 0) * 22px); }
 
 /* the phone's sidebar on the same rule: a row's count ends at its padding, unless the row has an arrow after it */

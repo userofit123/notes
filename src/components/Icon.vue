@@ -14,6 +14,8 @@ const P = {
   folderplus: "M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM12 11v6M9 14h6",
   split: "M3 5h18v14H3zM12 5v14",
   tabs: "M3 8h18v11H3zM3 8V5h6l1.5 3M10.5 8V5h5L17 8",
+  // (R) open notes, as phones show open tabs: a card with a second one behind it (the count goes inside the front one)
+  opennotes: "M5.5 7h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM7.5 3.5h11a2 2 0 0 1 2 2v10",
   window: "M3 5h18v14H3zM3 9h18M6 7h.01M8.5 7h.01",
   underline: "M7 4v7a5 5 0 0 0 10 0V4M5 20h14",
   alignleft: "M4 6h16M4 10h10M4 14h16M4 18h10",
