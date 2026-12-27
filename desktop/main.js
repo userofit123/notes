@@ -87,8 +87,20 @@ function createWindow() {
 // Right-click in text (R: a red-underlined word showed no corrections): the spelling suggestions for a misspelt word,
 // Add to dictionary, and Cut, Copy, Paste and Select all; Copy for selected text elsewhere. Electron shows no menu of its
 // own, and the app's own menus (folders, notes) stop this one where they open.
+// (R) The app's own page draws one menu for everything (the item's, the note's, the app's): here it only gets the
+// spelling suggestions for the word under the pointer, and asks for the edits a page can't do itself.
+const ctxPages = new Set();
+ipcMain.on("ctx-on", (e) => { if (fromApp(e)) ctxPages.add(e.sender.id); });
+ipcMain.on("edit", (e, a, w) => {
+  if (!fromApp(e)) return;
+  const wc = e.sender;
+  if (["cut", "copy", "paste", "selectAll"].includes(a)) wc[a]();
+  else if (a === "replace" && typeof w === "string" && w.length < 200) wc.replaceMisspelling(w);
+  else if (a === "addWord" && typeof w === "string" && w.length < 200) wc.session.addWordToSpellCheckerDictionary(w);
+});
 function textMenu(wc) {
   wc.on("context-menu", (e, p) => {
+    if (ctxPages.has(wc.id)) { wc.send("ctx", { misspelledWord: p.misspelledWord || "", dictionarySuggestions: (p.dictionarySuggestions ?? []).slice(0, 6) }); return; }
     const items = [];
     if (p.misspelledWord) {
       const sug = (p.dictionarySuggestions ?? []).slice(0, 6);

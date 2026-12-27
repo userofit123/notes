@@ -14,7 +14,7 @@ export function openMenu(e, items, opts = {}) {
   e.preventDefault();
   e.stopPropagation();
   dispatchEvent(new Event("notes:menu")); // (D-24) a tooltip over the button goes as its menu opens
-  const keyboard = opts.keyboard ?? (e.type === "keydown" || (e.type === "click" && e.detail === 0));
+  const keyboard = opts.keyboard ?? (e.kb || e.type === "keydown" || (e.type === "click" && e.detail === 0));
   Object.assign(menu, { open: true, x: e.clientX, y: e.clientY, items, at: Date.now(), anchor: opts.at ?? e.at ?? null, keyboard });
 }
 export const closeMenu = () => { menu.open = false; };
@@ -22,8 +22,10 @@ export const closeMenu = () => { menu.open = false; };
 // a line between them; a group named null has no heading. Leading and doubled lines inside a group go.
 export function groups(...gs) {
   const out = [];
-  for (const [head, items] of gs) {
-    const its = (items ?? []).filter(Boolean).filter((x, i, a) => x !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"));
+  for (const g of gs) {
+    if (!g) continue; // a group left out (false)
+    const [head, items] = g;
+    const its = (items || []).filter(Boolean).filter((x, i, a) => x !== "-" || (i > 0 && i < a.length - 1 && a[i - 1] !== "-"));
     if (!its.length) continue;
     if (out.length) out.push("-");
     if (head) out.push({ head });

@@ -19,6 +19,10 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
     read: (p) => ipcRenderer.invoke("files-read", p),
     write: (p, bytes, mtime) => ipcRenderer.invoke("files-write", p, bytes, mtime),
   },
+  // (R) right-click in text: the page shows its own menu, with the app's spelling suggestions for the word under the
+  // pointer (ctx: { misspelledWord, dictionarySuggestions }), and asks the app to cut, copy, paste or fix a word
+  ctxOn: (cb) => { ipcRenderer.send("ctx-on"); ipcRenderer.on("ctx", (_, p) => cb(p)); },
+  edit: (a, w) => ipcRenderer.send("edit", a, typeof w === "string" ? w : null),
   winState: () => ipcRenderer.sendSync("win-state"),
   // The local account's server on this computer: { url, token }, or null (src/core/accounts.js).
   local: ipcRenderer.sendSync("local-server"),

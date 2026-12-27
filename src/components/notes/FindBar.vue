@@ -6,23 +6,29 @@ import { nextTick, onMounted, ref, watch } from "vue";
 import Icon from "../Icon.vue";
 
 const props = defineProps({ info: Object, replacing: Boolean, canReplace: Boolean, start: String });
-const emit = defineEmits(["find", "step", "replace", "replaceAll", "close", "replacing"]);
-const q = ref(props.start ?? ""), r = ref(""), cs = ref(false), qEl = ref(null);
+const emit = defineEmits(["find", "step", "replace", "replaceAll", "close", "replacing", "undo"]);
+const q = ref(props.start ?? ""), r = ref(""), cs = ref(false), qEl = ref(null), rEl = ref(null);
 onMounted(() => nextTick(() => { qEl.value?.focus(); qEl.value?.select(); }));
 watch([q, cs], () => emit("find", q.value, { caseSensitive: cs.value }), { immediate: true });
 defineExpose({ focus: () => { qEl.value?.focus(); qEl.value?.select(); } });
+// Ctrl+Z right after a Replace takes the replace back in the note (the fields' own undo has nothing to undo there)
+let replaced = false;
+// (a button that has nothing left to do turns off and would drop the focus: it goes to the Replace field instead)
+const did = (k, v) => { replaced = true; emit(k, v); nextTick(() => { if (!document.activeElement?.closest?.(".nb-findbar") || document.activeElement.disabled) rEl.value?.focus(); }); };
+watch([q, r], () => (replaced = false));
+const undoKey = (e) => { if (replaced && (e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z")) { e.preventDefault(); emit("undo", e.shiftKey); return true; } return false; };
 const keyQ = (e) => {
   if (e.key === "Enter") { e.preventDefault(); emit("step", e.shiftKey ? -1 : 1); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); emit("close"); }
 };
 const keyR = (e) => {
-  if (e.key === "Enter") { e.preventDefault(); (e.ctrlKey || e.metaKey) ? emit("replaceAll", r.value) : emit("replace", r.value); }
+  if (e.key === "Enter") { e.preventDefault(); (e.ctrlKey || e.metaKey) ? did("replaceAll", r.value) : did("replace", r.value); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); emit("close"); }
 };
 </script>
 
 <template>
-  <div class="nb-findbar" role="search" aria-label="Find in this note">
+  <div class="nb-findbar" role="search" aria-label="Find in this note" @keydown="undoKey">
     <div class="nb-find-row">
       <button v-if="canReplace" class="ib sm nb-find-tog" :class="{ on: replacing }" :aria-expanded="replacing" :aria-label="replacing ? 'Hide Replace' : 'Replace too'" :data-tip="replacing ? 'Hide Replace' : 'Replace too'" @click="emit('replacing', !replacing)"><Icon name="chevron" :size="15" :class="{ down: replacing }" /></button>
       <label class="nb-find-in"><Icon name="search" :size="15" />
@@ -37,9 +43,9 @@ const keyR = (e) => {
     <div v-if="replacing && canReplace" class="nb-find-row">
       <span class="nb-find-gap" />
       <label class="nb-find-in"><Icon name="swap" :size="15" />
-        <input v-model="r" type="text" placeholder="Replace with" aria-label="Replace with" spellcheck="false" autocomplete="off" @keydown="keyR" /></label>
-      <button class="btn ghost sm" :disabled="!info.count" @click="emit('replace', r)">Replace</button>
-      <button class="btn ghost sm" :disabled="!info.count" @click="emit('replaceAll', r)">All</button>
+        <input ref="rEl" v-model="r" type="text" placeholder="Replace with" aria-label="Replace with" spellcheck="false" autocomplete="off" @keydown="keyR" /></label>
+      <button class="btn ghost sm" :disabled="!info.count" @click="did('replace', r)">Replace</button>
+      <button class="btn ghost sm" :disabled="!info.count" @click="did('replaceAll', r)">All</button>
     </div>
   </div>
 </template>

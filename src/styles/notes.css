@@ -1207,6 +1207,5 @@ html.phone .nb-slash-i { height: 44px; }
 @media (prefers-reduced-motion: reduce) { .nb-slash { animation: none; } }
 /* (R) right-to-left: each line of a Markdown note, and each block of a shown note, takes its direction from its own words */
 .nb-plain { unicode-bidi: plaintext; text-align: start; }
-.n-read :is(p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th, dd, dt) { unicode-bidi: plaintext; text-align: start; }
 .nb-body :is(p, h1, h2, h3, h4, li, blockquote, td, th)[dir="rtl"] { text-align: right; }
 .nb-body :is(p, h1, h2, h3, h4, li, blockquote, td, th)[dir="ltr"] { text-align: left; }

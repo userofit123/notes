@@ -446,7 +446,37 @@ const find = (q, o) => editor.value?.commands.setFind(q, o);
 const findStep = (d) => editor.value?.commands.findStep(d);
 const replaceOne = (t) => { if (!props.readonly && !props.viewing) { editor.value?.commands.replaceCurrent(t); editor.value?.commands.findStep(0); } };
 const replaceEvery = (t) => (!props.readonly && !props.viewing ? editor.value?.commands.replaceAll(t) : null);
-defineExpose({ focus, find, findStep, replaceOne, replaceEvery, findInfo });
+// (R) right-click in the note: what the menu's text part offers here. Formatting only for a selection, while editing.
+function textItems() {
+  const ed = editor.value; if (!ed || props.readonly || props.viewing || ed.state.selection.empty) return [];
+  const it = (icon, label, keys, run, mark) => ({ label, icon, hint: keys ? key(keys) : undefined, checked: mark ? ed.isActive(mark) : undefined, run });
+  return [{ label: "Format", icon: "font", items: [
+    it("bold", "Bold", "Ctrl+B", go((c) => c.toggleBold()), "bold"),
+    it("italic", "Italic", "Ctrl+I", go((c) => c.toggleItalic()), "italic"),
+    ...(doc ? [it("underline", "Underline", "Ctrl+U", go((c) => c.toggleUnderline()), "underline")] : []),
+    it("strike", "Strikethrough", "Ctrl+Shift+S", go((c) => c.toggleStrike()), "strike"),
+    ...(doc ? [it("highlight", "Highlight", "", go((c) => c.toggleHighlight({ color: "#ffe36b" })), "highlight")] : []),
+    it("code", "Code", "", go((c) => c.toggleCode()), "code"),
+    it("link", "Link…", "", changeLink, "link"),
+    "-",
+    it("unformat", "Clear formatting", "", go((c) => c.unsetAllMarks())),
+  ] }];
+}
+// paste what the browser lets a page read: a rich note takes the formatting (the note's own rules keep only what it can hold)
+async function pasteHere(plain = false) {
+  const ed = editor.value; if (!ed || props.readonly || props.viewing) return false;
+  try {
+    if (!plain && navigator.clipboard.read) {
+      for (const item of await navigator.clipboard.read()) if (item.types.includes("text/html")) { const html = await (await item.getType("text/html")).text(); ed.chain().focus().insertContent(html).run(); return true; }
+    }
+    const t = await navigator.clipboard.readText(); if (t) ed.chain().focus().insertContent(t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/\n/g, "<br>")).run();
+    return true;
+  } catch { return false; }
+}
+const selectAll = () => editor.value?.chain().focus().selectAll().run();
+const history = (redo) => (redo ? editor.value?.commands.redo() : editor.value?.commands.undo());
+const focusKeep = () => editor.value?.commands.focus();
+defineExpose({ focus, find, findStep, replaceOne, replaceEvery, findInfo, textItems, pasteHere, selectAll, focusKeep, history });
 </script>
 
 <template>

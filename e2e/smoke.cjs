@@ -83,7 +83,8 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   check("a note dragged from the list onto All notes leaves its folder", (await d.locator(".n-list .n-item", { hasText: "Shopping list" }).count()) === 0);
   // a double-click on the sidebar's empty space makes a folder
   const navBox = await d.locator(".n-nav").boundingBox();
-  await d.mouse.dblclick(navBox.x + navBox.width / 2, navBox.y + navBox.height - 90); await d.waitForTimeout(300);
+  const foot = await d.locator(".n-nav .nb-navend").boundingBox().catch(() => null); // above the foot (Files, Recently deleted, Settings)
+  await d.mouse.dblclick(navBox.x + navBox.width / 2, (foot ? foot.y : navBox.y + navBox.height) - 40); await d.waitForTimeout(300);
   check("a double-click on empty sidebar space asks for a folder name", await d.locator(".ask-catch input").isVisible());
   await d.keyboard.press("Escape"); await d.waitForTimeout(200);
   await d.locator(".n-nav .n-box", { hasText: "All notes" }).click(); await d.waitForTimeout(400);

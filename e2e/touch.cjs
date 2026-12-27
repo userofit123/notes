@@ -135,6 +135,15 @@ async function seed() {
     const where = await p.evaluate(() => { const cut = (e) => !e || e.scrollWidth > e.clientWidth + 1; const f = document.querySelector(".nb-nwhere-f"), s = document.querySelector(".nb-nwhere-s"); return { folder: f?.textContent, when: s?.textContent, cut: cut(f) || cut(s) }; });
     check(`${tag}: the note bar shows its folder and edit time whole`, !where.cut, where);
     await shot(p, `touch-${tag}-notebar`);
+    // a long press on an empty place opens the app's menu (a row keeps its own)
+    await p.goBack().catch(() => {}); await sleep(700);
+    const lh = await p.locator(".n-lhead").boundingBox();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: lh.x + lh.width * 0.55, y: lh.y + lh.height / 2 }] }); await sleep(750);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(400);
+    const held = (await p.locator(".ctx [role^=menuitem]").allInnerTexts()).map((t) => t.split("\n")[0]);
+    check(`${tag}: a long press on an empty place opens the app's menu`, held.includes("New note") && held.includes("Settings"), held);
+    await p.keyboard.press("Escape"); await sleep(400);
+    await p.locator(".n-list .n-item", { hasText: "Insurance" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
     // the outline: no button on a note without headings; on one with headings, a list from the note's bar that jumps
     check(`${tag}: no outline button on a note without headings`, (await p.locator(".n-rbar .nb-olbtn").count()) === 0);
     await p.goBack().catch(() => {}); await sleep(700);
@@ -258,6 +267,72 @@ async function seed() {
       await p.locator(".n-rbar .nb-olbtn").click({ timeout: 3000 }).catch(() => {}); await sleep(400);
       check(`${w}: a narrow note opens the outline as a list`, (await p.locator(".menu-catch [role=menuitem]").count()) === 5);
       await p.keyboard.press("Escape"); await sleep(300);
+    }
+    // ---- Round A, once on a computer ----
+    if (w === 1440) {
+      const menuRows = async () => (await p.locator(".ctx [role^=menuitem]").allInnerTexts()).map((t) => t.split("\n")[0]);
+      const esc = async () => { await p.keyboard.press("Escape"); await sleep(250); };
+      // Ctrl+O: go to a note by its name
+      await p.keyboard.press("Control+o"); await sleep(300); await p.keyboard.type("Note 1", { delay: 20 }); await sleep(200);
+      const first = await p.locator(".pal-i").first().innerText().catch(() => "");
+      await p.keyboard.press("Enter"); await sleep(800);
+      check(`${w}: Ctrl+O opens a note by its name`, /^Note 1/.test(first) && (await p.locator(".nb-title").inputValue()).startsWith("Note 1"), first);
+      // Ctrl+P: an action by its name; Today's note twice is still one note
+      await p.keyboard.press("Control+p"); await sleep(300); await p.keyboard.type("today", { delay: 20 }); await sleep(200); await p.keyboard.press("Enter"); await sleep(900);
+      const today = new Date(); const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      await p.keyboard.press("Control+Shift+D"); await sleep(900);
+      const dailies = /Daily/.test(await p.locator(".nb-here").innerText()) ? await p.locator(".n-list .n-item").count() : -1;
+      check(`${w}: Ctrl+P runs Today's note, and today's note stays one note`, (await p.locator(".nb-title").inputValue()) === ymd && dailies === 1, { title: await p.locator(".nb-title").inputValue(), dailies });
+      // "/" menu, a checklist, a code block with colours, and right-to-left paragraphs, in a new rich note
+      await p.locator(".nb-top [aria-label='New note']").first().click().catch(() => {}); await sleep(900);
+      await p.locator(".nb-title").fill("Round A test"); await p.locator(".nb-body").click(); await sleep(200);
+      await p.keyboard.type("/check", { delay: 25 }); await sleep(300);
+      const slash = await p.locator(".nb-slash-i").allInnerTexts();
+      await p.keyboard.press("Enter"); for (const x of ["Milk", "Bread"]) { await p.keyboard.type(x); await p.keyboard.press("Enter"); } await p.keyboard.press("Enter");
+      check(`${w}: "/" opens the list of blocks and adds a checklist`, slash.includes("Checklist") && (await p.locator(".nb-body ul[data-type=taskList] > li").count()) >= 2, slash);
+      await p.keyboard.type("/code", { delay: 25 }); await sleep(250); await p.keyboard.press("Enter"); await p.keyboard.type("const total = 1 + 2; // sum"); await sleep(300);
+      await p.locator(".nb-code-lang").selectOption("javascript").catch(() => {}); await sleep(400);
+      check(`${w}: a code block has colours, a language list and Copy`, (await p.locator(".nb-code [class^=hljs-]").count()) > 0 && (await p.locator(".nb-code-lang").count()) === 1 && (await p.locator(".nb-code-copy").count()) === 1);
+      await p.keyboard.press("ArrowDown"); await p.keyboard.press("End"); await p.keyboard.press("Enter");
+      await p.keyboard.type("نص تجريبي للاتجاه"); await p.keyboard.press("Enter"); await p.keyboard.type("A line read left to right"); await sleep(300);
+      const dirs = await p.evaluate(() => [...document.querySelectorAll(".nb-body > p")].slice(-2).map((e) => getComputedStyle(e).direction));
+      check(`${w}: each paragraph reads its own way (right to left, then left to right)`, dirs[0] === "rtl" && dirs[1] === "ltr", dirs);
+      await p.keyboard.press("Control+Shift+X"); await sleep(200);
+      check(`${w}: Ctrl+Shift+X sets a paragraph's direction by hand`, ["rtl", "ltr"].includes(await p.locator(".nb-body > p").last().getAttribute("dir")));
+      // right-click: the note's menu with the text part; the app's menu where nothing else has one; a row's own
+      const bb = await p.locator(".nb-body > p").last().boundingBox();
+      await p.mouse.click(bb.x + 10, bb.y + bb.height / 2, { button: "right" }); await sleep(350);
+      const noteRows = await menuRows(); await esc();
+      check(`${w}: right-click in a note: Paste, Select all, then the note's actions`, noteRows.includes("Paste") && noteRows.includes("Copy note") && noteRows.includes("Delete note"), noteRows);
+      const top = await p.locator(".nb-top").boundingBox();
+      await p.mouse.click(top.x + top.width * 0.72, top.y + top.height / 2, { button: "right" }); await sleep(350);
+      const appRows = await menuRows(); await esc();
+      check(`${w}: right-click on an empty place opens the app's menu`, appRows.some((r) => r.startsWith("New note")) && appRows.includes("Settings"), appRows);
+      const browserMenu = await p.evaluate(() => { let shown = true; const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }); document.querySelector(".nb-top").dispatchEvent(e); shown = !e.defaultPrevented; return shown; }); await esc();
+      check(`${w}: the browser's own menu never shows`, !browserMenu);
+      await p.locator(".n-list .n-item").first().focus(); await p.keyboard.press("Shift+F10"); await sleep(350);
+      const kbRows = await menuRows(); await esc();
+      check(`${w}: Shift+F10 opens the focused row's menu`, kbRows.includes("Details"), kbRows);
+      // find and replace, and Ctrl+Z after Replace all
+      await p.getByText("All notes", { exact: true }).first().click(); await sleep(600);
+      await p.locator(".n-list .n-item", { hasText: "Long note" }).first().click(); await sleep(800);
+      await p.keyboard.press("Control+h"); await sleep(300); await p.keyboard.type("Line 7", { delay: 20 }); await sleep(300);
+      const found = await p.locator(".nb-find-n").innerText();
+      await p.locator(".nb-findbar input[aria-label='Replace with']").fill("Row 7"); await p.locator(".nb-findbar button", { hasText: "All" }).click(); await sleep(400);
+      const replaced = await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("Row 70"));
+      await p.keyboard.press("Control+z"); await sleep(400);
+      const undone = await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("Line 70") && !document.querySelector(".nb-body").textContent.includes("Row 7"));
+      check(`${w}: find, Replace all, and Ctrl+Z takes it back`, found === "1 of 11" && replaced && undone, { found, replaced, undone });
+      await p.keyboard.press("Escape"); await sleep(300);
+      // Recently deleted: delete a note, put it back
+      await p.locator(".n-list .n-item", { hasText: "Note 30" }).first().click({ button: "right" }); await sleep(300);
+      await p.locator(".ctx [role=menuitem]", { hasText: "Delete note" }).first().click(); await sleep(600);
+      if (await p.locator(".ask-catch button", { hasText: /Delete/ }).count()) { await p.locator(".ask-catch button", { hasText: /Delete/ }).first().click(); await sleep(600); }
+      await p.locator("button", { hasText: "Recently deleted" }).first().click(); await sleep(600);
+      const inTrash = await p.locator(".rd-row", { hasText: "Note 30" }).count();
+      await p.locator(".rd-row", { hasText: "Note 30" }).first().locator("button", { hasText: "Put back" }).click().catch(() => {}); await sleep(700);
+      await p.keyboard.press("Escape"); await sleep(400);
+      check(`${w}: a deleted note waits in Recently deleted and comes back`, inTrash > 0 && (await p.locator(".n-list .n-item", { hasText: "Note 30" }).count()) > 0, { inTrash });
     }
     await shot(p, `touch-desk-${w}`);
     await c.close();

@@ -9,7 +9,8 @@ import { lazy } from "../../core/stale.js";
 import { useBack } from "../../core/back.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { ask, askText, askChoice } from "../../core/ask.js";
-import { longPress, openMenu, groups, menu } from "../../core/menu.js";
+import { longPress, openMenu, groups, menu, justOpened } from "../../core/menu.js";
+import { haptic } from "../../core/haptic.js";
 import { forApp } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
 import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
@@ -977,7 +978,8 @@ function remove(n) {
 }
 const move = (n, folder) => editNote(n.id, { folder }, { touch: false });
 // The note's ⋮, in groups: where it lives, what's kept and locked, opening, sharing, its kind, and Delete last.
-const noteMenu = (e, n, opts) => { const inBar = !!e?.currentTarget?.closest?.(".n-rbar"); return openMenu(e, groups(
+const noteMenu = (e, n, opts) => openMenu(e, noteItems(n, !!e?.currentTarget?.closest?.(".n-rbar")), opts);
+const noteItems = (n, inBar) => groups(
   [null, [{ label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
@@ -1035,7 +1037,7 @@ const noteMenu = (e, n, opts) => { const inBar = !!e?.currentTarget?.closest?.("
     { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
   ].filter(Boolean) }]],
   [null, [{ label: "Delete note", icon: "trash", danger: true, run: () => remove(n) }]],
-), opts); };
+); 
 let wanted = false; // Enter in the title before the editor was there
 // The title wraps over several lines but is one line of text: Enter goes on to the note, pasted line breaks become spaces.
 function titleKey(e) { if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); toBody(); } }
@@ -1175,9 +1177,20 @@ function onReplace(r, all = false) {
     let text = ta.value;
     if (all) for (const i of [...f.list].reverse()) text = text.slice(0, i) + r + text.slice(i + f.q.length);
     else { const i = f.list[f.at]; text = text.slice(0, i) + r + text.slice(i + f.q.length); }
-    ta.value = text; editNote(note.value.id, { body: text });
+    // as typing would (one step the note's own Undo takes back), then back to the find bar
+    const back = document.activeElement; ta.focus({ preventScroll: true }); ta.select();
+    if (!document.execCommand("insertText", false, text)) ta.value = text;
+    editNote(note.value.id, { body: ta.value }); back?.focus?.({ preventScroll: true });
     const keep = f.at; onFind(f.q, { caseSensitive: f.cs }); taFind.value.at = Math.min(keep, Math.max(0, taFind.value.list.length - 1));
   } else if (all) editor.value?.replaceEvery(r); else editor.value?.replaceOne(r);
+}
+// Ctrl+Z in the find bar right after a Replace: the note takes it back
+function onFindUndo(redo) {
+  const back = document.activeElement;
+  if (note.value?.type === "plain" && !preview.value) { const ta = area.value; if (!ta) return; ta.focus({ preventScroll: true }); document.execCommand(redo ? "redo" : "undo"); editNote(note.value.id, { body: ta.value }); }
+  else editor.value?.history(redo);
+  back?.focus?.({ preventScroll: true });
+  const f = taFind.value; if (f.q) onFind(f.q, { caseSensitive: f.cs });
 }
 function closeFind() { findOpen.value = false; findStart.value = ""; editor.value?.find(""); taFind.value = { q: "", cs: false, list: [], at: 0 }; }
 watch(() => note.value?.id, () => { if (findOpen.value) closeFind(); });
@@ -1468,6 +1481,122 @@ watch(dqAt, async () => { await nextTick(); document.querySelector(".nb-sres .on
 const lately = computed(() => [...visible.value].filter((n) => !shut(n)).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, 5));
 const refreshing = computed(() => pull.value.held);
 // Ctrl+K (or /) finds, Ctrl+\ shows or hides the folders: anywhere in the window, unless a dialog or menu is in front
+// ---- (R) Right-click everywhere: the menu of what's under the pointer, or of the nearest thing around it that has one,
+// up to the app's own. A row, a tile, a folder, a tab opens its own (their @contextmenu); everything else comes here.
+// In the note, its menu, with a text part first where you can type: on the computer app the spelling suggestions,
+// then Cut, Copy, Paste, Select all and, for a selection, Format. The browser's own menu never shows (in a browser,
+// Shift with the right-click still opens it, for its spelling suggestions). A phone: a long press on an empty place
+// opens the same menus; a long press on text keeps the phone's own selection. The keyboard: Shift+F10 or the Menu key.
+const appItems = () => {
+  const here = inFolder.value && folderOf(inFolder.value);
+  return groups(
+    [null, [{ label: here ? `New note in “${here.name}”` : "New note", icon: "plus", run: () => add() },
+      (!inFolder.value || canHold(inFolder.value)) && { label: here ? `New folder in “${here.name}”` : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
+      { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() }]],
+    [null, [{ label: "Search", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? (topSearchEl.value?.focus(), topSearchEl.value?.select()) : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
+      desk.value && { label: "Go to a note…", icon: "command", hint: `${MOD}+O`, run: () => (palette.value = "notes") },
+      desk.value && { label: "All actions…", icon: "command", hint: `${MOD}+P`, run: () => (palette.value = "commands") }]],
+    [null, desk.value && [{ label: "View", icon: "panels", items: [["tree", "Tree"], ["panel", "Panels"], ["browse", "Explorer"]].map(([v, l]) => ({ label: l, icon: view.value === v ? "check" : "blank", run: () => switchDesk(v) })) },
+      !overlay.value && { label: sideHidden.value ? "Show the sidebar" : "Hide the sidebar", icon: "sidebar", hint: `${MOD}+\\`, run: () => toggleSide() }]],
+    [null, [{ label: "Recently deleted", icon: "trash", run: () => (trashOpen.value = true) },
+      { label: "Files", icon: "linkfile", run: () => (browsing.value = true) },
+      { label: "Settings", icon: "settings", hint: desk.value ? `${MOD}+,` : undefined, run: () => emit("settings") }]],
+  ).filter(Boolean);
+};
+const fieldOf = (el) => el?.closest?.("textarea, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]), [contenteditable=true]");
+// what was selected where the menu was opened, to act on once a row is chosen (the menu takes the focus a moment)
+function textPart(el, spell) {
+  const field = fieldOf(el), inEditor = !!field?.closest?.(".nb-body"), ed = inEditor ? editor.value : null;
+  const isText = field && !field.readOnly && field.getAttribute?.("contenteditable") !== "false" && !(inEditor && (viewing.value || note.value?.readonly));
+  const sel = field && "selectionStart" in field ? [field.selectionStart, field.selectionEnd] : null;
+  const back = () => { if (ed) ed.focusKeep(); else if (field) { field.focus({ preventScroll: true }); if (sel) field.setSelectionRange(...sel); } };
+  const picked = field && sel ? sel[1] > sel[0] : !!getSelection()?.toString();
+  const app = window.notesApp?.edit;
+  const act = (a) => () => { back(); if (app) app(a); else document.execCommand(a); };
+  const out = [];
+  if (spell?.misspelledWord) {
+    for (const w of (spell.dictionarySuggestions ?? []).slice(0, 5)) out.push({ label: w, icon: "check", run: () => { back(); app("replace", w); } });
+    if (!spell.dictionarySuggestions?.length) out.push({ note: "No spelling suggestions" });
+    out.push({ label: "Add to dictionary", icon: "plus", run: () => app("addWord", spell.misspelledWord) }, "-");
+  }
+  if (isText) {
+    if (picked) out.push({ label: "Cut", icon: "cut", hint: `${MOD}+X`, run: act("cut") }, { label: "Copy", icon: "copy", hint: `${MOD}+C`, run: act("copy") });
+    out.push({ label: "Paste", icon: "paste", hint: `${MOD}+V`, run: async () => { back(); if (app) app("paste"); else if (ed) { if (!(await ed.pasteHere())) toast("Press " + MOD + "+V to paste", { message: "This browser lets only the keyboard paste here.", key: "paste" }); } else { try { const t = await navigator.clipboard.readText(); field.setRangeText(t, field.selectionStart, field.selectionEnd, "end"); field.dispatchEvent(new Event("input", { bubbles: true })); } catch { toast("Press " + MOD + "+V to paste", { message: "This browser lets only the keyboard paste here.", key: "paste" }); } } } },
+      { label: "Select all", icon: "selectall", hint: `${MOD}+A`, run: () => { back(); if (ed) ed.selectAll(); else field.select(); } });
+    if (ed && picked) out.push(...ed.textItems());
+  } else if (picked) out.push({ label: "Copy", icon: "copy", hint: `${MOD}+C`, run: act("copy") });
+  if (!app && isText && desk.value && field.closest(".n-read")) out.push({ note: "Spelling: Shift + right-click" });
+  return out;
+}
+// the nearest place under the pointer that has a menu, and its rows
+function zoneItems(el) {
+  const inNote = el.closest?.(".n-read");
+  if (inNote && note.value) {
+    const n = note.value, top = [
+      !source.value && !shut(n) && { label: viewing.value ? "Edit" : "View", icon: viewing.value ? "edit" : "eye", hint: desk.value ? `${MOD}+E` : undefined, run: () => setViewing(!viewing.value) },
+      heads.value.length && !shut(n) && desk.value && outlineRoom.value && { label: showOutline.value ? "Hide the outline" : "Show the outline", icon: "toc", hint: `${MOD}+Shift+O`, run: () => setOutline(!outlineOn.value) },
+      !shut(n) && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
+    ].filter(Boolean);
+    // short enough to open by the pointer: the note's everyday actions, the rest under "More for this note"
+    const all = noteItems(n, true), pick = (l) => all.find((x) => x?.label === l);
+    const rest = all.filter((x) => x && x !== "-" && !x.head && !["Details", "Copy note", "Find in note", "Delete note", "Move to", "Pin to the top", "Unpin"].includes(x.label));
+    return groups(
+      [null, top],
+      [null, [pick("Find in note"), pick("Details"), pick("Copy note"), pick("Pin to the top") ?? pick("Unpin"), pick("Move to"), rest.length && { label: "More for this note", icon: "more", items: rest }]],
+      [null, [pick("Delete note")]],
+    );
+  }
+  return appItems();
+}
+let pendingText = null;
+function openAt(e, el, spell) {
+  const t = textPart(el, spell), z = zoneItems(el);
+  const items = t.length ? [...t, "-", ...z] : z;
+  openMenu({ type: "contextmenu", clientX: e.clientX, clientY: e.clientY, kb: e.kb, at: e.at, preventDefault() {}, stopPropagation() {} }, items);
+}
+function anyMenu(e) {
+  if (e.defaultPrevented || !root.value?.contains(e.target) || e.target.closest?.(".menu-catch, .set-catch, .ask-catch")) return;
+  if (e.shiftKey && !window.notesApp && fieldOf(e.target)) return; // a browser's own menu, for its spelling suggestions
+  // the computer app: in text, wait a moment for the app's spelling suggestions for the word under the pointer
+  if (window.notesApp?.ctxOn && fieldOf(e.target)) {
+    const t = e.target, at = { clientX: e.clientX, clientY: e.clientY, kb: e.kb, at: e.at };
+    pendingText = { t, at, timer: setTimeout(() => { const p = pendingText; pendingText = null; if (p) openAt(p.at, p.t); }, 250) };
+    return; // the app sends what it found (onSpell)
+  }
+  e.preventDefault();
+  openAt(e, e.target);
+}
+function onSpell(spell) { const p = pendingText; if (!p) return; clearTimeout(p.timer); pendingText = null; openAt(p.at, p.t, spell); }
+// Shift+F10 and the Menu key: the focused thing's menu, by it (or by the cursor in text)
+function menuKey(e) {
+  if (!((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") || !root.value?.contains(document.activeElement)) return;
+  e.preventDefault();
+  const el = document.activeElement; let r = el.getBoundingClientRect();
+  const s = getSelection(); if (fieldOf(el) && s.rangeCount) { const c = s.getRangeAt(0).getClientRects()[0]; if (c) r = c; }
+  const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: Math.round(r.left + 8), clientY: Math.round(r.bottom) });
+  ev.kb = true; ev.at = { left: r.left, right: r.left + 8, width: 0, top: r.top, bottom: r.bottom, height: r.height };
+  el.dispatchEvent(ev);
+}
+// a phone: a long press on an empty place (not on text, not on a row or tile, which have their own)
+let holdT = 0, holdAt = null;
+function holdStart(e) {
+  clearTimeout(holdT); holdAt = null;
+  if (!phone.value || e.touches.length !== 1) return;
+  const t = e.target; if (fieldOf(t) || t.closest?.(".nb-body, .n-read, .nb-plain, .menu-catch, .set-catch, .ask-catch, a, input, textarea, select")) return;
+  const p = e.touches[0]; holdAt = [p.clientX, p.clientY];
+  holdT = setTimeout(() => { if (menu.open || justOpened()) return; holdAt = null; haptic(); openAt({ clientX: p.clientX, clientY: p.clientY }, t); }, 560);
+}
+const holdMove = (e) => { if (holdAt && Math.hypot(e.touches[0].clientX - holdAt[0], e.touches[0].clientY - holdAt[1]) > 10) clearTimeout(holdT); };
+const holdEnd = () => clearTimeout(holdT);
+onMounted(() => {
+  addEventListener("contextmenu", anyMenu); addEventListener("keydown", menuKey, true);
+  addEventListener("touchstart", holdStart, { passive: true }); addEventListener("touchmove", holdMove, { passive: true }); addEventListener("touchend", holdEnd); addEventListener("touchcancel", holdEnd);
+  window.notesApp?.ctxOn?.(onSpell);
+});
+onUnmounted(() => {
+  removeEventListener("contextmenu", anyMenu); removeEventListener("keydown", menuKey, true);
+  removeEventListener("touchstart", holdStart); removeEventListener("touchmove", holdMove); removeEventListener("touchend", holdEnd); removeEventListener("touchcancel", holdEnd);
+});
 function deskKeys(e) {
   if (e.key === "Escape" && desk.value && detailsPanel.value && !e.ctrlKey && !e.metaKey && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-detpop") && !e.target?.closest?.(".nb-topfind")) { setDetailsPanel(false); return; }
   if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && !/^[CcOoDd]$/.test(e.key)) || !root.value?.offsetParent) return;
@@ -1767,7 +1896,7 @@ function onKey(e) {
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
         <FindBar v-if="findOpen && !shut(note)" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
-                 @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" />
+                 @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" @undo="onFindUndo" />
         <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
           <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
             <p class="nb-outline-h">Outline</p>
