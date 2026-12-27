@@ -270,6 +270,14 @@ const flush = () => { if (timer) send(); };
 // (reviewer) a click in the empty space under the last line puts the cursor at the end of the note, as people expect
 function belowEnd(e) {
   const ed = editor.value; if (!ed || props.readonly || props.viewing || e.button !== 0) return;
+  // an empty line (like the one under a checklist): the browser places no cursor in it by itself, so put it there
+  const empty = e.target.closest?.("p.is-empty, p:empty, h1:empty, h2:empty, h3:empty");
+  if (empty && ed.view.dom.contains(empty)) {
+    e.preventDefault(); touched = true;
+    const pos = ed.view.posAtDOM(empty, 0);
+    ed.chain().focus().setTextSelection(pos).run();
+    return;
+  }
   const last = ed.view.dom.lastElementChild; if (!last || e.clientY <= last.getBoundingClientRect().bottom) return;
   e.preventDefault(); touched = true; ed.commands.focus("end");
 }
