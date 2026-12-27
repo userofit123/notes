@@ -100,7 +100,7 @@ const SLASH = [
   { k: "h1", label: "Heading 1", icon: "h1", also: "title big", run: (c) => c.setNode("heading", { level: 1 }).run() },
   { k: "h2", label: "Heading 2", icon: "h2", also: "subtitle", run: (c) => c.setNode("heading", { level: 2 }).run() },
   { k: "h3", label: "Heading 3", icon: "h3", also: "small", run: (c) => c.setNode("heading", { level: 3 }).run() },
-  { k: "p", label: "Text", icon: "font", also: "paragraph plain", run: (c) => c.setParagraph().run() },
+  { k: "p", label: "Text", icon: "typeface", also: "paragraph plain", run: (c) => c.setParagraph().run() },
   { k: "ul", label: "Bulleted list", icon: "list", also: "bullets", run: (c) => c.toggleBulletList().run() },
   { k: "ol", label: "Numbered list", icon: "listnum", also: "numbers ordered", run: (c) => c.toggleOrderedList().run() },
   { k: "task", label: "Checklist", icon: "checklist", also: "todo tasks checkbox", run: (c) => c.toggleTaskList().run() },
@@ -315,7 +315,7 @@ const styleItems = () => [
 ];
 const styleMenu = (e) => pick(e, styleItems());
 const fontNow = () => Object.entries(FONTS).find(([, v]) => v && ed()?.getAttributes("textStyle").fontFamily === v)?.[0] ?? "Default";
-const fontItems = () => Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: "font", checked: fontNow() === n, run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) }));
+const fontItems = () => Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: "typeface", checked: fontNow() === n, run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) }));
 const fontMenu = (e) => pick(e, fontItems());
 const sizeNow = () => (ed()?.getAttributes("textStyle").fontSize ?? "").replace("px", "") || "Size";
 const sizeItems = () => [{ label: "Default size", icon: "textsize", checked: sizeNow() === "Size", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: null, checked: ed()?.getAttributes("textStyle").fontSize === z, run: go((c) => c.setFontSize(z)) }))];
@@ -452,7 +452,7 @@ const lookMenu = (e) => pick(e, groups(
     { label: "Align", seg: ALIGNS.map(([a, l]) => ({ label: { left: "Left", center: "Centre", right: "Right", justify: "Full" }[a], on: alignSet() === a, run: go((c) => c.setTextAlign(a)) })) },
   ]],
   ["Text", [
-    { label: `Font: ${fontNow()}`, icon: "font", items: Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: fontNow() === n ? "check" : "blank", run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) })) },
+    { label: `Font: ${fontNow()}`, icon: "typeface", items: Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: fontNow() === n ? "check" : "blank", run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) })) },
     { label: `Size: ${sizeNow() === "Size" ? "Default" : sizeNow()}`, icon: "textsize", items: [{ label: "Default size", icon: sizeNow() === "Size" ? "check" : "blank", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: ed()?.getAttributes("textStyle").fontSize === z ? "check" : "blank", run: go((c) => c.setFontSize(z)) }))] },
     { label: "Colour", icon: "textcolor", items: [{ label: "Default colour", icon: "close", run: go((c) => c.unsetColor()) }, ...Object.entries(COLORS).map(([n, v]) => ({ label: n, swatch: v, run: go((c) => c.setColor(v)) }))] },
     { label: "Highlight", icon: "highlight", items: [{ label: "No highlight", icon: "close", run: go((c) => c.unsetHighlight()) }, ...Object.entries(MARKS).map(([n, v]) => ({ label: n, swatch: v, run: go((c) => c.setHighlight({ color: v })) }))] },
@@ -481,7 +481,7 @@ const insertMenu = (e) => pick(e, groups(
   ]],
 ));
 const PHONE_TOOLS = doc ? [[
-  { menu: lookMenu, name: "Text look: style, font, size, colour", icon: "font" },
+  { menu: lookMenu, name: "Text look: style, font, size, colour", icon: "typeface" },
   ["bold", "Bold", "", go((c) => c.toggleBold()), "bold"],
   ["italic", "Italic", "", go((c) => c.toggleItalic()), "italic"],
   ["underline", "Underline", "", go((c) => c.toggleUnderline()), "underline"],
@@ -506,7 +506,7 @@ const replaceEvery = (t) => (!props.readonly && !props.viewing ? editor.value?.c
 function textItems() {
   const ed = editor.value; if (!ed || props.readonly || props.viewing || ed.state.selection.empty) return [];
   const it = (icon, label, keys, run, mark) => ({ label, icon, hint: keys ? key(keys) : undefined, checked: mark ? ed.isActive(mark) : undefined, run });
-  return [{ label: "Format", icon: "font", items: [
+  return [{ label: "Format", icon: "typeface", items: [
     it("bold", "Bold", "Ctrl+B", go((c) => c.toggleBold()), "bold"),
     it("italic", "Italic", "Ctrl+I", go((c) => c.toggleItalic()), "italic"),
     ...(doc ? [it("underline", "Underline", "Ctrl+U", go((c) => c.toggleUnderline()), "underline")] : []),

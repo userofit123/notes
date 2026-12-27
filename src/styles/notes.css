@@ -1215,8 +1215,7 @@ html.phone .nb-slash-i { height: 44px; }
    readable over anything behind; with the other surfaces it takes the app's own frost. A layer of its own while it
    slides (will-change), so the blur doesn't redraw the page under it on every frame. */
 .nb .n-nav.nb-drawer { background: var(--app-bg); -webkit-backdrop-filter: var(--app-fx); backdrop-filter: var(--app-fx); will-change: translate; }
-html[data-surf="glass"] .nb .n-nav.nb-drawer { background: color-mix(in srgb, var(--bg) calc(max(var(--gop, .7), .66) * 100%), transparent);
-  -webkit-backdrop-filter: blur(var(--gbl, 24px)) saturate(1.5); backdrop-filter: blur(var(--gbl, 24px)) saturate(1.5); }
+html[data-surf="glass"] .nb .n-nav.nb-drawer { background: var(--frost-bg); -webkit-backdrop-filter: var(--frost-fx); backdrop-filter: var(--frost-fx); }
 @media (prefers-reduced-transparency: reduce) { .nb .n-nav.nb-drawer, html[data-surf="glass"] .nb .n-nav.nb-drawer { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 /* (R) "Top bar and mobile top status bar should be the same background and frosty": on a phone the page runs up under
    the status bar, and each pane's top bar (the list's heading, the note's bar) grows up by the status bar's height,
@@ -1289,3 +1288,15 @@ html.phone .nb.stack .nb-findbar { top: calc(var(--nb-bar) + var(--st, 0px)); }
 /* a phone: a notice (like Undo) steps back while a sheet is up, so it never lies over the sheet's rows */
 html.phone .toasts { transition: opacity var(--dur-2) var(--ease-out); }
 html.phone:has(.set-catch, .nb-detpop.sheet) .toasts { opacity: 0; pointer-events: none; }
+
+/* (coordinator) the phone's bars (the list's heading and the note's bar, which run up under the clock) and its sidebar are
+   frosted for real: what scrolls under them shows through as soft, blurred shapes. With the Glass surface they follow
+   its See-through and Blur sliders, kept between 30% and 80% solid and at least 8px of blur, so their words stay
+   readable; with the other surfaces, the app's own frost. A web view that can't blur gets a near-solid bar instead. */
+:root { --frost-bg: color-mix(in srgb, var(--bg) 62%, transparent); --frost-fx: blur(18px) saturate(1.6); }
+html[data-surf="glass"] { --frost-bg: color-mix(in srgb, var(--bg) calc(clamp(.3, var(--gop, .45) - .1, .8) * 100%), transparent); --frost-fx: blur(max(8px, var(--gbl, 12px) - 2px)) saturate(1.7); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root, html[data-surf="glass"] { --frost-bg: color-mix(in srgb, var(--bg) 94%, transparent); } }
+@media (prefers-reduced-transparency: reduce) { :root, html[data-surf="glass"] { --frost-bg: var(--bg); --frost-fx: none; } }
+html.phone .nb.stack :is(.n-lhead, .n-rbar) { background: var(--frost-bg); -webkit-backdrop-filter: var(--frost-fx); backdrop-filter: var(--frost-fx); }
+html.phone .nb.stack .n-rbar::before { display: none; }
+.nb .n-nav.nb-drawer { background: var(--frost-bg); -webkit-backdrop-filter: var(--frost-fx); backdrop-filter: var(--frost-fx); }
