@@ -265,7 +265,7 @@ const fontNow = () => Object.entries(FONTS).find(([, v]) => v && ed()?.getAttrib
 const fontItems = () => Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: "font", checked: fontNow() === n, run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) }));
 const fontMenu = (e) => pick(e, fontItems());
 const sizeNow = () => (ed()?.getAttributes("textStyle").fontSize ?? "").replace("px", "") || "Size";
-const sizeItems = () => [{ label: "Default size", icon: "font", checked: sizeNow() === "Size", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: null, checked: ed()?.getAttributes("textStyle").fontSize === z, run: go((c) => c.setFontSize(z)) }))];
+const sizeItems = () => [{ label: "Default size", icon: "textsize", checked: sizeNow() === "Size", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: null, checked: ed()?.getAttributes("textStyle").fontSize === z, run: go((c) => c.setFontSize(z)) }))];
 const sizeMenu = (e) => pick(e, sizeItems());
 const colorNow = () => ed()?.getAttributes("textStyle").color ?? null;
 const colorItems = () => [{ label: "Default colour", icon: "close", run: go((c) => c.unsetColor()) }, ...Object.entries(COLORS).map(([n, v]) => ({ label: n, swatch: v, checked: colorNow() === v, run: go((c) => c.setColor(v)) }))];
@@ -400,7 +400,7 @@ const lookMenu = (e) => pick(e, groups(
   ]],
   ["Text", [
     { label: `Font: ${fontNow()}`, icon: "font", items: Object.entries(FONTS).map(([n, v]) => ({ label: n, icon: fontNow() === n ? "check" : "blank", run: go((c) => (v ? c.setFontFamily(v) : c.unsetFontFamily())) })) },
-    { label: `Size: ${sizeNow() === "Size" ? "Default" : sizeNow()}`, icon: "font", items: [{ label: "Default size", icon: sizeNow() === "Size" ? "check" : "blank", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: ed()?.getAttributes("textStyle").fontSize === z ? "check" : "blank", run: go((c) => c.setFontSize(z)) }))] },
+    { label: `Size: ${sizeNow() === "Size" ? "Default" : sizeNow()}`, icon: "textsize", items: [{ label: "Default size", icon: sizeNow() === "Size" ? "check" : "blank", run: go((c) => c.unsetFontSize()) }, ...SIZES.map((z) => ({ label: z.replace("px", ""), icon: ed()?.getAttributes("textStyle").fontSize === z ? "check" : "blank", run: go((c) => c.setFontSize(z)) }))] },
     { label: "Colour", icon: "textcolor", items: [{ label: "Default colour", icon: "close", run: go((c) => c.unsetColor()) }, ...Object.entries(COLORS).map(([n, v]) => ({ label: n, swatch: v, run: go((c) => c.setColor(v)) }))] },
     { label: "Highlight", icon: "highlight", items: [{ label: "No highlight", icon: "close", run: go((c) => c.unsetHighlight()) }, ...Object.entries(MARKS).map(([n, v]) => ({ label: n, swatch: v, run: go((c) => c.setHighlight({ color: v })) }))] },
   ]],

@@ -33,7 +33,10 @@ const P = {
   dirauto: "M10 4v16M14 4v16M9 4h8M10 4a4 4 0 0 0 0 8M3 17h18M5 15l-2 2 2 2M19 15l2 2-2 2",
   eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   unlock: "M6 11h12v10H6zM9 11V7.5a3 3 0 0 1 5.8-1",
-  font: "M4 20l5.5-15h1L16 20M6.2 14h7.6M17 20v-6.5M14.5 16h5",
+  // (R) "the A+ icon is messed up": the plus sat on the A's leg; now the A, with the plus clear of it at the top right
+  font: "M3 20l5.5-15h1L15 20M5.2 14.5h7.6M19 4v6M16 7h6",
+  // text size: a big A and a small one
+  textsize: "M2 20l5-14h1.2l5 14M4.2 15h7M14 20l3.5-9h1L22 20M15.3 17h5.4",
   import: "M12 3v12M7 10l5 5 5-5M4 15v4.5h16V15",
   linkfile: "M14 3H6v18h12V7zM14 3v4h4M9.5 15.5l5-5M11 10.5h3.5V14",
   h1: "M4 6v12M12 6v12M4 12h8M16.5 10.5L19 9v9",

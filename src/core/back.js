@@ -125,6 +125,23 @@ export function goBackIn(visible) {
   return true;
 }
 
+// (R) The Android Back button, handled by the app itself (androidApp.js): closes the newest step on screen at once,
+// without going through the history, so every press takes one step however deep you went (going up two folders
+// added each step back with no tap in between, and a browser skips such history entries, so Back did nothing).
+// Returns false when nothing is left to close (the app then leaves).
+export function backNow() {
+  const top = newestActive();
+  if (lock.locked) return true;
+  if (!top) return false;
+  stack.splice(stack.indexOf(top), 1);
+  takeEntry(() => stack.length);
+  top.close();
+  return true;
+}
+
+// the screen checks (e2e/touch.cjs) press the Android Back button this way
+if (typeof window !== "undefined" && /[?&]e2e\b/.test(location.search)) window.notesBack = () => backNow();
+
 export const hasBackIn = (visible) => stack.some((e) => e.visible === visible && !e.last);
 
 // The title of the pane on screen inside an app (a phone app's bar shows it instead of the app's name).

@@ -207,8 +207,11 @@
   .panes.stack :is(.m-push-fwd-enter-from, .m-push-fwd-leave-to, .m-push-back-enter-from, .m-push-back-leave-to) { transform: none; }
   .panes.stack :is(.m-push-fwd-enter-from, .m-push-back-enter-from) { opacity: 0; }
 }
-/* the pane on top is opaque while it moves, so the two never show through each other */
-.panes.stack :is(.m-push-fwd-enter-active, .m-push-fwd-leave-active, .m-push-back-enter-active, .m-push-back-leave-active):is(.n-nav, .n-list, .n-read) { background: var(--bg); }
+/* (R) "switching pages shows black background and then the atmosphere": the panes no longer paint a solid ground while
+   they move (it was the look's plain background, dark, and the wallpaper came back only when the move ended). The
+   wallpaper stays one fixed layer behind the whole app, and the pages move over it as they are: the page that leaves
+   fades out in the first half of the move, so the two never read through each other. */
+.panes.stack .m-push-fwd-leave-active, .panes.stack .m-push-back-leave-active { transition: transform var(--dur-3) var(--ease-drawer), opacity calc(var(--dur-3) * .45) var(--ease-out) !important; }
 
 /* ----- motion (tokens: --dur-*, --move, --ease-*) ----- */
 .n-items { position: relative; }

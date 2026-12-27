@@ -1210,3 +1210,55 @@ html.phone .nb-slash-i { height: 44px; }
 .nb-plain { unicode-bidi: plaintext; text-align: start; }
 .nb-body :is(p, h1, h2, h3, h4, li, blockquote, td, th)[dir="rtl"] { text-align: right; }
 .nb-body :is(p, h1, h2, h3, h4, li, blockquote, td, th)[dir="ltr"] { text-align: left; }
+/* (R) "Mobile sidebar should be frosty, not plain bg": the phone's sidebar is frosted glass over the notes. With the
+   Glass surface it follows the Blur and See-through sliders (--gbl, --gop), kept at least 66% solid so its words stay
+   readable over anything behind; with the other surfaces it takes the app's own frost. A layer of its own while it
+   slides (will-change), so the blur doesn't redraw the page under it on every frame. */
+.nb .n-nav.nb-drawer { background: var(--app-bg); -webkit-backdrop-filter: var(--app-fx); backdrop-filter: var(--app-fx); will-change: translate; }
+html[data-surf="glass"] .nb .n-nav.nb-drawer { background: color-mix(in srgb, var(--bg) calc(max(var(--gop, .7), .66) * 100%), transparent);
+  -webkit-backdrop-filter: blur(var(--gbl, 24px)) saturate(1.5); backdrop-filter: blur(var(--gbl, 24px)) saturate(1.5); }
+@media (prefers-reduced-transparency: reduce) { .nb .n-nav.nb-drawer, html[data-surf="glass"] .nb .n-nav.nb-drawer { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+/* (R) "Top bar and mobile top status bar should be the same background and frosty": on a phone the page runs up under
+   the status bar, and each pane's top bar (the list's heading, the note's bar) grows up by the status bar's height,
+   so the clock sits on the same frosted bar and the list or note scrolls under both, blurred. */
+html.phone .app { padding-top: 0; }
+html.phone .nb.stack .n-lhead { padding-top: calc(var(--st) + 0px); min-height: calc(var(--nb-bar) + var(--st)); }
+html.phone .nb.stack .n-rbar { padding-top: var(--st); height: calc(var(--nb-bar) + var(--st)); }
+html.phone .nb.stack .nb-tools:not(.docked) { top: calc(var(--nb-bar) + var(--st)); }
+/* (R) pull to refresh on an open note: the note under its bar follows the finger, the refresh mark turns under the bar */
+.nb .n-read.nb-pulling > :not(.n-rbar, .nb-pull) { transform: translateY(var(--pull-y, 0px)); }
+
+.nb .nb-pullbody.nb-pulling > :not(.n-lhead) { transform: translateY(var(--pull-y, 0px)); }
+.nb .nb-pull { z-index: 1; }
+.nb .n-lhead, .nb .n-rbar { z-index: 2; }
+/* (R) "should be flat full height": the phone's sidebar runs from the very top of the screen (under the clock) to the
+   very bottom, flush with the edge, with square corners; what's in it keeps clear of the clock and the gesture bar */
+.nb .n-nav.nb-drawer { border-radius: 0; inset-block: 0; height: 100dvh; margin: 0; }
+/* (R) "clean up the sidebar items": the phone's sidebar rows on one grid. Small side margins, the name takes the room,
+   then the same trailing column on every row: the count right-aligned at one x, and one slot after it for a folder's
+   open/close arrow (empty on rows without one, so nothing shifts). The ⋮ isn't shown on a phone: holding a folder
+   opens its menu, as does the ⋮ in the list's own bar. Rows 46px. */
+.nb .n-nav.nb-drawer { padding-inline: calc(var(--sl, 0px) + 8px) 8px; }
+.nb.stack .n-nav :is(.n-boxes > .n-box, .n-src > .n-box, .nb-fold > .n-box, .nb-fold:has(> .nb-twist) > .n-box, .nb-fold:has(> .nb-twist):has(> .n-box.on) > .n-box) { min-height: 46px; padding-inline-end: calc(var(--chev) + 4px); gap: 12px; }
+.nb.stack .n-nav .nb-fold > .n-more, .nb.stack .n-nav .n-src > .n-more { display: none !important; }
+.nb.stack .n-nav .nb-fold > .nb-twist, .nb.stack .n-nav .nb-fold:not(:has(> .n-box.on)) > .nb-twist { inset-inline-end: 2px; }
+.nb.stack .n-nav .n-box .n-count { min-width: 28px; padding-inline: 6px; margin-inline-start: auto; text-align: end; }
+.nb.stack .n-nav .n-box.on .n-count { text-align: center; }
+.nb.stack .n-nav .n-box .nb-lk { flex: none; }
+.nb .n-nav.nb-drawer { --chev: 36px; }
+/* (R) "Right side of items doesn't match spacing on left": a row's end lines up with its start. A folder row's arrow
+   sits at the row's end padding (not centred in a wide slot), so it ends where the note rows' text ends; and pressing a
+   row tints it without shrinking it, so nothing in it moves. */
+.nb .nb-subrow .n-chev { width: auto; display: grid; justify-items: end; }
+html.phone .nb :is(.n-item, .n-box, .nb-subrow, .nb-tfold, .nb-tnote):active { transform: none; }
+/* (M-42) Folder settings: a picker row keeps its arrow on the row, at the end, centred on it */
+.set .sbox > .srow.nb-pickrow { display: flex; flex-wrap: nowrap; align-items: center; }
+/* (R) "in a folder page in tile mode and can't scroll down": on a phone the page scrolls, not the tiles. The tiles were
+   their own scroll box that never overflowed (it grows with its tiles) and kept a finger's scroll to itself
+   (overscroll-behavior: contain), so nothing moved. */
+.nb.stack .nb-tiles { overflow: visible; overscroll-behavior: auto; flex: 1 0 auto; min-height: auto; }
+/* (R) "Checkbox and elements are over the top bar": the bars are their own layer above everything in the page; what
+   the note or list holds (checkboxes, pictures, tables, code, handles) is kept in its own layer under them, so nothing
+   in it can rise above a bar as it scrolls under */
+.nb .n-rbar, .nb .n-lhead { z-index: 5; }
+.nb .n-read > :not(.n-rbar, .nb-pull), .nb .nb-pullbody > :not(.n-lhead) { isolation: isolate; }

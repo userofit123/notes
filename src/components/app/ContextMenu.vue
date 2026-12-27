@@ -1,4 +1,5 @@
 <script setup>
+import { vSheet } from "../../lib/sheetSwipe.js";
 import { ref, computed, watch, nextTick } from "vue";
 import { useBack } from "../../core/back.js";
 import { menu, closeMenu, justOpened } from "../../core/menu.js";
@@ -184,31 +185,6 @@ function keys(e, inSub) {
   }
 }
 const outsideMenu = () => { if (!justOpened()) closeMenu(); };
-// Phone: the sheet follows a finger dragging it down (only from its top, or when its list is scrolled to the top),
-// and closes on a flick or past a third of its height.
-let drag = null;
-function sheetDown(e) {
-  if (!phone() || drag || (e.pointerType === "mouse")) return;
-  drag = { id: e.pointerId, y: e.clientY, t: performance.now(), dy: 0, on: false };
-}
-function sheetMove(e) {
-  if (!drag || e.pointerId !== drag.id) return;
-  const dy = e.clientY - drag.y;
-  if (!drag.on) {
-    if (dy < 8) { if (dy < -8) drag = null; return; }
-    if (el.value.scrollTop > 0) { drag = null; return; }
-    drag.on = true; el.value.classList.add("dragging"); el.value.setPointerCapture?.(e.pointerId);
-  }
-  drag.dy = Math.max(0, dy);
-  el.value.style.transform = `translateY(${drag.dy}px)`;
-}
-function sheetUp(e) {
-  if (!drag || e.pointerId !== drag.id) return;
-  const { dy, t, on } = drag; drag = null;
-  if (!on) return;
-  el.value.classList.remove("dragging"); el.value.style.transform = "";
-  if (dy > el.value.offsetHeight / 3 || dy / Math.max(1, performance.now() - t) > 0.11) closeMenu();
-}
 useBack(() => menu.open, closeMenu);
 </script>
 
@@ -216,7 +192,7 @@ useBack(() => menu.open, closeMenu);
   <Transition name="menu">
     <div v-if="menu.open" class="menu-catch" @pointerdown="downOutside = true; $event.target === $event.currentTarget && $event.button === 0 && closeMenu()" @click="clickOutside" @contextmenu.prevent="outsideMenu">
       <div ref="el" :key="menu.at" class="ctx glass-pop" :class="slide && 'ctx-slide-' + slide" :style="{ left: pos.left + 'px', top: pos.top + 'px', '--menu-origin': pos.origin }"
-           role="menu" tabindex="-1" aria-orientation="vertical" @pointerdown.stop="armed = true; sheetDown($event)" @pointermove="sheetMove" @pointerup="sheetUp" @pointercancel="sheetUp" @keydown="keys($event, false)">
+           role="menu" tabindex="-1" aria-orientation="vertical" v-sheet="{ close: closeMenu, handOff: true }" @pointerdown.stop="armed = true" @keydown="keys($event, false)">
         <template v-for="(it, n) in inPlace ? [{ label: 'Back', back: true }, '-', ...sub.items] : menu.items" :key="(inPlace ? 's' : '') + n">
           <hr v-if="it === '-'" />
           <!-- a group's heading: what the rows under it act on -->
@@ -224,7 +200,7 @@ useBack(() => menu.open, closeMenu);
           <!-- a row of choices side by side (Small · Medium · Large): one row instead of three -->
           <div v-else-if="it.seg" class="ctx-segrow" role="group" :aria-label="it.label">
             <span class="ctx-cap" aria-hidden="true">{{ it.label }}</span>
-            <div class="ctx-seg">
+            <div class="ctx-seg seg">
               <button v-for="(c, k) in it.seg" :key="k" role="menuitemradio" tabindex="-1" :aria-checked="!!c.on" :class="{ on: c.on }" @click="run(c, $event)">{{ c.label }}</button>
             </div>
           </div>

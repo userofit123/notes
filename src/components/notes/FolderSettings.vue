@@ -1,4 +1,5 @@
 <script setup>
+import { vSheet } from "../../lib/sheetSwipe.js";
 import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
@@ -50,7 +51,7 @@ const choose = (e, k) => openMenu(e, [
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop nb-fset" role="dialog" aria-modal="true" aria-labelledby="fset-t" tabindex="-1" @keydown.esc.stop="emit('close')">
+    <section ref="box" class="set glass-pop nb-fset" v-sheet="{ close: () => emit('close'), handle: '.set-head' }" role="dialog" aria-modal="true" aria-labelledby="fset-t" tabindex="-1" @keydown.esc.stop="emit('close')">
       <header class="set-head">
         <h2 id="fset-t"><Icon name="folder" :size="18" :style="Number.isInteger(own('color')) && { color: `var(--fc${own('color')})` }" />Folder settings</h2>
         <button class="ib sm" aria-label="Close folder settings" @click="emit('close')"><Icon name="close" :size="18" /></button>

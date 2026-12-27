@@ -1,4 +1,5 @@
 <script setup>
+import { vSheet } from "../../lib/sheetSwipe.js";
 import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
@@ -112,7 +113,7 @@ async function pickLink() {
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop fb" role="dialog" aria-modal="true" aria-labelledby="fb-t" tabindex="-1" @keydown.esc.stop="emit('close')">
+    <section ref="box" class="set glass-pop fb" v-sheet="{ close: () => emit('close'), handle: '.set-head' }" role="dialog" aria-modal="true" aria-labelledby="fb-t" tabindex="-1" @keydown.esc.stop="emit('close')">
       <header class="set-head">
         <h2 id="fb-t">Files</h2>
         <button class="ib sm" aria-label="Close" @click="emit('close')"><Icon name="close" :size="18" /></button>

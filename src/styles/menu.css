@@ -40,15 +40,9 @@ html.phone[dir=rtl] .ctx.ctx-slide-out > * { --ctx-from: 14px; }
    raised. Each choice gets a third (or a half) of the width, so a word like Medium never runs into its neighbour. */
 .ctx .ctx-segrow { display: grid; gap: 6px; padding: 8px 4px 6px; }
 .ctx .ctx-cap { padding-inline: 8px; color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); line-height: 1.2; }
-.ctx .ctx-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); gap: 2px; padding: 3px; border-radius: 999px;
-  background: color-mix(in srgb, var(--tx) 6%, transparent); }
-.ctx .ctx-seg button { justify-content: center; min-height: 32px; padding: 0 12px; border-radius: 999px; color: var(--tx2); font-size: var(--fs-small); font-weight: var(--fw-medium);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
-@media (hover: hover) and (pointer: fine) { .ctx .ctx-seg button:not(.on):hover { background: color-mix(in srgb, var(--tx) 7%, transparent); color: var(--tx); } }
-.ctx .ctx-seg button.on { background: color-mix(in srgb, var(--tx) 14%, transparent); color: var(--tx); }
-.ctx .ctx-seg button:active { transform: scale(.97); }
-html.phone .ctx .ctx-seg button { min-height: 38px; }
+.ctx .ctx-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; max-width: none; }
+.ctx .ctx-seg button { min-width: 0; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .ctx .ctx-segrow + .ctx-segrow { margin-top: 2px; }
 .ctx button .icon.ctx-on { color: var(--acc); margin-inline-end: -2px; }
 .ctx .ctx-back { color: var(--tx2); }
@@ -87,3 +81,21 @@ html.phone .menu-leave-to { opacity: 1; }
 html.phone .ctx button.ctx-ol { min-height: 46px; }
 html.phone .ctx button.ctx-ol.l1 { padding-inline-start: 30px; }
 html.phone .ctx button.ctx-ol.l2 { padding-inline-start: 46px; }
+/* (R) a sheet pulled down: its dim fades with the pull (lib/sheetSwipe.js sets --pull 0..1 on the backdrop) */
+html.phone :is(.menu-catch, .set-catch, .nb-detpop.sheet)[style*="--pull"] { background-color: color-mix(in srgb, var(--scrim) calc((1 - var(--pull)) * 100%), transparent); }
+/* (M-37) the switch in a menu sheet is the same switch as in Settings, not a tall menu row */
+html.phone .ctx .seg > button { min-height: 0; padding: 0 6px; gap: 0; font-size: var(--fs-small); font-weight: var(--fw-medium); }
+/* (M-40, M-41) one corner for every phone sheet (--r-sheet), no edge line where a sheet meets the screen, and held
+   sideways a sheet keeps a phone's sheet width, centred, instead of running across the whole screen */
+html.phone .ctx { border: 0; border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+html.phone .set { border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+html.phone .nb-detpop.sheet .nb-detpop-box { border-radius: var(--r-sheet) var(--r-sheet) 0 0; }
+@media (orientation: landscape) {
+  html.phone .ctx { width: min(100%, 560px) !important; margin-inline: auto; }
+  html.phone .set { width: min(100%, 560px); justify-self: center; }
+  html.phone .nb-detpop.sheet { place-items: end center; }
+  html.phone .nb-detpop.sheet .nb-detpop-box { width: min(100%, 560px); }
+}
+/* (R) while writing on a phone, a menu from the formatting bar (Text look, Add) opens above the bar, not over it, so the
+   bar and the button that opened it stay in view */
+html.phone:has(.nb-tools.docked) .ctx { bottom: calc(var(--kb, 0px) + var(--dock-h, 53px)); max-height: calc(100dvh - var(--kb, 0px) - var(--dock-h, 53px) - var(--st, 0px) - 24px); }

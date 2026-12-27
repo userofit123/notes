@@ -29,6 +29,9 @@ async function seed() {
   // (R) a long note, to check a click into it gives the cursor at once
   await note("Big guide", Array.from({ length: 160 }, (_, k) => `<h2>Part ${k}</h2><p>${"A paragraph of a long guide, with enough words to wrap over a few lines in the note. ".repeat(4)}</p><ul><li><p>Point one</p></li><li><p>Point two</p></li></ul>`).join(""), null, "rich");
   await note("Insurance", "Policy renewal", "Household bills and papers");
+  // four folders deep, for Back one level at a time
+  let up = F.Work;
+  for (const name of ["Projects", "Website", "Launch", "Checklist"]) { const id = uid(); await put("folder", { id, name, parent: up }); await put("note", { note: { id: uid(), title: `In ${name}`, body: "x", type: "plain", folder: id, pinned: false, at: now, created: now } }); up = id; }
   await note("Shopping list", "- [ ] Milk\n- [x] Bread", null, "plain", true);
   await note("نص تجريبي", "سطر أول، سطر ثان", null); // a right-to-left title and text (neutral sample)
   const para = (k) => Array.from({ length: 8 }, (_, j) => `<p>Section ${k}, line ${j + 1}: words to keep the headings apart.</p>`).join("");
@@ -156,14 +159,14 @@ async function seed() {
     check(`${tag}: a heading in the outline brings it to the top`, jumped != null && jumped >= 0 && jumped < 90, jumped);
     // Back from the note, then Back from a folder goes to All notes (not out of the app)
     await p.goBack().catch(() => {}); await sleep(700);
-    await p.locator(".nb-side-btn").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     await p.locator(".n-nav button", { hasText: "Work" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
     const inWork = /Work/.test(await p.locator(".n-lhead").innerText().catch(() => ""));
     await p.goBack().catch(() => {}); await sleep(700);
     const head = await p.locator(".n-lhead").innerText().catch(() => "");
     check(`${tag}: Back in a folder goes to All notes`, inWork && p.url().startsWith(URL) && /All notes/.test(head), { inWork, url: p.url(), head: head.slice(0, 40) });
     // every Settings page scrolls with a finger, all the way to its last control
-    await p.locator(".nb-side-btn").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     await p.locator(".n-nav button", { hasText: "Settings" }).last().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
     const pages = await p.locator(".set-row").allInnerTexts();
     for (let k = 0; k < pages.length; k++) {
@@ -188,6 +191,125 @@ async function seed() {
       await shot(p, `touch-${tag}-set-${k}`);
       await p.locator(".set-back").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     }
+    await c.close();
+  }
+
+
+  // ---- Round A on a phone (R): tiles scroll, every sheet swipes down, the sidebar button, Back at any depth, one switch
+  //      shape, the sidebar's rows, the top bar under the clock, pull to refresh in a note, menus above the formatting bar,
+  //      pages moving over the wallpaper ----
+  for (const [w, h] of [[360, 640], [390, 844], [844, 390]]) {
+    const tag = `${w}x${h}`;
+    const { c, p } = await ctx({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    const cdp = await c.newCDPSession(p);
+    await p.evaluate(() => document.documentElement.style.setProperty("--nst", "28px")); await sleep(300);
+    const openDrawer = async () => { await p.locator(".n-lhead .nb-side-btn, .n-rbar .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600); };
+    const goFolder = async (name) => { await openDrawer(); await p.locator(".n-nav .n-box", { hasText: name }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(800); };
+    const sideBtn = () => p.evaluate(() => { const b = [...document.querySelectorAll(".n-lhead .nb-side-btn[aria-label=Folders], .n-rbar .nb-side-btn[aria-label=Folders]")].find((x) => x.getClientRects().length); if (!b) return false; const r = b.getBoundingClientRect(); return r.width >= 40 && r.left >= 0 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".nb-side-btn") === b; });
+    // the top bar reaches up under the clock, as one frosted surface
+    const bar = await p.evaluate(() => { const e = document.querySelector(".n-lhead"), s = getComputedStyle(e); return { top: Math.round(e.getBoundingClientRect().top), pad: parseFloat(s.paddingTop), fx: s.backdropFilter }; });
+    check(`${tag}: the top bar runs up under the clock, frosted`, bar.top <= 0 && bar.pad >= 28 && bar.fx !== "none", bar);
+    check(`${tag}: the sidebar button shows on All notes`, await sideBtn());
+    // the sidebar: flat, full height, every row's count and arrow on one line down the right
+    await openDrawer();
+    const dr = await p.evaluate(() => { const d = document.querySelector(".nb-drawer"); const R = d.getBoundingClientRect(), s = getComputedStyle(d);
+      const counts = [...d.querySelectorAll(".n-count")].filter((x) => x.getClientRects().length).map((x) => Math.round(R.right - x.getBoundingClientRect().right));
+      const twists = [...d.querySelectorAll(".nb-twist")].filter((x) => x.getClientRects().length).map((x) => Math.round(R.right - x.getBoundingClientRect().right));
+      const more = [...d.querySelectorAll(".n-more")].filter((x) => x.getClientRects().length).length;
+      return { flat: s.borderTopRightRadius === "0px" && s.borderBottomRightRadius === "0px", full: Math.round(R.top) === 0 && Math.round(R.bottom) === innerHeight, frost: s.backdropFilter !== "none", counts: [...new Set(counts)], twists: [...new Set(twists)], more }; });
+    check(`${tag}: the sidebar is flat, full height and frosted`, dr.flat && dr.full && dr.frost, dr);
+    check(`${tag}: the sidebar's counts and arrows line up on every row`, dr.counts.length <= 1 && dr.twists.length <= 1 && dr.more === 0, dr);
+    await p.locator(".nb-scrim").tap({ position: { x: w - 10, y: h / 2 }, timeout: 3000 }).catch(() => {}); await sleep(500);
+    // tiles scroll with a finger, on All notes and in a folder
+    await p.locator(".n-lhead [aria-label='More for this list'], .n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await p.locator(".ctx .seg button", { hasText: "Tiles" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
+    await p.keyboard.press("Escape"); await sleep(400);
+    for (const where of ["All notes", "Work"]) {
+      if (where !== "All notes") await goFolder(where);
+      const t = await p.locator(".nb-tiles").count();
+      await p.evaluate(() => { const e = document.querySelector(".n-list"); if (e) e.scrollTop = 0; });
+      await swipe(p, cdp, w / 2, h * 0.8, h * 0.3);
+      const s = await scrollOf(p, ".n-list");
+      check(`${tag}: Tiles in ${where} scroll with a finger`, t > 0 && (!s || s.room <= 4 || s.top > 0), { tiles: t, s });
+    }
+    check(`${tag}: the sidebar button shows in a folder (Tiles)`, await sideBtn());
+    await p.locator(".n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    // the menu's switch is the same switch as everywhere: a capsule, the highlight inside it at the same gap all round
+    const segOk = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].filter((x) => x.getClientRects().length).map((s) => {
+      const T = s.getBoundingClientRect(), st = getComputedStyle(s), pb = getComputedStyle(s, "::before"), on = s.querySelector("button.on");
+      if (!on) return null; const O = on.getBoundingClientRect(), pad = parseFloat(st.paddingTop);
+      const ins = [O.left - T.left, T.right - O.right, O.top - T.top, T.bottom - O.bottom].map((v) => Math.round(v));
+      const tr = Math.min(parseFloat(st.borderTopLeftRadius), T.height / 2), br = Math.min(parseFloat(getComputedStyle(on).borderTopLeftRadius), O.height / 2), gr = Math.min(parseFloat(pb.borderTopLeftRadius) || 0, parseFloat(pb.height) / 2 || 0);
+      const inside = O.left >= T.left + pad - 1 && O.right <= T.right - pad + 1 && O.top >= T.top + pad - 1 && O.bottom <= T.bottom - pad + 1;
+      return { ok: inside && Math.abs(Math.round(O.top - T.top) - Math.round(T.bottom - O.bottom)) <= 1 && Math.abs(br - Math.max(0, tr - pad)) <= 1.5 && (!gr || Math.abs(gr - br) <= 1.5), ins, tr, br, gr, label: on.textContent.trim() };
+    }).filter(Boolean), sel);
+    const ms = await segOk(".ctx .seg");
+    check(`${tag}: the menu's switches: the highlight sits evenly inside, its corners follow the track`, ms.length > 0 && ms.every((x) => x.ok), ms);
+    // the menu sheet swipes down to close
+    const sheetClosed = async (open, sheetSel, gone) => {
+      const box = await p.locator(sheetSel).first().boundingBox().catch(() => null);
+      if (!box) return { open: false };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + 12 }] });
+      for (let k = 1; k <= 10; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: box.x + box.width / 2, y: box.y + 12 + k * 30 }] }); await sleep(16); }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(700);
+      return { open: true, closed: (await p.locator(gone).count()) === 0 };
+    };
+    let r = await sheetClosed(null, ".ctx", ".ctx");
+    check(`${tag}: a menu sheet swipes down to close`, r.open && r.closed, r);
+    // a note: the sidebar button, pull to refresh keeps the bar still and stays in the note
+    await p.locator(".n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await p.locator(".ctx .seg button", { hasText: "List" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(300);
+    await p.keyboard.press("Escape"); await sleep(400);
+    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    check(`${tag}: the sidebar button shows in a note`, await sideBtn());
+    check(`${tag}: the note bar's buttons don't overlap`, !(await buttons(p, ".n-rbar", 40)).length, await buttons(p, ".n-rbar", 40));
+    const rb = await p.locator(".n-rbar").boundingBox();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: w / 2, y: rb.y + rb.height + 60 }] });
+    let barTop = [];
+    for (let k = 1; k <= 12; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: w / 2, y: rb.y + rb.height + 60 + k * 14 }] }); await sleep(16); barTop.push(Math.round((await p.locator(".n-rbar").boundingBox()).y)); }
+    const pulled = await p.evaluate(() => { const m = document.querySelector(".nb-pull-note"); return m ? +getComputedStyle(m).opacity : 0; });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(1400);
+    const still = await p.evaluate(() => { const r = document.querySelector(".n-read"); return !!r && r.getClientRects().length > 0 && !!r.querySelector(".n-rbar"); });
+    check(`${tag}: pull to refresh in a note: the bar stays, the mark shows, the note stays open`, new Set(barTop).size === 1 && pulled > 0.5 && still, { barTop: [...new Set(barTop)], pulled, still });
+    // Details sheet swipes down
+    await p.locator(".n-rbar [aria-label='More for this note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await p.locator(".ctx [role=menuitem]", { hasText: "Details" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    r = await sheetClosed(null, ".nb-detpop-box", ".nb-detpop");
+    check(`${tag}: Details swipes down to close`, r.open && r.closed, r);
+    // the formatting bar's menus open above the bar
+    await p.locator(".n-read .nb-body p").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(300);
+    await p.evaluate(() => window.notesKeyboard?.(true)); await sleep(500);
+    const first = p.locator(".nb-tools.docked button").first();
+    if (await first.count()) {
+      await first.tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+      const ab = await p.evaluate(() => { const m = document.querySelector(".ctx")?.getBoundingClientRect(), b = document.querySelector(".nb-tools.docked")?.getBoundingClientRect(); return m && b ? { menu: Math.round(m.bottom), bar: Math.round(b.top) } : null; });
+      check(`${tag}: the formatting bar's menu opens above the bar`, ab && ab.menu <= ab.bar + 1, ab);
+      const ts = await segOk(".ctx .seg");
+      check(`${tag}: the Text look switches sit evenly inside their tracks`, ts.every((x) => x.ok), ts);
+      await p.keyboard.press("Escape"); await sleep(400);
+    } else check(`${tag}: the formatting bar shows while writing`, false);
+    await p.evaluate(() => { window.notesKeyboard?.(false); document.activeElement?.blur(); }); await sleep(500);
+    // the pages move over the wallpaper: no solid ground on a page while it moves
+    await p.evaluate(() => { window.__grounds = []; const seen = () => { for (const e of document.querySelectorAll(".panes.stack > :is(.n-list, .n-read)")) if (/m-push/.test(e.className) && /active/.test(e.className)) window.__grounds.push(getComputedStyle(e).backgroundColor); if (window.__grounds.length < 400) requestAnimationFrame(seen); }; requestAnimationFrame(seen); });
+    await p.evaluate(() => window.notesBack()); await sleep(700);
+    const grounds = [...new Set(await p.evaluate(() => window.__grounds))];
+    check(`${tag}: a page moving over the wallpaper has no solid ground`, grounds.every((g) => /rgba\(0, 0, 0, 0\)|transparent/.test(g)), grounds);
+    // Back, one level at a time from four folders deep, then the app leaves only from All notes
+    await goFolder("Work");
+    for (const name of ["Projects", "Website", "Launch", "Checklist"]) { await p.locator(".nb-subrow", { hasText: name }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(700); }
+    const heads = [];
+    for (let k = 0; k < 5; k++) { const more = await p.evaluate(() => window.notesBack()); await sleep(600); heads.push((await p.locator(".n-lhead h2").first().innerText().catch(() => "")).trim() + (more ? "" : " (left)")); }
+    const left = await p.evaluate(() => window.notesBack());
+    check(`${tag}: Back goes up one folder at a time, then to All notes, and only then leaves`, JSON.stringify(heads) === JSON.stringify(["Launch", "Website", "Projects", "Work", "All notes"]) && left === false, { heads, left });
+    // Settings: swipe down to close, and every switch on Appearance sits evenly in its track
+    await openDrawer();
+    await p.locator(".n-nav button", { hasText: "Settings" }).last().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+    await p.locator(".set-row", { hasText: "Appearance" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+    const as = await segOk(".set .seg");
+    check(`${tag}: every switch on Appearance: the highlight sits evenly inside, its corners follow the track`, as.length >= 4 && as.every((x) => x.ok), as.filter((x) => !x.ok));
+    await p.locator(".set-back").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    r = await sheetClosed(null, ".set .set-head", ".set-catch");
+    check(`${tag}: Settings swipes down to close`, r.open && r.closed, r);
     await c.close();
   }
 

@@ -70,6 +70,10 @@
   /* static: dark specks and light specks, each see-through by how far the noise strays from its middle */
   --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4 0 0 0 -2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 4 0 0 -2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
+/* every phone sheet's top corners (menus, Settings, Files, Details): one value, following the Corners setting */
+:root { --r-sheet: 22px; }
+html[data-rad="soft"] { --r-sheet: 16px; }
+html[data-rad="sharp"] { --r-sheet: 6px; }
 html[data-rad="soft"] { --r-xl: 16px; --r-lg: 12px; --r-md: 9px; --r-sm: 7px; --r-xs: 6px; }
 html[data-rad="sharp"] { --r-xl: 6px; --r-lg: 4px; --r-md: 3px; --r-sm: 2px; --r-xs: 2px; }
 html[data-mode="dark"] {

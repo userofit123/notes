@@ -399,6 +399,8 @@ async function removeFolder(f) {
 const upFolder = () => (lvl.value === 1 && inFolder.value && (browse.value || stack.value) ? inFolder.value : null);
 useBack(() => (stack.value || upFolder()) && (lvl.value > (browse.value || stack.value ? 1 : 0) || upFolder()) && `${lvl.value}:${inFolder.value ?? ""}`,
   () => { if (lvl.value === 1 && upFolder()) { dir.value = "back"; pick(parentOf(inFolder.value)); } else win.nlevel = Math.max(browse.value || stack.value ? 1 : 0, lvl.value - 1); });
+// a phone: another folder, or Pinned, or All notes, starts at its top (it kept the last one's scroll)
+watch(() => JSON.stringify(win.nbox), () => { if (stack.value && listEl.value) nextTick(() => { if (listEl.value) listEl.value.scrollTop = 0; }); });
 const editing = ref(null); // the folder whose settings are open (FolderSettings.vue)
 // ---- reorganising folders (R: drag one into another or out of its folder, flatten a level) ----
 // Each change is one step with Undo: the folders' places (parent and order) as they were.
@@ -602,24 +604,28 @@ function marks(n) {
 // notes are fetched again and a newer Notes has been looked for (and taken, when there is one).
 const listEl = ref(null), pullBody = ref(null);
 const PULL_AT = 64;
-const pull = ref({ y: 0, on: false, held: false, turn: 0 });
+const pull = ref({ y: 0, on: false, held: false, turn: 0, at: "list" });
 let pullFrom = null;
-function pullStart(e) {
+// (R) the same pull works on an open note: from its top, with the keyboard closed and nothing picked in its text (a
+// drag there is choosing words, not pulling), so it never fires while scrolling the note or dragging over its text
+const keyboardUp = () => { const a = document.activeElement, vv = window.visualViewport; return !!a?.closest?.("input, textarea, [contenteditable=true], [contenteditable='']") && (!vv || vv.height < window.innerHeight * 0.85); };
+function pullStart(e, at = "list") {
   pullFrom = null;
   if (!stack.value || e.touches.length !== 1 || drawer.value) return;
-  const sc = listEl.value;
+  const sc = at === "note" ? readEl.value : listEl.value;
   if (sc && sc.scrollTop > 0) return;
-  pullFrom = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  if (at === "note" && (keyboardUp() || !(window.getSelection()?.isCollapsed ?? true) || e.target.closest?.(".n-rbar, .nb-find, button, a"))) return;
+  pullFrom = { x: e.touches[0].clientX, y: e.touches[0].clientY, sc, at, bar: sc?.querySelector(at === "note" ? ":scope > .n-rbar" : ".n-lhead")?.offsetHeight ?? 0 };
 }
 function pullMove(e) {
   if (!pullFrom) return;
   const t = e.touches[0], dx = t.clientX - pullFrom.x, dy = t.clientY - pullFrom.y;
   if (!pull.value.on) {
     // (M-9) a move down at the top is the pull's from the first pixel, before the browser starts its own scroll
-    if (dy > 0 && dy >= Math.abs(dx) && (listEl.value?.scrollTop ?? 0) <= 0 && e.cancelable) e.preventDefault();
+    if (dy > 0 && dy >= Math.abs(dx) && (pullFrom.sc?.scrollTop ?? 0) <= 0 && e.cancelable) e.preventDefault();
     if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-    if (dy <= 0 || dy < Math.abs(dx) * 1.2 || (listEl.value?.scrollTop ?? 0) > 0) { pullFrom = null; return; }
-    pull.value = { ...pull.value, on: true }; pullFrom.y = t.clientY; return;
+    if (dy <= 0 || dy < Math.abs(dx) * 1.2 || (pullFrom.sc?.scrollTop ?? 0) > 0 || (pullFrom.at === "note" && !(window.getSelection()?.isCollapsed ?? true))) { pullFrom = null; return; }
+    pull.value = { ...pull.value, on: true, at: pullFrom.at, bar: pullFrom.bar }; pullFrom.y = t.clientY; return;
   }
   if (e.cancelable) e.preventDefault();
   const d = Math.max(0, t.clientY - pullFrom.y);
@@ -628,9 +634,11 @@ function pullMove(e) {
 function pullEnd() {
   if (!pull.value.on) { pullFrom = null; return; }
   const from = pull.value.y, go = from >= PULL_AT * 0.75;
-  pull.value = { y: 0, on: false, held: pull.value.held, turn: Math.round(from * 4) };
+  const at = pull.value.at;
+  pull.value = { y: 0, on: false, held: pull.value.held, turn: Math.round(from * 4), at, bar: pull.value.bar };
   pullFrom = null;
-  if (moves() && pullBody.value) animate(pullBody.value, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });
+  const back = at === "note" ? [...(readEl.value?.querySelectorAll(":scope > :not(.n-rbar, .nb-pull)") ?? [])] : [...(pullBody.value?.querySelectorAll(":scope > :not(.n-lhead)") ?? [])];
+  if (moves()) for (const el of back) animate(el, [{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: 320, easing: EASE.drawer });
   if (go) holdPull();
 }
 async function holdPull() {
@@ -641,12 +649,14 @@ async function holdPull() {
   catch { toast("Couldn't refresh your notes", { message: "The server isn't answering. You're seeing the notes kept on this device.", level: "warn" }); }
   finally { setTimeout(() => (pull.value = { ...pull.value, held: false }), Math.max(0, 700 - (Date.now() - t0))); }
 }
+// (R) the bars stay where they are: only what is under them follows the finger, and the mark turns just under the bar
 const pullStyle = computed(() => {
-  const p = pull.value, k = Math.min(1, p.y / (PULL_AT * 0.75));
-  if (p.on) return { opacity: k, transform: `translate(-50%, ${p.y / 2 - 19}px) rotate(${Math.round(p.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
-  return p.held ? { opacity: 1, transform: `translate(-50%, 14px) rotate(${p.turn}deg)` } : { opacity: 0, transform: `translate(-50%, -19px) rotate(${p.turn}deg) scale(.6)` };
+  const p = pull.value, k = Math.min(1, p.y / (PULL_AT * 0.75)), top = { top: (p.bar ?? 0) + "px" };
+  if (p.on) return { ...top, opacity: k, transform: `translate(-50%, ${p.y / 2 - 19}px) rotate(${Math.round(p.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
+  return p.held ? { ...top, opacity: 1, transform: `translate(-50%, 14px) rotate(${p.turn}deg)` } : { ...top, opacity: 0, transform: `translate(-50%, -19px) rotate(${p.turn}deg) scale(.6)` };
 });
-const bodyShift = computed(() => (pull.value.y ? { transform: `translateY(${pull.value.y}px)` } : null));
+const bodyShift = computed(() => (pull.value.y && pull.value.at === "list" ? { "--pull-y": pull.value.y + "px" } : null));
+const noteShift = computed(() => (pull.value.y && pull.value.at === "note" ? { "--pull-y": pull.value.y + "px" } : null));
 // The phone keeps search behind its button, so the top stays a single short row; it opens focused, and closes empty.
 const searching = ref(false);
 async function toggleSearch() {
@@ -1752,8 +1762,8 @@ function onKey(e) {
     <section v-show="desk || shows(1)" ref="listEl" class="n-list" :class="[paneClass(1), { dropping, gone: desk && !shows(1) }]" :inert="desk && !shows(1) ? true : undefined" :aria-label="boxName"
              @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd"
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop" @dblclick="listDbl">
-      <div v-if="stack" class="nb-pull" :class="{ spin: pull.held }" :style="pullStyle" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
-      <div ref="pullBody" class="nb-pullbody" :style="bodyShift">
+      <div v-if="stack" class="nb-pull" :class="{ spin: pull.held && pull.at === 'list' }" :style="pull.at === 'list' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
+      <div ref="pullBody" class="nb-pullbody" :class="{ 'nb-pulling': !!bodyShift }" :style="bodyShift">
       <!-- a computer: the list's own row, plain text with its buttons: what it is, how many, the order, the folder's menu -->
       <!-- the explorer is the whole sidebar: the view switch on its own top row, in the very place the other views have it -->
       <div v-if="browse && !stack" class="nb-navtop nb-xtop">
@@ -1782,8 +1792,9 @@ function onKey(e) {
           </template>
         </nav>
         <div class="n-ltitle">
-          <button v-if="stack && inFolder && (browse || parentOf(inFolder))" class="ib nb-side-btn" :aria-label="`Back to ${folderName(parentOf(inFolder)) ?? 'Notes'}`" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="20" class="flip" /></button>
-          <button v-else-if="stack" ref="sideBtn" class="ib nb-side-btn" aria-label="Folders" :aria-expanded="drawer" data-tip="Folders" @click="drawer = true"><Icon name="sidebar" :size="20" /></button>
+          <!-- (R) "There should always be a sidebar button in mobile": the folders first, then Back up a folder where there is one -->
+          <button v-if="stack" ref="sideBtn" class="ib nb-side-btn" aria-label="Folders" :aria-expanded="drawer" data-tip="Folders" @click="drawer = true"><Icon name="sidebar" :size="20" /></button>
+          <button v-if="stack && inFolder && (browse || parentOf(inFolder))" class="ib nb-side-btn nb-upbtn" :aria-label="`Back to ${folderName(parentOf(inFolder)) ?? 'Notes'}`" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="20" class="flip" /></button>
           <button v-if="slim && !browse" class="nb-pick" aria-haspopup="menu" @click="pickMenu"><h2 dir="auto">{{ boxName }}</h2><Icon name="chevron" :size="16" class="nb-down" /></button>
           <h2 v-else dir="auto">{{ boxName }}</h2>
           <button v-if="inFolder && !stack" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
@@ -1856,9 +1867,13 @@ function onKey(e) {
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @pointercancel="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
     <Transition :name="push" :css="stack">
-    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline }]" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead">
+    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
+             @touchstart.passive="pullStart($event, 'note')" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd">
+      <div v-if="stack && note" class="nb-pull nb-pull-note" :class="{ spin: pull.held && pull.at === 'note' }" :style="pull.at === 'note' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <template v-if="note">
         <div class="n-rbar">
+          <!-- (R) "There should always be a sidebar button in mobile": the folders, then Back to the list -->
+          <button v-if="stack && !solo" class="ib nb-side-btn nb-note-side" aria-label="Folders" :aria-expanded="drawer" data-tip="Folders" @click="drawer = true"><Icon name="sidebar" :size="20" /></button>
           <button v-if="stack && !solo" class="s-back nb-backonly" :aria-label="`Back to ${boxName}`" @click="win.nlevel = 1"><Icon name="chevron" :size="20" class="flip" /></button>
           <!-- a phone: where the note is and when it changed, in its own bar (the title stays clean) -->
           <div v-if="!desk" class="nb-nwhere">

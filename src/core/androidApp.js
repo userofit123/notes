@@ -1,4 +1,5 @@
 import { keyboardFromApp } from "./keyboard.js";
+import { backNow } from "./back.js";
 // Inside the Android app (android/, Capacitor): the same window.notesApp bridge the desktop app gives
 // (desktop/preload.js), made here from Capacitor's plugins, so accounts.js works the same on both. Imported first
 // (main.js), before accounts.js looks for it. Does nothing in a browser or the desktop app.
@@ -20,6 +21,9 @@ if (cap?.getPlatform?.() === "android" && !window.notesApp) {
     const r = document.documentElement.style;
     r.setProperty("--nst", top + "px"); r.setProperty("--nsb", bottom + "px"); r.setProperty("--nsl", left + "px"); r.setProperty("--nsr", right + "px");
   };
+  // (R) Back: one step at a time (a sheet or menu, the sidebar, the note, then each folder up to All notes), and
+  // only from All notes does it leave the app
+  P("App")?.addListener?.("backButton", () => { if (!backNow()) P("App")?.exitApp?.(); });
   P("NotesBars")?.addListener?.("insets", pad);
   P("NotesBars")?.insets?.().then(pad, () => {});
   // The clock and the navigation buttons go light on a dark look and dark on a light one (theme.js).

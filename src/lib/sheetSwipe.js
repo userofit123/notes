@@ -32,7 +32,9 @@ export function atTop(t, s) {
 
 export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {}) {
   let start = null;
-  const reset = (s) => { s.style.transition = ""; s.style.transform = ""; };
+  // (R) the dim behind fades as the sheet is pulled down (--pull 0..1 on the sheet's backdrop, menu.css / app.css)
+  const dim = (s, p, ms) => { const c = s.parentElement; if (!c) return; c.style.transition = ms ? `background-color ${ms}ms ease` : "none"; if (p == null) { c.style.removeProperty("--pull"); setTimeout(() => { c.style.transition = ""; }, ms || 0); } else c.style.setProperty("--pull", String(Math.min(1, Math.max(0, p)).toFixed(3))); };
+  const reset = (s) => { s.style.transition = ""; s.style.transform = ""; dim(s, null, 0); };
   function onStart(e) {
     const s = el();
     start = null;
@@ -66,7 +68,7 @@ export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {
     start.last = { t: now, y: ny };
     start.dy = ny;
     if (follow) follow(start.dy, "move");
-    else s.style.transform = `translateY(${start.dy}px)`;
+    else { s.style.transform = `translateY(${start.dy}px)`; dim(s, start.dy / Math.max(1, s.offsetHeight)); }
     if (e.cancelable) e.preventDefault();
   }
   function onEnd() {
@@ -79,16 +81,32 @@ export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {
       if (follow) { if (follow(g.dy, "close", Math.max(0, g.v ?? 0)) !== false) close(); return; }
       if (!ms) { if (!handOff) reset(s); close(); return; }
       s.style.transition = `transform ${ms}ms ${EASE.drawer}, opacity ${ms}ms ease`;
-      s.style.transform = "translateY(100%)";
+      s.style.transform = "translateY(100%)"; dim(s, 1, ms);
       // its height held, so it keeps its size if the Transition takes it out of the flow as it leaves
       if (handOff) { s.style.height = s.offsetHeight + "px"; s.style.opacity = "0"; close(); return; }
       setTimeout(() => { close(); requestAnimationFrame(() => reset(s)); }, ms);
     } else if (follow) follow(g.dy, "back");
     else {
       s.style.transition = ms ? `transform ${ms}ms ${EASE.drawer}` : "";
-      s.style.transform = "";
+      s.style.transform = ""; dim(s, null, ms);
       setTimeout(() => { s.style.transition = ""; }, ms);
     }
   }
   return { onStart, onMove, onEnd };
 }
+
+// (R) "all bottom popup menus should be able to" be swiped down: one way for every sheet. v-sheet="close" on the sheet
+// (a phone only: elsewhere it does nothing): it follows the finger, closes past a third or on a flick, else springs
+// back, and its backdrop fades with the pull. A drag never ends as a tap on a row: the browser fires no click after
+// a moved touch, and the move is taken from the page. Options: v-sheet="{ close, handle: '.set-head' }".
+export const vSheet = {
+  mounted(el, b) {
+    const o = typeof b.value === "function" ? { close: b.value } : b.value ?? {};
+    el._sheet = o;
+    const sw = useSheetSwipe(() => (document.documentElement.classList.contains("phone") ? el : null), () => el._sheet.close?.(), { handle: o.handle, handOff: o.handOff });
+    el._sheetOn = [["touchstart", sw.onStart, { passive: true }], ["touchmove", sw.onMove, { passive: false }], ["touchend", sw.onEnd], ["touchcancel", sw.onEnd]];
+    for (const [t, f, opt] of el._sheetOn) el.addEventListener(t, f, opt);
+  },
+  updated(el, b) { el._sheet = typeof b.value === "function" ? { close: b.value } : b.value ?? {}; },
+  unmounted(el) { for (const [t, f] of el._sheetOn ?? []) el.removeEventListener(t, f); },
+};

@@ -87,6 +87,11 @@ public class NotesBarsPlugin extends Plugin {
             WindowInsetsControllerCompat ctl = new WindowInsetsControllerCompat(w, w.getDecorView());
             ctl.setAppearanceLightStatusBars(!dark);
             ctl.setAppearanceLightNavigationBars(!dark);
+            // (R) nothing ever shows black behind the page (opening, coming back, the keyboard, a stretch past the
+            // end): the window and the web view wear the look's own background colour
+            w.getDecorView().setBackgroundColor(c);
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(c));
+            getBridge().getWebView().setBackgroundColor(c);
             call.resolve();
         });
     }
