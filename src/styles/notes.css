@@ -1286,3 +1286,6 @@ html.phone .nb.stack .nb-findbar { top: calc(var(--nb-bar) + var(--st, 0px)); }
 .nb-plainmarks .nb-miss { background: none; color: transparent; text-decoration: underline wavy color-mix(in srgb, #e5484d 85%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
 /* (review) the page under a pull settles to its waiting place and back up with the spinner, together */
 .nb .n-read.nb-pull-ease > :not(.n-rbar, .nb-pull), .nb .nb-pullbody.nb-pull-ease > :not(.n-lhead) { transition: transform var(--dur-3) var(--ease-drawer); }
+/* a phone: a notice (like Undo) steps back while a sheet is up, so it never lies over the sheet's rows */
+html.phone .toasts { transition: opacity var(--dur-2) var(--ease-out); }
+html.phone:has(.set-catch, .nb-detpop.sheet) .toasts { opacity: 0; pointer-events: none; }
