@@ -14,7 +14,7 @@ const hold = longPress((e) => props.fx.menu(e, props.n));
 // An up-and-down move stays a scroll; a short swipe springs back.
 const dx = ref(0), swiping = ref(false);
 let sx = 0, sy = 0, axis = null, w = 1;
-function sStart(e) { if (!props.stack || e.touches.length !== 1) return; sx = e.touches[0].clientX; sy = e.touches[0].clientY; axis = null; w = e.currentTarget.getBoundingClientRect().width || 1; }
+function sStart(e) { if (!props.stack || props.fx.selecting?.() || e.touches.length !== 1) return; sx = e.touches[0].clientX; sy = e.touches[0].clientY; axis = null; w = e.currentTarget.getBoundingClientRect().width || 1; }
 function sMove(e) {
   if (!props.stack || axis === "y") return;
   const x = e.touches[0].clientX - sx, y = e.touches[0].clientY - sy;
@@ -47,7 +47,8 @@ function found(text) {
 <template>
   <li :class="{ 'in-pinned': pinSec, swiped: dx !== 0 }" :style="dx ? { '--dx': dx + 'px' } : null" @contextmenu="fx.menu($event, n)" v-bind="hold" @touchstart.passive="sStart" @touchmove="sMove" @touchend="sEnd" @touchcancel="sEnd">
     <span v-if="stack && dx" class="n-swipe" :class="dx > 0 ? 'pin' : 'del'" aria-hidden="true"><Icon :name="dx > 0 ? 'pin' : 'trash'" :size="20" /><span>{{ dx > 0 ? (n.pinned ? "Unpin" : "Pin") : "Delete" }}</span></span>
-    <button class="n-item unread" :class="{ on, swiping }" :dir="textDir(fx.title(n))" :aria-current="on ? 'true' : undefined" :draggable="desk" @dragstart="fx.drag($event, n)" @click="fx.click($event, n.id)" @auxclick.prevent="$event.button === 1 && fx.tab(n.id)">
+    <span v-if="fx.selecting?.()" class="n-pick" :class="{ on: fx.picked?.(n) }" aria-hidden="true"><Icon v-if="fx.picked?.(n)" name="check" :size="14" /></span>
+    <button class="n-item unread" :class="{ on: on || fx.picked?.(n), swiping, picking: fx.selecting?.() }" :aria-pressed="fx.selecting?.() ? !!fx.picked?.(n) : undefined" :dir="textDir(fx.title(n))" :aria-current="on ? 'true' : undefined" :draggable="desk" @dragstart="fx.drag($event, n)" @click="fx.click($event, n.id)" @auxclick.prevent="$event.button === 1 && fx.tab(n.id)">
       <span class="n-title"><bdi><template v-if="query"><template v-for="(p, i) in found(fx.title(n))" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template></template><template v-else>{{ fx.title(n) }}</template></bdi></span>
       <span v-if="!n.thin && !fx.shut(n) && snippet(n) && snippet(n) !== nameOf(n)" class="n-sum"><template v-if="query"><template v-for="(p, i) in found(snippet(n))" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template></template><template v-else>{{ snippet(n) }}</template></span>
       <span class="n-meta"><Icon v-if="n.pinned && !pinSec" name="pin" :size="13" class="nb-pinmark" aria-label="Pinned" /><bdi class="n-when">{{ ago(n.at, nowAt) }}</bdi><span v-if="progress" class="n-prog" :class="{ all: progress.done === progress.all }" :aria-label="`${progress.done} of ${progress.all} ticked`"><Icon name="checklist" :size="12" />{{ progress.done }} of {{ progress.all }}</span><template v-if="showPath && fx.path(n.folder)"><span aria-hidden="true">·</span><bdi>{{ fx.path(n.folder) }}</bdi></template><span v-if="n.missing" class="nb-missing">File missing</span>

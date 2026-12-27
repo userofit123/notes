@@ -18,6 +18,23 @@ const emit = defineEmits(["close"]);
 const note = computed(() => noteById(props.id));
 const box = ref(null);
 const list = ref(null), err = ref(""), pick = ref(null), shown = ref(null), busy = ref(false);
+// (audit D-M5) what changed: this version's words against the note now, word by word (removed struck through, added
+// marked). Long texts compare by line, so it stays quick.
+const diffOn = ref(false);
+function diffWords(a, b) {
+  const lines = a.length + b.length > 6000;
+  const A = lines ? a.split(/(\n)/) : a.split(/(\s+)/), B = lines ? b.split(/(\n)/) : b.split(/(\s+)/);
+  const n = A.length, m = B.length;
+  if (n * m > 4_000_000) return [{ t: b, k: "same" }];
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = A[i] === B[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  const add = (t, k) => { const l = out[out.length - 1]; if (l && l.k === k) l.t += t; else out.push({ t, k }); };
+  while (i < n && j < m) { if (A[i] === B[j]) { add(A[i], "same"); i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) { add(A[i], "del"); i++; } else { add(B[j], "add"); j++; } }
+  while (i < n) add(A[i++], "del"); while (j < m) add(B[j++], "add");
+  return out;
+}
+const diff = computed(() => (diffOn.value && shown.value?.body != null && note.value ? diffWords(plainText(shown.value.body), plainText(note.value.body)) : null));
 useBack(() => true, () => (phone.value && pick.value ? (pick.value = null) : emit("close")));
 const swipe = useSheetSwipe(() => (phone.value ? box.value : null), () => emit("close"), { handle: ".set-head" });
 async function load() {
@@ -92,7 +109,9 @@ async function copy() {
           <template v-else>
             <p class="vh-meta">{{ change }}</p>
             <h3 class="vh-title" dir="auto">{{ shown.title || "Untitled" }}</h3>
-            <div class="vh-read"><NoteEditor :key="pick.at" :id="`version-${pick.at}`" :body="shown.body" :readonly="shown.type === 'plain'" viewing :pictures="false" label="Earlier version" /></div>
+            <div class="vh-modes seg even" role="radiogroup" aria-label="Show"><button role="radio" :class="{ on: !diffOn }" :aria-checked="!diffOn" @click="diffOn = false">This version</button><button role="radio" :class="{ on: diffOn }" :aria-checked="diffOn" @click="diffOn = true">Changes since</button></div>
+            <div v-if="diff" class="vh-read vh-diff" dir="auto"><template v-for="(d, k) in diff" :key="k"><del v-if="d.k === 'del'">{{ d.t }}</del><ins v-else-if="d.k === 'add'">{{ d.t }}</ins><template v-else>{{ d.t }}</template></template></div>
+            <div v-else class="vh-read"><NoteEditor :key="pick.at" :id="`version-${pick.at}`" :body="shown.body" :readonly="shown.type === 'plain'" viewing :pictures="false" label="Earlier version" /></div>
           </template>
         </article>
       </div>

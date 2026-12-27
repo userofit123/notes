@@ -375,6 +375,19 @@ async function showTag(path) {
 // (audit D-L12) the picked tag scrolls into view, never left under the sidebar's foot
 function tagClick(t) { showTag(t.path); nextTick(() => setTimeout(() => navScroll.value?.querySelector(".nb-tag .n-box.on, .nb-trow.on")?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 60)); }
 // Rename a tag everywhere it's written (and the tags inside it): #old becomes #new, #old/x becomes #new/x
+// (audit D-M4) take a tag off every note that has it: the words stay, only the # goes ("#draft" becomes "draft"),
+// so nothing written is lost; the tag's own tags inside it go the same way. Undo puts every note back.
+async function removeTag(t) {
+  const esc = t.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^|[\\s(\\[{,;:!?“‘>])#(${esc}(?:/[\\p{L}\\p{N}_-]+)*)(?=$|[^\\p{L}\\p{N}_=/-])`, "giu");
+  const hit = all.value.filter((x) => !shut(x) && !x.link && !x.readonly && tagsOf(x.body).some((k) => tagKey(k) === tagKey(t.path) || tagKey(k).startsWith(tagKey(t.path) + "/")));
+  if (!hit.length) return;
+  if (!(await ask(`Remove #${t.path} from ${hit.length} ${hit.length === 1 ? "note" : "notes"}?`, "The word stays in each note; only the # goes, so the note is no longer tagged.", "Remove tag"))) return;
+  const was = hit.map((n) => ({ id: n.id, body: n.body }));
+  for (const n of hit) { const body = n.body.replace(re, (m, pre, name) => `${pre}${name}`); if (body !== n.body) editNote(n.id, { body }); }
+  if (tagOn(t.path)) goTop();
+  toast(`Removed #${t.path}`, { message: `From ${hit.length} ${hit.length === 1 ? "note" : "notes"}.`, key: "tag", life: 6000, action: { label: "Undo", run: () => { for (const w of was) editNote(w.id, { body: w.body }); } } });
+}
 async function renameTag(t) {
   const name = await askText(`Rename #${t.path}`, "Every note with this tag gets the new name, and so do the tags inside it.", "Rename", { value: t.path, placeholder: "Tag name" });
   const to = String(name ?? "").trim().replace(/^#+/, "").replace(/\s+/g, "-").replace(/\/+$/, "");
@@ -394,6 +407,7 @@ const tagMenu = (e, t, opts) => openMenu(e, [
   { label: "Show its notes", icon: "tag", run: () => pick("tag:" + t.path) },
   t.kids.length && { label: t.open ? "Fold the tags in it" : "Show the tags in it", icon: "chevron", run: () => tagToggle(t.path) },
   { label: "Rename tag…", icon: "edit", run: () => renameTag(t) },
+  { label: "Remove tag from all notes…", icon: "trash", danger: true, run: () => removeTag(t) },
 ].filter(Boolean), opts);
 // (Explorer) every note, whatever folder: its "All notes" tile. (Its top level is the notes in no folder.)
 const everyBox = computed(() => browse.value && win.nbox.kind === "every");
@@ -667,8 +681,19 @@ const shut = (n) => isShut(n);
 const titleOf = (n) => (shut(n) ? "Locked note" : nameOf(n));
 const sealedCount = computed(() => notebook.notes.filter((n) => n.sealed && n.enc === 1 && !n.gone).length);
 const visible = computed(() => all.value.filter((n) => !(n.folder && folderShut(n.folder))));
+// (audit P-M3) a search can stay in the open folder (and its folders) or tag, or look at titles only
+const qScope = ref("all"); // "all" | "here" | "titles"
+const qHere = computed(() => (inFolder.value ? folderName(inFolder.value) : tagBox.value ? "#" + tagBox.value : null));
+watch(() => [inFolder.value, tagBox.value], () => { if (qScope.value === "here" && !qHere.value) qScope.value = "all"; });
+function inTree(fid, top) { for (let f = fid, i = 0; f && i < 20; i++) { if (f === top) return true; f = notebook.folders.find((x) => x.id === f)?.parent ?? null; } return false; }
 const list = computed(() => {
-  if (q.value.trim()) return findNotes(visible.value.filter((n) => !shut(n)), q.value);
+  if (q.value.trim()) {
+    let pool = visible.value.filter((n) => !shut(n));
+    if (qScope.value === "here" && inFolder.value) pool = pool.filter((n) => inTree(n.folder, inFolder.value));
+    else if (qScope.value === "here" && tagBox.value) pool = pool.filter((n) => under(tagsOf(n.body), tagBox.value));
+    if (qScope.value === "titles") { const ws = q.value.trim().toLowerCase().split(/\s+/); return pool.filter((n) => ws.every((w) => titleOf(n).toLowerCase().includes(w))); }
+    return findNotes(pool, q.value);
+  }
   const mine = tagBox.value ? (x) => !shut(x) && under(tagsOf(x.body), tagBox.value) : pinnedBox.value ? (x) => x.pinned : everyBox.value ? () => true : browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
   return visible.value.filter(mine).sort(SORTS[sortBy.value] ?? SORTS.edited);
 });
@@ -869,12 +894,31 @@ function closeTab(id) {
   dropEmpty(id);
   if (win.nitem === id) { win.nitem = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; }
 }
-const itemClick = (e, id) => open(id, { tab: e.ctrlKey || e.metaKey || e.button === 1 });
+// (audit P-M2) choose several notes (from a note's menu: Select), then pin, move or delete them together
+const selecting = ref(false), sel = ref(new Set());
+function selToggle(id) { const s = new Set(sel.value); if (s.has(id)) s.delete(id); else s.add(id); sel.value = s; if (!s.size) selecting.value = false; }
+function selStart(n) { selecting.value = true; sel.value = new Set([n.id]); haptic(); }
+function selDone() { selecting.value = false; sel.value = new Set(); }
+const selNotes = () => [...sel.value].map((id) => noteById(id)).filter(Boolean);
+function selPin() { const ns = selNotes(), on = !ns.every((n) => n.pinned); for (const n of ns) editNote(n.id, { pinned: on }, { touch: false }); selDone(); }
+function selMove(e) {
+  const ns = selNotes();
+  openMenu(e, [{ label: "No folder", icon: "blank", run: () => { for (const n of ns) move(n, null); selDone(); } },
+    ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: "folder", run: () => { for (const n of ns) move(n, f.id); selDone(); } }))]);
+}
+async function selDelete() {
+  const ns = selNotes(); if (!ns.length) return;
+  if (ns.length > 1 && !(await ask(`Delete ${ns.length} notes?`, "They wait in Recently deleted for 30 days.", "Delete notes"))) return;
+  for (const n of ns) remove(n); selDone();
+}
+useBack(() => selecting.value, selDone); // Android Back ends choosing first
+const itemClick = (e, id) => (selecting.value ? selToggle(id) : open(id, { tab: e.ctrlKey || e.metaKey || e.button === 1 }));
 // what a row of the list asks of the page (one object, so a row's props stay the same between draws: NoteRow.vue)
 const rowFx = { click: (e, id) => itemClick(e, id), tab: (id) => open(id, { tab: true }), menu: (e, n) => noteMenu(e, noteById(n.id) ?? n), drag: (e, n) => noteDrag(e, n),
   title: (n) => titleOf(n), shut: (n) => shut(n), path: (id) => pathName(id), marks: (n) => marks(n),
   // (audit P-M1) a phone: swipe a row right to pin or unpin it, left to delete it (with Undo)
-  pin: (n) => editNote(n.id, { pinned: !n.pinned }, { touch: false }), del: (n) => remove(noteById(n.id) ?? n) };
+  pin: (n) => editNote(n.id, { pinned: !n.pinned }, { touch: false }), del: (n) => remove(noteById(n.id) ?? n),
+  picked: (n) => selecting.value && sel.value.has(n.id), selecting: () => selecting.value };
 // beside: a second note next to the open one, where there's room
 win.split ??= null;
 const besideRoom = computed(() => !stack.value && !props.solo && width.value >= 1100);
@@ -1350,6 +1394,7 @@ const noteItems = (n, inBar) => groups(
     !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
+  stack.value && !inBar && { label: "Select", icon: "check", run: () => selStart(n) },
   { label: "Move to", icon: "folder", items: [
     { label: "No folder", icon: n.folder && folderName(n.folder) ? "blank" : "check", run: () => move(n, null) },
     ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: n.folder === f.id ? "check" : "blank", run: () => move(n, f.id) })),
@@ -2232,6 +2277,11 @@ function onKey(e) {
           </div>
         </div>
         <Transition name="nb-search"><label v-if="stack && searching" class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label></Transition>
+        <div v-if="stack && searching && q.trim()" class="nb-qscope" role="radiogroup" aria-label="Search in">
+          <button role="radio" :aria-checked="qScope === 'all'" :class="{ on: qScope === 'all' }" @click="qScope = 'all'">Everywhere</button>
+          <button v-if="qHere" role="radio" :aria-checked="qScope === 'here'" :class="{ on: qScope === 'here' }" @click="qScope = 'here'"><bdi dir="auto">{{ qHere }}</bdi></button>
+          <button role="radio" :aria-checked="qScope === 'titles'" :class="{ on: qScope === 'titles' }" @click="qScope = 'titles'">Titles only</button>
+        </div>
       </div>
       <!-- encrypted notes from another device, and this one doesn't have the key yet -->
       <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
@@ -2292,7 +2342,13 @@ function onKey(e) {
         <button class="n-box" @click="emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
       </div>
       <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
-      <button v-if="stack && !solo && !pinnedBox && !tagBox" class="nb-fab" :class="{ away: fabAway }" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
+      <Transition name="nb-selbar"><div v-if="selecting" class="nb-selbar" role="toolbar" :aria-label="`${sel.size} chosen`">
+        <button class="ib" aria-label="Done" @click="selDone"><Icon name="close" :size="20" /></button><b>{{ sel.size }} chosen</b>
+        <button class="ib" aria-label="Pin or unpin" @click="selPin"><Icon name="pin" :size="20" /></button>
+        <button class="ib" aria-label="Move to a folder" @click="selMove"><Icon name="folder" :size="20" /></button>
+        <button class="ib" aria-label="Delete" @click="selDelete"><Icon name="trash" :size="20" /></button>
+      </div></Transition>
+      <button v-if="stack && !solo && !pinnedBox && !tagBox && !selecting" class="nb-fab" :class="{ away: fabAway }" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
     </section>
     </Transition>
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
