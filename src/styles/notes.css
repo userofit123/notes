@@ -1323,3 +1323,11 @@ html.phone .nb.stack .n-rbar::before { display: none; }
 .nb-dets-link span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nb-dets-link small { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tx3); font-size: 12px; }
 html.phone .nb-dets-link { min-height: 44px; }
+/* (R, Round B) Tags in the sidebar: the section folds with its arrow (down when open), rows line up with the folders */
+.nb-tagfold .icon { transform: rotate(90deg); transition: transform var(--dur-2) var(--ease-out); }
+.nb-tagfold.shut .icon { transform: none; }
+:dir(rtl) .nb-tagfold.shut .icon { transform: scaleX(-1); }
+.nb-tag .n-bi { color: var(--tx2); }
+.nb-tag .n-box.on .n-bi { color: inherit; }
+.nb-tagsec { margin-top: 8px; }
+.nb-tagnote { padding-inline-start: calc(12px + (var(--lvl, 1)) * 18px); }

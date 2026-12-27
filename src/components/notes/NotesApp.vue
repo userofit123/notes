@@ -16,6 +16,7 @@ import { ago } from "../../lib/when.js";
 import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
 import { linkChoices, linksTo, mdLinkQuery } from "../../lib/noteLinks.js";
 import { caretRect } from "../../lib/caretRect.js";
+import { tagsOf, tagTree, under } from "../../lib/tags.js";
 import { toast, notes } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
@@ -275,13 +276,54 @@ const canHold = (id) => roomInside(folders.value, id);
 const pathName = (id) => (folderOf(id) ? chainUp(id).map((x) => folderName(x)).join(" › ") : null);
 const inFolder = computed(() => (win.nbox.kind === "folder" && folderOf(win.nbox.id) ? win.nbox.id : null));
 const pinnedBox = computed(() => win.nbox.kind === "pinned");
+// (R, Round B) a tag's notes (lib/tags.js): every note with that #tag, or a tag inside it, wherever it's kept
+const tagBox = computed(() => (win.nbox.kind === "tag" && win.nbox.tag ? win.nbox.tag : null));
+// The sidebar's Tags: every tag in the readable notes, as a tree (a tag's tags open under it). Which are open, and
+// whether the section is folded, is this device's (localStorage).
+const TAGS_OPEN = "notes:tags-open", TAGS_HIDDEN = "notes:tags-hidden";
+const tagsOpen = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(TAGS_OPEN) ?? "[]"); } catch { return []; } })()));
+const tagsHidden = ref(localStorage.getItem(TAGS_HIDDEN) === "1");
+const tagKey = (p) => p.toLowerCase();
+function tagToggle(path) { const k = tagKey(path), s = new Set(tagsOpen.value); if (s.has(k)) s.delete(k); else s.add(k); tagsOpen.value = s; localStorage.setItem(TAGS_OPEN, JSON.stringify([...s])); }
+function toggleTags() { tagsHidden.value = !tagsHidden.value; localStorage.setItem(TAGS_HIDDEN, tagsHidden.value ? "1" : "0"); }
+const tagTop = computed(() => tagTree(all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)))));
+const tagRows = computed(() => {
+  const out = [];
+  const walk = (list) => { for (const t of list) { const open = tagsOpen.value.has(tagKey(t.path)); out.push({ ...t, open }); if (open && !tree.value) walk(t.kids); else if (open && tree.value) { walk(t.kids); } } };
+  walk(tagTop.value);
+  return out;
+});
+// in the tree, an open tag shows its own notes under it (as a folder shows its notes)
+const tagNotes = (path) => all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)) && tagsOf(n.body).some((t) => tagKey(t) === tagKey(path))).sort(SORTS[sortBy.value] ?? SORTS.edited);
+const tagOn = (path) => !!tagBox.value && tagKey(tagBox.value) === tagKey(path);
+// Rename a tag everywhere it's written (and the tags inside it): #old becomes #new, #old/x becomes #new/x
+async function renameTag(t) {
+  const name = await askText(`Rename #${t.path}`, "Every note with this tag gets the new name, and so do the tags inside it.", "Rename", { value: t.path, placeholder: "Tag name" });
+  const to = String(name ?? "").trim().replace(/^#+/, "").replace(/\s+/g, "-").replace(/\/+$/, "");
+  if (!to || to === t.path || !/^[\p{L}][\p{L}\p{N}_-]*(\/[\p{L}\p{N}_-]+)*$/u.test(to)) { if (to && to !== t.path) toast("That can't be a tag", { message: "A tag starts with a letter, and holds letters, digits, - and _, with / between levels.", level: "warn" }); return; }
+  const esc = t.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // (only where a tag can start: after a space, a bracket, a stop or a tag's end; never in a web address or a link to a note)
+  const re = new RegExp(`(^|[\\s(\\[{,;:!?“‘>])#${esc}(?=$|[^\\p{L}\\p{N}_=-])`, "giu");
+  let changed = 0;
+  for (const n of all.value.filter((x) => !shut(x) && !x.link && !x.readonly && tagsOf(x.body).some((k) => tagKey(k) === tagKey(t.path) || tagKey(k).startsWith(tagKey(t.path) + "/")))) {
+    const body = n.body.replace(re, (m, pre) => `${pre}#${to}`);
+    if (body !== n.body) { editNote(n.id, { body }); changed++; }
+  }
+  if (tagOn(t.path) || tagBox.value?.toLowerCase().startsWith(tagKey(t.path) + "/")) win.nbox = { kind: "tag", tag: to + (tagBox.value.slice(t.path.length) || "") };
+  toast(`#${t.path} is now #${to}`, { message: `In ${changed} ${changed === 1 ? "note" : "notes"}.`, key: "tag", life: 3000 });
+}
+const tagMenu = (e, t, opts) => openMenu(e, [
+  { label: "Show its notes", icon: "tag", run: () => pick("tag:" + t.path) },
+  t.kids.length && { label: t.open ? "Fold the tags in it" : "Show the tags in it", icon: "chevron", run: () => tagToggle(t.path) },
+  { label: "Rename tag…", icon: "edit", run: () => renameTag(t) },
+].filter(Boolean), opts);
 // (Explorer) every note, whatever folder: its "All notes" tile. (Its top level is the notes in no folder.)
 const everyBox = computed(() => browse.value && win.nbox.kind === "every");
 // (Explorer) its top level: All notes and Pinned first, then the folders, then the notes in no folder
-const xTop = computed(() => browse.value && !inFolder.value && !pinnedBox.value && !everyBox.value && !q.value.trim());
-const boxName = computed(() => folderName(inFolder.value) ?? (pinnedBox.value ? "Pinned" : everyBox.value ? "All notes" : browse.value ? whereName.value : "All notes"));
+const xTop = computed(() => browse.value && !inFolder.value && !pinnedBox.value && !everyBox.value && !tagBox.value && !q.value.trim());
+const boxName = computed(() => folderName(inFolder.value) ?? (tagBox.value ? `#${tagBox.value}` : pinnedBox.value ? "Pinned" : everyBox.value ? "All notes" : browse.value ? whereName.value : "All notes"));
 // (D-9) one place lit in the sidebar at a time: All notes isn't, while Files is open or a note is lit in the tree
-const allLit = computed(() => !inFolder.value && !pinnedBox.value && !browsing.value && !(tree.value && note.value));
+const allLit = computed(() => !inFolder.value && !pinnedBox.value && !tagBox.value && !browsing.value && !(tree.value && note.value));
 // the path along the top of the browser: Notes › Work › Clients
 const crumbs = computed(() => [{ id: null, name: "Notes" }, ...chainUp(inFolder.value).map((id) => ({ id, name: folderName(id) }))]);
 // The notes as the list shows them (D-1): read without tracking each note, and taken in again when something that
@@ -336,6 +378,7 @@ const folderLock = (id) => lockOf({ folder: id, set: {} });
 const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !vault.own.has(l.owner)); };
 const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
 async function pick(id) {
+  if (typeof id === "string" && id.startsWith("tag:")) { win.nbox = { kind: "tag", tag: id.slice(4) }; q.value = ""; win.nlevel = 1; return; }
   if (id && id !== "pinned" && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
   win.nbox = id === "pinned" ? { kind: "pinned" } : id === "every" ? { kind: "every" } : id ? { kind: "folder", id } : { kind: "all" }; q.value = ""; win.nlevel = 1; if (id && id !== "pinned") for (const a of ancestors(folders.value, id)) if (closed.value.has(a)) toggleOpen(a);
   if (id && id !== "pinned" && folderOf(id)?.link) refreshFolder(id);
@@ -548,13 +591,13 @@ const sealedCount = computed(() => notebook.notes.filter((n) => n.sealed && n.en
 const visible = computed(() => all.value.filter((n) => !(n.folder && folderShut(n.folder))));
 const list = computed(() => {
   if (q.value.trim()) return findNotes(visible.value.filter((n) => !shut(n)), q.value);
-  const mine = pinnedBox.value ? (x) => x.pinned : everyBox.value ? () => true : browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
+  const mine = tagBox.value ? (x) => !shut(x) && under(tagsOf(x.body), tagBox.value) : pinnedBox.value ? (x) => x.pinned : everyBox.value ? () => true : browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
   return visible.value.filter(mine).sort(SORTS[sortBy.value] ?? SORTS.edited);
 });
 // Pinned notes come first under their own heading, so pinning is something you can see; the rest under "Notes".
 const pinnedCount = computed(() => all.value.filter((n) => n.pinned).length);
 const sections = computed(() => {
-  if (q.value.trim() || pinnedBox.value) return [{ head: null, notes: list.value }];
+  if (q.value.trim() || pinnedBox.value || tagBox.value) return [{ head: null, notes: list.value }];
   const pin = list.value.filter((n) => n.pinned), rest = list.value.filter((n) => !n.pinned);
   // (a folder with folders in it: its folders, then "Notes", so the two read as their own sections)
   return pin.length ? [{ head: "Pinned", notes: pin }, { head: "Notes", notes: rest }].filter((x) => x.notes.length) : [{ head: subList.value.length && rest.length ? "Notes" : null, notes: rest }];
@@ -691,7 +734,7 @@ const listMenu = (e) => openMenu(e, [
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
 // A folder's own folders, above its notes: in every view (R: "I should see all subfolders in it, and all the notes in it,
 // both in their own section"), except the tree, which shows them in the sidebar.
-const subList = computed(() => (q.value.trim() || pinnedBox.value || everyBox.value ? [] : browse.value ? subsOf(inFolder.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
+const subList = computed(() => (q.value.trim() || pinnedBox.value || everyBox.value || tagBox.value ? [] : browse.value ? subsOf(inFolder.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
 // Kept on this device or not: the note's own choice, else its folder's, else the account's (Settings, Notes)
 const offlineOf = (n) => effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings });
@@ -1378,6 +1421,7 @@ const here = computed(() => {
   if (note.value && desk.value) return [top, ...folderPath(note.value.folder), { id: "note:" + note.value.id, name: titleOf(note.value), note: true }];
   if (note.value) return [top, ...folderPath(note.value.folder)];
   if (pinnedBox.value) return [top, { id: "pinned", name: "Pinned" }];
+  if (tagBox.value) return [top, ...tagBox.value.split("/").map((p, i, a) => ({ id: "tag:" + a.slice(0, i + 1).join("/"), name: (i ? "" : "#") + p }))];
   if (everyBox.value) return [top, { id: "every", name: "All notes" }];
   return [top, ...folderPath(inFolder.value)];
 });
@@ -1891,6 +1935,26 @@ function onKey(e) {
             <button class="ib n-more" :aria-label="`More for ${f.name}`" aria-haspopup="menu" data-tip="More" @click="folderMenu($event, f, below($event))"><Icon name="more" :size="16" /></button>
           </div>
       </template>
+      <!-- (R, Round B) Tags: every #tag in the notes, a tag's tags under it; a tag shows its notes (in the tree: under it) -->
+      <template v-if="tagTop.length">
+        <div class="nb-navsec nb-tagsec"><span>Tags</span>
+          <span class="nb-navsec-acts"><button class="ib sm nb-tagfold" :class="{ shut: tagsHidden }" :aria-expanded="!tagsHidden" :aria-label="tagsHidden ? 'Show the tags' : 'Hide the tags'" :data-tip="tagsHidden ? 'Show the tags' : 'Hide the tags'" @click="toggleTags"><Icon name="chevron" :size="15" /></button></span></div>
+        <template v-if="!tagsHidden">
+          <template v-for="t in tagRows" :key="'tag-' + t.path">
+            <div class="n-src nb-tag" :class="{ sub: t.depth }" :style="{ '--lvl': t.depth }" v-bind="longPress((e) => tagMenu(e, t))" @contextmenu.prevent="tagMenu($event, t)">
+              <button class="n-box" :class="{ on: tagOn(t.path) && !browsing }" :aria-current="tagOn(t.path) && !browsing ? 'true' : undefined" :aria-expanded="tree ? t.open : undefined" @click="tree ? tagToggle(t.path) : pick('tag:' + t.path)">
+                <span class="n-bi"><Icon name="tag" :size="17" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ t.name }}</span><span class="n-count">{{ t.count }}</span>
+                <Icon v-if="tree" name="chevron" :size="13" class="nb-tchev" :class="{ open: t.open }" />
+              </button>
+              <button v-if="t.kids.length && !tree" class="ib sm nb-twist" :class="{ shut: !t.open }" :aria-expanded="t.open" :aria-label="`${t.open ? 'Hide' : 'Show'} the tags in #${t.path}`" @click.stop="tagToggle(t.path)"><Icon name="chevron" :size="14" /></button>
+              <button class="ib n-more" :aria-label="`More for #${t.path}`" aria-haspopup="menu" data-tip="More" @click="tagMenu($event, t, below($event))"><Icon name="more" :size="16" /></button>
+            </div>
+            <template v-if="tree && t.open">
+              <button v-for="n in tagNotes(t.path)" :key="'tn-' + t.path + n.id" class="nb-tnote nb-tagnote" :style="{ '--lvl': t.depth + 1 }" :class="{ on: n.id === win.nitem }" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)"><Icon name="file" :size="15" /><bdi dir="auto">{{ titleOf(n) }}</bdi></button>
+            </template>
+          </template>
+        </template>
+      </template>
       <p v-if="!folders.length" class="nb-hint">Folders keep notes together, like Recipes or Work.</p>
       <div v-if="stack" class="nb-drawfoot">
         <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
@@ -2012,7 +2076,7 @@ function onKey(e) {
         <button class="n-box" @click="emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
       </div>
       <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
-      <button v-if="stack && !solo && !pinnedBox" class="nb-fab" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
+      <button v-if="stack && !solo && !pinnedBox && !tagBox" class="nb-fab" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
     </section>
     </Transition>
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
