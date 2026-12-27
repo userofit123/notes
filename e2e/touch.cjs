@@ -284,7 +284,7 @@ async function seed() {
       const dailies = /Daily/.test(await p.locator(".nb-here").innerText()) ? await p.locator(".n-list .n-item").count() : -1;
       check(`${w}: Ctrl+P runs Today's note, and today's note stays one note`, (await p.locator(".nb-title").inputValue()) === ymd && dailies === 1, { title: await p.locator(".nb-title").inputValue(), dailies });
       // "/" menu, a checklist, a code block with colours, and right-to-left paragraphs, in a new rich note
-      await p.locator(".nb-top [aria-label='New note']").first().click().catch(() => {}); await sleep(900);
+      await p.locator(".nb-newbtn button", { hasText: "New note" }).first().click(); await sleep(900);
       await p.locator(".nb-title").fill("Round A test"); await p.locator(".nb-body").click(); await sleep(200);
       await p.keyboard.type("/check", { delay: 25 }); await sleep(300);
       const slash = await p.locator(".nb-slash-i").allInnerTexts();
