@@ -12,7 +12,7 @@ import { ask, askText, askChoice } from "../../core/ask.js";
 import { longPress, openMenu, groups, menu } from "../../core/menu.js";
 import { forApp } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
-import { byEdited, findNotes, losesWords, nameOf, snippet, textDir } from "../../lib/notebook.js";
+import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
 import { toast, notes } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
@@ -908,6 +908,8 @@ const move = (n, folder) => editNote(n.id, { folder }, { touch: false });
 // The note's ⋮, in groups: where it lives, what's kept and locked, opening, sharing, its kind, and Delete last.
 const noteMenu = (e, n, opts) => { const inBar = !!e?.currentTarget?.closest?.(".n-rbar"); return openMenu(e, groups(
   [null, [{ label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
+    // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
+    inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
     !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) }]],
   ["Organise", [
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
@@ -1033,13 +1035,14 @@ function trackHead() {
     outFrame = 0;
     const box = readEl.value; if (!box) return;
     const line = box.scrollTop + BARS() + 8, tops = headTops();
+    if (!tops.length) return; // the note isn't drawn yet: keep the first heading marked
     let at = 0; tops.forEach((t, i) => { if (t <= line) at = i; });
     if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) at = tops.length - 1; // the end of the note: its last heading
     outAt.value = at;
   });
 }
-watch(() => [note.value?.id, heads.value.length], () => nextTick(trackHead));
-const outlineMenu = (e) => openMenu(e, heads.value.map((h) => ({ label: "\u2003".repeat(h.depth) + h.text, icon: h.i === outAt.value ? "check" : undefined, run: () => goHead(h) })), below(e));
+watch(() => [note.value?.id, heads.value.length], () => { outAt.value = 0; nextTick(trackHead); });
+const outlineMenu = (e) => openMenu(e, [{ head: "Outline" }, ...heads.value.map((h) => ({ ol: true, lvl: h.depth, on: h.i === outAt.value, label: h.text, run: () => goHead(h) }))], below(e));
 // the outline comes in from the left edge as the note moves over for it, and goes back the same way
 function olIn(el, done) { if (still()) return done(); el.animate([{ opacity: 0, transform: "translateX(-12px)" }, { opacity: 1, transform: "none" }], { duration: PANE_MS, easing: PANE_EASE }).finished.then(done, done); }
 function olOut(el, done) { if (still()) return done(); el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-12px)" }], { duration: PANE_MS * 0.7, easing: PANE_EASE, fill: "forwards" }).finished.then(done, done); }
@@ -1379,8 +1382,8 @@ function onKey(e) {
                 <div v-if="i === 0 && r.k === 'n'" class="nb-sres-h">Notes · {{ dqNotes }}</div>
                 <div v-if="r.k === 'f' && (i === 0 || dqRows[i - 1].k === 'n')" class="nb-sres-h">Folders · {{ dqRows.length - dqNotes }}</div>
                 <button :id="'sr-' + r.id" class="nb-sres-r" :class="{ on: i === dqAt }" role="option" :aria-selected="i === dqAt" tabindex="-1" @mousedown.prevent @mousemove="dqAt = i" @click="dqPick(r)">
-                  <template v-if="r.k === 'n'"><span class="nb-sres-t" dir="auto">{{ titleOf(r.n) }}</span><span class="nb-sres-s" dir="auto">{{ [pathName(r.n.folder), snippet(r.n)].filter(Boolean).join(" · ") }}</span></template>
-                  <template v-else><span class="nb-sres-t" dir="auto"><Icon name="folder" :size="15" />{{ r.f.name }}</span><span class="nb-sres-s" dir="auto">{{ pathName(parentOf(r.f.id)) || whereName }} · {{ countIn(r.f.id) }} {{ countIn(r.f.id) === 1 ? "note" : "notes" }}</span></template>
+                  <template v-if="r.k === 'n'"><span class="nb-sres-t" dir="auto"><template v-for="(w, k) in markWords(titleOf(r.n), dq)" :key="k"><mark v-if="w.m">{{ w.t }}</mark><template v-else>{{ w.t }}</template></template></span><span class="nb-sres-s" dir="auto"><template v-for="(w, k) in markWords([pathName(r.n.folder), r.n.thin || shut(r.n) ? '' : hitText(r.n, dq) ?? snippet(r.n)].filter(Boolean).join(' · '), dq)" :key="k"><mark v-if="w.m">{{ w.t }}</mark><template v-else>{{ w.t }}</template></template></span></template>
+                  <template v-else><span class="nb-sres-t" dir="auto"><Icon name="folder" :size="15" /><template v-for="(w, k) in markWords(r.f.name, dq)" :key="k"><mark v-if="w.m">{{ w.t }}</mark><template v-else>{{ w.t }}</template></template></span><span class="nb-sres-s" dir="auto">{{ pathName(parentOf(r.f.id)) || whereName }} · {{ countIn(r.f.id) }} {{ countIn(r.f.id) === 1 ? "note" : "notes" }}</span></template>
                 </button>
               </template>
               <div class="nb-sres-k" aria-hidden="true">↑↓ to move · Enter to open · Esc to close</div>
@@ -1609,9 +1612,9 @@ function onKey(e) {
             <span v-else-if="!noServer() && !offlineOf(note).value" class="nb-chip"><Icon name="cloud" :size="12" />Online only</span>
           </template>
           <span class="grow" />
-          <button v-if="note.type === 'plain' && !preview && !note.link" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
+          <button v-if="desk && note.type === 'plain' && !preview && !note.link" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
           <button v-if="source" class="btn tonal sm" @click="source = false">Back to the note</button>
-          <button v-if="!shut(note) && !note.sealed" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
+          <button v-if="desk && !shut(note) && !note.sealed" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
           <button v-if="!source && !shut(note)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
           <button v-if="!source" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
           <button v-if="stack && !solo && recentCount" class="ib nb-recent" :aria-label="`Notes opened lately (${recentCount})`" data-tip="Opened lately" aria-haspopup="menu" @click="recentMenu"><Icon name="tabs" :size="18" /><i>{{ recentCount }}</i></button>

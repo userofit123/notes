@@ -21,13 +21,14 @@ const uid = () => require("node:crypto").randomUUID();
 async function seed() {
   const put = async (p, body) => { const r = await fetch(URL + "api/notebook/" + p, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); if (!r.ok) throw new Error(p + " " + r.status); };
   const F = {};
-  for (const name of ["Work", "Recipes", "Health", "Travel", "Ideas", "Home"]) { F[name] = uid(); await put("folder", { id: F[name], name, parent: null }); }
+  for (const name of ["Work", "Recipes", "Health", "Travel", "Ideas", "Home", "Household bills and papers"]) { F[name] = uid(); await put("folder", { id: F[name], name, parent: null }); }
   const now = Date.now();
   let i = 0;
   const note = (title, body, folder, type = "plain", pinned = false) => put("note", { note: { id: uid(), title, body, type, folder: folder ? F[folder] : null, pinned, at: now - (i++) * 60e3, created: now - i * 60e3 }, base: 0 });
   await note("Long note", Array.from({ length: 80 }, (_, k) => `<p>Line ${k + 1} of a long note, written to fill the screen.</p>`).join(""), null, "rich");
   // (R) a long note, to check a click into it gives the cursor at once
   await note("Big guide", Array.from({ length: 160 }, (_, k) => `<h2>Part ${k}</h2><p>${"A paragraph of a long guide, with enough words to wrap over a few lines in the note. ".repeat(4)}</p><ul><li><p>Point one</p></li><li><p>Point two</p></li></ul>`).join(""), null, "rich");
+  await note("Insurance", "Policy renewal", "Household bills and papers");
   await note("Shopping list", "- [ ] Milk\n- [x] Bread", null, "plain", true);
   await note("نص تجريبي", "سطر أول، سطر ثان", null); // a right-to-left title and text (neutral sample)
   const para = (k) => Array.from({ length: 8 }, (_, j) => `<p>Section ${k}, line ${j + 1}: words to keep the headings apart.</p>`).join("");
@@ -112,8 +113,9 @@ async function seed() {
     await shot(p, `touch-${tag}-typing`);
     await p.evaluate(() => { window.notesKeyboard?.(false); document.activeElement?.blur(); }); await p.setViewportSize({ width: w, height: h }); await sleep(600);
     check(`${tag}: the formatting bar goes with the keyboard`, !(await barShown()));
-    // Copy note
-    await p.locator(".n-rbar [aria-label='Copy note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(300);
+    // Copy note (on a phone it's in the note's menu, so the bar keeps its room for where the note is)
+    await p.locator(".n-rbar [aria-label='More for this note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
+    await p.locator(".ctx [role=menuitem]", { hasText: "Copy note" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
     const clip = await p.evaluate(() => navigator.clipboard.readText().catch(() => "")).catch(() => "");
     check(`${tag}: Copy note copies the title and the note`, clip.startsWith("Long note\n\n") && clip.includes("Line 80"), clip.slice(0, 60));
     // the note's menu sheet: its buttons, and a submenu
@@ -127,6 +129,12 @@ async function seed() {
     check(`${tag}: Details names this device as it is (not a computer)`, !/this computer/i.test(words), words.slice(0, 120));
     await shot(p, `touch-${tag}-details`);
     await p.locator(".nb-detpop [aria-label='Close the details']").tap({ timeout: 3000 }).catch(() => {}); await sleep(400);
+    // the note's bar: where the note is and when it changed read whole, even in a folder with a long name
+    await p.goBack().catch(() => {}); await sleep(700);
+    await p.locator(".n-list .n-item", { hasText: "Insurance" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
+    const where = await p.evaluate(() => { const cut = (e) => !e || e.scrollWidth > e.clientWidth + 1; const f = document.querySelector(".nb-nwhere-f"), s = document.querySelector(".nb-nwhere-s"); return { folder: f?.textContent, when: s?.textContent, cut: cut(f) || cut(s) }; });
+    check(`${tag}: the note bar shows its folder and edit time whole`, !where.cut, where);
+    await shot(p, `touch-${tag}-notebar`);
     // the outline: no button on a note without headings; on one with headings, a list from the note's bar that jumps
     check(`${tag}: no outline button on a note without headings`, (await p.locator(".n-rbar .nb-olbtn").count()) === 0);
     await p.goBack().catch(() => {}); await sleep(700);

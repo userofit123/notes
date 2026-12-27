@@ -231,6 +231,8 @@ useBack(() => menu.open, closeMenu);
           <button v-else-if="it.back" role="menuitem" tabindex="-1" class="ctx-back" @click="run(it, $event)"><Icon name="chevron" :size="17" class="flip" /><span class="ctx-l">Back</span></button>
           <!-- a line that says why there is nothing to choose (an empty submenu) -->
           <component :is="it.why ? 'button' : 'div'" v-else-if="it.note" class="ctx-note" :type="it.why ? 'button' : null" :role="it.why ? 'menuitem' : 'presentation'" :tabindex="it.why ? -1 : null" :data-why="it.why || null" :data-why-open="it.why ? '' : null">{{ it.note }}</component>
+          <!-- (R) an outline's heading: no icon, indented by its level, the one in sight marked -->
+          <button v-else-if="it.ol" role="menuitem" tabindex="-1" class="ctx-ol" :class="['l' + (it.lvl ?? 0), { on: it.on }]" :aria-current="it.on ? 'location' : undefined" :data-n="n" dir="auto" @click="run(it, $event, n)" @pointerenter="hover(n, $event)"><span class="ctx-l">{{ it.label }}</span></button>
           <button v-else-if="inPlace" role="menuitem" tabindex="-1" :class="{ danger: it.danger }" @click="run(it, $event)">
             <span v-if="it.swatch" class="icon ctx-sw" :style="{ '--sw': it.swatch }" aria-hidden="true" />
             <span v-else-if="it.icon === null" class="icon ctx-noic" aria-hidden="true" />

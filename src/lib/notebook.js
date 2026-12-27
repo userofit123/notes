@@ -45,6 +45,24 @@ export const snippet = (n) => firstLines(String(n.body ?? "").slice(0, 2000)).sl
 // (R8) Which way a line of text reads: right to left when its first letter is from a right-to-left script, else left
 // to right. A row of the list takes it from the note's name, so its name, words and date all line up the same way.
 const RTL_FIRST = /^[^\p{L}]*[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
+// (outline review) the search drop-down: the words around the first match in a note's text, and a text split into
+// pieces with the words searched for marked ([{ t, m }])
+export function hitText(n, raw) {
+  const words = String(raw ?? "").trim().toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+  const text = plainText(String(n.body ?? "").slice(0, 20000)).replace(/\s+/g, " ").trim();
+  const low = text.toLowerCase(); const at = Math.min(...words.map((w) => low.indexOf(w)).filter((i) => i >= 0));
+  if (!Number.isFinite(at)) return null;
+  // from the start of the word found, so the line reads that word's way and the word is always in sight
+  const from = text.lastIndexOf(" ", at) + 1; const s = text.slice(from, from + 110);
+  return (from ? "…" : "") + s + (from + 110 < text.length ? "…" : "");
+}
+export function markWords(text, raw) {
+  const words = String(raw ?? "").trim().toLowerCase().split(/\s+/).filter((w) => w.length > 1).slice(0, 6);
+  const s = String(text ?? "");
+  if (!words.length || !s) return [{ t: s, m: false }];
+  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+  return s.split(re).filter(Boolean).map((t) => ({ t, m: words.includes(t.toLowerCase()) }));
+}
 export const textDir = (s) => (RTL_FIRST.test(String(s ?? "")) ? "rtl" : "ltr");
 export const nameOf = (n) => n.title?.trim().replace(/^#{1,6}\s+/, "") || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
 

@@ -1162,3 +1162,5 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .nb-outline-i:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .nb .nb-olbtn.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
 @media (prefers-reduced-motion: reduce) { .nb.desk .n-read .nb-page { transition: none; } }
+/* (outline review) the words searched for, marked in the search drop-down and in the list */
+:is(.nb-sres-t, .nb-sres-s, .nb .n-title, .nb .n-sum) mark { padding: 0 1px; border-radius: 3px; background: color-mix(in srgb, var(--acc) 22%, transparent); color: inherit; font-weight: var(--fw-medium); }

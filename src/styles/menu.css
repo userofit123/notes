@@ -76,3 +76,14 @@ html.phone .menu-leave-to .ctx { transform: translateY(100%); }
 html.phone .menu-leave-to { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { html.phone .ctx { animation: menu-fade var(--dur-1) ease-out; } html.phone .menu-leave-to .ctx { transform: none; opacity: 0; } }
 @keyframes menu-fade { from { opacity: 0; } }
+/* (R) an outline's headings in a menu (narrow note) or the phone's sheet: no icon, indented by level, the one in sight marked */
+.ctx button.ctx-ol { position: relative; min-height: 34px; text-align: start; }
+.ctx button.ctx-ol .ctx-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx button.ctx-ol.l0 { font-weight: var(--fw-medium); }
+.ctx button.ctx-ol.l1 { padding-inline-start: 26px; }
+.ctx button.ctx-ol.l2 { padding-inline-start: 40px; color: var(--tx2); }
+.ctx button.ctx-ol.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); }
+.ctx button.ctx-ol.on::before { content: ""; position: absolute; inset-block: 8px; inset-inline-start: 3px; width: 3px; border-radius: 2px; background: var(--acc); }
+html.phone .ctx button.ctx-ol { min-height: 46px; }
+html.phone .ctx button.ctx-ol.l1 { padding-inline-start: 30px; }
+html.phone .ctx button.ctx-ol.l2 { padding-inline-start: 46px; }
