@@ -1,4 +1,5 @@
 <script setup>
+import { TextSelection } from "@tiptap/pm/state";
 import { keyboard } from "../../core/keyboard.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useEditor, EditorContent, VueNodeViewRenderer } from "@tiptap/vue-3";
@@ -271,11 +272,13 @@ const flush = () => { if (timer) send(); };
 function belowEnd(e) {
   const ed = editor.value; if (!ed || props.readonly || props.viewing || e.button !== 0) return;
   // an empty line (like the one under a checklist): the browser places no cursor in it by itself, so put it there
-  const empty = e.target.closest?.("p.is-empty, p:empty, h1:empty, h2:empty, h3:empty");
-  if (empty && ed.view.dom.contains(empty)) {
+  const empty = e.target.closest?.("p, h1, h2, h3");
+  if (empty && !empty.textContent.trim() && !empty.querySelector("img") && ed.view.dom.contains(empty)) {
     e.preventDefault(); touched = true;
     const pos = ed.view.posAtDOM(empty, 0);
-    ed.chain().focus().setTextSelection(pos).run();
+    ed.view.focus();
+    ed.view.dispatch(ed.state.tr.setSelection(TextSelection.create(ed.state.doc, pos)).scrollIntoView());
+    requestAnimationFrame(() => { if (!getSelection()?.rangeCount) { const r = document.createRange(); r.setStart(empty, 0); r.collapse(true); getSelection().addRange(r); } });
     return;
   }
   const last = ed.view.dom.lastElementChild; if (!last || e.clientY <= last.getBoundingClientRect().bottom) return;
