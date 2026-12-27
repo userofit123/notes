@@ -1568,7 +1568,20 @@ function isCut(el) {
   const cs = getComputedStyle(el), box = el.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   return r.getBoundingClientRect().width > box + 0.1; // (text drawn to 1/64 px: a hair over is not cut; 0.4px is)
 }
-const hereEl = ref(null), hereW = ref(0), hereFold = ref(0), hereTopIcon = ref(false);
+// (coordinator) tabs that don't fit: the strip scrolls, the open one stays in view, and a ▾ lists them all
+const tabsOver = ref(false);
+let tabsRo = null;
+function tabsFit() { const t = document.querySelector(".nb-top .nb-tabs"); tabsOver.value = !!t && t.scrollWidth > t.clientWidth + 1; }
+function tabList(e) { openMenu(e, tabs.value.map((t) => ({ label: titleOf(noteById(t)), icon: t === win.nitem ? "check" : "opennotes", run: () => open(t) }))); }
+watch(() => [tabs.value.length, win.nitem, desk.value], () => nextTick(() => {
+  tabsFit();
+  const t = document.querySelector(".nb-top .nb-tabs"); if (!t) return;
+  if (!tabsRo) { tabsRo = new ResizeObserver(tabsFit); }
+  tabsRo.disconnect(); tabsRo.observe(t);
+  t.querySelector(".nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}), { immediate: true });
+onUnmounted(() => tabsRo?.disconnect());
+const hereEl = ref(null), hereW = ref(0), hereFold = ref(0), hereTopIcon = ref(false), hereNoEdit = ref(false), hereOnly = ref(false);
 let hereRo = null;
 // (R8 P-1) every step that fits shows. When they don't, the folders between the server and the note's own folder fold
 // into "…" one at a time (the outer ones first); then the server shows as its icon; the note's own folder and the note
@@ -1576,25 +1589,31 @@ let hereRo = null;
 const hereKeep = computed(() => { const n = here.value.length; return here.value.at(-1)?.note ? n - 2 : n - 1; }); // the step that never folds
 const hereShown = computed(() => {
   const all = here.value, f = Math.min(hereFold.value, Math.max(0, hereKeep.value - 1));
+  // (coordinator) the last step when nothing else fits: the note's own folder alone, whole, with the full path behind it
+  if (hereOnly.value && all.length > 1) return [{ ...all[hereKeep.value], only: true }];
   if (!f) return all;
   return [all[0], { more: all.slice(1, 1 + f) }, ...all.slice(1 + f)];
 });
-watch([here, hereW], () => { hereFold.value = 0; hereTopIcon.value = false; });
-watch([hereShown, hereW, hereTopIcon], () => {
+watch([here, hereW], () => { hereFold.value = 0; hereTopIcon.value = false; hereNoEdit.value = false; hereOnly.value = false; });
+watch([hereShown, hereW, hereTopIcon, hereNoEdit], () => {
   const el = hereEl.value; if (!el) return;
   // cut: a step's name is shortened, or the path runs past its own room (under the search box)
   // (a name longer than a step's own most is cut whatever the room: only a step squeezed below that counts)
   const squeezed = (b) => { const m = parseFloat(getComputedStyle(b).maxWidth); return isCut(b.querySelector("bdi") ?? b) && !(m && b.getBoundingClientRect().width >= m - 0.5); };
   const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some(squeezed);
   if (!cut) return;
-  if (hereFold.value < hereKeep.value - 1) hereFold.value++;
+  // (coordinator) "Edited …" goes first, before any step folds; then the middle steps; then the server's name; then the
+  // note's own folder alone (never a step cut to a letter or two)
+  if (desk.value && hereEdited.value && !hereNoEdit.value) hereNoEdit.value = true;
+  else if (hereFold.value < hereKeep.value - 1) hereFold.value++;
   else if (!hereTopIcon.value && here.value.length > 1) hereTopIcon.value = true; // then the server shows as its icon only (its name stays in the tip)
+  else if (!hereOnly.value && here.value.length > 1) hereOnly.value = true;
 }, { flush: "post" });
 watch(hereEl, (el) => {
   hereRo?.disconnect();
   if (!el) return;
   hereRo = new ResizeObserver(([e]) => { hereW.value = Math.round(e.contentRect.width); });
-  hereRo.observe(el);
+  hereRo.observe(desk.value && el.parentElement ? el.parentElement : el); // the bar's room, which "Edited" leaving doesn't change
 });
 onUnmounted(() => hereRo?.disconnect());
 // The tree (one-column sidebar): each folder opens to show its folders and notes; this device remembers which are open.
@@ -1982,6 +2001,7 @@ function onKey(e) {
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
     <header v-if="desk" class="nb-top">
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
+      <div class="nb-tabwrap">
       <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
         <div v-for="t in tabs" :key="t" class="nb-tab" :class="{ on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
@@ -1991,6 +2011,8 @@ function onKey(e) {
         </div>
         <button key="tab-new" class="ib nb-tab-new" aria-label="New note in a new tab" :data-tip="`New note in a new tab · ${MOD}+T`" @click="newTabNote"><Icon name="plus" :size="15" /></button>
       </TransitionGroup></Transition>
+        <button v-if="tabsOver" class="ib nb-tab-list" :aria-label="`All open notes (${tabs.length})`" data-tip="All open notes" aria-haspopup="menu" @click="tabList"><Icon name="chevron" :size="15" class="nb-down" /></button>
+      </div>
       <div class="nb-topfind" @focusout="dqOut">
         <label class="n-search nb-top-search"><Icon name="search" :size="16" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes" aria-label="Search notes" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" @focus="dqOpen = !!dq.trim()" /><kbd aria-hidden="true">{{ MOD }} K</kbd></label>
         <Teleport to="body"><Transition name="nb-sres">
@@ -2264,7 +2286,8 @@ function onKey(e) {
             <template v-for="(c, i) in hereShown" :key="c.id ?? (c.more ? 'more' : 'top')">
               <Icon v-if="i" name="chevron" :size="14" class="nb-here-sep" />
               <button v-if="c.more" class="nb-here-b nb-here-more" :aria-label="`${c.more.length} more folders`" aria-haspopup="menu" @click="openMenu($event, c.more.map((m) => ({ label: m.name, icon: 'folder', run: () => pick(m.id) })), { at: $event.currentTarget.getBoundingClientRect() })">…</button>
-              <span v-else-if="c.note" class="nb-here-b last nb-here-note" aria-current="page"><bdi dir="auto">{{ c.name }}</bdi></span>
+              <button v-else-if="c.only" class="nb-here-b last nb-here-only" :data-tip="here.map((h) => h.name).join(' › ')" :aria-label="`${c.name}, in ${here.slice(0, -1).map((h) => h.name).join(', ')}`" aria-haspopup="menu" @click="openMenu($event, here.filter((h) => !h.note).map((h) => ({ label: h.name, icon: h.top ? (noServer() ? 'devices' : 'server') : 'folder', run: () => (h.top ? goTop() : pick(h.id)) })))"><Icon name="folder" :size="14" /><bdi dir="auto">{{ c.name }}</bdi><Icon name="chevron" :size="12" class="nb-down" /></button>
+          <span v-else-if="c.note" class="nb-here-b last nb-here-note" aria-current="page"><bdi dir="auto">{{ c.name }}</bdi></span>
               <button v-else class="nb-here-b" :class="{ last: i === hereShown.length - 1, top: c.top, ico: c.top && hereTopIcon && i !== hereShown.length - 1 }" :aria-label="c.top && hereTopIcon ? c.name : undefined" :aria-current="i === hereShown.length - 1 && !note ? 'page' : undefined" :data-tip="c.top ? (noServer() ? 'All your notes' : 'All your notes · right-click to nickname this server') : undefined" v-bind="c.top ? dropProps(null) : {}" @click="c.top ? goTop() : goTo(c.id)" @contextmenu.prevent="c.top && topMenu($event)">
                 <Icon v-if="c.top" :name="noServer() ? 'devices' : 'server'" :size="15" /><bdi>{{ c.name }}</bdi></button>
             </template>
@@ -2274,7 +2297,7 @@ function onKey(e) {
           <span v-else-if="noteStateKey === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else-if="desk && !blankNote(note)" class="nb-state" :class="noteStateKey" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
           <!-- a computer: when the note changed, in its own bar beside its saved state (R: not in the app's top bar) -->
-          <span v-if="desk && hereEdited" class="nb-edited">{{ hereEdited }}</span>
+          <span v-if="desk && hereEdited && !hereNoEdit" class="nb-edited">{{ hereEdited }}</span>
           <template v-if="desk">
             <span v-if="lockOf(note).value !== 'none'" class="nb-chip"><Icon name="lock" :size="12" />Locked</span>
             <span v-else-if="note.enc" class="nb-chip"><Icon name="shield" :size="12" />Encrypted</span>

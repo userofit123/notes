@@ -66,7 +66,8 @@ const Shown = Picture.extend({
 
 // Empty lines at the end aren't part of the text: the editor adds one under a picture or a table, to write on.
 const tidy = (md) => md.replace(/(?:\s|&nbsp;)+$/, "");
-const tidyHtml = (h) => h.replace(/(?:<p><\/p>)+$/, "");
+// (reviewer) whatever the empty line carries (a direction, a break), it is not part of the text
+const tidyHtml = (h) => h.replace(/(?:<p(?:\s[^>]*)?>(?:\s|<br[^>]*>)*<\/p>)+$/, "");
 let known = "", timer = null; // the text as last read in or sent out
 // (audit P-B1) Only a person's own edit saves. Opening a note lets the editor tidy what it read (a direction on each line,
 // a checklist's order, a table's widths): that changed the text and counted as an edit, so each open saved the note again
@@ -265,6 +266,12 @@ const editor = useEditor({
   onUpdate: ({ editor: ed }) => { if (!touched) { known = now(ed); return; } if (ed.state.doc.content.size < 8_000) send(); else timer ??= setTimeout(send, 250); },
 });
 const flush = () => { if (timer) send(); };
+// (reviewer) a click in the empty space under the last line puts the cursor at the end of the note, as people expect
+function belowEnd(e) {
+  const ed = editor.value; if (!ed || props.readonly || props.viewing || e.button !== 0) return;
+  const last = ed.view.dom.lastElementChild; if (!last || e.clientY <= last.getBoundingClientRect().bottom) return;
+  e.preventDefault(); touched = true; ed.commands.focus("end");
+}
 // ---- (R) spelling: the corrections for a word with the red line, in a small pop-up by the word ----
 const spellPop = ref(null); // { word, from, to, list, top, left, up }
 watch(() => spelling.ver * 2 + (ownChecker() ? 1 : 0), () => { const ed = editor.value; if (ed && !ed.isDestroyed) ed.view.dispatch(ed.state.tr.setMeta("spellPoke", true).setMeta("addToHistory", false)); });
@@ -617,6 +624,6 @@ defineExpose({ spellItemsAt, focus, find, findStep, replaceOne: touching(replace
         </Transition>
       </Teleport>
     </div>
-    <EditorContent :editor="editor" class="nb-doc" @pointerdown.capture="snapItems" @keydown.capture.space="snapItems" />
+    <EditorContent :editor="editor" class="nb-doc" @mousedown="belowEnd" @pointerdown.capture="snapItems" @keydown.capture.space="snapItems" />
   </div>
 </template>

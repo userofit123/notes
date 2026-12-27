@@ -1557,3 +1557,21 @@ html.frameless .nb.desk .nb-top .nb-tabs { -webkit-app-region: no-drag; }
 .nb.desk .nb-notebar .nb-edited + .ib, .nb.desk .nb-notebar .nb-state:not(:has(+ .nb-edited)) + .ib, .nb.desk .nb-notebar .nb-state + .ib { margin-inline-start: 8px; }
 .nb.desk .nb-notebar .n-rbar > .grow { display: none; }
 .nb.desk .nb-notebar :is(.nb-edited, .nb-state) { margin-inline-end: 10px; } .nb.desk .nb-notebar .nb-state:has(+ .nb-edited) { margin-inline-end: 0; }
+/* (coordinator) tabs keep a readable width; past that the strip scrolls and ▾ lists them all */
+.nb.desk .nb-top .nb-tabwrap { display: flex; align-items: center; min-width: 0; height: 100%; }
+.nb.desk .nb-top .nb-tab { flex: 0 1 190px; min-width: 140px; }
+.nb.desk .nb-top .nb-tab-list { flex: none; width: 28px; height: 28px; color: var(--tx2); }
+.nb.desk .nb-top .nb-tab-new { color: var(--tx2); opacity: 1; }
+.nb.desk .nb-top .nb-tab-new .icon { stroke-width: 2; }
+@container ntop (max-width: 540px) { .nb.desk .nb-top .nb-tab { min-width: 120px; } .nb.desk .nb-top .nb-tabwrap:has(.nb-tab-list) .nb-tab-new { display: none; } }
+/* the path's last step on a narrow bar: the note's folder, whole, with the full path in a menu */
+.nb.desk .nb-notebar .nb-here-only { max-width: none; flex: 0 0 auto; color: var(--tx); gap: 6px; }
+.nb.desk .nb-notebar .nb-here-only .nb-down { opacity: .6; }
+/* New note keeps its word whenever the bar has the room for it next to readable tabs */
+@container ntop (max-width: 1000px) { .nb.desk .nb-top .nb-newbtn > .btn:first-child { font-size: inherit; gap: 6px; padding-inline: 12px 14px; } }
+@container ntop (max-width: 760px) { .nb.desk .nb-top .nb-newbtn > .btn:first-child { font-size: 0; gap: 0; padding-inline: 10px; } }
+@container ntop (max-width: 760px) { .nb.desk > .nb-top > .nb-topfind { width: 156px; } }
+@container ntop (max-width: 540px) { .nb.desk > .nb-top > .nb-topfind { width: 36px; } }
+.nb.desk .nb-top .nb-tabwrap { overflow: hidden; } .nb.desk .nb-top .nb-tabwrap > .nb-tabs { flex: 0 1 auto; min-width: 0; }
+@container ntop (max-width: 760px) { .nb.desk > .nb-top > .nb-topfind { width: 168px; } .nb.desk .nb-top .nb-top-search input { padding-inline-end: 8px; } }
+@container ntop (max-width: 540px) { .nb.desk > .nb-top > .nb-topfind { width: 36px; } }
