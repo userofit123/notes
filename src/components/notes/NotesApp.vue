@@ -18,7 +18,7 @@ import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js"
 import { refreshUpdate } from "../../core/update.js";
 import { activeAccount, thisDevice } from "../../core/accounts.js";
 import { animate, moves, EASE } from "../../core/motion.js";
-import { notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture } from "../../stores/notebook.js";
+import { notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
 import { ancestors, canNest, descendants, roomInside } from "../../lib/folders.js";
@@ -28,6 +28,8 @@ import NoteDetails from "./NoteDetails.vue";
 import NoteSide from "./NoteSide.vue";
 import FileBrowser from "./FileBrowser.vue";
 import RecentlyDeleted from "./RecentlyDeleted.vue";
+import Palette from "./Palette.vue";
+import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
 import { isShut, lockOf } from "../../stores/notebook.js";
@@ -723,14 +725,47 @@ const recentCount = computed(() => win.recent.filter((x) => x !== win.nitem && n
 
 watch(() => [lvl.value, win.nitem], ([l], [was, id]) => { if (stack.value && was === 2 && l < 2 && id) dropEmpty(id); });
 watch(() => win.nitem, () => { source.value = false; }, { flush: "sync" });
-async function add(type = "rich", folder = inFolder.value) {
+// A new note. type: the kind asked for (null: the folder's or Settings' kind); a folder's default template, if it has one
+// (Folder settings › New notes start from), fills it in, unless a kind was asked for; template: start from this one.
+async function add(type = null, folder = inFolder.value, template = null) {
   await ensureNotebook();
   q.value = "";
+  if (folder === "pinned" || folder === "every") folder = null;
   if (folder && folder !== inFolder.value && !tree.value) await pick(folder);
   if (folder && tree.value) treeToggle(folder, true);
-  open(newNote({ type, folder }));
+  const tid = template?.id ?? (type ? "" : effective("template", { folder, folders: notebook.folders, account: notebook.settings }).value);
+  const t = tid ? templateNotes().find((x) => x.id === tid) : null;
+  open(t ? noteFromTemplate(t, folder) : newNote({ type, folder }));
   await nextTick();
-  titleEl.value?.focus({ preventScroll: true });
+  if (t) editor.value?.focus?.(); else titleEl.value?.focus({ preventScroll: true });
+}
+// (R) Today's note: the note named for today (2026-12-27) in a top folder named Daily (made when needed), from the
+// Daily folder's template if it has one. Opened if it's there already.
+async function openToday() {
+  await ensureNotebook();
+  const name = todayName();
+  let daily = folders.value.find((f) => !f.gone && !f.parent && f.name.trim().toLowerCase() === "daily")?.id;
+  const have = daily && visible.value.find((n) => n.folder === daily && (n.title ?? "").trim() === name);
+  if (have) { if (tree.value) treeToggle(daily, true); else if (inFolder.value !== daily) await pick(daily); return open(have.id); }
+  daily ??= saveFolder("Daily");
+  const tid = effective("template", { folder: daily, folders: notebook.folders, account: notebook.settings }).value;
+  const t = tid ? templateNotes().find((x) => x.id === tid) : null;
+  if (tree.value) treeToggle(daily, true); else await pick(daily);
+  const id = t ? noteFromTemplate(t, daily) : newNote({ folder: daily });
+  editNote(id, { title: name, ...(t ? {} : { body: "" }) });
+  open(id);
+  await nextTick();
+  editor.value?.focus?.();
+}
+// a list of the templates to start a new note from (a menu by the button, or in the middle of the top for Ctrl+P)
+const templateItems = (folder = inFolder.value) => {
+  const ts = templateNotes();
+  if (!ts.length) return [{ label: "No templates yet: save a note as one from its menu", icon: "info", run: () => toast("No templates yet", { message: "Choose Save as a template in a note's menu, or put notes in a folder named Templates.", key: "tpl" }) }];
+  return ts.map((t) => ({ label: t.title || "Untitled", icon: "template", run: () => add(t.type, folder, t) }));
+};
+function fromTemplate(e) {
+  const fake = { preventDefault() {}, stopPropagation() {}, clientX: innerWidth / 2, clientY: 72, type: "click", detail: 1 };
+  openMenu(e ?? fake, templateItems(), e ? below(e) : {});
 }
 // Where this list's notes are kept, named at the top of the phone's sidebar
 const whereName = computed(() => (noServer() ? thisDevice : serverName(activeAccount()?.name)));
@@ -767,6 +802,8 @@ const topMenu = (e) => openMenu(e, [
 const kinds = (e) => openMenu(e, [
   { label: "Rich note", icon: "bold", run: () => add("rich") },
   { label: "Markdown note", icon: "code", run: () => add("plain") },
+  { label: "From a template", icon: "template", items: templateItems() },
+  { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() },
   "-",
   { label: browse.value && inFolder.value && canHold(inFolder.value) ? "Folder in here…" : "Folder…", icon: "folder", run: () => newFolder() },
   "-",
@@ -781,6 +818,38 @@ async function openFiles() {
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
+// (R) Ctrl+O: go to a note or folder; Ctrl+P: every action by name (Palette.vue)
+const palette = ref(null); // "notes" | "commands" | null
+const palNotes = computed(() => visible.value.map((n) => ({ id: n.id, title: titleOf(n), where: pathName(n.folder) ?? "", locked: shut(n) })));
+const palFolders = computed(() => folders.value.filter((f) => !f.gone).map((f) => ({ id: f.id, name: f.name, where: f.parent ? pathName(f.parent) : "" })));
+const palCommands = computed(() => {
+  const n = note.value, here = !!n && !shut(n);
+  return [
+    { id: "new", label: "New note", icon: "plus", keys: "N", run: () => add("rich") },
+    { id: "new-md", label: "New Markdown note", icon: "code", run: () => add("plain") },
+    { id: "new-folder", label: "New folder", icon: "folderplus", run: () => newFolder() },
+    { id: "today", label: "Today's note", icon: "calendar", also: "daily journal log", keys: `${MOD}+Shift+D`, run: () => openToday() },
+    { id: "template", label: "New note from a template", icon: "template", also: "templates", run: () => fromTemplate() },
+    { id: "go", label: "Go to a note", icon: "search", keys: `${MOD}+O`, also: "switch open find", run: () => nextTick(() => (palette.value = "notes")) },
+    { id: "search", label: "Search notes", icon: "search", keys: `${MOD}+K`, run: () => topSearchEl.value?.focus() },
+    { id: "find", label: "Find and replace in this note", icon: "find", keys: `${MOD}+F`, off: !here, run: () => openFind(true) },
+    { id: "view", label: viewing.value ? "Edit this note" : "View this note", icon: viewing.value ? "edit" : "eye", keys: `${MOD}+E`, off: !here, run: () => setViewing(!viewing.value) },
+    { id: "copy", label: "Copy note", icon: "copy", keys: `${MOD}+Shift+C`, off: !here, run: () => copyNote(n) },
+    { id: "pin", label: n?.pinned ? "Unpin this note" : "Pin this note", icon: "pin", off: !here, run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
+    { id: "details", label: "Show or hide Details", icon: "info", keys: `${MOD}+.`, off: !here || !desk.value, run: () => setDetailsPanel(!detailsPanel.value) },
+    { id: "outline", label: "Show or hide the outline", icon: "toc", keys: `${MOD}+Shift+O`, off: !here || !heads.value.length, run: () => (desk.value && outlineRoom.value ? setOutline(!outlineOn.value) : null) },
+    { id: "delete", label: "Delete this note", icon: "trash", off: !here, run: () => remove(n) },
+    { id: "side", label: sideHidden.value ? "Show the folders" : "Hide the folders", icon: "sidebar", keys: `${MOD}+\\`, off: !desk.value, run: () => toggleSide() },
+    { id: "tree", label: "View: Tree", icon: "list", off: !desk.value, run: () => switchDesk("tree") },
+    { id: "panels", label: "View: Panels", icon: "panels", off: !desk.value, run: () => switchDesk("panel") },
+    { id: "explorer", label: "View: Explorer", icon: "grid", off: !desk.value, run: () => switchDesk("browse") },
+    { id: "trash", label: "Recently deleted", icon: "trash", also: "trash bin restore", run: () => (trashOpen.value = true) },
+    { id: "files", label: "Files", icon: "linkfile", also: "import copy link", run: () => (browsing.value = true) },
+    { id: "refresh", label: "Refresh", icon: "refresh", run: () => holdPull() },
+    { id: "settings", label: "Settings", icon: "settings", keys: `${MOD}+,`, run: () => emit("settings") },
+  ];
+});
+const palRun = (id) => palCommands.value.find((c) => c.id === id)?.run?.();
 // on a computer it's a place in the window: going to a folder or a note leaves it
 watch(() => [win.nbox, win.nitem, view.value], () => { if (desk.value) browsing.value = false; });
 // typing a search shows the notes it finds, so Files makes way for them (R: "search isn't working" on the Files page)
@@ -912,7 +981,9 @@ const noteMenu = (e, n, opts) => { const inBar = !!e?.currentTarget?.closest?.("
   [null, [{ label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
-    !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) }]],
+    !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
+    !n.sealed && !shut(n) && inBar && { label: "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
+    !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
   { label: "Move to", icon: "folder", items: [
@@ -1048,6 +1119,68 @@ const outlineMenu = (e) => openMenu(e, [{ head: "Outline" }, ...heads.value.map(
 // the outline comes in from the left edge as the note moves over for it, and goes back the same way
 function olIn(el, done) { if (still()) return done(); el.animate([{ opacity: 0, transform: "translateX(-12px)" }, { opacity: 1, transform: "none" }], { duration: PANE_MS, easing: PANE_EASE }).finished.then(done, done); }
 function olOut(el, done) { if (still()) return done(); el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-12px)" }], { duration: PANE_MS * 0.7, easing: PANE_EASE, fill: "forwards" }).finished.then(done, done); }
+// ---- (R) Find and replace in the open note (FindBar.vue): in a rich note the editor marks the matches
+// (lib/findReplace.js); in a Markdown note being written, the match is selected in its text ----
+const findOpen = ref(false), findReplacing = ref(false), findStart = ref(""), findBar = ref(null);
+const taFind = ref({ q: "", cs: false, list: [], at: 0 });
+const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
+const findInfo = computed(() => (findOpen.value && note.value?.type === "plain" && !preview.value ? { count: taFind.value.list.length, current: taFind.value.list.length ? taFind.value.at + 1 : 0 } : editor.value?.findInfo ?? { count: 0, current: 0 }));
+const canReplace = computed(() => !!note.value && !viewing.value && !note.value.readonly && !source.value);
+function openFind(replace = false) {
+  if (!note.value || shut(note.value)) return;
+  const sel = (plainWriting() ? area.value.value.slice(area.value.selectionStart, area.value.selectionEnd) : String(window.getSelection() ?? "")).trim();
+  if (sel && !sel.includes("\n") && sel.length < 80) findStart.value = sel;
+  findReplacing.value = replace && canReplace.value;
+  if (findOpen.value) return findBar.value?.focus();
+  findOpen.value = true;
+}
+// where a place in a Markdown note's text is on the page (measured in a copy of its box)
+function taTop(ta, index) {
+  const box = readEl.value; if (!box || !ta) return 0;
+  const cs = getComputedStyle(ta), copy = document.createElement("div");
+  for (const k of ["font", "letterSpacing", "lineHeight", "paddingTop", "paddingLeft", "paddingRight", "borderTopWidth", "boxSizing", "tabSize", "direction"]) copy.style[k] = cs[k];
+  Object.assign(copy.style, { position: "absolute", visibility: "hidden", width: `${ta.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", top: "0", left: "-9999px" });
+  copy.textContent = ta.value.slice(0, index) + "\u200b";
+  document.body.append(copy);
+  const y = ta.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop + copy.scrollHeight - parseFloat(cs.lineHeight || "24");
+  copy.remove();
+  return y;
+}
+function taShow() {
+  const ta = area.value, f = taFind.value, i = f.list[f.at];
+  if (!ta || i == null) return;
+  ta.setSelectionRange(i, i + f.q.length);
+  const box = readEl.value, y = taTop(ta, i);
+  if (box && (y < box.scrollTop + BARS() + 40 || y > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: Math.max(0, y - box.clientHeight / 3), behavior: "smooth" });
+}
+function onFind(text, o = {}) {
+  if (note.value?.type === "plain" && !preview.value) {
+    const ta = area.value; if (!ta) return;
+    const hay = o.caseSensitive ? ta.value : ta.value.toLowerCase(), needle = o.caseSensitive ? text : text.toLowerCase();
+    const list = [];
+    if (needle) for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) list.push(i);
+    const from = ta.selectionStart, at = Math.max(0, list.findIndex((i) => i >= from));
+    taFind.value = { q: text, cs: !!o.caseSensitive, list, at };
+    if (list.length) taShow();
+  } else editor.value?.find(text, o);
+}
+function onFindStep(d) {
+  if (note.value?.type === "plain" && !preview.value) { const f = taFind.value; if (!f.list.length) return; f.at = (f.at + d + f.list.length) % f.list.length; taShow(); }
+  else editor.value?.findStep(d);
+}
+function onReplace(r, all = false) {
+  if (!canReplace.value) return;
+  if (note.value?.type === "plain" && !preview.value) {
+    const ta = area.value, f = taFind.value; if (!ta || !f.list.length) return;
+    let text = ta.value;
+    if (all) for (const i of [...f.list].reverse()) text = text.slice(0, i) + r + text.slice(i + f.q.length);
+    else { const i = f.list[f.at]; text = text.slice(0, i) + r + text.slice(i + f.q.length); }
+    ta.value = text; editNote(note.value.id, { body: text });
+    const keep = f.at; onFind(f.q, { caseSensitive: f.cs }); taFind.value.at = Math.min(keep, Math.max(0, taFind.value.list.length - 1));
+  } else if (all) editor.value?.replaceEvery(r); else editor.value?.replaceOne(r);
+}
+function closeFind() { findOpen.value = false; findStart.value = ""; editor.value?.find(""); taFind.value = { q: "", cs: false, list: [], at: 0 }; }
+watch(() => note.value?.id, () => { if (findOpen.value) closeFind(); });
 function onReady() { if (wanted) editor.value?.focus(); wanted = false; }
 
 // Pictures in a Markdown note: put in the text where the cursor is.
@@ -1337,12 +1470,17 @@ const refreshing = computed(() => pull.value.held);
 // Ctrl+K (or /) finds, Ctrl+\ shows or hides the folders: anywhere in the window, unless a dialog or menu is in front
 function deskKeys(e) {
   if (e.key === "Escape" && desk.value && detailsPanel.value && !e.ctrlKey && !e.metaKey && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-detpop") && !e.target?.closest?.(".nb-topfind")) { setDetailsPanel(false); return; }
-  if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && !/^[CcOo]$/.test(e.key)) || !root.value?.offsetParent) return;
+  if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && !/^[CcOoDd]$/.test(e.key)) || !root.value?.offsetParent) return;
   if (document.querySelector(".menu-catch, .set-catch, .ask-catch")) return;
   if (e.key === "k" || e.key === "K") { e.preventDefault(); topSearchEl.value?.focus(); topSearchEl.value?.select(); }
   else if ((e.key === "e" || e.key === "E") && note.value && !source.value) { e.preventDefault(); e.stopPropagation(); setViewing(!viewing.value); }
   else if ((e.key === "C" || e.key === "c") && e.shiftKey && note.value && !window.getSelection()?.toString()) { e.preventDefault(); copyNote(note.value); }
   else if ((e.key === "O" || e.key === "o") && e.shiftKey && note.value && heads.value.length) { e.preventDefault(); setOutline(!outlineOn.value); }
+  else if ((e.key === "o" || e.key === "O") && !e.shiftKey) { e.preventDefault(); palette.value = "notes"; }
+  else if ((e.key === "f" || e.key === "F") && !e.shiftKey && note.value) { e.preventDefault(); openFind(false); }
+  else if ((e.key === "h" || e.key === "H") && !e.shiftKey && note.value) { e.preventDefault(); openFind(true); }
+  else if ((e.key === "p" || e.key === "P") && !e.shiftKey) { e.preventDefault(); palette.value = "commands"; }
+  else if ((e.key === "D" || e.key === "d") && e.shiftKey) { e.preventDefault(); openToday(); }
   else if (e.key === "." && note.value && !overlay.value) { e.preventDefault(); setDetailsPanel(!detailsPanel.value); }
   else if (e.key === "\\") { e.preventDefault(); toggleSide(e); }
 }
@@ -1628,6 +1766,8 @@ function onKey(e) {
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
+        <FindBar v-if="findOpen && !shut(note)" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
+                 @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" />
         <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
           <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
             <p class="nb-outline-h">Outline</p>
@@ -1679,6 +1819,7 @@ function onKey(e) {
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     <Transition name="nb-fset"><FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" /></Transition>
     <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen" @close="trashOpen = false" /></Transition>
+    <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
   </div>
 </template>

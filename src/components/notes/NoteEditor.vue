@@ -1,16 +1,18 @@
 <script setup>
 import { keyboard } from "../../core/keyboard.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { useEditor, EditorContent } from "@tiptap/vue-3";
+import { useEditor, EditorContent, VueNodeViewRenderer } from "@tiptap/vue-3";
+import CodeBlockView from "./CodeBlockView.vue";
 import Placeholder from "@tiptap/extension-placeholder";
 import Icon from "../Icon.vue";
 import { off } from "../../lib/why.js";
-import { formatting, documentFormatting, Picture, isHtml, FONTS, SIZES, COLORS, MARKS } from "../../lib/noteFormat.js";
+import { formatting, documentFormatting, Picture, CodeBlock, isHtml, FONTS, SIZES, COLORS, MARKS } from "../../lib/noteFormat.js";
 import { pictureId, safeLink, safePicture, typedLink, NOTE_LINK } from "../../lib/notebook.js";
 import { addPicture, pictureUrl } from "../../stores/notebook.js";
 import { askText } from "../../core/ask.js";
 import { openMenu, groups } from "../../core/menu.js";
 import { phone } from "../../core/device.js";
+import { FindReplace, findKey } from "../../lib/findReplace.js";
 
 // A rich note: a full document, as it looks, with a toolbar of its own (fonts, sizes, colours, highlight, underline,
 // alignment, lists, tables…). It's kept as HTML; one from before that is Markdown is read as Markdown. Typing Markdown
@@ -21,6 +23,8 @@ import { phone } from "../../core/device.js";
 const props = defineProps({ id: String, body: { type: String, default: "" }, readonly: Boolean, viewing: Boolean, label: { type: String, default: "Note" }, pictures: { type: Boolean, default: true } });
 const emit = defineEmits(["change", "ready"]);
 
+// (R) a code block with its language list and Copy (CodeBlockView.vue)
+const CodedBlock = CodeBlock.extend({ addNodeView() { return VueNodeViewRenderer(CodeBlockView); } });
 // A picture's address in the note is only its id: the picture itself comes from this device or the server.
 const Shown = Picture.extend({
   addNodeView() {
@@ -84,13 +88,15 @@ onBeforeUnmount(() => { if (timer) send(); });
 // The phone's formatting bar sits on the keyboard, and only while the keyboard is open while you write: with the
 // keyboard down it isn't there at all (R: it sat behind the navigation bar). core/keyboard.js knows the keyboard.
 const editing = ref(false);
+// (R) find and replace (lib/findReplace.js): what the bar shows, "3 of 12"
+const findInfo = ref({ count: 0, current: 0 });
 const toolsShown = computed(() => !phone.value || (editing.value && keyboard.open));
 let blurT = 0;
 const editor = useEditor({
   onFocus: () => { clearTimeout(blurT); editing.value = true; },
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
-  extensions: [...(doc ? documentFormatting({ picture: Shown }) : formatting({ picture: Shown })), Placeholder.configure({ placeholder: "Write something…" })],
+  extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: "Write something…" }), FindReplace],
   content: props.body, contentType: kindOf(props.body),
   editable: !props.readonly && !props.viewing,
   editorProps: {
@@ -129,6 +135,7 @@ const editor = useEditor({
   },
   onCreate: ({ editor: ed }) => { known = now(ed); emit("ready"); },
   // a long text takes a moment to write out: not on every key then
+  onTransaction: ({ editor: ed }) => { const f = findKey.getState(ed.state); if (f) findInfo.value = { count: f.matches.length, current: f.matches.length ? f.current + 1 : 0 }; },
   // (R: slow typing in a long note) a long note is written out (to HTML or Markdown) once typing pauses, not on each key
   onUpdate: ({ editor: ed }) => { if (ed.state.doc.content.size < 8_000) send(); else timer ??= setTimeout(send, 250); },
 });
@@ -363,7 +370,12 @@ const why = (icon, offIf) => ((icon === "undo" || icon === "redo") && !editor.va
 function picked(e) { insert(pictures(e.target.files)); e.target.value = ""; }
 // At once: Tiptap's own focus() waits a frame, and what is typed in that moment would still go to the title.
 function focus() { const ed = editor.value; ed?.commands.setTextSelection(0); ed?.view.focus(); }
-defineExpose({ focus });
+// the find bar's handles (NotesApp's FindBar): find as you type, step, replace one or all (not while only viewing)
+const find = (q, o) => editor.value?.commands.setFind(q, o);
+const findStep = (d) => editor.value?.commands.findStep(d);
+const replaceOne = (t) => { if (!props.readonly && !props.viewing) { editor.value?.commands.replaceCurrent(t); editor.value?.commands.findStep(0); } };
+const replaceEvery = (t) => (!props.readonly && !props.viewing ? editor.value?.commands.replaceAll(t) : null);
+defineExpose({ focus, find, findStep, replaceOne, replaceEvery, findInfo });
 </script>
 
 <template>

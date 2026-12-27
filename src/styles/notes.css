@@ -1164,3 +1164,35 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 @media (prefers-reduced-motion: reduce) { .nb.desk .n-read .nb-page { transition: none; } }
 /* (outline review) the words searched for, marked in the search drop-down and in the list */
 :is(.nb-sres-t, .nb-sres-s, .nb .n-title, .nb .n-sum) mark { padding: 0 1px; border-radius: 3px; background: color-mix(in srgb, var(--acc) 22%, transparent); color: inherit; font-weight: var(--fw-medium); }
+/* (R) find in a note: every match, the current one stronger */
+.nb-body .nb-find { background: color-mix(in srgb, #ffd43b 45%, transparent); border-radius: 2px; }
+.nb-body .nb-find.nb-find-on { background: #ffb300; color: #1a1a1a; box-shadow: 0 0 0 1px #ffb300; }
+/* ===== (R) code blocks: colours, the language list and Copy ===== */
+.nb-body .nb-code { position: relative; margin: 1em 0; border-radius: var(--r-md); background: color-mix(in srgb, var(--tx) 6%, var(--bg)); border: 1px solid var(--ol); }
+.nb-body .nb-code pre { margin: 0; padding: 12px 14px 14px; background: none; border: 0; overflow-x: auto; }
+.nb-body .nb-code pre code { font-family: var(--mono, ui-monospace, "Cascadia Code", Menlo, monospace); font-size: .88em; line-height: 1.55; white-space: pre; tab-size: 2; }
+.nb-code-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--ol); user-select: none; }
+.nb-code-lang { height: 24px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: var(--tx2); font: inherit; font-size: var(--fs-label); cursor: pointer; }
+.nb-code-lang:hover { background: color-mix(in srgb, var(--tx) 8%, transparent); color: var(--tx); }
+.nb-code-lang.ro { cursor: default; line-height: 24px; }
+.nb-code-copy { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--tx2); font: inherit; font-size: var(--fs-label); cursor: pointer; }
+.nb-code-copy:hover { background: color-mix(in srgb, var(--tx) 8%, transparent); color: var(--tx); }
+.nb-code-copy.done { color: var(--ok, var(--acc)); }
+html.phone .nb-code-bar { height: 44px; }
+html.phone .nb-code-lang, html.phone .nb-code-copy { height: 40px; }
+/* the colours (highlight.js classes from lowlight), calm in light and dark */
+.nb-body .hljs-comment, .nb-body .hljs-quote { color: color-mix(in srgb, var(--tx) 50%, transparent); font-style: italic; }
+.nb-body :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in, .hljs-type) { color: #a626a4; }
+.nb-body :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute, .hljs-meta .hljs-string) { color: #50a14f; }
+.nb-body :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable, .hljs-template-variable) { color: #b76b01; }
+.nb-body :is(.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class) { color: #4078f2; }
+.nb-body :is(.hljs-attr, .hljs-property, .hljs-params) { color: #986801; }
+.nb-body .hljs-deletion { color: #e45649; }
+.nb-body .hljs-meta { color: #0184bc; }
+html[data-mode=dark] .nb-body :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in, .hljs-type) { color: #c678dd; }
+html[data-mode=dark] .nb-body :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-attribute) { color: #98c379; }
+html[data-mode=dark] .nb-body :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-variable, .hljs-template-variable) { color: #d19a66; }
+html[data-mode=dark] .nb-body :is(.hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class) { color: #61afef; }
+html[data-mode=dark] .nb-body :is(.hljs-attr, .hljs-property, .hljs-params) { color: #e5c07b; }
+html[data-mode=dark] .nb-body .hljs-deletion { color: #e06c75; }
+html[data-mode=dark] .nb-body .hljs-meta { color: #56b6c2; }

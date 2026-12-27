@@ -18,6 +18,8 @@ import TextAlign from "@tiptap/extension-text-align";
 import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import { generateHTML, generateJSON } from "@tiptap/core";
+import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
+import { createLowlight, common } from "lowlight";
 import { safeLink, safePicture } from "./notebook.js";
 
 const Picture = Image.extend({
@@ -42,8 +44,17 @@ const Lines = Paragraph.extend({
 });
 const Titles = Heading.extend({ renderMarkdown(...a) { return keepAddresses(this.parent(...a)); } });
 
-export const formatting = ({ picture = Picture } = {}) => [
+// (R) Code blocks with colours (lowlight, the languages most used): the language is kept with the block ("```js");
+// without one, it's guessed from the code. The editor gives each block a language list and Copy (CodeBlockView.vue).
+export const lowlight = createLowlight(common);
+export const CodeBlock = CodeBlockLowlight.configure({ lowlight, defaultLanguage: null, HTMLAttributes: { spellcheck: "false" } });
+export const LANGUAGES = { "": "Auto", plaintext: "Plain text", bash: "Shell", javascript: "JavaScript", typescript: "TypeScript", json: "JSON", python: "Python", xml: "HTML / XML", css: "CSS", scss: "SCSS",
+  sql: "SQL", yaml: "YAML", markdown: "Markdown", java: "Java", kotlin: "Kotlin", c: "C", cpp: "C++", csharp: "C#", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby", swift: "Swift", ini: "INI / TOML", diff: "Diff", makefile: "Makefile", lua: "Lua", perl: "Perl", r: "R", graphql: "GraphQL", shell: "Shell session" };
+
+export const formatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) => [
+  codeBlock,
   StarterKit.configure({
+    codeBlock: false, // the one above, with colours
     underline: false, // Markdown has no underline: it would be lost on saving
     paragraph: false, heading: false, // the two below
     link: { openOnClick: false, autolink: true, defaultProtocol: "https", isAllowedUri: (href) => !!safeLink(href), HTMLAttributes: { target: "_blank", rel: "noopener noreferrer nofollow" } },
@@ -66,8 +77,8 @@ export const COLORS = { Red: "#e5484d", Orange: "#f76b15", Yellow: "#d6a100", Gr
 export const MARKS = { Yellow: "#ffe36b", Green: "#a6eec3", Blue: "#a8d8ff", Pink: "#ffc2e0", Orange: "#ffcf9e", Purple: "#dcc6ff" };
 
 // A rich note, as a full document.
-export const documentFormatting = ({ picture = Picture } = {}) => [
-  ...formatting({ picture }),
+export const documentFormatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) => [
+  ...formatting({ picture, codeBlock }),
   Underline,
   TextStyle, Color, FontFamily, FontSize,
   Highlight.configure({ multicolor: true }),

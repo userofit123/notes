@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
-import { notebook, saveFolder } from "../../stores/notebook.js";
+import { notebook, saveFolder, templateNotes } from "../../stores/notebook.js";
 import { effective, ownSet } from "../../lib/settings.js";
 import { ancestors, canNest } from "../../lib/folders.js";
 import FolderSecurity from "./FolderSecurity.vue";
@@ -36,8 +36,10 @@ const TYPES = { rich: "Rich", plain: "Markdown" };
 const SORTS = { edited: "Last edited", created: "Created", name: "Name" };
 // Each choice is a row that says what it is now ("Same as Notes settings · On", or this folder's own); a tap lists the
 // choices, the one in use ticked. Easier to read at a glance than three buttons side by side.
-const CHOICES = { offline: [[true, "On"], [false, "Off"]], type: Object.entries(TYPES), sort: Object.entries(SORTS) };
-const SHOW = { offline: onOff, type: (v) => TYPES[v], sort: (v) => SORTS[v] };
+// (R) the template its new notes start from: one of the notes in the Templates folder, or a blank note
+const tplName = (id) => (id ? notebook.notes.find((n) => n.id === id && !n.gone)?.title || "A template" : "A blank note");
+const CHOICES = { offline: [[true, "On"], [false, "Off"]], type: Object.entries(TYPES), sort: Object.entries(SORTS), get template() { return [["", "A blank note"], ...templateNotes().map((t) => [t.id, t.title || "Untitled"])]; } };
+const SHOW = { offline: onOff, type: (v) => TYPES[v], sort: (v) => SORTS[v], template: tplName };
 const valueOf = (k) => (own(k) === null ? sameLabel(k, SHOW[k]).replace(/^Default · /, "Same as your settings · ") : SHOW[k](own(k)));
 const choose = (e, k) => openMenu(e, [
   { label: sameLabel(k, SHOW[k]).replace(/^Default · /, "Same as your settings · "), icon: own(k) === null ? "check" : "blank", run: () => setKey(k, null) },
@@ -82,6 +84,9 @@ const choose = (e, k) => openMenu(e, [
             </button>
             <button type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'type')">
               <span class="lbl"><b>New notes are</b><small class="nb-pickv">{{ valueOf("type") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
+            </button>
+            <button type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'template')">
+              <span class="lbl"><b>New notes start from</b><small class="wrap">A note in your Templates folder, filled in with today's date where it says {{ "\{\{date\}\}" }}.</small><small class="nb-pickv">{{ valueOf("template") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
             </button>
             <button type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'sort')">
               <span class="lbl"><b>Sort notes by</b><small class="nb-pickv">{{ valueOf("sort") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
