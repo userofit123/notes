@@ -66,4 +66,14 @@ const keyR = (e) => {
 html.phone .nb-findbar .ib { width: 44px; height: 44px; position: relative; }
 html.phone .nb-find-in { height: 44px; }
 @media (prefers-reduced-motion: reduce) { .nb-findbar { animation: none; } }
+/* (review RA-2) one field, one ring: the words box inside the field draws no box or ring of its own */
+.nb-findbar .nb-find-in input, .nb-findbar .nb-find-in input:focus, html.phone .nb-findbar .nb-find-in input:focus { width: auto; height: 100%; padding: 0; border: 0 !important; border-radius: 0; background: none !important; box-shadow: none !important; outline: none !important; }
+/* the bar comes and goes by growing and shrinking (NotesApp: findIn / findOut), so the note glides, never jumps */
+.nb-findbar { animation: none; }
+/* a phone: the words get the whole first line; Replace, Aa, the arrows and close sit on the line under it */
+html.phone .nb-findbar .nb-find-row:first-child { flex-wrap: wrap; row-gap: 2px; }
+html.phone .nb-findbar .nb-find-row:first-child > .nb-find-in { flex: 1 1 100%; order: -1; }
+html.phone .nb-findbar .nb-find-row:first-child > .nb-find-tog { margin-inline-end: auto; }
+html.phone .nb-findbar .nb-find-row:first-child > .ib:not(.nb-find-tog):first-of-type, html.phone .nb-findbar .nb-find-row:first-child:not(:has(.nb-find-tog)) > .ib:first-of-type { margin-inline-start: auto; }
+html.phone .nb-findbar .nb-find-gap { display: none; }
 </style>

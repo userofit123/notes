@@ -265,7 +265,10 @@ export function fillTemplate(text, { title = "" } = {}) {
 // A new note from a template, in this folder: the template's kind, title (without the word "template") and text
 export function noteFromTemplate(t, folder = null) {
   const id = newNote({ type: t.type, folder });
-  const title = fillTemplate(String(t.title ?? "").replace(/\s*\btemplate\b\s*/i, " ").trim());
+  // (review) a note from a template starts with no title (its box says "Title"), unless the template's title is a
+  // pattern to fill in, like {{date}}: then it's filled in
+  const raw = String(t.title ?? "");
+  const title = /\{\{[^}]+\}\}/.test(raw) ? fillTemplate(raw.replace(/\s*\btemplate\b\s*/i, " ").trim()) : "";
   editNote(id, { title, body: fillTemplate(t.body, { title }) });
   return id;
 }

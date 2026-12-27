@@ -117,7 +117,20 @@ function slashItems(query) {
   return SLASH.filter((x) => !x.off?.() && (!q || x.label.toLowerCase().includes(q) || x.also.includes(q) || x.k.startsWith(q)));
 }
 function slashRender() {
-  const place = (p) => { const r = p.clientRect?.(); if (!r) return {}; const below = r.bottom + 6, up = innerHeight - (keyboard.open ? 60 : 0) - below < 220; return up ? { top: null, bottom: innerHeight - r.top + 6, left: Math.min(r.left, innerWidth - 248) } : { top: below, bottom: null, left: Math.min(r.left, innerWidth - 248) }; };
+  // (review RA-3) the list opens on whichever side of the line has more room, never past the top bar or below what's
+  // visible over the keyboard and the formatting bar, and scrolls inside when it's taller than that room
+  const place = (p) => {
+    const r = p.clientRect?.(); if (!r) return {};
+    const vv = window.visualViewport, root = getComputedStyle(document.documentElement);
+    const topEdge = (parseFloat(root.getPropertyValue("--st")) || 0) + 56 + 6;
+    const dock = document.querySelector(".nb-tools.docked")?.getBoundingClientRect();
+    const visBottom = Math.min(vv ? vv.height + vv.offsetTop : innerHeight, dock && dock.height ? dock.top : Infinity) - 6;
+    const roomBelow = visBottom - (r.bottom + 6), roomAbove = r.top - 6 - topEdge;
+    const up = roomBelow < Math.min(300, 220) && roomAbove > roomBelow;
+    const max = Math.max(96, Math.min(300, up ? roomAbove : roomBelow));
+    const left = Math.max(8, Math.min(r.left, innerWidth - 248));
+    return up ? { top: null, bottom: innerHeight - r.top + 6, left, max } : { top: r.bottom + 6, bottom: null, left, max };
+  };
   return {
     onStart: (p) => { slash.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
     onUpdate: (p) => { if (!slash.value) return; slash.value = { ...slash.value, items: p.items, at: Math.min(slash.value.at, Math.max(0, p.items.length - 1)), ...place(p), pick: (x) => p.command(x) }; },
@@ -442,7 +455,8 @@ const NOTHING = { undo: "Nothing to undo yet.", redo: "Nothing to redo: you have
 const why = (icon, offIf) => ((icon === "undo" || icon === "redo") && !editor.value?.can()[icon]() ? NOTHING[icon] : offIf?.() ? NOOP_WHY[icon] ?? "" : "");
 function picked(e) { insert(pictures(e.target.files)); e.target.value = ""; }
 // At once: Tiptap's own focus() waits a frame, and what is typed in that moment would still go to the title.
-function focus() { const ed = editor.value; ed?.commands.setTextSelection(0); ed?.view.focus(); }
+// where: "start" (a new note's body), or "end" (a journal note: you open it to write at its end)
+function focus(where = "start") { const ed = editor.value; if (!ed) return false; ed.commands.focus(where === "end" ? "end" : "start", { scrollIntoView: where === "end" }); return ed.view.hasFocus(); }
 // the find bar's handles (NotesApp's FindBar): find as you type, step, replace one or all (not while only viewing)
 const find = (q, o) => editor.value?.commands.setFind(q, o);
 const findStep = (d) => editor.value?.commands.findStep(d);
@@ -501,7 +515,7 @@ defineExpose({ focus, find, findStep, replaceOne, replaceEvery, findInfo, textIt
       </div>
       <input ref="picker" type="file" accept="image/*" multiple hidden @change="picked" />
       <Teleport to="body">
-        <div v-if="slash && slash.items.length" class="nb-slash glass-pop" role="listbox" aria-label="Add" :style="{ top: slash.top != null ? slash.top + 'px' : null, bottom: slash.bottom != null ? slash.bottom + 'px' : null, left: slash.left + 'px' }" @mousedown.prevent>
+        <div v-if="slash && slash.items.length" class="nb-slash glass-pop" role="listbox" aria-label="Add" :style="{ top: slash.top != null ? slash.top + 'px' : null, bottom: slash.bottom != null ? slash.bottom + 'px' : null, left: slash.left + 'px', maxHeight: slash.max ? slash.max + 'px' : null }" @mousedown.prevent>
           <button v-for="(x, i) in slash.items" :key="x.k" type="button" role="option" class="nb-slash-i" :class="{ on: i === slash.at }" :aria-selected="i === slash.at" @pointermove="slash.at = i" @click="slash.pick(x)"><Icon :name="x.icon" :size="17" />{{ x.label }}</button>
         </div>
       </Teleport>

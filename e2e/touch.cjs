@@ -287,6 +287,14 @@ async function seed() {
       const ts = await segOk(".ctx .seg");
       check(`${tag}: the Text look switches sit evenly inside their tracks`, ts.every((x) => x.ok), ts);
       await p.keyboard.press("Escape"); await sleep(400);
+      // (review RA-3) the "/" list stays on the screen, above the keyboard's bar, on whichever side of the line has room
+      await p.setViewportSize({ width: w, height: Math.round(h * 0.6) }); await sleep(300);
+      await p.locator(".n-read .nb-body p").nth(2).tap({ timeout: 3000 }).catch(() => {}); await sleep(200);
+      await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/", { delay: 30 }); await sleep(500);
+      const sl = await p.evaluate(() => { const m = document.querySelector(".nb-slash")?.getBoundingClientRect(), d = document.querySelector(".nb-tools.docked")?.getBoundingClientRect(); return m ? { top: Math.round(m.top), bottom: Math.round(m.bottom), dock: d ? Math.round(d.top) : innerHeight, h: innerHeight } : null; });
+      check(`${tag}: the "/" list stays on the screen above the formatting bar`, sl && sl.top >= 0 && sl.bottom <= sl.dock + 1, sl);
+      await p.keyboard.press("Escape"); await p.keyboard.press("Backspace"); await p.keyboard.press("Backspace"); await sleep(200);
+      await p.setViewportSize({ width: w, height: h }); await sleep(300);
     } else check(`${tag}: the formatting bar shows while writing`, false);
     await p.evaluate(() => { window.notesKeyboard?.(false); document.activeElement?.blur(); }); await sleep(500);
     // the pages move over the wallpaper: no solid ground on a page while it moves
@@ -320,7 +328,7 @@ async function seed() {
     const look = (p) => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--acc").trim());
     const before = await look(d.p);
     const serverBefore = await (await fetch(URL + "api/notebook")).json();
-    await a.p.locator(".nb-side-btn").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+    await a.p.locator(".nb-side-btn[aria-label=Folders]:visible").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     await a.p.locator(".n-nav button", { hasText: "Settings" }).last().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
     await a.p.locator(".set-row", { hasText: "Appearance" }).tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     const sets = a.p.locator(".set-body .atms .atm:not(.on)");
@@ -405,6 +413,11 @@ async function seed() {
       await p.keyboard.press("Control+Shift+D"); await sleep(900);
       const dailies = /Daily/.test(await p.locator(".nb-here").innerText()) ? await p.locator(".n-list .n-item").count() : -1;
       check(`${w}: Ctrl+P runs Today's note, and today's note stays one note`, (await p.locator(".nb-title").inputValue()) === ymd && dailies === 1, { title: await p.locator(".nb-title").inputValue(), dailies });
+      // (review RA-1) today's note opens with the cursor at its end: what's typed lands in it, and no key makes a new note
+      await p.keyboard.type("Morning words", { delay: 15 }); await sleep(500);
+      const typedIn = await p.evaluate(() => document.querySelector(".nb-body")?.textContent.includes("Morning words"));
+      const dailies2 = await p.locator(".n-list .n-item").count();
+      check(`${w}: typing right after Today's note lands in the note`, typedIn && dailies2 === 1 && (await p.locator(".nb-title").inputValue()) === ymd, { typedIn, dailies2 });
       // "/" menu, a checklist, a code block with colours, and right-to-left paragraphs, in a new rich note
       await p.locator(".nb-newbtn button", { hasText: "New note" }).first().click(); await sleep(900);
       await p.locator(".nb-title").fill("Round A test"); await p.locator(".nb-body").click(); await sleep(200);
@@ -446,6 +459,16 @@ async function seed() {
       const undone = await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("Line 70") && !document.querySelector(".nb-body").textContent.includes("Row 7"));
       check(`${w}: find, Replace all, and Ctrl+Z takes it back`, found === "1 of 11" && replaced && undone, { found, replaced, undone });
       await p.keyboard.press("Escape"); await sleep(300);
+      // (review RA-2) the find bar: one field with one ring, and the note glides down when it opens (no jump)
+      await p.locator(".nb-body p").first().click(); await sleep(200);
+      await p.evaluate(() => { window.__tops = []; const t0 = performance.now(); const f = () => { const t = document.querySelector(".nb-title"); if (t) window.__tops.push(Math.round(t.getBoundingClientRect().top)); if (performance.now() - t0 < 600) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+      await p.keyboard.press("Control+f"); await sleep(700);
+      const tops = await p.evaluate(() => window.__tops);
+      const step = Math.max(0, ...tops.slice(1).map((v, k) => Math.abs(v - tops[k])));
+      const ring = await p.evaluate(() => { const i = document.querySelector(".nb-findbar .nb-find-in input"), s = getComputedStyle(i); return { border: s.borderTopWidth, shadow: s.boxShadow, bg: s.backgroundColor }; });
+      check(`${w}: the find bar is one field with one ring`, ring.border === "0px" && ring.shadow === "none", ring);
+      check(`${w}: the note glides down as the find bar opens (no jump)`, step <= 20 && tops.at(-1) > tops[0], { step, from: tops[0], to: tops.at(-1) });
+      await p.keyboard.press("Escape"); await sleep(400);
       // Recently deleted: delete a note, put it back
       await p.locator(".n-list .n-item", { hasText: "Note 30" }).first().click({ button: "right" }); await sleep(300);
       await p.locator(".ctx [role=menuitem]", { hasText: "Delete note" }).first().click(); await sleep(600);

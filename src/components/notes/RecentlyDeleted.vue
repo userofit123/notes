@@ -82,7 +82,7 @@ async function emptyAll() {
 </template>
 
 <style>
-.rd { width: min(600px, 100%); height: min(680px, 100%); grid-template-rows: auto minmax(0, 1fr) auto; }
+.rd { width: min(600px, 100%); height: auto; max-height: min(680px, 100%); grid-template-rows: auto minmax(0, 1fr) auto; } /* (review) as tall as its rows, up to a limit */
 .rd .set-body { display: grid; align-content: start; gap: 12px; }
 .rd-lede { margin: 0; }
 .rd-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; position: relative; }

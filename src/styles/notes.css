@@ -1262,3 +1262,6 @@ html.phone .nb :is(.n-item, .n-box, .nb-subrow, .nb-tfold, .nb-tnote):active { t
    in it can rise above a bar as it scrolls under */
 .nb .n-rbar, .nb .n-lhead { z-index: 5; }
 .nb .n-read > :not(.n-rbar, .nb-pull), .nb .nb-pullbody > :not(.n-lhead) { isolation: isolate; }
+/* (review RA-2c) with the find bar open, the outline column starts under it */
+.nb-oldock { top: calc(var(--nb-bar) + 8px + var(--find-h, 0px)); transition: top var(--dur-2) var(--ease-out); }
+html.phone .nb.stack .nb-findbar { top: calc(var(--nb-bar) + var(--st, 0px)); }

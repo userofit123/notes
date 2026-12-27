@@ -110,7 +110,7 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   check("a note opens full screen", await ph.locator(".n-read .nb-title").isVisible());
   await shot(ph, "phone-note");
   await ph.locator(".n-rbar .s-back").tap(); await ph.waitForTimeout(500);
-  await ph.locator(".nb-side-btn").tap(); await ph.waitForTimeout(500);
+  await ph.locator(".nb-side-btn[aria-label=Folders]:visible").first().tap(); await ph.waitForTimeout(500);
   check("the sidebar button opens the folders", await ph.locator(".n-nav.nb-drawer").isVisible());
   const wide = await ph.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   check("nothing runs off the phone's screen", wide);

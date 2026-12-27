@@ -6,7 +6,7 @@
 import { ancestors } from "./folders.js";
 
 // The account's defaults, as a new account starts.
-export const ACCOUNT = { offline: true, type: "rich", sort: "edited", encrypt: true, lock: "none", autolock: 5 };
+export const ACCOUNT = { offline: true, type: "rich", sort: "edited", encrypt: true, lock: "none", autolock: 5, doneLast: true }; // (review) ticked items go to the bottom unless turned off
 // What a folder or subfolder may set (absent: the same as its parent). lock: "none" (open), "app" (Notes' own lock:
 // the Notes password or the fingerprint) or "own" (a password of its own).
 export const FOLDER = { offline: [true, false], type: ["rich", "plain"], sort: ["edited", "created", "name"], encrypt: [true, false], lock: ["none", "app", "own"], color: [0, 1, 2, 3, 4, 5, 6, 7] };

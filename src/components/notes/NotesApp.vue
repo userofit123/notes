@@ -18,7 +18,7 @@ import { toast, notes } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
 import { activeAccount, thisDevice } from "../../core/accounts.js";
-import { animate, moves, EASE } from "../../core/motion.js";
+import { animate, moves, motionMs, EASE } from "../../core/motion.js";
 import { notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
@@ -746,9 +746,41 @@ async function add(type = null, folder = inFolder.value, template = null) {
   if (folder && tree.value) treeToggle(folder, true);
   const tid = template?.id ?? (type ? "" : effective("template", { folder, folders: notebook.folders, account: notebook.settings }).value);
   const t = tid ? templateNotes().find((x) => x.id === tid) : null;
-  open(t ? noteFromTemplate(t, folder) : newNote({ type, folder }));
+  const id = t ? noteFromTemplate(t, folder) : newNote({ type, folder });
+  open(id);
   await nextTick();
-  if (t) editor.value?.focus?.(); else titleEl.value?.focus({ preventScroll: true });
+  // a note from a template that fills in its own title: the cursor in its body; else in its (empty) title
+  if (t && noteById(id)?.title) writeIn(id, "start"); else titleEl.value?.focus({ preventScroll: true });
+}
+// (review RA-2) the find bar grows in from nothing and shrinks away (the note under it glides down and back up), and
+// while it shows, the outline column starts under it (--find-h on the note)
+function findIn(el, done) {
+  const h = el.offsetHeight;
+  readEl.value?.style.setProperty("--find-h", h + "px");
+  const ms = motionMs(200);
+  if (!ms) return done();
+  el.style.overflow = "hidden";
+  animate(el, [{ height: "0px", opacity: 0, paddingBlock: "0px" }, { height: h + "px", opacity: 1 }], { duration: 220, easing: "cubic-bezier(.2, 0, 0, 1)" }).finished.then(() => { el.style.overflow = ""; done(); }, done);
+}
+function findOut(el, done) {
+  readEl.value?.style.setProperty("--find-h", "0px");
+  const ms = motionMs(150);
+  if (!ms) return done();
+  el.style.overflow = "hidden";
+  animate(el, [{ height: el.offsetHeight + "px", opacity: 1 }, { height: "0px", opacity: 0, paddingBlock: "0px" }], { duration: 160, easing: "cubic-bezier(.3, 0, .8, .15)", fill: "forwards" }).finished.then(done, done);
+}
+// (review RA-1) put the cursor in a note that was just opened to write in, once its editor is there (it's made a frame or
+// two after the note opens), so what's typed lands in the note and never reaches the app's single-key shortcuts
+function writeIn(id, where = "end") {
+  let tries = 0;
+  const go = () => {
+    if (win.nitem !== id || tries++ > 90) return;
+    const n = noteById(id);
+    if (n?.type === "plain") { const a = area.value; if (a) { a.focus({ preventScroll: where !== "end" }); const at = where === "end" ? a.value.length : 0; a.setSelectionRange(at, at); return; } }
+    else if (editor.value?.focus?.(where)) return;
+    requestAnimationFrame(go);
+  };
+  requestAnimationFrame(go);
 }
 // (R) Today's note: the note named for today (2026-12-27) in a top folder named Daily (made when needed), from the
 // Daily folder's template if it has one. Opened if it's there already.
@@ -757,7 +789,7 @@ async function openToday() {
   const name = todayName();
   let daily = folders.value.find((f) => !f.gone && !f.parent && f.name.trim().toLowerCase() === "daily")?.id;
   const have = daily && visible.value.find((n) => n.folder === daily && (n.title ?? "").trim() === name);
-  if (have) { if (tree.value) treeToggle(daily, true); else if (inFolder.value !== daily) await pick(daily); return open(have.id); }
+  if (have) { if (tree.value) treeToggle(daily, true); else if (inFolder.value !== daily) await pick(daily); open(have.id); await nextTick(); return writeIn(have.id, "end"); }
   daily ??= saveFolder("Daily");
   const tid = effective("template", { folder: daily, folders: notebook.folders, account: notebook.settings }).value;
   const t = tid ? templateNotes().find((x) => x.id === tid) : null;
@@ -766,7 +798,7 @@ async function openToday() {
   editNote(id, { title: name, ...(t ? {} : { body: "" }) });
   open(id);
   await nextTick();
-  editor.value?.focus?.();
+  writeIn(id, "end");
 }
 // a list of the templates to start a new note from (a menu by the button, or in the middle of the top for Ctrl+P)
 const templateItems = (folder = inFolder.value) => {
@@ -1910,8 +1942,8 @@ function onKey(e) {
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
-        <FindBar v-if="findOpen && !shut(note)" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
-                 @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" @undo="onFindUndo" />
+        <Transition :css="false" @enter="findIn" @leave="findOut"><FindBar v-if="findOpen && !shut(note)" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
+                 @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" @undo="onFindUndo" /></Transition>
         <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
           <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
             <p class="nb-outline-h">Outline</p>
