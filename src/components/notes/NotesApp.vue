@@ -1824,7 +1824,10 @@ const keepNavW = () => { if (navW.value) localStorage.setItem(NAVW, String(navW.
 function navSizeStart(e) {
   if (e.button !== 0) return;
   navSizing = { x: e.clientX, w: navEl.value.getBoundingClientRect().width, rtl: getComputedStyle(root.value).direction === "rtl" };
-  e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.classList.add("on");
+  e.preventDefault();
+  const h = e.currentTarget; h.setPointerCapture(e.pointerId); h.classList.add("on");
+  const up = () => { removeEventListener("pointermove", navSizeMove); if (navSizing) { navSizing = null; h.classList.remove("on"); keepNavW(); } };
+  addEventListener("pointermove", navSizeMove); addEventListener("pointerup", up, { once: true });
 }
 function navSizeMove(e) { if (navSizing) navW.value = Math.round(Math.min(440, Math.max(NAV_MIN, navSizing.w + (e.clientX - navSizing.x) * (navSizing.rtl ? -1 : 1)))); }
 function navSizeEnd(e) { if (!navSizing) return; navSizing = null; e.currentTarget.classList.remove("on"); keepNavW(); }
@@ -1842,7 +1845,11 @@ function sizeStart(e) {
   if (e.button !== 0) return;
   const list = root.value.querySelector(".n-list");
   sizing = { x: e.clientX, w: list.getBoundingClientRect().width, rtl: getComputedStyle(root.value).direction === "rtl" };
-  e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.classList.add("on");
+  e.preventDefault(); // no text selection or native drag starts under the handle
+  const h = e.currentTarget; h.setPointerCapture(e.pointerId); h.classList.add("on");
+  // (gate) the drag follows the pointer on the window too: a redraw can take the handle's pointer capture mid-drag
+  const up = () => { removeEventListener("pointermove", sizeMove); if (sizing) { sizing = null; h.classList.remove("on"); localStorage.setItem(LISTW, String(listW.value)); } };
+  addEventListener("pointermove", sizeMove); addEventListener("pointerup", up, { once: true });
 }
 function sizeMove(e) {
   if (!sizing) return;
@@ -2352,7 +2359,7 @@ function onKey(e) {
     </section>
     </Transition>
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
-         @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @pointercancel="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
+         @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
     <Transition :name="push" :css="stack" :duration="pushMs()">
     <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"

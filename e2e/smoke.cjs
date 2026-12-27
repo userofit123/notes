@@ -133,7 +133,7 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
     check("opening a note saves nothing, whatever blocks it holds", !changed.length, { changed });
     // and a real edit still saves
     await d.locator(".n-items .n-item", { hasText: "Open only checklist" }).first().click(); await d.waitForTimeout(800);
-    await d.locator(".nb-doc .ProseMirror p").last().click(); await d.keyboard.type("more"); await d.waitForTimeout(3000);
+    await d.locator(".n-read:not(.nb-side) .nb-doc .ProseMirror p:visible").last().click(); await d.keyboard.type("more"); await d.waitForTimeout(3000);
     const edited = await revs();
     check("a real edit still saves", edited[ids.checklist] > after[ids.checklist], { before: after[ids.checklist], now: edited[ids.checklist] });
   }

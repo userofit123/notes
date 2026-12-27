@@ -790,7 +790,7 @@ async function seed() {
     await p.locator(".n-list .n-item").nth(1).click({ modifiers: ["Control"] }); await sleep(600);
     const tabs0 = await p.locator(".nb-tab").count();
     await p.keyboard.press("Control+w"); await sleep(500);
-    check("1440: Ctrl+W closes the note's tab", tabs0 === 2 && (await p.locator(".nb-tab").count()) === 0, { tabs0, now: await p.locator(".nb-tab").count() });
+    check("1440: Ctrl+W closes the note's tab", tabs0 === 2 && (await p.locator(".nb-tab").count()) === 1, { tabs0, now: await p.locator(".nb-tab").count() }); // (R) every note has a tab, one too
     await view(0);
     await p.evaluate(() => dispatchEvent(new CustomEvent("notes:open-tag", { detail: "ideas" }))); await sleep(900);
     const tagged = await p.evaluate(() => ({ panels: document.querySelector(".nb-viewseg [role=radio]:nth-child(2)")?.getAttribute("aria-checked"), head: document.querySelector(".n-lhead")?.textContent ?? "" }));
