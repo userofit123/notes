@@ -27,7 +27,9 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
     const seen = new Set(), t0 = performance.now();
     // (counted only when the row is seen part way: neither fully shown nor gone, so a row that snaps doesn't count)
     const look = () => { for (const e of document.querySelectorAll(".n-items > li")) for (const c of e.classList) if (/-(leave|enter)-active$/.test(c)) { const o = +getComputedStyle(e).opacity; if (o > 0.05 && o < 0.95) seen.add(c.replace(/^.*-(leave|enter)-active$/, "$1")); }
-      if (performance.now() - t0 < 400) requestAnimationFrame(look); else done([...seen]); };
+      // (watched for a second: a click on a toast's Undo first waits for the toast to settle, so the row comes back up to
+      // ~350ms after the watch starts, then moves for ~200ms)
+      if (performance.now() - t0 < 1000) requestAnimationFrame(look); else done([...seen]); };
     requestAnimationFrame(look);
   }));
   // ---- a computer ----

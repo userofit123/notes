@@ -1428,6 +1428,7 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb.desk .n-nav .nb-fold.sub > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist) > .n-box, .nb.desk .n-nav .nb-fold.sub:has(> .nb-twist):is(:hover, :has(:focus-visible)) > .n-box { padding-inline-start: calc(var(--rpad) + var(--lvl, 0) * 22px); }
 
 /* the phone's sidebar on the same rule: a row's count ends at its padding, unless the row has an arrow after it */
-.nb.stack .n-nav :is(.n-boxes > .n-box, .n-src > .n-box, .nb-fold > .n-box) { padding-inline-end: 12px; }
-.nb.stack .n-nav .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: calc(var(--chev) + 4px); }
-.nb.stack .n-nav .n-boxes > .n-box.on { padding-inline-end: 12px; }
+/* (the row grid above has a heavier selector, so these win with !important) */
+.nb.stack .n-nav :is(.n-boxes > .n-box, .n-src > .n-box, .nb-fold > .n-box) { padding-inline-end: 12px !important; }
+.nb.stack .n-nav .nb-fold:has(> .nb-twist) > .n-box { padding-inline-end: calc(var(--chev) + 4px) !important; }
+.nb.stack .n-nav .n-box:not(.on) .n-count { padding-inline-end: 0; }

@@ -230,12 +230,18 @@ async function seed() {
     // the sidebar: flat, full height, every row's count and arrow on one line down the right
     await openDrawer();
     const dr = await p.evaluate(() => { const d = document.querySelector(".nb-drawer"); const R = d.getBoundingClientRect(), s = getComputedStyle(d);
-      const counts = [...d.querySelectorAll(".n-count")].filter((x) => x.getClientRects().length).map((x) => Math.round(R.right - x.getBoundingClientRect().right));
+      // (review) two columns, by kind: counts on rows that have an arrow sit just before it; on rows without one, at the row's end
+      const counts = [...d.querySelectorAll(".n-count")].filter((x) => x.getClientRects().length && !x.closest(".n-box.on")).map((x) => (x.closest(".nb-fold")?.querySelector(":scope > .nb-twist") ? "arrow " : "end ") + Math.round(R.right - x.getBoundingClientRect().right));
       const twists = [...d.querySelectorAll(".nb-twist")].filter((x) => x.getClientRects().length).map((x) => Math.round(R.right - x.getBoundingClientRect().right));
       const more = [...d.querySelectorAll(".n-more")].filter((x) => x.getClientRects().length).length;
       return { flat: s.borderTopRightRadius === "0px" && s.borderBottomRightRadius === "0px", full: Math.round(R.top) === 0 && Math.round(R.bottom) === innerHeight, frost: s.backdropFilter !== "none", counts: [...new Set(counts)], twists: [...new Set(twists)], more }; });
     check(`${tag}: the sidebar is flat, full height and frosted`, dr.flat && dr.full && dr.frost, dr);
-    check(`${tag}: the sidebar's counts and arrows line up on every row`, dr.counts.length <= 1 && dr.twists.length <= 1 && dr.more === 0, dr);
+    // (review) a row with no arrow: its number ends as far from the row's end as the icon starts from its start
+    const ends = await p.evaluate(() => [...document.querySelectorAll(".n-nav .n-src.nb-fold:not(.sub), .n-nav .n-boxes > .n-box:not(.on)")].filter((r) => r.getClientRects().length && r.querySelector(".n-count") && !r.querySelector(":scope > .nb-twist")).map((r) => {
+      const b = r.getBoundingClientRect(), i = r.querySelector(".n-bi svg, .n-bi .icon, svg").getBoundingClientRect(), c = r.querySelector(".n-count"), rg = document.createRange(); rg.selectNodeContents(c); const t = rg.getBoundingClientRect();
+      return [r.textContent.trim().slice(0, 8), Math.round(i.left - b.left), Math.round(b.right - t.right)]; }));
+    check(`${tag}: in the sidebar, a row with no arrow ends its number at its padding`, ends.length > 2 && ends.every(([, l, r]) => Math.abs(l - r) <= 4), ends);
+    check(`${tag}: the sidebar's counts and arrows line up on every row`, dr.counts.filter((x) => x.startsWith("arrow")).length <= 1 && dr.counts.filter((x) => x.startsWith("end")).length <= 1 && dr.twists.length <= 1 && dr.more === 0, dr);
     await p.locator(".nb-scrim").tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
     // tiles scroll with a finger, on All notes and in a folder
     await p.locator(".n-lhead [aria-label='More for this list'], .n-lhead .ib[aria-haspopup=menu]").last().tap({ timeout: 3000 }).catch(() => {}); await sleep(500);
