@@ -366,7 +366,7 @@ watch(drawer, async (on) => {
 let swipe = null;
 function swipeStart(e) {
   if (!drawer.value || swipe || (e.pointerType === "mouse" && e.button !== 0)) return;
-  swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, on: false };
+  swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, on: false, trail: [] };
 }
 function swipeMove(e) {
   if (!swipe || e.pointerId !== swipe.id) return;
@@ -377,29 +377,39 @@ function swipeMove(e) {
     swipe.on = true; navEl.value.setPointerCapture?.(e.pointerId); navEl.value.classList.add("dragging");
   }
   swipe.dx = Math.min(0, dx);
+  // (review) the finger's last moves, for how fast it was going when let go (not its speed over the whole drag)
+  const now = performance.now();
+  swipe.trail.push([now, swipe.dx]); while (swipe.trail.length > 2 && now - swipe.trail[0][0] > 90) swipe.trail.shift();
   const w = navEl.value.offsetWidth || 1;
   navEl.value.style.translate = `${(rtl ? -1 : 1) * swipe.dx}px 0`;
   navEl.value.parentElement?.style.setProperty("--nb-scrim", String(1 + swipe.dx / w));
 }
 function swipeEnd(e) {
   if (!swipe || e.pointerId !== swipe.id) return;
-  const { dx, t, on } = swipe; swipe = null;
+  const { dx, on, trail } = swipe; swipe = null;
   if (!on) return;
   const el = navEl.value, w = el.offsetWidth || 1, rtl = getComputedStyle(el).direction === "rtl";
-  el.classList.remove("dragging");
-  const close = -dx > w / 3 || -dx / Math.max(1, performance.now() - t) > 0.11;
+  // (review) still moving: no blur and a near-solid ground until it has come to rest (frosted only once it's open again)
+  el.classList.add("moving"); el.classList.remove("dragging");
+  // (review) closed when let go past a third of its width, or flicked shut (fast, over the last moves); else back open
+  const [t0, x0] = trail[0] ?? [performance.now(), dx], speed = (x0 - dx) / Math.max(16, performance.now() - t0);
+  const close = -dx > w / 3 || (speed > 0.5 && -dx > 12);
   // (M-1) the sidebar goes on from where the finger let go, not from fully open: the rest of the way out (or back in),
   // in time for the distance left, and the dim with it; then it's taken away with nothing more to play
   const scrim = root.value?.querySelector(".nb-scrim"), from = Math.max(0, Math.min(1, 1 + dx / w));
   const left = close ? from : 1 - from, still = document.documentElement.dataset.motion === "off";
-  const ms = still ? 0 : Math.max(90, Math.round(left * 280 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 1)));
+  const ms = still ? 0 : Math.max(90, Math.round(left * (close ? 200 : 280) * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 1)));
   const end = `${close ? (rtl ? 100 : -100) : 0}% 0`;
-  const a = el.animate([{ translate: el.style.translate || "0 0" }, { translate: end }], { duration: ms, easing: "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" });
-  scrim?.animate([{ opacity: from }, { opacity: close ? 0 : 1 }], { duration: ms, easing: "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" });
+  const a = el.animate([{ translate: el.style.translate || "0 0" }, { translate: end }], { duration: ms, easing: close ? "cubic-bezier(.23, 1, .32, 1)" : "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" });
+  scrim?.animate([{ opacity: from }, { opacity: close ? 0 : 1 }], { duration: ms, easing: close ? "cubic-bezier(.23, 1, .32, 1)" : "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" });
   a.finished.then(() => {
     el.style.translate = ""; el.parentElement?.style.removeProperty("--nb-scrim");
-    if (close) { quietLeave.value = true; drawer.value = false; nextTick(() => { quietLeave.value = false; el.getAnimations().forEach((x) => x.cancel()); }); }
-    else { el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel()); }
+    if (close) { quietLeave.value = true; drawer.value = false; nextTick(() => { quietLeave.value = false; el.classList.remove("moving"); el.getAnimations().forEach((x) => x.cancel()); }); }
+    else {
+      el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel());
+      // back open and still: the blur is turned on under the near-solid ground, then the ground fades to frosted
+      el.classList.remove("moving"); el.classList.add("frosting"); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("frosting")));
+    }
   }).catch(() => {});
 }
 const quietLeave = ref(false); // the sidebar was already swiped out: it goes without its own close

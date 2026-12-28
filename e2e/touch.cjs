@@ -198,6 +198,24 @@ async function seed() {
       const early = start >= 0 ? fr.filter((f) => f[0] - fr[start][0] <= 70).at(-1)?.[1] : null;
       const apart = fr.filter((f) => f[0] >= (fr[start]?.[0] ?? 0)).reduce((m, f) => Math.max(m, Math.abs(f[1] - f[2])), 0);
       check(`${tag}: the sidebar closes quickly, starting fast, the dim with it`, took != null && took <= 260 && early != null && early <= 0.75 && dimGone >= 0 && Math.abs(dimGone - gone) <= 2 && apart <= 0.25, { took, early, apart: +apart.toFixed(2) });
+      // (review) by finger: no blur while it moves; let go past a third (or flicked) it closes, a slow short drag springs back
+      const fingerFrames = (ms) => p.evaluate((ms) => new Promise((res) => { const fr = [], t0 = performance.now();
+        const step = () => { const d = document.querySelector(".n-nav.nb-drawer"); const on = d && getComputedStyle(d).display !== "none";
+          fr.push({ t: performance.now() - t0, right: on ? d.getBoundingClientRect().right : null, blur: on && getComputedStyle(d).backdropFilter !== "none", moving: on && (/dragging|moving/.test(d.className) || d.getBoundingClientRect().right < d.offsetWidth - 2), w: d?.offsetWidth ?? 1 });
+          if (performance.now() - t0 < ms) requestAnimationFrame(step); else res(fr); }; requestAnimationFrame(step); }), ms);
+      // (the finger starts inside the sidebar, at four fifths of its width)
+      const dw = () => p.evaluate(() => document.querySelector(".n-nav.nb-drawer")?.offsetWidth ?? 300);
+      const fingerDrag = async (dist, ms, steps) => { const x0 = Math.round((await dw()) * 0.8); const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: h / 2 }] });
+        await t("touchStart", x0); for (let i = 1; i <= steps; i++) { await sleep(ms / steps); await t("touchMove", x0 - (dist * i) / steps); } await t("touchEnd", 0); };
+      const drawerShown = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); return !!d && getComputedStyle(d).display !== "none"; });
+      await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+      let f1 = fingerFrames(900); await sleep(20); await fingerDrag(Math.round((await dw()) * 0.45), 300, 8); f1 = await f1;
+      const closedByFinger = f1.at(-1).right === null, blurMoving1 = f1.filter((f) => f.moving && f.blur).length;
+      await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+      let f2 = fingerFrames(900); await sleep(20); await fingerDrag(45, 500, 10); f2 = await f2;
+      const backOpen = f2.at(-1).right != null && f2.at(-1).right >= f2.at(-1).w - 2 && await drawerShown(), blurMoving2 = f2.filter((f) => f.moving && f.blur).length;
+      check(`${tag}: the sidebar closes by finger with no blur while it moves, and a slow short drag springs back open`, closedByFinger && backOpen && !blurMoving1 && !blurMoving2, { closedByFinger, backOpen, blurMoving1, blurMoving2 });
+      if (await drawerShown()) { await p.touchscreen.tap(w - 16, h / 2); await sleep(500); }
     }
     await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     await p.locator(".n-nav button", { hasText: "Work" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
