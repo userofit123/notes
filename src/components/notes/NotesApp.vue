@@ -403,6 +403,50 @@ function swipeEnd(e) {
   }).catch(() => {});
 }
 const quietLeave = ref(false); // the sidebar was already swiped out: it goes without its own close
+// (review) A phone's sidebar opens on the drawer curve and closes quicker on a fast-start curve (an exit is quicker than
+// an entrance), the dim on the very same timing, so both finish together. Turned around part way (a tap while it
+// moves, Back), it goes on from where it is, in time for the way left. While it moves it has no blur (Android draws a
+// moving blur apart from the panel); once still, the blur is turned on under a near-solid ground first, then the ground
+// fades to frosted.
+const scrimEl = ref(null), drawerDim = ref(false);
+const OPEN_MS = 320, CLOSE_MS = 190, OPEN_EASE = "cubic-bezier(.32, .72, 0, 1)", CLOSE_EASE = "cubic-bezier(.23, 1, .32, 1)";
+const shownPart = (el) => {
+  // how far out the sidebar is now (0 shut, 1 open), from where it's drawn (mid-animation too)
+  const t = (getComputedStyle(el).translate || "").split(" ")[0], w = el.offsetWidth || 1;
+  const x = !t || t === "none" ? 0 : t.endsWith("%") ? (parseFloat(t) / 100) * w : parseFloat(t) || 0;
+  return Math.max(0, Math.min(1, 1 - Math.abs(x) / w));
+};
+function moveDrawer(el, open, done) {
+  const scrim = scrimEl.value, rtl = getComputedStyle(el).direction === "rtl";
+  const motion = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 1;
+  const off = document.documentElement.dataset.motion === "off" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const turning = el.classList.contains("moving");
+  const from = turning ? shownPart(el) : open ? 0 : 1;
+  const dimFrom = turning && scrim ? Number(getComputedStyle(scrim).opacity) : from;
+  el.getAnimations().forEach((a) => a.cancel()); scrim?.getAnimations().forEach((a) => a.cancel());
+  el.classList.remove("frosting");
+  el.classList.add("moving"); el.classList.toggle("closing", !open); scrim?.classList.toggle("closing", !open);
+  const left = open ? 1 - from : from;
+  const ms = off ? 0 : Math.max(open ? 140 : 110, Math.round((open ? OPEN_MS : CLOSE_MS) * left * motion));
+  const at = (p) => `${(rtl ? 1 : -1) * (1 - p) * 100}% 0`;
+  const easing = open ? OPEN_EASE : CLOSE_EASE;
+  if (off) { el.style.opacity = ""; }
+  const a = el.animate(off ? [{ opacity: open ? 0 : 1 }, { opacity: open ? 1 : 0 }] : [{ translate: at(from) }, { translate: at(open ? 1 : 0) }], { duration: off ? 120 : ms, easing, fill: "forwards" });
+  scrim?.animate([{ opacity: dimFrom }, { opacity: open ? 1 : 0 }], { duration: off ? 120 : ms, easing, fill: "forwards" });
+  a.finished.then(() => {
+    el.classList.remove("moving", "closing"); scrim?.classList.remove("closing");
+    if (open) { el.classList.add("frosting"); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("frosting"))); }
+    else drawerDim.value = false;
+    el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel());
+    done();
+  }).catch(() => { /* turned around: the next move carries on */ });
+}
+const drawerHooks = computed(() => (!stack.value ? { name: "nb-drawer", css: overlay.value && !quietLeave.value } : {
+  css: false,
+  onBeforeEnter: () => { drawerDim.value = true; },
+  onEnter: (el, done) => moveDrawer(el, true, done),
+  onLeave: (el, done) => { if (quietLeave.value) { drawerDim.value = false; done(); return; } moveDrawer(el, false, done); },
+}));
 
 // ---- folders ----
 // Folders, and subfolders one level down (a subfolder's parent is a top folder).
@@ -2260,7 +2304,10 @@ function onKey(e) {
       </div>
     </header>
     <Transition name="nb-away"><p v-if="awayLong && !noServer()" class="nb-away" role="status"><Icon name="wifioff" :size="15" /><span>Can't reach {{ whereName }}. Your changes are kept here and go to the server when it's back.</span></p></Transition>
-    <Transition name="nb-fade" :css="!quietLeave"><div v-if="overlay && drawer" class="nb-scrim" aria-hidden="true" @click="drawer = false" /></Transition>
+    <Transition v-if="!stack" name="nb-fade" :css="!quietLeave"><div v-if="overlay && drawer" class="nb-scrim" aria-hidden="true" @click="drawer = false" /></Transition>
+    <!-- (review) a phone: the dim is the same element through every open and close, so a close turned around mid-way
+         carries on from where it is (drawerIn / drawerOut move it with the sidebar) -->
+    <div v-else v-show="drawerDim" ref="scrimEl" class="nb-scrim" aria-hidden="true" @click="drawer = false" />
     <!-- (R) the view switch: one switch over the sidebar's top left, the same in every view and never drawn again, so its
          highlight glides the moment it's pressed, with the sidebar's change; the views leave its room free (.nb-navtop) -->
     <div v-if="desk && !overlay" v-show="!hideSide" ref="viewbarEl" class="nb-viewbar">
@@ -2268,7 +2315,7 @@ function onKey(e) {
         <button v-for="[v, ic, tip] in VIEWS" :key="v" role="radio" :class="{ on: viewShown === v }" :aria-checked="viewShown === v" :aria-label="tip.split(':')[0]" :data-tip="tip" @click="switchView(v)"><Icon :name="ic" :size="16" /></button>
       </div>
     </div>
-    <Transition name="nb-drawer" :css="overlay && !quietLeave">
+    <Transition v-bind="drawerHooks">
     <nav v-show="overlay ? shows(0) : true" ref="navEl" class="n-nav" :class="{ 'nb-drawer': overlay, gone: !overlay && !shows(0) }" :inert="!overlay && !shows(0) ? true : undefined" aria-label="Folders"
          :role="overlay ? 'dialog' : undefined" :aria-modal="overlay ? 'true' : undefined"
          @pointerdown="overlay && swipeStart($event)" @pointermove="overlay && swipeMove($event)" @pointerup="overlay && swipeEnd($event)" @pointercancel="overlay && swipeEnd($event)"

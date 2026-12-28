@@ -1437,7 +1437,7 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb.stack .n-nav .n-box:not(.on) .n-count { padding-inline-end: 0; }
 /* (review) a tap right after the sidebar starts to close goes to the page under it: the closing sidebar and its fading
    dimming no longer catch taps (a tap on the list's ⋮ in the first ~200ms of the close was lost) */
-.nb .nb-scrim.nb-fade-leave-active, .nb .n-nav.nb-drawer-leave-active { pointer-events: none; }
+.nb .nb-scrim.nb-fade-leave-active, .nb .n-nav.nb-drawer-leave-active, .nb.stack .nb-scrim.closing, .nb.stack .n-nav.nb-drawer.closing { pointer-events: none; }
 /* (R) the one view switch: over the sidebar's top left, above whatever the sidebar shows, at the same place in every
    view; the views keep its room free (.nb-navtop is an empty strip of its height) */
 .nb.desk { position: relative; }
@@ -1712,19 +1712,13 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
    ends up before it gets there (Android draws the blur apart from the panel): so while it moves, it has no blur and a
    near-solid ground, and the blur comes back once it has stopped (the ground is nearly solid either way, so the
    change doesn't show). Keyframes start in the very first frame. Closing is the same, reversed. */
-.nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active), .nb.stack .n-nav.nb-drawer.dragging {
+/* (review) Opening and closing are animated by NotesApp.vue (drawerIn, drawerOut): opening on the drawer curve, closing
+   quicker on a fast-start curve, the dim on the very same timing, from wherever it is when it's turned around. */
+.nb.stack .n-nav.nb-drawer.moving, .nb.stack .n-nav.nb-drawer.dragging, .nb.stack .n-nav.nb-drawer.frosting {
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: color-mix(in srgb, var(--bg) 97%, transparent) !important; transition: none; }
-.nb.stack .n-nav.nb-drawer-enter-active { animation: dr-in var(--dur-3) var(--ease-drawer) both; }
-.nb.stack .n-nav.nb-drawer-leave-active { animation: dr-in calc(var(--dur-3) * .7) var(--ease-drawer) reverse both; }
-.nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to), :root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to) { translate: none; }
-@keyframes dr-in { from { translate: -100% 0; } to { translate: 0 0; } }
-:root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation-name: dr-in-rtl; }
-@keyframes dr-in-rtl { from { translate: 100% 0; } to { translate: 0 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation: none; transition: opacity var(--d-s) var(--ease-out); }
-  .nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to) { opacity: 0; }
-}
-html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation: none; }
+/* the blur is turned on while the ground is still near-solid (frosting: the blur's layer is drawn first), and only then
+   does the ground fade to frosted, so a blur that takes a frame to appear never shows as a flash */
+.nb.stack .n-nav.nb-drawer.frosting { -webkit-backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; }
 /* (R) swiping a note back: while the finger holds it, the list lies under the note, both filling the screen */
 .nb.stack.peek > :is(.n-list, .n-read) { position: absolute; inset: 0; width: 100%; }
 .nb.stack.peek > .n-list { z-index: 1; pointer-events: none; }
@@ -1751,4 +1745,4 @@ html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-
 .nb.desk .nb-top .nb-tab, .nb.desk .nb-top.many .nb-tab { flex: 0 0 auto; width: auto; min-width: 128px; max-width: 220px; }
 .nb.desk .nb-top .nb-tab.on .nb-tab-b > bdi { font-weight: inherit; }
 /* the sidebar's ground settles from near-solid (moving) to frosted (still) in a short fade, not a jump */
-.nb.stack .n-nav.nb-drawer:not(.nb-drawer-enter-active):not(.nb-drawer-leave-active):not(.dragging) { transition: background-color 180ms var(--ease-out); }
+.nb.stack .n-nav.nb-drawer:not(.moving):not(.frosting):not(.dragging) { transition: background-color 180ms var(--ease-out); }

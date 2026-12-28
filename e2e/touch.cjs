@@ -181,6 +181,24 @@ async function seed() {
     check(`${tag}: a heading in the outline brings it to the top`, jumped != null && jumped >= 0 && jumped < 90, jumped);
     // Back from the note, then Back from a folder goes to All notes (not out of the app)
     await p.goBack().catch(() => {}); await sleep(700);
+    // (review) the sidebar closes quicker than it opens, starting fast, with the dim on the same timing: both are gone together
+    {
+      await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+      const frames = p.evaluate(() => new Promise((res) => { const fr = [], t0 = performance.now();
+        const step = () => { const d = document.querySelector(".n-nav.nb-drawer"), sc = document.querySelector(".nb-scrim");
+          const shown = d && getComputedStyle(d).display !== "none" ? Math.max(0, d.getBoundingClientRect().right) / (d.offsetWidth || 1) : 0;
+          const dim = sc && getComputedStyle(sc).display !== "none" ? Number(getComputedStyle(sc).opacity) : 0;
+          fr.push([performance.now() - t0, shown, dim]); if (performance.now() - t0 < 520) requestAnimationFrame(step); else res(fr); };
+        requestAnimationFrame(step); }));
+      await sleep(30); await p.touchscreen.tap(w - 16, h / 2);
+      const fr = await frames;
+      const start = fr.findIndex((f) => f[1] < 0.99), gone = fr.findIndex((f) => f[1] < 0.01), dimGone = fr.findIndex((f) => f[2] < 0.02);
+      const took = start >= 0 && gone >= 0 ? Math.round(fr[gone][0] - fr[start][0]) : null;
+      // a quarter of the way out within the first ~70 ms of moving (a fast start, not a slow one that rushes at the end)
+      const early = start >= 0 ? fr.filter((f) => f[0] - fr[start][0] <= 70).at(-1)?.[1] : null;
+      const apart = fr.filter((f) => f[0] >= (fr[start]?.[0] ?? 0)).reduce((m, f) => Math.max(m, Math.abs(f[1] - f[2])), 0);
+      check(`${tag}: the sidebar closes quickly, starting fast, the dim with it`, took != null && took <= 260 && early != null && early <= 0.75 && dimGone >= 0 && Math.abs(dimGone - gone) <= 2 && apart <= 0.25, { took, early, apart: +apart.toFixed(2) });
+    }
     await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     await p.locator(".n-nav button", { hasText: "Work" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
     const inWork = /Work/.test(await p.locator(".n-lhead").innerText().catch(() => ""));
@@ -230,9 +248,9 @@ async function seed() {
     const settle = () => p.evaluate(() => new Promise((done) => { let last = null, still = 0; const t0 = performance.now();
       const look = () => { const now = [...document.querySelectorAll(".n-list, .nb-tiles, .nb-navscroll")].map((e) => e.scrollTop).join(); still = now === last ? still + 1 : 0; last = now;
         if (still >= 6 || performance.now() - t0 > 2500) done(); else requestAnimationFrame(look); }; requestAnimationFrame(look); }));
-    const drawerOpen = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); return !!d && d.getClientRects().length > 0 && !/-active/.test(d.className) && Math.round(d.getBoundingClientRect().left) >= 0; });
+    const drawerOpen = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); return !!d && d.getClientRects().length > 0 && !/-active|moving|frosting/.test(d.className) && Math.round(d.getBoundingClientRect().left) >= 0; });
     const openDrawer = async () => {
-      for (let k = 0; k < 3 && !(await drawerOpen()); k++) { await settle(); await p.locator(".n-lhead .nb-side-btn, .n-rbar .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await p.waitForFunction(() => { const d = document.querySelector(".n-nav.nb-drawer"); return d && !/-active/.test(d.className); }, null, { timeout: 2000 }).catch(() => {}); await sleep(150); }
+      for (let k = 0; k < 3 && !(await drawerOpen()); k++) { await settle(); await p.locator(".n-lhead .nb-side-btn, .n-rbar .nb-side-btn").first().tap({ timeout: 3000 }).catch(() => {}); await p.waitForFunction(() => { const d = document.querySelector(".n-nav.nb-drawer"); return d && !/-active|moving|frosting/.test(d.className); }, null, { timeout: 2000 }).catch(() => {}); await sleep(150); }
     };
     const goFolder = async (name) => {
       await openDrawer(); await p.locator(".n-nav .n-box", { hasText: name }).first().tap({ timeout: 3000 }).catch(() => {});
