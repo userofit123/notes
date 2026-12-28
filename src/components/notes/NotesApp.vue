@@ -116,7 +116,13 @@ async function slideSide(instant = false) {
   // (review) what waits for the slide (the tabs' fit, the widths the bars read, the list's wide layout) waits for its
   // real end, not a fixed time: the slide can start a few frames late and take longer on a slow computer
   clearTimeout(animTimer); gliding.value = true; sideSlide.value = true; sideSliding = true;
-  if (!hiding) { flipSide(); await nextTick(); }
+  if (!hiding) {
+    flipSide(); await nextTick();
+    // (review) everything takes its final layout now, while the panes are still out of view (the list's header on one
+    // line or two, the note bar's widths, the tabs' fit), so nothing changes after the slide's last frame
+    slimSide.value = false; await nextTick();
+    settleSizes(); await nextTick();
+  }
   const panes = sidePanes(), ws = panes.map((el) => el.getBoundingClientRect().width), W = ws.reduce((t, w) => t + w, 0) || 1;
   let at = 0;
   sliding = panes.map((el, i) => {
@@ -184,8 +190,20 @@ async function slideSide(instant = false) {
   for (const a of run) a.cancel();
   sliding = [];
   root.value?.classList.remove("sliding");
+  // (the sizes read while it moved were in-between ones: they're dropped, and the final ones read now, the same as
+  // what showing already set, so nothing changes now)
+  afterGlide.clear();
   sideSliding = false; sideSlide.value = false; gliding.value = false;
   if (!sideHidden.value) slimSide.value = false;
+  settleSizes();
+}
+// the sizes the bars and the list header are laid out by, read from the page at once (the same as the watchers read)
+function settleSizes() {
+  const box = (el) => { if (!el) return null; const cs = getComputedStyle(el), r = el.getBoundingClientRect(); return r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth); };
+  const rw = box(readEl.value); if (rw != null) readW.value = rw;
+  const he = hereEl.value && (desk.value && hereEl.value.parentElement ? hereEl.value.parentElement : hereEl.value); const hw = box(he); if (hw != null) hereW.value = Math.round(hw);
+  const lw = box(lheadEl.value); if (lw != null) lheadW.value = Math.round(lw);
+  tabsFit();
 }
 function toggleSide(e) {
   if (overlay.value) { drawer.value = !drawer.value; return; }

@@ -1136,6 +1136,25 @@ const ctx = async (opts) => {
         document.querySelector(".nb-top-side").click(); requestAnimationFrame(tick); }))); }
     check("1440: showing the sidebar moves every frame (8+ steps, no gap over 50ms, never standing still) in Tree, Panels and Explorer", shows.every((x) => x.steps >= 8 && x.gap <= 50 && x.still === 0), shows);
     await view(1);
+    // (review) after the sidebar has slid in, nothing in the list header, the note bar or the tabs changes any more:
+    // they take their final layout before it moves (00597ab: with a wide list, the header went from two lines to one
+    // 66ms after the slide, and the tabs refit)
+    { const w = await ctx({ viewport: { width: 1440, height: 800 } });
+      await w.p.evaluate(() => localStorage.setItem("notes:listw", "400")); await w.p.reload(); await w.p.waitForSelector(".nb"); await sleep(1200);
+      const after = [];
+      for (const v of [0, 1, 2]) {
+        await w.p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(500);
+        if ((await w.p.locator(".nb-tab").count()) < 3) for (let i = 0; i < 3; i++) { await w.p.locator(".n-list .n-item").nth(i).click().catch(() => {}); await sleep(250); }
+        await w.p.locator(".nb-viewseg:visible [role=radio]").nth(v).click(); await sleep(700);
+        await w.p.evaluate(() => document.querySelector(".nb-top-side").click()); await sleep(900);
+        after.push(await w.p.evaluate(() => new Promise((res) => { const fr = []; const t0 = performance.now();
+          const sig = (sel) => { const e = document.querySelector(sel); if (!e) return "-"; const q = e.getBoundingClientRect(); return [Math.round(q.width), Math.round(q.height), ...[...e.querySelectorAll("h2, .nb-count, button")].slice(0, 6).map((c) => { const k = c.getBoundingClientRect(); return Math.round(k.left - q.left) + ":" + Math.round(k.top - q.top); })].join(","); };
+          const tick = (now) => { fr.push({ pos: [...document.querySelectorAll(".nb.desk > .n-nav, .nb.desk > .n-list")].filter((x) => x.getClientRects().length).map((x) => Math.round(x.getBoundingClientRect().right)).join(","), s: [sig(".n-list .nb-lhead-d, .n-list .n-lhead"), sig(".n-read .n-rbar"), sig(".nb-top .nb-tabs")].join(" / ") });
+            if (now - t0 < 1500) requestAnimationFrame(tick); else { const last = fr.map((f, i) => (i && f.pos !== fr[i - 1].pos ? i : -1)).filter((i) => i >= 0).at(-1) ?? 0; let n = 0; for (let i = last + 1; i < fr.length; i++) if (fr[i].s !== fr[i - 1].s) n++; res(n); } };
+          document.querySelector(".nb-top-side").click(); requestAnimationFrame(tick); })));
+      }
+      check("1440 (wide list): nothing in the list header, the note bar or the tabs changes after the sidebar's slide ends (Tree, Panels, Explorer)", after.every((n) => n === 0), after);
+      await w.c.close(); }
     // (R, review) the formatting bar stuck over the note's words: by pixels, the bar with a line of the note right under
     // it, then with the note's words hidden; inside the bar nothing may differ (0.1.17's glass and outline let the words
     // through; f114f7a's see-through bar still showed them faintly)
