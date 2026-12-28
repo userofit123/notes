@@ -150,7 +150,9 @@ async function seed() {
     await p.goBack().catch(() => {}); await sleep(700);
     await p.locator(".n-list .n-item", { hasText: "Insurance" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
     const where = await p.evaluate(() => { const cut = (e) => !e || e.scrollWidth > e.clientWidth + 1; const f = document.querySelector(".nb-nwhere-f"), s = document.querySelector(".nb-nwhere-s"); return { folder: f?.textContent, when: s?.textContent, cut: cut(f) || cut(s) }; });
-    check(`${tag}: the note bar shows its folder and edit time whole`, !where.cut, where);
+    // (review, R) the bar's buttons are the same on every note, so a long place is cut with … rather than moving buttons
+    const fits = await p.evaluate(() => { const w = document.querySelector(".panes > .n-read .nb-nwhere"), nx = w?.nextElementSibling ?? null; const a = w?.getBoundingClientRect(), b = [...document.querySelectorAll(".panes > .n-read .n-rbar .ib")].filter((x) => x.offsetWidth && x.getBoundingClientRect().left > (a?.left ?? 0)).map((x) => x.getBoundingClientRect().left); const f = document.querySelector(".nb-nwhere-f bdi"); return { right: Math.round(a?.right ?? 0), nextButton: Math.round(Math.min(...b)), ellipsis: f ? getComputedStyle(f).textOverflow : null }; });
+    check(`${tag}: the note bar's place and time fit beside its buttons (cut with … when long)`, fits.right <= fits.nextButton + 1 && fits.ellipsis === "ellipsis", { ...where, ...fits });
     await shot(p, `touch-${tag}-notebar`);
     // a long press on an empty place opens the app's menu (a row keeps its own)
     await p.goBack().catch(() => {}); await sleep(700);
@@ -691,6 +693,14 @@ async function seed() {
       await p.locator(".nb-tile:not(.fold), .n-list .n-item").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
       const short = await sw(w * 0.45, 8, 30), long = await sw(w * 0.92, 10, 16);
       check(`${tag}: swiping a note follows the finger; a short swipe springs back, a long one goes back`, short.mid.read > 20 && short.mid.list && short.note && long.mid.read > w * 0.4 && !long.note, { short, long });
+      // (R) the note bar has the same buttons on every note (decided by the screen's width, not by the note)
+      const bars = [];
+      for (const k of [0, 1, 2]) {
+        await p.locator(".nb-tile:not(.fold), .n-list .n-item").nth(k).tap({ timeout: 3000 }).catch(() => {}); await sleep(800);
+        bars.push(await p.evaluate(() => [...document.querySelectorAll(".panes > .n-read .n-rbar .ib")].filter((x) => x.offsetWidth).map((x) => [...x.classList].find((c) => c.startsWith("nb-") && c !== "nb-tool") ?? (x.getAttribute("aria-label") || "").split(" ")[0]).join(",")));
+        await p.evaluate(() => window.notesBack?.() ?? history.back()); await sleep(700);
+      }
+      check(`${tag}: the note bar has the same buttons on every note`, bars.length === 3 && bars.every((b) => b && b === bars[0]), bars);
     }
     await c.close();
   }
@@ -701,7 +711,7 @@ async function seed() {
     for (const t of ["Long note", "Shopping list"]) { await p.locator(".n-list .n-item", { hasText: t }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(800); await p.evaluate(() => window.notesBack?.()); await sleep(700); }
     await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(1200);
     const bar = await p.evaluate(() => { const w = document.querySelector(".n-rbar .nb-nwhere"); return { cut: w ? [...w.children].some((x) => x.scrollWidth > x.clientWidth + 1) : true, text: w?.textContent.trim(), buttons: [...document.querySelectorAll(".n-rbar > .ib, .n-rbar > button")].filter((b) => b.getClientRects().length).map((b) => b.getAttribute("aria-label")?.split(" ")[0]) }; });
-    check(`${w}: the note bar's place and edit time are never cut (less-used buttons move into ⋮)`, !bar.cut, bar);
+    check(`${w}: the note bar's place and time fit beside its buttons, and a short place reads whole`, !/^No folder/.test(bar.text ?? "") || await p.evaluate(() => { const f = document.querySelector(".nb-nwhere-f bdi"); return !!f && f.scrollWidth <= f.clientWidth + 1; }), bar);
     await p.locator(".n-rbar [aria-label='More for this note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     const items = await p.locator(".ctx [role=menuitem]").allTextContents();
     const lost = ["Outline", "Pin", "View", "Open notes"].filter((k) => !bar.buttons.some((b) => b && k.toLowerCase().startsWith(b.toLowerCase().slice(0, 4))) && !items.some((x) => x.includes(k) || (k === "Pin" && /Unpin/.test(x)) || (k === "View" && /^Edit/.test(x))));
@@ -814,13 +824,14 @@ async function seed() {
     await p.keyboard.press("Control+w"); await sleep(500);
     check("1440: Ctrl+W closes the note's tab", tabs0 === 2 && (await p.locator(".nb-tab").count()) === 1, { tabs0, now: await p.locator(".nb-tab").count() }); // (R) every note has a tab, one too
     // (R) every click opens a tab; (review) with many tabs, + and ▾ stay in view and the open tab is always whole
-    for (let i = 0; i < 9; i++) { await p.locator(".n-list .n-item").nth(i).click(); await sleep(350); }
-    await sleep(500);
+    for (let i = 0; i < 9; i++) { await p.locator(".n-list .n-item").nth(i).click(); await sleep(250); } // (review) opened quickly
+    await sleep(300);
     const many = await p.evaluate(() => { const t = document.querySelector(".nb-top .nb-tabs"), tr = t.getBoundingClientRect(), wr = t.parentElement.getBoundingClientRect();
       const inside = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= wr.left - 1 && r.right <= wr.right + 1; };
       const on = t.querySelector(".nb-tab.on")?.getBoundingClientRect();
-      return { n: t.querySelectorAll(".nb-tab").length, plus: inside(document.querySelector(".nb-top .nb-tab-new")), list: inside(document.querySelector(".nb-top .nb-tab-list")), whole: !!on && on.left >= tr.left - 1 && on.right <= tr.right + 1 }; });
-    check("1440: with many tabs, + and ▾ stay in view and the open tab shows whole", many.n >= 8 && many.plus && many.list && many.whole, many);
+      const cut = [...t.querySelectorAll(".nb-tab")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.left < tr.left - 1 || r.right > tr.right + 1); }).length;
+      return { n: t.querySelectorAll(".nb-tab").length, plus: inside(document.querySelector(".nb-top .nb-tab-new")), list: inside(document.querySelector(".nb-top .nb-tab-list")), whole: !!on && on.left >= tr.left - 1 && on.right <= tr.right + 1, cut }; });
+    check("1440: with many tabs opened quickly, + and ▾ stay in view, the open tab shows whole and no tab is cut", many.n >= 8 && many.plus && many.list && many.whole && many.cut === 0, many);
     await view(0);
     await p.evaluate(() => dispatchEvent(new CustomEvent("notes:open-tag", { detail: "ideas" }))); await sleep(900);
     const tagged = await p.evaluate(() => ({ panels: document.querySelector(".nb-viewseg [role=radio]:nth-child(2)")?.getAttribute("aria-checked"), head: document.querySelector(".n-lhead")?.textContent ?? "" }));

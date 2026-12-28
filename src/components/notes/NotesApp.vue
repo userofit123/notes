@@ -1025,22 +1025,13 @@ function openWindow(id) {
 // note off the list: it stays in its folder, with everything typed in it. Closing the note on screen shows the next
 // open note, or the list when none is left.
 const openNotesOn = ref(false);
-// (review) the phone's note bar: its place and edit time are never cut. Where they wouldn't fit beside the buttons,
-// the least-used buttons move into ⋮, one at a time: Outline, then Pin, then View, then Open notes
+// (review, R) the phone's note bar has the same buttons on every note: which ones fit is decided by the screen's width
+// alone, never by how long the note's place or edit time is (those are cut with … instead). On narrower screens the
+// least-used buttons move into ⋮, one at a time: Outline, then Pin, then View, then Open notes.
 const barFold = ref(0);
-let barFitting = 0;
-async function fitBar() {
-  const run = ++barFitting;
-  barFold.value = 0;
-  for (let k = 0; k < 4; k++) {
-    await nextTick();
-    if (run !== barFitting || !stack.value) return;
-    const w = root.value?.querySelector(".n-rbar .nb-nwhere");
-    if (!w) return;
-    const cut = [...w.children].some((x) => x.scrollWidth > x.clientWidth + 1);
-    if (!cut) return;
-    barFold.value++;
-  }
+function fitBar() {
+  const w = root.value?.clientWidth ?? innerWidth;
+  barFold.value = !stack.value ? 0 : w >= 412 ? 0 : w >= 340 ? 1 : w >= 300 ? 2 : w >= 270 ? 3 : 4;
 }
 const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x) && (x !== win.nitem || lvl.value === 2)) : tabs.value));
 const recentCount = computed(() => openIds.value.length);
@@ -1739,16 +1730,28 @@ function isCut(el) {
   return r.getBoundingClientRect().width > box + 0.1; // (text drawn to 1/64 px: a hair over is not cut; 0.4px is)
 }
 // (coordinator) tabs that don't fit: the strip scrolls, the open one stays in view, and a ▾ lists them all
-const tabRoom = ref(Infinity), tabMin = ref(136), tabGap = ref(2);
-let lastStart = 0;
+const tabRoom = ref(Infinity), tabMin = ref(136), tabGap = ref(2), tabFont = ref(""), tabExtra = ref(40);
+const TAB_MAX = 220;
+let lastStart = 0, measureCtx = null;
+// (coordinator) each tab is as wide as its title (136 to 220px), and as many whole tabs show as fit
+const tabWidths = computed(() => {
+  measureCtx ??= document.createElement("canvas").getContext("2d");
+  if (measureCtx) measureCtx.font = tabFont.value || "13px sans-serif";
+  return tabs.value.map((t) => Math.min(TAB_MAX, Math.max(tabMin.value, Math.ceil((measureCtx?.measureText(titleOf(noteById(t))).width ?? 100) + tabExtra.value))));
+});
 const tabWin = computed(() => {
-  const n = tabs.value.length, room = tabRoom.value, min = tabMin.value, gap = tabGap.value;
-  if (n < 2 || n * min + (n - 1) * gap <= room) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
-  const k = Math.max(1, Math.floor((room - 32 + gap) / (min + gap))), i = Math.max(0, tabs.value.indexOf(win.nitem));
-  let st = Math.min(lastStart, Math.max(0, n - k));
-  if (i < st) st = i; else if (i >= st + k) st = i - k + 1;
+  const n = tabs.value.length, room = tabRoom.value, gap = tabGap.value, w = tabWidths.value;
+  const span = (a, b) => { let t = 0; for (let j = a; j <= b; j++) t += w[j] + (j > a ? gap : 0); return t; };
+  if (n < 2 || span(0, n - 1) <= room) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
+  const fit = room - 32, i = Math.max(0, tabs.value.indexOf(win.nitem));
+  // keep the tabs that were showing where possible: start where the row started, slide only to bring the open tab in
+  let st = Math.min(lastStart, i), en = st;
+  while (en + 1 < n && span(st, en + 1) <= fit) en++;
+  if (i > en) { en = i; st = i; while (st > 0 && span(st - 1, en) <= fit) st--; }
+  while (en + 1 < n && span(st, en + 1) <= fit) en++;
+  while (st > 0 && span(st - 1, en) <= fit) st--;
   lastStart = st;
-  return { s: st, k, over: true };
+  return { s: st, k: en - st + 1, over: true };
 });
 const tabsOver = computed(() => tabWin.value.over);
 let tabsRo = null;
@@ -1758,8 +1761,13 @@ let tabsRo = null;
 // shown, always including the open one, and the rest wait in ▾. Nothing scrolls, so no half tab or lone ✕ shows.
 function tabsFit() {
   const t = document.querySelector(".nb-top .nb-tabs"), wrap = t?.parentElement; if (!t) return;
-  const one = t.querySelector(".nb-tab:not(.nb-tab-leave-active)");
-  if (one) tabMin.value = parseFloat(getComputedStyle(one).minWidth) || 136;
+  const one = t.querySelector(".nb-tab:not(.nb-tab-leave-active):not(.tab-off)");
+  if (one) {
+    tabMin.value = parseFloat(getComputedStyle(one).minWidth) || 136;
+    const b = one.querySelector(".nb-tab-b"), bs = getComputedStyle(b), bd = b.firstElementChild ? getComputedStyle(b.firstElementChild) : bs;
+    tabFont.value = `${bd.fontWeight} ${bd.fontSize} ${bd.fontFamily}`;
+    tabExtra.value = parseFloat(bs.paddingLeft) + parseFloat(bs.paddingRight) + (one.querySelector(".nb-tab-x")?.offsetWidth ?? 24) + 6;
+  }
   tabGap.value = parseFloat(getComputedStyle(t).columnGap) || 0;
   tabRoom.value = wrap.clientWidth - (wrap.querySelector(".nb-tab-new")?.offsetWidth ?? 28) - 6;
   // a tab whose title is cut shows it whole when the mouse rests on it
