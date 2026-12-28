@@ -386,14 +386,18 @@ function swipeMove(e) {
 }
 function swipeEnd(e) {
   if (!swipe || e.pointerId !== swipe.id) return;
+  if (swipe.on) swipeMove(e); // the last move, where the finger left
   const { dx, on, trail } = swipe; swipe = null;
   if (!on) return;
   const el = navEl.value, w = el.offsetWidth || 1, rtl = getComputedStyle(el).direction === "rtl";
   // (review) still moving: no blur and a near-solid ground until it has come to rest (frosted only once it's open again)
   el.classList.add("moving"); el.classList.remove("dragging");
   // (review) closed when let go past a third of its width, or flicked shut (fast, over the last moves); else back open
-  const [t0, x0] = trail[0] ?? [performance.now(), dx], speed = (x0 - dx) / Math.max(16, performance.now() - t0);
-  const close = -dx > w / 3 || (speed > 0.5 && -dx > 12);
+  // (review) the flick first, as phones' own drawers do: fast toward shut over the last moves (0.35 px a ms) closes it,
+  // however short; then the distance (past a third)
+  const now = performance.now(), [t0, x0] = trail[0] ?? [now, dx], [t1, x1] = trail.at(-2) ?? [t0, x0];
+  const speed = Math.max((x0 - dx) / Math.max(16, now - t0), (x1 - dx) / Math.max(16, now - t1));
+  const close = (speed > 0.35 && -dx > 8) || -dx > w / 3;
   // (M-1) the sidebar goes on from where the finger let go, not from fully open: the rest of the way out (or back in),
   // in time for the distance left, and the dim with it; then it's taken away with nothing more to play
   const scrim = root.value?.querySelector(".nb-scrim"), from = Math.max(0, Math.min(1, 1 + dx / w));
@@ -781,8 +785,9 @@ const explorerMenu = (e) => openMenu(e, [
   { label: "Settings", icon: "settings", hint: `${MOD}+,`, run: () => emit("settings") },
 ].filter(Boolean), below(e));
 const folderMenuAt = (e, f, opts) => openMenu(e, [
-  ...newItems(f.id, " here"),
+  // (R) one order everywhere: New folder, then New note
   canHold(f.id) ? { label: "New folder inside…", icon: "folderplus", run: async () => { const id = await addFolder(f.id); if (id) pick(id); } } : null,
+  ...newItems(f.id, " here"),
   "-",
   { label: "Move to…", icon: "folder", run: () => moveFolderTo(f) },
   subsOf(f.id).length ? { label: "Flatten…", icon: "flatten", run: () => flatten(f) } : null,
@@ -964,8 +969,8 @@ const listMenu = (e) => openMenu(e, [
   { label: "View", seg: [{ label: "List", on: !browse.value, run: () => switchView("panel") }, { label: "Tiles", on: browse.value, run: () => switchView("browse") }] },
   { label: "Sort by", seg: Object.entries(sortLabel).map(([k, l]) => ({ label: l, on: sortBy.value === k, run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })) },
   "-",
-  ...newItems(inFolder.value),
   { label: inFolder.value && canHold(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
+  ...newItems(inFolder.value),
   { label: "Import files…", icon: "import", run: openFiles },
   ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "sliders", run: () => (editing.value = inFolder.value) },
   ] : []),
@@ -1270,10 +1275,10 @@ const palFolders = computed(() => folders.value.filter((f) => !f.gone).map((f) =
 const palCommands = computed(() => {
   const n = note.value, here = !!n && !shut(n);
   return [
+    { id: "new-folder", label: "New folder", icon: "folderplus", run: () => newFolder() },
     { id: "new", label: "New note", icon: "noteplus", keys: "N", run: () => add() },
     { id: "new-md", label: "New Markdown note", icon: "code", run: () => add("plain") },
     { id: "new-rich", label: "New rich note", icon: "bold", run: () => add("rich") },
-    { id: "new-folder", label: "New folder", icon: "folderplus", run: () => newFolder() },
     { id: "today", label: "Today's note", icon: "calendar", also: "daily journal log", keys: `${MOD}+Shift+D`, run: () => openToday() },
     { id: "template", label: "New note from a template", icon: "template", also: "templates", run: () => fromTemplate() },
     { id: "go", label: "Go to a note", icon: "search", keys: `${MOD}+O`, also: "switch open find", run: () => nextTick(() => (palette.value = "notes")) },
@@ -2118,9 +2123,9 @@ const refreshing = computed(() => pull.value.held);
 const appItems = () => {
   const here = inFolder.value && folderOf(inFolder.value);
   return groups(
-    [null, [{ label: here ? `New note in “${here.name}”` : "New note", icon: "noteplus", run: () => add() },
+    [null, [(!inFolder.value || canHold(inFolder.value)) && { label: here ? `New folder in “${here.name}”` : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
+      { label: here ? `New note in “${here.name}”` : "New note", icon: "noteplus", run: () => add() },
       { label: here ? `${otherKind(inFolder.value).label} in “${here.name}”` : otherKind(inFolder.value).label, icon: otherKind(inFolder.value).icon, run: () => add(otherKind(inFolder.value).type) },
-      (!inFolder.value || canHold(inFolder.value)) && { label: here ? `New folder in “${here.name}”` : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
       { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() }]],
     [null, [{ label: "Search", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? (topSearchEl.value?.focus(), topSearchEl.value?.select()) : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
       desk.value && { label: "Go to a note…", icon: "command", hint: `${MOD}+O`, run: () => (palette.value = "notes") },
@@ -2353,7 +2358,7 @@ function onKey(e) {
         </button>
       </div>
       <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>{{ tree ? "Notes" : "Folders" }}</span>
-        <span class="nb-navsec-acts"><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add(null, null)"><Icon name="noteplus" :size="17" /></button><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></span></div>
+        <span class="nb-navsec-acts"><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add(null, null)"><Icon name="noteplus" :size="17" /></button></span></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
       <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" @before-leave="pinLeave" :class="{ ramp: treePage.ramping.value }" role="tree" aria-label="Folders and notes">
         <li v-for="r in treeRows.slice(0, treeShown)" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
@@ -2450,7 +2455,6 @@ function onKey(e) {
         <!-- (R) a folder (or all your notes): a new folder in it, beside the new note -->
         <button v-if="!q.trim() && !pinnedBox && !tagBox && (inFolder ? canHold(inFolder) : true)" class="ib sm nb-lfold" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" :data-tip="inFolder ? 'New folder inside' : 'New folder'" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="17" /></button>
         <button v-if="!q.trim()" class="ib sm nb-ladd" :aria-label="inFolder ? `New note in ${boxName}` : 'New note'" :data-tip="`New note · N`" @click="add()"><Icon name="noteplus" :size="17" /></button>
-        <button v-if="browse && !q.trim() && (!inFolder || canHold(inFolder))" class="ib sm" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" data-tip="New folder" @click="newFolder()"><Icon name="folderplus" :size="17" /></button>
         <button v-if="!q.trim() && !pinnedBox" class="nb-sortbtn" aria-haspopup="menu" :aria-label="`Sort: ${sortLabel[sortBy] ?? 'Last edited'}`" :data-tip="'Sort'" @click="sortMenu"><Icon name="sort" :size="14" /><span class="nb-sortlbl">{{ sortLabel[sortBy] ?? "Last edited" }}</span><Icon name="chevron" :size="13" class="nb-down" /></button>
         <button v-if="inFolder && !q.trim()" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="This folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
       </div>
@@ -2537,7 +2541,7 @@ function onKey(e) {
         <li v-if="noteRowsAll.length > noteRows.length" key="more" ref="moreEl" class="n-more-row" aria-hidden="true"></li>
       </component>
       <div v-else class="n-empty"><Icon :name="q ? 'search' : 'file'" :size="28" /><p v-if="q">No notes with “{{ q.trim() }}”.</p><p v-else>{{ inFolder ? "This folder is empty." : browse ? "No notes here yet." : "No notes yet." }}</p>
-        <div v-if="!q" class="n-empty-go"><button class="btn tonal sm" @click="add()"><Icon name="noteplus" :size="16" />New note</button><button v-if="!inFolder || canHold(inFolder)" class="btn ghost sm" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="16" />{{ inFolder ? "New folder inside" : "New folder" }}</button></div></div>
+        <div v-if="!q" class="n-empty-go"><button v-if="!inFolder || canHold(inFolder)" class="btn ghost sm" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="16" />{{ inFolder ? "New folder inside" : "New folder" }}</button><button class="btn tonal sm" @click="add()"><Icon name="noteplus" :size="16" />New note</button></div></div>
       </div>
       <div v-if="browse && !stack" class="nb-navend nb-xend">
         <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>

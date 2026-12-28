@@ -214,6 +214,12 @@ async function seed() {
       await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
       let f2 = fingerFrames(900); await sleep(20); await fingerDrag(45, 500, 10); f2 = await f2;
       const backOpen = f2.at(-1).right != null && f2.at(-1).right >= f2.at(-1).w - 2 && await drawerShown(), blurMoving2 = f2.filter((f) => f.moving && f.blur).length;
+      // (review) a quick short flick (60px) closes it: the speed decides first, as phones' own drawers do
+      await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(700);
+      await fingerDrag(60, 45, 3); await sleep(600);
+      const flicked = !(await drawerShown());
+      check(`${tag}: a quick short flick closes the sidebar`, flicked, { flicked });
+      if (await drawerShown()) { await p.touchscreen.tap(w - 16, h / 2); await sleep(500); }
       check(`${tag}: the sidebar closes by finger with no blur while it moves, and a slow short drag springs back open`, closedByFinger && backOpen && !blurMoving1 && !blurMoving2, { closedByFinger, backOpen, blurMoving1, blurMoving2 });
       if (await drawerShown()) { await p.touchscreen.tap(w - 16, h / 2); await sleep(500); }
     }
@@ -590,6 +596,9 @@ async function seed() {
       const sideOff = await p.evaluate(() => document.querySelector(".nb").classList.contains("side-off"));
       const closed = await dead();
       await p.locator(".nb-top-side").click({ timeout: 3000 }).catch(() => {}); await sleep(700);
+      // (coordinator) one order for the two everywhere: New folder, then New note (the list's header, the Tree's)
+      const order = await p.evaluate(() => [".n-lhead", ".nb-navsec-acts"].map((sel) => { const box = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length); if (!box) return null; const bs = [...box.querySelectorAll("button")].filter((b) => b.getClientRects().length).map((b) => b.getAttribute("aria-label") ?? ""); const f = bs.findIndex((x) => /^New folder/.test(x)), n = bs.findIndex((x) => /^New note/.test(x)); return f < 0 || n < 0 ? null : f < n; }));
+      check(`${w}: New folder comes before New note`, order.every((x) => x !== false) && order.some((x) => x === true), order);
       check(`${w}: in the desktop app every button over the top bar takes a click (sidebar open and closed, tabs open)`, sideOff && !open.length && !closed.length, { sideOff, open, closed });
     }
     // the path in the top bar: every step that fits, always the note's own folder
@@ -863,6 +872,17 @@ async function seed() {
     check("1440: the leftmost panel is as wide in Tree as in Panels", tree === panels, { tree, panels });
     check("1440: switching Panels to Tree, the leftmost panel doesn't move or resize on any frame", new Set(frames.map((x) => x.join())).size === 1, [...new Set(frames.map((x) => x.join()))]);
     await view(2); const explorer = await w(".n-list");
+    // (R) the sidebar's foot has no ground of its own, and nothing scrolls under it (it isn't inside what scrolls), in each view
+    const footOk = [];
+    for (const k of [0, 1, 2]) {
+      await view(k);
+      footOk.push(await p.evaluate(() => { const f = [...document.querySelectorAll(".nb-navend")].find((e) => e.getClientRects().length); if (!f) return "none";
+        const bg = getComputedStyle(f).backgroundColor, clear = bg === "transparent" || /rgba\(.*,\s*0\)$/.test(bg);
+        let inScroll = false; for (let n = f.parentElement; n && !n.classList.contains("nb"); n = n.parentElement) { const o = getComputedStyle(n).overflowY; if (o === "auto" || o === "scroll") inScroll = true; }
+        return clear && !inScroll ? "ok" : { bg, inScroll }; }));
+    }
+    check("1440: the sidebar's foot has no background and nothing scrolls under it (Tree, Panels, Explorer)", footOk.every((x) => x === "ok"), footOk);
+    await view(2);
     check("1440: Explorer is as wide as Panels' two columns", Math.abs(explorer - (panels + panelsList)) <= 2, { explorer, panels, panelsList });
     // the Explorer's edge drags
     const edge = await p.locator(".nb-resize:not(.nb-navsize)").boundingBox();

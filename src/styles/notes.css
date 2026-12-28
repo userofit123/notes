@@ -1765,3 +1765,11 @@ html.frameless .nb.desk.side-off .nb-top-hole { display: block; position: absolu
 .nb.stack .nb-fab2.away { transform: translateY(calc(100% + 36px + var(--sb, 0px))); pointer-events: none; }
 .nb.stack:has(> .upd.bar) .nb-fab2 { translate: 0 calc(-1 * (var(--upd-bar-h, 56px) + 4px)); }
 html[data-rad="soft"] .nb .nb-fab2, html[data-rad="sharp"] .nb .nb-fab2 { border-radius: var(--r-ctl); }
+/* (R) the sidebar's foot (Files, Recently deleted, Settings) has no ground of its own: it lies on the sidebar as
+   everything else does. What scrolls ends above it (the folders' own scroll area stops at the foot, its last line
+   fading out), so nothing ever shows through it. Explorer's foot the same: its tiles scroll in a box of their own above it. */
+.nb.desk .nb-navend { background: none; }
+.nb.desk > .n-list:has(> .nb-xend) { overflow: hidden; display: flex; flex-direction: column; }
+.nb.desk > .n-list:has(> .nb-xend) > .nb-pullbody { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); scroll-padding-block-end: 28px; }
+.nb.desk > .n-list > .nb-navend.nb-xend { position: static; flex: none; }
