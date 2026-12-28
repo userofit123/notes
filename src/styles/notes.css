@@ -1875,11 +1875,12 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 /* (R) where the foot is wide (Explorer's), the three stay together at the start and Settings at the end, not spread out */
 .nb-xend .nb-footicons { justify-content: flex-start; }
 .nb-xend .nb-footicons > .nb-footbtn:last-child { margin-inline-start: auto; }
-/* (R "the tool bar when stuck is too transparent") the formatting bar, wherever it floats over the note's words: nearly
-   solid with a strong blur, whatever the surface look (glass, outline, raised), so what's under it is only soft colour.
+/* (R "the tool bar when stuck is too transparent") the formatting bar, wherever it floats over the note's words: solid
+   (review: a see-through one with blur still let the words show, crisp, on screens where the blur isn't drawn), a touch
+   lighter or darker than the page so it reads as a bar, whatever the surface look (glass, outline, raised), so what's under it is only soft colour.
    With "Reduce transparency" it is solid (the tokens turn the blur off) */
-.nb.desk:not(.stack) .nb-tools.nb-tools { background: color-mix(in srgb, var(--bg) 96%, transparent);
-  -webkit-backdrop-filter: blur(28px) saturate(1.5); backdrop-filter: blur(28px) saturate(1.5); }
+.nb.desk:not(.stack) .nb-tools.nb-tools { background: color-mix(in srgb, var(--bg), var(--tx) 3%);
+  -webkit-backdrop-filter: none; backdrop-filter: none; }
 .nb-tools { background: color-mix(in srgb, var(--bg) 96%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.5); backdrop-filter: blur(24px) saturate(1.5); }
 @media (prefers-reduced-transparency: reduce) { .nb-tools.nb-tools { background: var(--bg) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; } }
 /* (review) while the sidebar slides: the panes are layers of their own (moving them redraws nothing) and the note column
@@ -1887,3 +1888,6 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
    would change where fixed things inside it are placed */
 .nb.desk.sliding > :is(.n-nav, .n-list) { will-change: transform; }
 .nb.desk.sliding > .n-read { contain: layout paint; }
+/* (review) while the sidebar slides, its rows don't also glide on their own: the whole pane is moving, and a row's own
+   "moved" glide (the list noticing the pane's new place) cost a long frame in mid-slide */
+.nb.desk.sliding > :is(.n-nav, .n-list) :is(*, *::before, *::after) { transition: none !important; }

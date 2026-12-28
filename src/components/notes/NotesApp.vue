@@ -97,7 +97,7 @@ const sideHidden = ref(localStorage.getItem(SIDE) === "hidden");
 // or narrower. A keyboard shortcut is instant. (Each pane is pushed out by its margin in turn, first one then the next,
 // along one shared timing, so together they move as one block.)
 let animTimer = null, sliding = [];
-const gliding = ref(false);
+const gliding = ref(false), sideSlide = ref(false);
 // (R) while the panes slide, sizes read from the page (the note's width, the list header's, the tab row's) wait until the
 // slide ends: each change redrew the whole notes screen under the moving panes, on every frame, which stalled the slide
 const afterGlide = new Map();
@@ -112,8 +112,10 @@ async function slideSide(instant = false) {
   sliding = [];
   root.value?.classList.remove("sliding");
   const hiding = !sideHidden.value;
-  if (instant || still()) return flipSide();
-  settle(PANE_MS);
+  if (instant || still()) { sideSliding = false; return flipSide(); }
+  // (review) what waits for the slide (the tabs' fit, the widths the bars read, the list's wide layout) waits for its
+  // real end, not a fixed time: the slide can start a few frames late and take longer on a slow computer
+  clearTimeout(animTimer); gliding.value = true; sideSlide.value = true; sideSliding = true;
   if (!hiding) { flipSide(); await nextTick(); }
   const panes = sidePanes(), ws = panes.map((el) => el.getBoundingClientRect().width), W = ws.reduce((t, w) => t + w, 0) || 1;
   let at = 0;
@@ -174,10 +176,16 @@ async function slideSide(instant = false) {
     requestAnimationFrame((now) => { last = now; requestAnimationFrame(step); });
   });
   if (run !== sliding) return; // (pressed again meanwhile: that one carries on from here)
+  // (review) the last step is drawn first; the work that waited for the slide (the list's wide layout, the tabs' fit)
+  // comes in the frame after it, so the slide never stands still just short of its end
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (run !== sliding) return;
   if (hiding) { flipSide(); await nextTick(); }
   for (const a of run) a.cancel();
   sliding = [];
   root.value?.classList.remove("sliding");
+  sideSliding = false; sideSlide.value = false; gliding.value = false;
+  if (!sideHidden.value) slimSide.value = false;
 }
 function toggleSide(e) {
   if (overlay.value) { drawer.value = !drawer.value; return; }
@@ -243,7 +251,10 @@ function flipSide() {
 // (the list's own layout for a hidden sidebar changes once the slide that shows the sidebar has ended, not as it starts:
 // changing it then redraws the list under the moving panes and stalls the slide)
 const slimSide = ref(sideHidden.value);
-watch(sideHidden, (h) => { if (h) slimSide.value = true; else setTimeout(() => { if (!sideHidden.value) slimSide.value = false; }, PANE_MS + 80); });
+// (review) while the sidebar slides in, the list keeps its slim layout; it widens when the slide has really ended (a fixed
+// timer fired in the middle of the slide once the slide started later and ran longer, and that relayout stalled it)
+let sideSliding = false;
+watch(sideHidden, (h) => { if (h) slimSide.value = true; else if (!sideSliding) slimSide.value = false; });
 const slim = computed(() => desk.value && (float.value || slimSide.value));
 // The view, this device's own: the folders down the side ("panel"), or folders and notes as tiles, one folder at a time
 // ("browse", like a file browser), with the path to it along the top.
@@ -301,7 +312,8 @@ const lvl = computed(() => { const l = win.nlevel === 2 && !note.value ? 1 : win
 // whole sidebar goes. Search results always show beside it.
 const hideSide = computed(() => desk.value && !overlay.value && sideHidden.value);
 // (the list keeps its rows while the sidebar is only hidden: it comes back as it went, nothing drawn again)
-const listLive = computed(() => !desk.value || shows(1) || gliding.value || (hideSide.value && !tree.value));
+// (review) not while only the sidebar slides: drawing a list that isn't shown (Tree) cost a long frame in mid-slide
+const listLive = computed(() => !desk.value || shows(1) || (gliding.value && !sideSlide.value) || (hideSide.value && !tree.value));
 const shows = (lv) => (props.solo ? lv === 2 : stack.value ? (lv === 0 ? drawer.value : lvl.value === lv || (lv === 1 && peeking.value && lvl.value === 2))
   : lv === 0 ? (overlay.value ? drawer.value : !hideSide.value && !browse.value)
   : lv === 1 ? (overlay.value ? true : !tree.value && !hideSide.value)

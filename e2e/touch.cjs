@@ -1121,15 +1121,47 @@ const ctx = async (opts) => {
     await p.getByRole("menuitem", { name: before === "dark" ? "Light" : "Dark" }).click(); await sleep(400);
     const after = await p.evaluate(() => document.documentElement.dataset.mode);
     check("1440: the foot's Theme button offers Light, Dark and System, and a pick changes the look", /Light\|Dark\|System/.test(tm) && after !== before, { tm, before, after });
-    // (R) the formatting bar, stuck over the note's words, is near solid in every surface look (0.1.17's glass one let them show)
+    // (review) showing the sidebar never stands still part-way: in Tree, Panels and Explorer, every drawn frame from the
+    // first move to the last moves it, in at least 8 steps, with no gap over 50ms between them (f114f7a's fixed timers
+    // stalled it mid-slide on a real screen: 300ms at 4x CPU)
+    const shows = [];
+    for (const v of [0, 1, 2]) { await view(v); await sleep(400);
+      await p.evaluate(() => document.querySelector(".nb-top-side").click()); await sleep(900);
+      shows.push(await p.evaluate(() => new Promise((res) => { const fr = []; const t0 = performance.now();
+        const pos = () => [...document.querySelectorAll(".nb.desk > .n-nav, .nb.desk > .n-list")].filter((x) => x.getClientRects().length).map((x) => Math.round(x.getBoundingClientRect().right)).join(",") + "|" + Math.round(document.querySelector(".nb-top .nb-tab")?.getBoundingClientRect().left ?? 0);
+        const tick = (now) => { fr.push([now - t0, pos()]); if (now - t0 < 1500) requestAnimationFrame(tick); else {
+          const mv = fr.filter((f, i) => i && f[1] !== fr[i - 1][1]); const i0 = fr.indexOf(mv[0]), i1 = fr.indexOf(mv.at(-1));
+          let gap = 0, still = 0; for (let i = 1; i < mv.length; i++) gap = Math.max(gap, mv[i][0] - mv[i - 1][0]); for (let i = i0 + 1; i <= i1; i++) if (fr[i][1] === fr[i - 1][1]) still++;
+          res({ steps: mv.length, gap: Math.round(gap), still }); } };
+        document.querySelector(".nb-top-side").click(); requestAnimationFrame(tick); }))); }
+    check("1440: showing the sidebar moves every frame (8+ steps, no gap over 50ms, never standing still) in Tree, Panels and Explorer", shows.every((x) => x.steps >= 8 && x.gap <= 50 && x.still === 0), shows);
+    await view(1);
+    // (R, review) the formatting bar stuck over the note's words: by pixels, the bar with a line of the note right under
+    // it, then with the note's words hidden; inside the bar nothing may differ (0.1.17's glass and outline let the words
+    // through; f114f7a's see-through bar still showed them faintly)
+    const barDiff = async () => {
+      const where = await p.evaluate(async () => { const pm = document.querySelector(".n-read .ProseMirror"), bar = document.querySelector(".n-read .nb-tools"); if (!pm || !bar) return null;
+        let s = pm.parentElement; while (s && !(s.scrollHeight > s.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(s).overflowY))) s = s.parentElement; if (!s) return null;
+        for (let i = 0; i < 90; i++) { s.scrollTop += 7; await new Promise((r) => requestAnimationFrame(r)); const br = bar.getBoundingClientRect();
+          if ([...pm.querySelectorAll("p")].some((e) => { const q = e.getBoundingClientRect(); return q.top > br.top + 6 && q.bottom < br.bottom - 6; })) return { x: br.left + 16, y: br.top + 3, width: br.width - 32, height: br.height - 6 }; }
+        return null; });
+      if (!where) return null;
+      await sleep(250);
+      const a1 = (await p.screenshot({ clip: where })).toString("base64");
+      const hide = await p.addStyleTag({ content: ".n-read .ProseMirror, .n-read .ProseMirror * { color: transparent !important; caret-color: transparent !important; }" }); await sleep(250);
+      const b1 = (await p.screenshot({ clip: where })).toString("base64");
+      await hide.evaluate((el) => el.remove());
+      return p.evaluate(async ([a, b]) => { const px = async (d) => { const bin = atob(d), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u], { type: "image/png" })); const cv = new OffscreenCanvas(im.width, im.height); const g = cv.getContext("2d"); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
+        const A = await px(a), B = await px(b); let m = 0; for (let i = 0; i < A.length; i += 4) m = Math.max(m, Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); return m; }, [a1, b1]);
+    };
     const bars = [];
     for (const surf of ["glass", "outline", "solid"]) {
       await p.evaluate((surf) => { document.documentElement.dataset.surf = surf; }, surf); await sleep(150);
       await p.locator(".n-list .n-item", { hasText: "Long note" }).first().click(); await sleep(700);
       await p.locator(".n-read .ProseMirror").first().click({ position: { x: 20, y: 10 } }).catch(() => {}); await sleep(400);
-      bars.push(await p.evaluate(() => { const t = document.querySelector(".n-read .nb-tools"); if (!t) return null; const m = getComputedStyle(t).backgroundColor.match(/\/\s*([\d.]+)\)|rgba\([^)]*,\s*([\d.]+)\)/); return m ? +(m[1] ?? m[2]) : 1; }));
+      bars.push(await barDiff());
     }
-    check("1440: the stuck formatting bar is near solid (words under it can't be read) in glass, outline and solid looks", bars.every((a) => a != null && a >= 0.95), { bars });
+    check("1440: the stuck formatting bar hides the words under it (by pixels) in glass, outline and solid looks", bars.every((d) => d != null && d <= 2), { bars });
     await c.close();
   }
 
