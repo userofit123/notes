@@ -1148,7 +1148,7 @@ const listMenu = (e) => openMenu(e, [
   "-",
   { label: inFolder.value && canHold(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
   ...newItems(inFolder.value),
-  { label: "Import files…", icon: "import", run: openFiles },
+  { label: "Import files or books…", icon: "import", run: openFiles },
   ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "sliders", run: () => (editing.value = inFolder.value) },
   ] : []),
   "-",
@@ -1438,13 +1438,13 @@ const kinds = (e) => openMenu(e, [
   "-",
   { label: browse.value && inFolder.value && canHold(inFolder.value) ? "Folder in here…" : "Folder…", icon: "folder", run: () => newFolder() },
   "-",
-  { label: "Import files…", icon: "import", run: openFiles },
+  { label: "Import files or books…", icon: "import", run: openFiles },
   { label: "Browse files…", icon: "linkfile", run: () => (browsing.value = true) },
 ], below(e));
 // Files from this device as new notes, here (a copy: the files stay as they are)
 async function openFiles() {
   const { ACCEPT } = await import("../../lib/docFiles.js");
-  const ids = await importFiles(await pickFiles(ACCEPT), { folder: inFolder.value });
+  const ids = await importFiles(await pickFiles(ACCEPT + "," + BOOK_ACCEPT), { folder: inFolder.value });
   if (ids.length) open(ids[0]);
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue

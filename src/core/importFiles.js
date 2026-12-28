@@ -1,4 +1,5 @@
-import { addNote, addPicture } from "../stores/notebook.js";
+import { addNote, addPicture, addBook } from "../stores/notebook.js";
+import { isBookName } from "../lib/books.js";
 import { toast } from "../stores/notes.js";
 
 // Files as new notes (a copy: the files themselves stay as they are). Markdown and text become Markdown notes; HTML,
@@ -7,13 +8,17 @@ export async function importFiles(files, { folder = null } = {}) {
   const { read, canOpen } = await import("../lib/docFiles.js");
   const ids = [], skipped = [];
   for (const f of [...files]) {
+    // (R) a book (EPUB, PDF, MOBI, comics…): kept as it is and read in the app's reader
+    if (isBookName(f.name)) { const got = await addBook(f, { folder }); if (got.id) ids.push(got.id); else skipped.push(`${f.name} (${got.error})`); continue; }
     if (!canOpen(f.name)) { skipped.push(f.name); continue; }
     try {
       const got = await read(f, { picture: async (blob, name) => addPicture(new File([blob], name || "Picture", { type: blob.type || "image/png" })) });
       ids.push(addNote({ title: got.title, body: got.body, type: got.type, folder }));
     } catch (e) { skipped.push(`${f.name} (${e?.message ?? "couldn't be read"})`); }
   }
-  if (skipped.length) toast(skipped.length === 1 ? "A file wasn't added" : `${skipped.length} files weren't added`, { message: `${skipped.join(", ")}. Notes opens Markdown, text, HTML, Word, OpenDocument, RTF and PDF files.`, level: "warn", life: 12000 });
+  // (a file Notes doesn't know gets the list of what it opens; a book it can't open says why, in its own words)
+  const unknown = skipped.some((x) => !x.endsWith(")"));
+  if (skipped.length) toast(skipped.length === 1 ? "A file wasn't added" : `${skipped.length} files weren't added`, { message: skipped.join(", ") + (unknown ? ". Notes opens notes (Markdown, text, HTML, Word, OpenDocument, RTF) and books (EPUB, PDF, Kindle, FictionBook, comic books, Xteink)." : ""), level: "warn", life: 12000 });
   else if (ids.length > 1) toast(`${ids.length} notes added`);
   return ids;
 }
