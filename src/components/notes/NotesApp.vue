@@ -1031,7 +1031,7 @@ const openNotesOn = ref(false);
 const barFold = ref(0);
 function fitBar() {
   const w = root.value?.clientWidth ?? innerWidth;
-  barFold.value = !stack.value ? 0 : w >= 412 ? 0 : w >= 340 ? 1 : w >= 300 ? 2 : w >= 270 ? 3 : 4;
+  barFold.value = !stack.value ? 0 : w >= 412 ? 0 : w >= 372 ? 1 : w >= 300 ? 2 : w >= 270 ? 3 : 4;
 }
 const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x) && (x !== win.nitem || lvl.value === 2)) : tabs.value));
 const recentCount = computed(() => openIds.value.length);

@@ -706,12 +706,14 @@ async function seed() {
   }
 
   // ---- (review) the phone's note bar: its place and edit time are never cut, with every button it can have ----
-  for (const w of [360, 390, 430]) {
+  for (const w of [340, 350, 359, 360, 371, 372, 390, 411, 430]) {
     const { c, p } = await ctx({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     for (const t of ["Long note", "Shopping list"]) { await p.locator(".n-list .n-item", { hasText: t }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(800); await p.evaluate(() => window.notesBack?.()); await sleep(700); }
     await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(1200);
     const bar = await p.evaluate(() => { const w = document.querySelector(".n-rbar .nb-nwhere"); return { cut: w ? [...w.children].some((x) => x.scrollWidth > x.clientWidth + 1) : true, text: w?.textContent.trim(), buttons: [...document.querySelectorAll(".n-rbar > .ib, .n-rbar > button")].filter((b) => b.getClientRects().length).map((b) => b.getAttribute("aria-label")?.split(" ")[0]) }; });
-    check(`${w}: the note bar's place and time fit beside its buttons, and a short place reads whole`, !/^No folder/.test(bar.text ?? "") || await p.evaluate(() => { const f = document.querySelector(".nb-nwhere-f bdi"); return !!f && f.scrollWidth <= f.clientWidth + 1; }), bar);
+    check(`${w}: the note bar's place and edit time are never cut`, !bar.cut, bar);
+    const longest = await p.evaluate(() => { const s2 = document.querySelector(".n-rbar .nb-nwhere-s"); if (!s2) return null; const keep = s2.textContent, out = {}; for (const t of ["Edited 22 min ago", "Edited Yesterday", "Waiting for the server"]) { s2.textContent = t; out[t] = s2.scrollWidth > s2.clientWidth + 1; } s2.textContent = keep; return out; });
+    check(`${w}: the longest edit times fit on the note bar too`, longest && !Object.entries(longest).filter(([k]) => k !== "Waiting for the server").some(([, v]) => v), longest);
     await p.locator(".n-rbar [aria-label='More for this note']").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
     const items = await p.locator(".ctx [role=menuitem]").allTextContents();
     const lost = ["Outline", "Pin", "View", "Open notes"].filter((k) => !bar.buttons.some((b) => b && k.toLowerCase().startsWith(b.toLowerCase().slice(0, 4))) && !items.some((x) => x.includes(k) || (k === "Pin" && /Unpin/.test(x)) || (k === "View" && /^Edit/.test(x))));
