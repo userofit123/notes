@@ -182,8 +182,13 @@ async function emptyAll() {
 .rd-pf { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px calc(10px + var(--sb, 0px)); border-top: 1px solid var(--ol); }
 .rd-pf .btn { gap: 6px; }
 .rd-peek-enter-active { transition: opacity 160ms var(--ease-out); } .rd-peek-enter-active .rd-peek { transition: transform 200ms cubic-bezier(.23,1,.32,1), opacity 160ms var(--ease-out); }
-.rd-peek-leave-active { transition: opacity 110ms ease-in; } .rd-peek-leave-active .rd-peek { transition: transform 110ms ease-in, opacity 110ms ease-in; }
+.rd-peek-leave-active { transition: opacity 120ms var(--ease-out); } .rd-peek-leave-active .rd-peek { transition: transform 120ms var(--ease-out), opacity 120ms var(--ease-out); }
 .rd-peek-enter-from, .rd-peek-leave-to { opacity: 0; } .rd-peek-enter-from .rd-peek, .rd-peek-leave-to .rd-peek { transform: scale(.97); opacity: 0; }
+/* (review) on a computer the preview is the Recently deleted window itself, turned to the note: one card, not a card
+   inside a card. It fills the window edge to edge and keeps its corners */
+html:not(.phone) .rd-peekcatch { padding: 0; place-items: stretch; background: none; }
+html:not(.phone) .rd-peek { height: 100%; max-height: none; border: 0; box-shadow: none; border-radius: inherit; }
+html:not(.phone) .rd-peek-enter-from .rd-peek, html:not(.phone) .rd-peek-leave-to .rd-peek { transform: none; }
 html.phone .rd-peekcatch { padding: 0; place-items: end stretch; }
 html.phone .rd-peek { border-radius: var(--r-lg, 14px) var(--r-lg, 14px) 0 0; max-height: 92%; }
 html.phone .rd-peek-enter-from .rd-peek, html.phone .rd-peek-leave-to .rd-peek { transform: translateY(40px); }

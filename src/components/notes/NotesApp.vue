@@ -41,7 +41,8 @@ import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
-import { isShut, lockOf } from "../../stores/notebook.js";
+import { isShut, lockOf, trashList } from "../../stores/notebook.js";
+import { theme } from "../../core/theme.js";
 import { vault } from "../../core/vault.js";
 import { openLock, setLock, needKey } from "../../core/locks.js";
 import { importFiles, pickFiles } from "../../core/importFiles.js";
@@ -109,6 +110,7 @@ function settle(ms) { clearTimeout(animTimer); gliding.value = true; animTimer =
 async function slideSide(instant = false) {
   for (const a of sliding) a.cancel();
   sliding = [];
+  root.value?.classList.remove("sliding");
   const hiding = !sideHidden.value;
   if (instant || still()) return flipSide();
   settle(PANE_MS);
@@ -146,11 +148,36 @@ async function slideSide(instant = false) {
     sliding.push(top.animate(kf, { duration: PANE_MS, easing: PANE_EASE, fill: "both" }));
   }
   const run = sliding;
-  await Promise.all(run.map((a) => a.finished.catch(() => {})));
+  // (review) showing it, the panes are drawn first where the slide starts (that first frame can take a while: the list
+  // is drawn then), and only then do all the parts set off together: started at once, the slide was most of the way
+  // done by the time that frame showed, so it looked like a snap
+  // (review) while it slides, the panes are layers of their own and the note keeps its drawing to itself, so each frame
+  // costs less and more of them reach the screen
+  root.value?.classList.add("sliding");
+  for (const a of run) a.pause();
+  if (!hiding) {
+    // (three frames: the screen can show a frame a step after it's made, and the panes' first drawing is the slow one)
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+    if (run !== sliding) return;
+  }
+  // (review) every part is moved together, frame by frame, by the time gone, but never more than an eighth of the way in
+  // one frame: on a slow computer (or a busy moment) each frame takes longer, and the slide still shows at least 8 steps
+  // (a little slower) instead of jumping most of the way at once. At full speed nothing changes (each step is about a 13th)
+  await new Promise((done) => {
+    let t = 0, last = performance.now();
+    const step = (now) => {
+      if (run !== sliding) return done();
+      t = Math.min(PANE_MS, t + Math.min(now - last, PANE_MS / 8)); last = now;
+      for (const a of run) a.currentTime = t;
+      if (t >= PANE_MS) done(); else requestAnimationFrame(step);
+    };
+    requestAnimationFrame((now) => { last = now; requestAnimationFrame(step); });
+  });
   if (run !== sliding) return; // (pressed again meanwhile: that one carries on from here)
   if (hiding) { flipSide(); await nextTick(); }
   for (const a of run) a.cancel();
   sliding = [];
+  root.value?.classList.remove("sliding");
 }
 function toggleSide(e) {
   if (overlay.value) { drawer.value = !drawer.value; return; }
@@ -813,6 +840,29 @@ const folderMenuAt = (e, f, opts) => openMenu(e, [
 ].filter(Boolean), opts);
 const below = (e) => ({ at: e.at ?? e.currentTarget?.getBoundingClientRect() ?? e.target?.getBoundingClientRect?.() }); // (M-13) a hold gives the button's place as e.at
 // the folders as a menu, where there's no room for their own pane (subfolders under theirs)
+// (R) the sidebar foot's theme menu: this device's light or dark look (Settings > Appearance has the same choice)
+// (review) the search panel: it comes in only once its first frame is drawn (that frame can be slow: the results),
+// so none of the opening is lost; it leaves quickly, easing out (never easing in)
+const SP_EASE = "cubic-bezier(.23,1,.32,1)";
+function spanelIn(el, done) {
+  const pan = el.querySelector(".nb-spanel");
+  if (still() || !pan) return done();
+  const a = pan.animate([{ opacity: 0, transform: "scale(.96)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: SP_EASE, fill: "backwards" });
+  a.pause();
+  requestAnimationFrame(() => requestAnimationFrame(() => a.play()));
+  a.finished.then(done, done);
+}
+function spanelOut(el, done) {
+  const pan = el.querySelector(".nb-spanel");
+  if (still() || !pan) return done();
+  pan.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.97)" }], { duration: 130, easing: SP_EASE, fill: "forwards" }).finished.then(done, done);
+}
+const THEME_MODES = [["light", "Light", "sun"], ["dark", "Dark", "moon"], ["auto", "System", "contrast"]];
+const themeIcon = computed(() => (THEME_MODES.find(([v]) => v === theme.mode)?.[2] ?? "clock"));
+const themeMenu = (e) => openMenu(e, [
+  ...THEME_MODES.map(([v, label, icon]) => ({ label, icon: theme.mode === v ? "check" : icon, run: () => (theme.mode = v) })),
+  ...(theme.mode === "schedule" ? [{ label: "By the clock", icon: "check", run: () => {} }] : []),
+], below(e));
 const pickMenu = (e) => openMenu(e, [
   { label: "All notes", icon: inFolder.value ? "inbox" : "check", run: () => pick(null) },
   ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: inFolder.value === f.id ? "check" : "folder", run: () => pick(f.id) })),
@@ -1052,7 +1102,22 @@ function tabDrop(e, t) {
 let nextInTab = false;
 function newTabNote() { nextInTab = true; Promise.resolve(add()).finally(() => { nextInTab = false; }); }
 function stepTab(by) { const l = tabs.value; if (l.length < 2) return; const i = Math.max(0, l.indexOf(win.nitem)); open(l[(i + by + l.length) % l.length]); }
+const tabEls = () => [...document.querySelectorAll(".nb-top .nb-tab[data-tab]:not(.nb-tab-leave-active)")];
+let tabsBefore = null;
+// (the tabs are drawn again after the list of tabs changes: then each one that moved slides from where it was)
+watch(() => tabs.value.join(), () => {
+  const before = tabsBefore; tabsBefore = null;
+  if (!before || still()) return;
+  // (measured in the frame's own first step, before it's drawn, once the closed tab is out of the row)
+  requestAnimationFrame(() => { for (const el of tabEls()) { const x = before.get(el.dataset.tab); if (x == null) continue; const dx = x - el.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) {
+    // (it stands where it was from the first frame: an animation can start a frame late)
+    el.style.transform = `translateX(${dx}px)`;
+    el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" }).finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; });
+  } } });
+}, { flush: "post" });
 function closeTab(id) {
+  // (R) the other tabs just slide from where they are to their new place, each as one piece (nothing inside moves)
+  tabsBefore = new Map(tabEls().map((el) => [el.dataset.tab, el.getBoundingClientRect().left]));
   const i = tabs.value.indexOf(id);
   win.tabs = tabs.value.filter((t) => t !== id);
   dropEmpty(id);
@@ -1266,6 +1331,11 @@ async function openFiles() {
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
+// how many things wait in Recently deleted (the foot's badge): asked again when something is deleted or put back
+const trashN = ref(0);
+let trashT = 0;
+const countTrash = () => { clearTimeout(trashT); trashT = setTimeout(() => trashList().then((r) => (trashN.value = (r?.notes?.length ?? 0) + (r?.folders?.length ?? 0)), () => {}), 700); };
+watch(() => [notebook.notes.filter((n) => n.gone).length, notebook.notes.length, notebook.folders.length, trashOpen.value], countTrash, { immediate: true });
 const versionsOf = ref(null); // (R, Round B) Version history of this note: VersionHistory.vue
 // (audit D-B7) Files and Recently deleted take the same place: opening one closes the other, so neither opens behind
 watch(trashOpen, (v) => { if (v) browsing.value = false; });
@@ -1924,12 +1994,17 @@ async function unfold(parentKey, opening, apply, kids) {
   if (!root || calm || !root.animate) return apply();
   const run = ++unfoldRun;
   const rows = () => [...root.querySelectorAll("[data-k]")];
+  // (gate, by geometry) what isn't a folder or tag row moves along too (the section headers, rows with no key), or it
+  // would jump to its new place at once and be drawn over a row still on its way
+  const others = () => [...root.querySelectorAll(".nb-secrow, .nb-navsec, .n-box, .nb-fold > button, .n-src")].filter((el) => !el.closest("[data-k]"));
   for (const el of rows()) el.getAnimations().forEach((x) => x.cancel());
   root.classList.add("unfolding");
   const css = getComputedStyle(root), ms = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? (/ms$/.test(v.trim()) ? n : n * 1000) : d; };
   const mv = ms(css.getPropertyValue("--d-m"), 220), fade = ms(css.getPropertyValue("--d-s"), 160);
   const top = (el) => el.getBoundingClientRect().top;
   const before = new Map(rows().map((el) => [el.dataset.k, top(el)]));
+  for (const el of others()) el.getAnimations().forEach((x) => x.cancel());
+  const beforeEl = new Map(others().map((el) => [el, top(el)]));
   if (!opening) {
     const all = rows(), at = all.findIndex((el) => el.dataset.k === parentKey);
     const going = kids ? kids(all) : (() => { const out = [], l = rowLvl(all[at] ?? root); for (let i = at + 1; at >= 0 && i < all.length && rowLvl(all[i]) > l; i++) out.push(all[i]); return out; })();
@@ -1943,6 +2018,7 @@ async function unfold(parentKey, opening, apply, kids) {
     if (before.has(k)) { const dy = before.get(k) - top(el); if (Math.abs(dy) > 0.5) moves.push(el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: mv, easing: "cubic-bezier(.23,1,.32,1)" }).finished.catch(() => {})); }
     else moves.push(el.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: fade, delay: opening ? mv * 0.9 : 0, easing: "ease-out", fill: "backwards" }).finished.catch(() => {}));
   }
+  for (const el of others()) { const y = beforeEl.get(el); if (y == null) continue; const dy = y - top(el); if (Math.abs(dy) > 0.5) moves.push(el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: mv, easing: "cubic-bezier(.23,1,.32,1)" }).finished.catch(() => {})); }
   await Promise.all(moves);
   if (run === unfoldRun) root.classList.remove("unfolding");
 }
@@ -2384,7 +2460,7 @@ function onKey(e) {
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
       <div class="nb-tabwrap">
       <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
-        <div v-for="(t, ti) in tabs" :key="slotOf(t)" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
+        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
           <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
@@ -2397,7 +2473,7 @@ function onKey(e) {
       </div>
       <div class="nb-topfind">
         <button ref="dqBtn" class="ib nb-top-searchbtn" :class="{ on: dqShow }" aria-label="Search" aria-haspopup="dialog" :aria-expanded="dqShow" :data-tip="`Search · ${MOD} K`" @click="openDq"><Icon name="search" :size="18" /></button>
-        <Teleport to="body"><Transition name="nb-spanel">
+        <Teleport to="body"><Transition name="nb-spanel" :css="false" @enter="spanelIn" @leave="spanelOut">
           <div v-if="dqShow" class="nb-spanel-catch" @mousedown.self="closeDq()">
             <div class="nb-spanel glass-pop" role="dialog" aria-label="Search" :style="{ transformOrigin: dqFrom }" @mousedown.stop>
               <label class="n-search nb-spanel-in"><Icon name="search" :size="18" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes, folders and tags" aria-label="Search notes, folders and tags" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" /><kbd aria-hidden="true">Esc</kbd></label>
@@ -2537,9 +2613,18 @@ function onKey(e) {
       <!-- a computer: Files and Settings at the foot, as in Calendar -->
       <div v-else class="nb-navend">
         <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
+        <!-- (R) on a computer: one row of icons, each named on hover and on keyboard focus; the theme is a small menu -->
+        <div v-if="desk" class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
+          <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
+          <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD} ,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
+        </div>
+        <template v-else>
         <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="drawer = false; browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
         <button class="n-box" :class="{ on: trashOpen }" @click="drawer = false; trashOpen = true"><span class="n-bi"><Icon name="trash" :size="18" /></span><span class="n-bn">Recently deleted</span></button>
         <button class="n-box" @click="drawer = false; emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
+        </template>
       </div>
     </nav>
     </Transition>
@@ -2659,9 +2744,12 @@ function onKey(e) {
         <div v-if="!q" class="n-empty-go"><button v-if="!inFolder || canHold(inFolder)" class="btn ghost sm" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="16" />{{ inFolder ? "New folder inside" : "New folder" }}</button><button class="btn tonal sm" @click="add()"><Icon name="noteplus" :size="16" />New note</button></div></div>
       </div>
       <div v-if="browse && !stack" class="nb-navend nb-xend">
-        <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
-        <button class="n-box" :class="{ on: trashOpen }" @click="trashOpen = true"><span class="n-bi"><Icon name="trash" :size="18" /></span><span class="n-bn">Recently deleted</span></button>
-        <button class="n-box" @click="emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }} ,</kbd></button>
+        <div class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
+          <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
+          <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD} ,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
+        </div>
       </div>
       <!-- the phone's New note, in reach of the thumb; its arrow (or a hold) offers the other kinds -->
       <Transition name="nb-selbar"><div v-if="selecting" class="nb-selbar" role="toolbar" :aria-label="`${sel.size} chosen`">

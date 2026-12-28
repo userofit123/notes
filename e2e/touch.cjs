@@ -56,19 +56,30 @@ async function seed() {
   await seed();
   const b = await chromium.launch();
   // (R) frames while something opens or closes in the sidebar: no row drawn over another, none above the row it opens from
-const unfoldFrames = (p, clickSel, label) => p.evaluate(([sel, label]) => new Promise((res) => {
-  const root = document.querySelector(".nb-navscroll"), btn = document.querySelector(sel);
+// (review) by what's drawn only: every row box in the sidebar (no marks the app adds), each frame while a folder opens
+// or closes. Two rows drawn over each other, or a row over the one it opens from, is the folder "sliding down from the
+// top" that R saw (0.1.17: 11 to 12 of 49 frames)
+const ROWBOX = ".nb-trow, .n-src, .n-box, .nb-fold > button, .nb-secrow, .nb-navsec";
+const unfoldFrames = (p, clickSel, label) => p.evaluate(([sel, label, ROWBOX]) => new Promise((res) => {
+  const root = document.querySelector(".nb-navscroll") || document.querySelector(".n-nav"), btn = document.querySelector(sel);
   if (!root || !btn) return res({ label, missing: true });
-  const parent = btn.closest("[data-k]"), pk = parent?.dataset.k; const out = []; const t0 = performance.now();
+  const boxes = () => [...root.querySelectorAll(ROWBOX)].filter((el) => !el.parentElement.closest(ROWBOX));
+  const parentEl = btn.closest(ROWBOX) || btn.closest("li")?.querySelector(ROWBOX);
+  const out = []; let frames = 0; const t0 = performance.now();
+  const clip = root.getBoundingClientRect();
   const tick = () => {
-    const rows = [...root.querySelectorAll("[data-k]")].map((el) => { const r = el.getBoundingClientRect(); return { k: el.dataset.k, y: r.top, h: r.height, o: +getComputedStyle(el).opacity }; }).filter((x) => x.h > 0 && x.o > 0.05);
-    const par = rows.find((x) => x.k === pk);
-    for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) { const a = rows[i], b = rows[j]; if (Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 4) out.push(`${Math.round(performance.now() - t0)}ms ${a.k.slice(0, 8)} x ${b.k.slice(0, 8)}`); }
-    if (par) for (const x of rows) if (x.k !== pk && x.y < par.y - 2 && x.y + x.h > par.y + 2) out.push(`${Math.round(performance.now() - t0)}ms ${x.k.slice(0, 8)} over the row it opens from`);
-    if (performance.now() - t0 < 750) requestAnimationFrame(tick); else res({ label, bad: out.length, first: out[0] });
+    frames++;
+    const rows = boxes().map((el) => { const r = el.getBoundingClientRect(); let o = 1; for (let e = el; e && e !== root; e = e.parentElement) o *= +getComputedStyle(e).opacity; return { el, y: r.top, h: r.height, o }; })
+      .filter((x) => x.h > 0 && x.o > 0.05 && x.y + x.h > clip.top && x.y < clip.bottom);
+    const par = rows.find((x) => x.el === parentEl);
+    let bad = false;
+    for (let i = 0; i < rows.length && !bad; i++) for (let j = i + 1; j < rows.length; j++) { const a = rows[i], b = rows[j]; if (Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 4) { bad = true; break; } }
+    if (par && rows.some((x) => x !== par && x.y < par.y - 2 && x.y + x.h > par.y + 2)) bad = true;
+    if (bad) out.push(Math.round(performance.now() - t0));
+    if (performance.now() - t0 < 750) requestAnimationFrame(tick); else res({ label, bad: out.length, frames, first: out[0] });
   };
   requestAnimationFrame(tick); btn.click();
-}), [clickSel, label]);
+}), [clickSel, label, ROWBOX]);
 // (R: "R's report is proof") a phone's late first frame: the CPU slowed 6x and every animation that starts held back
 // two frames (as when the phone's own drawing starts it late). Frames before the thing first moves must not show it,
 // or its dim, in the place where it ends: that is the sidebar box (or sheet) seen "before it slides in"
@@ -760,7 +771,7 @@ const ctx = async (opts) => {
       await p.locator(".n-list .n-item", { hasText: "Note 30" }).first().click({ button: "right" }); await sleep(300);
       await p.locator(".ctx [role=menuitem]", { hasText: "Delete note" }).first().click(); await sleep(600);
       if (await p.locator(".ask-catch button", { hasText: /Delete/ }).count()) { await p.locator(".ask-catch button", { hasText: /Delete/ }).first().click(); await sleep(600); }
-      await p.locator("button", { hasText: "Recently deleted" }).first().click(); await sleep(600);
+      await p.locator("button[aria-label^='Recently deleted']:visible, button:visible:has-text('Recently deleted')").first().click(); await sleep(600);
       const inTrash = await p.locator(".rd-row", { hasText: "Note 30" }).count();
       await p.locator(".rd-row", { hasText: "Note 30" }).first().locator("button", { hasText: "Put back" }).click().catch(() => {}); await sleep(700);
       await p.keyboard.press("Escape"); await sleep(400);
@@ -1037,7 +1048,7 @@ const ctx = async (opts) => {
     check("1440: the search button opens a wide search panel (notes, folders, tags); Esc closes it back to the button", sp?.w === 640 && sp.focus && groups.includes("Notes") && groups.includes("Folders") && !spGone.open && spGone.focus, { sp, groups, spGone });
     // (R) Files opens in the note's column in every view (in Explorer it covered the sidebar)
     const filesAt = [];
-    for (const k of [0, 1, 2]) { await view(k); await p.locator(".nb-navend:visible .n-box", { hasText: "Files" }).first().click(); await sleep(600);
+    for (const k of [0, 1, 2]) { await view(k); await p.locator(".nb-navend:visible button[aria-label=Files]").first().click(); await sleep(600);
       filesAt.push(await p.evaluate(() => { const f = document.querySelector(".fb")?.getBoundingClientRect(), r = document.querySelector(".n-read").getBoundingClientRect(); return f ? [Math.round(f.left - r.left), Math.round(f.width - r.width)] : null; }));
       await p.keyboard.press("Escape"); await sleep(400); }
     check("1440: Files opens in the note's column in Tree, Panels and Explorer (never over the sidebar)", filesAt.every((x) => x && Math.abs(x[0]) <= 1 && Math.abs(x[1]) <= 1), filesAt);
@@ -1078,6 +1089,47 @@ const ctx = async (opts) => {
     await p.evaluate(() => dispatchEvent(new CustomEvent("notes:open-tag", { detail: "ideas" }))); await sleep(900);
     const tagged = await p.evaluate(() => ({ panels: document.querySelector(".nb-viewseg [role=radio]:nth-child(2)")?.getAttribute("aria-checked"), head: document.querySelector(".n-lhead")?.textContent ?? "" }));
     check("1440: a #tag opened from the Tree shows its notes in Panels", tagged.panels === "true" && /#ideas/.test(tagged.head), tagged);
+    // (R) closing a tab: the closed one goes at once (never drawn over the others) and the rest slide to their place
+    // together, each as one piece (0.1.17 drew the closed tab over its neighbour while it faded)
+    await view(1); await p.locator(".n-nav .n-box", { hasText: "All notes" }).first().click(); await sleep(600);
+    for (let g = 0; g < 20 && (await p.locator(".nb-top .nb-tab:not(.nb-tab-leave-active) .nb-tab-x").count()); g++) { await p.evaluate(() => document.querySelector(".nb-top .nb-tab:not(.nb-tab-leave-active) .nb-tab-x")?.click()); await sleep(250); }
+    for (let i = 0; i < 3; i++) { await p.locator(".n-list .n-item").nth(i).click(); await sleep(300); }
+    await sleep(500);
+    const shut = await p.evaluate(() => new Promise((res) => { const fr = []; const t0 = performance.now();
+      const tick = () => { fr.push([...document.querySelectorAll(".nb-top .nb-tab")].filter((e) => e.getClientRects().length).map((e) => { const a = e.getBoundingClientRect(); const t = e.querySelector("bdi")?.getBoundingClientRect(); return { id: e.dataset.tab, x: a.left, r: a.right, tx: t ? t.left - a.left : 0, gone: e.classList.contains("nb-tab-leave-active"), o: +getComputedStyle(e).opacity }; }));
+        if (performance.now() - t0 < 450) requestAnimationFrame(tick); else res(fr); };
+      document.querySelectorAll(".nb-top .nb-tab .nb-tab-x")[0].click(); requestAnimationFrame(() => requestAnimationFrame(tick)); }));
+    const over = shut.filter((f) => f.some((L) => L.gone && L.o > 0.05 && f.some((t) => !t.gone && Math.min(L.r, t.r) - Math.max(L.x, t.x) > 6))).length;
+    const stay = shut.at(-1).filter((t) => !t.gone).map((t) => t.id);
+    const path = stay.map((id) => shut.map((f) => f.find((t) => t.id === id && !t.gone)).filter(Boolean));
+    const slid = path.filter((xs) => new Set(xs.map((t) => Math.round(t.x))).size > 2).length;
+    const inner = Math.max(0, ...path.map((xs) => Math.max(...xs.map((t) => t.tx)) - Math.min(...xs.map((t) => t.tx))));
+    check("1440: closing a tab, the closed one is never drawn over the others, and the rest slide over whole (title still in its tab)", over === 0 && slid === stay.length && inner <= 0.5, { over, slid, stay: stay.length, inner });
+    // (R) the sidebar foot: one row of named icons (Files, Recently deleted, Theme, Settings) with space below its
+    // highlight in every view; Theme is a small menu (Light, Dark, System)
+    const feet = [];
+    for (const v of [0, 1, 2]) { await view(v); await sleep(500);
+      const sel = v === 2 ? ".nb-xend" : ".n-nav > .nb-navend";
+      await p.locator(`${sel} button`).last().hover(); await sleep(250);
+      feet.push(await p.evaluate((sel) => { const f = document.querySelector(sel); const bs = [...f.querySelectorAll("button")].filter((x) => x.getClientRects().length);
+        return { names: bs.map((b) => b.getAttribute("aria-label")?.replace(/,.*$/, "")).join("|"), tips: bs.every((b) => b.dataset.tip), below: Math.round(innerHeight - bs.at(-1).getBoundingClientRect().bottom) }; }, sel)); }
+    check("1440: the sidebar foot is one row of named icons with space below its highlight in Tree, Panels and Explorer", feet.every((f) => f.names === "Files|Recently deleted|Theme|Settings" && f.tips && f.below >= 4), feet);
+    await view(1);
+    await p.locator(".n-nav .nb-footbtn[aria-label=Theme]").click(); await sleep(450);
+    const tm = await p.evaluate(() => [...document.querySelectorAll("[role=menuitem]")].map((e) => e.textContent.trim()).join("|"));
+    const before = await p.evaluate(() => document.documentElement.dataset.mode);
+    await p.getByRole("menuitem", { name: before === "dark" ? "Light" : "Dark" }).click(); await sleep(400);
+    const after = await p.evaluate(() => document.documentElement.dataset.mode);
+    check("1440: the foot's Theme button offers Light, Dark and System, and a pick changes the look", /Light\|Dark\|System/.test(tm) && after !== before, { tm, before, after });
+    // (R) the formatting bar, stuck over the note's words, is near solid in every surface look (0.1.17's glass one let them show)
+    const bars = [];
+    for (const surf of ["glass", "outline", "solid"]) {
+      await p.evaluate((surf) => { document.documentElement.dataset.surf = surf; }, surf); await sleep(150);
+      await p.locator(".n-list .n-item", { hasText: "Long note" }).first().click(); await sleep(700);
+      await p.locator(".n-read .ProseMirror").first().click({ position: { x: 20, y: 10 } }).catch(() => {}); await sleep(400);
+      bars.push(await p.evaluate(() => { const t = document.querySelector(".n-read .nb-tools"); if (!t) return null; const m = getComputedStyle(t).backgroundColor.match(/\/\s*([\d.]+)\)|rgba\([^)]*,\s*([\d.]+)\)/); return m ? +(m[1] ?? m[2]) : 1; }));
+    }
+    check("1440: the stuck formatting bar is near solid (words under it can't be read) in glass, outline and solid looks", bars.every((a) => a != null && a >= 0.95), { bars });
     await c.close();
   }
 
