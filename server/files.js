@@ -6,9 +6,12 @@
 // saving back). Mount the folders into the container (docker-compose.yml shows how).
 import fs from "node:fs";
 import path from "node:path";
+import { sendRange, LIMITS } from "./notebook.js";
 
 export const MAX = 30_000_000;
 const SHOW = /\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)$/i;
+// (R) books, read in the app's reader (src/lib/books.js BOOK_EXTS), and up to 500 MB, in pieces
+export const BOOKS = /\.(epub|mobi|prc|pdb|azw3?|kf8|fb2|fbz|cbz|cbr|cb7|xtch?|htmlz|txtz|pdf|kfx|kpf|azw8|lit|lrf|lrx|chm|snb|tcr|djvu?)$/i;
 
 export function parseRoots(spec = "") {
   const roots = {};
@@ -54,7 +57,7 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
         if (!sub?.real) continue;
         let st; try { st = fs.statSync(sub.real); } catch { continue; }
         if (st.isDirectory()) items.push({ name: d.name, dir: true });
-        else if (st.isFile() && SHOW.test(d.name)) items.push({ name: d.name, dir: false, ...info(st) });
+        else if (st.isFile() && (SHOW.test(d.name) || BOOKS.test(d.name))) items.push({ name: d.name, dir: false, ...info(st) });
       }
       items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
       send(res, 200, { items: items.slice(0, 2000), rw: p.r.rw });
@@ -65,7 +68,10 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
       if (!p?.real) return send(res, 404, { error: "not-found" });
       let st; try { st = fs.statSync(p.real); } catch { return send(res, 404, { error: "not-found" }); }
       if (!st.isFile()) return send(res, 404, { error: "not-found" });
-      if (st.size > MAX) return send(res, 413, { error: "too-big" });
+      const isBook = BOOKS.test(p.real);
+      if (st.size > (isBook ? LIMITS.book : MAX)) return send(res, 413, { error: "too-big" });
+      // (R) a book is read in pieces (Range), so a big one opens at once
+      if (isBook) return sendRange(req, res, p.real, { "x-mtime": String(Math.round(st.mtimeMs)), "cache-control": "no-store", "access-control-expose-headers": "x-mtime, content-range" });
       res.writeHead(200, { "content-type": "application/octet-stream", "x-mtime": String(Math.round(st.mtimeMs)), "cache-control": "no-store", "x-content-type-options": "nosniff", "access-control-expose-headers": "x-mtime" });
       fs.createReadStream(p.real).on("error", () => res.destroy()).pipe(res);
     },

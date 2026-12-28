@@ -140,8 +140,10 @@ const routes = {
 
 // What the page itself may load and run: its own scripts only (nothing inline, no eval). The server it talks to can be
 // another one (the desktop app, the Android app). index.html carries the same list.
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; " +
-  "font-src 'self' data:; connect-src 'self' http: https:; frame-src 'none'; worker-src 'self'; " +
+// (R) books: the reader shows each part of a book in a frame of its own (blob:), with the book's own fonts (blob:); the
+// comic and PDF readers run WebAssembly ('wasm-unsafe-eval', never eval). A book's own scripts never run (script-src).
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; " +
+  "font-src 'self' data: blob:; connect-src 'self' http: https:; frame-src blob:; worker-src 'self' blob:; " +
   "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
 
 // HTTPS of its own: TLS_CERT and TLS_KEY name a certificate and its key (PEM files), for a server that isn't behind a
@@ -185,6 +187,8 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
 });
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
+// (R) a 500 MB book may take a while to arrive on a slow connection: two hours, not Node's five minutes
+server.requestTimeout = 2 * 3_600_000;
 server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`));
 // Sign-in on, plain http, and open to other computers: passwords would cross the network as plain text.
 if (!TLS && !auth.off && !/^(127\.|::1$|localhost$)/.test(process.env.LISTEN_HOST ?? "") && !process.env.BEHIND_HTTPS_PROXY)

@@ -1938,3 +1938,26 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
   -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: color-mix(in srgb, var(--bg) 97%, transparent) !important; transition: none; }
 .nb.stack .n-nav.nb-drawer.frosting { -webkit-backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; }
 .nb.stack .n-nav.nb-drawer:not(.moving):not(.frosting):not(.dragging) { transition: background-color 180ms var(--ease-out); }
+/* (R "make it the same element... simplify it") The phone's sidebar is one solid panel: its ground, edge and everything
+   in it are the one element that moves, by one translate. No blur and nothing see-through, moving or still: a blurred
+   panel is drawn by Android in two parts (the blur apart from the panel), and a see-through one let the page behind
+   show through it as a faint second copy. A touch lighter (dark) or darker (light) than the page, so it reads as a panel. */
+.nb.stack .n-nav.nb-drawer, html[data-surf] .nb.stack .n-nav.nb-drawer,
+.nb.stack .n-nav.nb-drawer:is(.moving, .dragging, .frosting, .closing) {
+  background: color-mix(in srgb, var(--tx) 4%, var(--bg)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; transition: none !important; }
+
+/* (R) a book in the note's place: the reader fills the pane under the note bar, and the pane itself doesn't scroll */
+.nb .n-read.nb-book { overflow: hidden; }
+.nb .n-read.nb-book > .nb-bookpage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.nb .n-read.nb-book > .nb-bookpage > .bk { flex: 1; }
+/* a phone: the note bar lies over the book and goes while reading (a tap in the middle of the page brings it back) */
+html.phone .nb.stack .n-read.nb-book > .n-rbar { position: absolute; inset: 0 0 auto 0; transition: transform var(--d-m) var(--ease-out), opacity var(--d-m) var(--ease-out); }
+html.phone .nb.stack .n-read.nb-book { position: relative; }
+html.phone .nb.stack .n-read.nb-book > .nb-bookpage { padding-top: calc(var(--nb-bar) + var(--st)); transition: padding-top var(--d-m) var(--ease-out); }
+html.phone .nb.stack .n-read.nb-book.bk-immersive > .nb-bookpage { padding-top: var(--st); }
+html.phone .nb.stack .n-read.nb-book.bk-immersive > .n-rbar { transform: translateY(-100%); opacity: 0; pointer-events: none; }
+/* (R) books in the list and in Tiles: the cover beside the name, or above it */
+.nb .n-item.n-book { grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; }
+.nb .n-item.n-book > .bkc { grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
+.nb .n-item.n-book > :not(.bkc) { grid-column: 2; }
+.nb-tile > .bkc-tile { justify-self: center; width: auto; height: 120px; max-width: 100%; margin-bottom: 4px; }

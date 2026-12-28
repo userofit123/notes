@@ -40,6 +40,11 @@ import { onIncoming } from "../../core/incoming.js";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
+import BookCover from "./BookCover.vue";
+import { bookOf, KINDS, sizeText, BOOK_ACCEPT, isBookName } from "../../lib/books.js";
+import { bookFile, addBook, bookHere, bookState } from "../../stores/notebook.js";
+// (R) the reader loads only when a book is opened (foliate-js, PDF.js)
+const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
 import { isShut, lockOf, trashList } from "../../stores/notebook.js";
 import { theme } from "../../core/theme.js";
@@ -1058,6 +1063,8 @@ const noteRows = computed(() => noteRowsAll.value.slice(0, shownRows.value));
 function marks(n) {
   const out = [];
   if (n.type === "plain") out.push({ text: "MD", label: "Markdown" });
+  // (R) a book: its kind (EPUB, PDF, CBZ…)
+  if (n.type === "book") { const b = bookOf(n.body); if (b?.kind) out.push({ text: KINDS[b.kind].badge, label: KINDS[b.kind].label }); }
   if (lockOf(n).value !== "none") out.push({ icon: shut(n) ? "lock" : "unlock", label: shut(n) ? "Locked" : "Lock open" });
   else if (n.enc) out.push({ icon: "shield", label: "Encrypted" });
   if (n.link) out.push({ icon: "linkfile", label: `Linked: ${n.link.name}` });
@@ -1520,6 +1527,21 @@ async function saveAs(n, format) {
     await saveFile(fileName(nameOf(n), f.ext), blob, f.mime);
   } catch (e) { toast("The file wasn't saved", { message: e?.message ?? "", level: "error" }); }
 }
+// (R) a book: its file as it came (an EPUB stays an EPUB), and a new name for it
+async function saveBookFile(n) {
+  const b = bookOf(n.body);
+  try {
+    const f = await bookFile(n);
+    if (!f || !b) throw new Error("It isn't on this device, and the server can't be reached now.");
+    if (window.notesApp?.android && f.size > 60_000_000) throw new Error("It's too big to save from the phone app. Save it from Notes on a computer or in a browser.");
+    const blob = f instanceof Blob ? f : await f.blob();
+    await saveFile(fileName(nameOf(n), KINDS[b.kind]?.ext[0] ?? "book"), blob, KINDS[b.kind]?.mime ?? "application/octet-stream");
+  } catch (e) { toast("The book wasn't saved", { message: e?.message ?? "", level: "error" }); }
+}
+async function renameBook(n) {
+  const name = await askText("Rename the book", "", "Rename", { value: n.title ?? "" });
+  if (name != null && name.trim()) editNote(n.id, { title: name.trim().slice(0, 200) }, { touch: false });
+}
 // Print, or save as PDF from the print window: only the note is printed
 function printNote(n) { if (win.nitem !== n.id) open(n.id); setTimeout(() => window.print(), 300); }
 watch(() => win.nnew, (v) => { if (v) { win.nnew = false; add(); } }, { immediate: true });
@@ -1751,12 +1773,15 @@ const noteItems = (n, inBar) => groups(
     { label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
-    !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
+    // (R) a book: its file, and its name
+    n.type === "book" && !shut(n) && { label: "Save the book's file", icon: "download", run: () => saveBookFile(n) },
+    n.type === "book" && !shut(n) && { label: "Rename…", icon: "edit", run: () => renameBook(n) },
+    n.type !== "book" && !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
     // (audit P-M9) share a note to another app, where the system offers sharing (a phone's browser, some computers)
-    !n.sealed && !shut(n) && typeof navigator.share === "function" && { label: "Share…", icon: "share", run: () => shareNote(n) },
-    !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
-    !n.sealed && !shut(n) && (inBar || (desk.value && n.id === win.nitem)) && { label: "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
-    !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
+    n.type !== "book" && !n.sealed && !shut(n) && typeof navigator.share === "function" && { label: "Share…", icon: "share", run: () => shareNote(n) },
+    n.type !== "book" && !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
+    !n.sealed && !shut(n) && (inBar || (desk.value && n.id === win.nitem)) && { label: n.type === "book" ? "Search in the book" : "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
+    n.type !== "book" && !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
   stack.value && !inBar && { label: "Select", icon: "check", run: () => selStart(n) },
@@ -1798,7 +1823,7 @@ const noteItems = (n, inBar) => groups(
   ]],
   // (D-15) the same menu from the row and from the note's ⋮; what's used less waits under More
   [null, [{ label: "More", icon: "more", items: [
-    !shut(n) && !n.thin && { label: "Save as", icon: "download", items: [
+    n.type !== "book" && !shut(n) && !n.thin && { label: "Save as", icon: "download", items: [
       { label: "Word (.docx)", icon: "file", run: () => saveAs(n, "docx") },
       { label: "OpenDocument (.odt)", icon: "file", run: () => saveAs(n, "odt") },
       { label: "Markdown (.md)", icon: "code", run: () => saveAs(n, "md") },
@@ -1808,7 +1833,7 @@ const noteItems = (n, inBar) => groups(
       !window.notesApp?.android && { label: "PDF (print)…", icon: "file", run: () => printNote(n) },
     ].filter(Boolean) },
     n.type === "rich" && { label: n.id === win.nitem && source.value ? "Back to the note" : "Show the Markdown", icon: "code", run: async () => { if (n.id !== win.nitem) { await open(n.id); source.value = true; } else source.value = !source.value; } },
-    { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
+    n.type !== "book" && { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
   ].filter(Boolean) }]],
   [null, [n.link ? { label: "Unlink note", icon: "unlink", danger: true, run: () => remove(n) } : { label: "Delete note", icon: "trash", danger: true, run: () => remove(n) }]],
 ); 
@@ -1905,8 +1930,10 @@ const taFind = ref({ q: "", cs: false, list: [], at: 0 });
 const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
 const findInfo = computed(() => (findOpen.value && note.value?.type === "plain" && !preview.value ? { count: taFind.value.list.length, current: taFind.value.list.length ? taFind.value.at + 1 : 0 } : editor.value?.findInfo ?? { count: 0, current: 0 }));
 const canReplace = computed(() => !!note.value && !viewing.value && !note.value.readonly && !source.value);
+const bookEl = ref(null), bookChrome = ref(true);
 function openFind(replace = false) {
   if (!note.value || shut(note.value)) return;
+  if (note.value.type === "book") return bookEl.value?.openPanel("search");
   const sel = (plainWriting() ? area.value.value.slice(area.value.selectionStart, area.value.selectionEnd) : String(window.getSelection() ?? "")).trim();
   if (sel && !sel.includes("\n") && sel.length < 80) findStart.value = sel;
   findReplacing.value = replace && canReplace.value;
@@ -2845,6 +2872,7 @@ function onKey(e) {
         <h3 v-if="list.length && (tileFolders.length || xTop)" class="nb-tsec"><Icon name="file" :size="13" />{{ xTop ? "Notes not in a folder" : "Notes" }}</h3>
         <div v-for="n in list.slice(0, tilesShown)" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :dir="textDir(titleOf(n))" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
+            <BookCover v-if="n.type === 'book' && !shut(n)" :cover="bookOf(n.body)?.cover" :kind="bookOf(n.body)?.kind" size="tile" />
             <span class="nb-tile-n"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span class="nb-tile-b">{{ n.thin || shut(n) ? "" : snippet(n) }}</span>
             <span class="n-meta"><bdi class="n-when">{{ ago(n.at, nowAt) }}</bdi><template v-if="q && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template>
@@ -2901,7 +2929,7 @@ function onKey(e) {
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
     <Transition :name="push" :css="stack" :duration="pushMs()">
-    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
+    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note', 'nb-book': note?.type === 'book', 'bk-immersive': note?.type === 'book' && stack && !bookChrome }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
              @touchstart.passive="pullStart($event, 'note'); peekStart($event)" @touchmove="peeking || peek ? peekMove($event) : null; !peeking && pullMove($event)" @touchend="pullEnd(); peekEnd()" @touchcancel="pullEnd(); peekEnd()">
       <div v-if="stack" class="nb-peekground" aria-hidden="true" />
       <div v-if="stack && note" class="nb-pull nb-pull-note" :class="{ spin: pull.held && pull.at === 'note' }" :style="pull.at === 'note' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
@@ -2943,17 +2971,18 @@ function onKey(e) {
           <span class="grow" />
           <button v-if="desk && note.type === 'plain' && !preview && !note.link" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
           <button v-if="source" class="btn tonal sm" @click="source = false">Back to the note</button>
-          <button v-if="desk && !shut(note) && !note.sealed" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
-          <button v-if="!source && !shut(note) && !(stack && barFold >= 3)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
+          <button v-if="desk && !shut(note) && !note.sealed && note.type !== 'book'" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
+          <button v-if="!source && !shut(note) && note.type !== 'book' && !(stack && barFold >= 3)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
           <button v-if="!source && !(stack && barFold >= 2)" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
           <button v-if="stack && !solo && barFold < 4" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
-          <button v-if="!shut(note) && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom && heads.length ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
+          <button v-if="note.type === 'book' && !shut(note)" class="ib nb-olbtn" aria-label="Contents" data-tip="Contents" @click="bookEl?.openPanel('contents')"><Icon name="toc" :size="18" /></button>
+          <button v-if="!shut(note) && note.type !== 'book' && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom && heads.length ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
         </Teleport>
-        <Transition :css="false" @enter="findIn" @leave="findOut"><FindBar v-if="findOpen && !shut(note)" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
+        <Transition :css="false" @enter="findIn" @leave="findOut"><FindBar v-if="findOpen && !shut(note) && note.type !== 'book'" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
                  @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" @undo="onFindUndo" /></Transition>
         <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
           <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
@@ -2966,6 +2995,13 @@ function onKey(e) {
         <div v-else-if="note.link && note.thin" class="n-empty nb-thin"><Icon :name="linked.state[note.id] === 'reading' ? 'linkfile' : 'info'" :size="28" />
           <p><b>{{ note.link.name }}</b></p><p>{{ linked.state[note.id] === "reading" ? "Opening it…" : linked.why[note.id] || "It opens from where it's kept." }}</p>
           <button v-if="linked.state[note.id] === 'failed'" class="btn tonal sm" @click="openLinked(note.id, { again: true })">Try again</button></div>
+        <!-- (R) a book: the reader, in the note's place -->
+        <div v-else-if="note.type === 'book' && !note.sealed" :key="'bk' + note.id" class="nb-bookpage">
+          <BookReader v-if="bookOf(note.body)?.kind" ref="bookEl" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)">
+            <template #cant><button class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button></template>
+          </BookReader>
+          <div v-else class="n-empty nb-thin"><Icon name="info" :size="28" /><p><b>This book can't be read here.</b></p></div>
+        </div>
         <div v-else-if="note.thin" class="n-empty nb-thin"><Icon name="cloud" :size="28" /><p><b>{{ nameOf(note) }}</b> isn't kept on this device.</p><p>It opens when the server can be reached. To have it here without a connection, turn on Keep offline for it or its folder.</p></div>
         <div v-else :key="note.id" class="nb-page">
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" :readonly="viewing" :tabindex="viewing ? -1 : undefined" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"

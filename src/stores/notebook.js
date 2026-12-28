@@ -5,6 +5,9 @@ import { canNest, levelOf } from "../lib/folders.js";
 import { api, call, noServer, session, token } from "../core/server.js";
 import { hasUnsent, openNotebookDb } from "../core/notebookDb.js";
 import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
+import { bookIds, bookOf, bookBody, titleFromName, sniff, zipKind, cantSay, MAX_BOOK, kindOfName, KINDS } from "../lib/books.js";
+import { RangeFile, urlReader, sealPieces } from "../core/rangeFile.js";
+import { seal as sealBytes } from "../core/crypto.js";
 import { ACCOUNT, DEVICE_KEYS, cleanAccount, effective, chainOf } from "../lib/settings.js";
 import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck } from "../core/vault.js";
 import { toast } from "./notes.js";
@@ -103,6 +106,7 @@ export function ensureNotebook() {
     unsealAll();
     if (notes.some((n) => n.dirty)) notebook.state = noServer() ? "saved" : "here";
     if (read) dropPictures(); // a list that couldn't be read says nothing about which pictures are used
+    setTimeout(sendWaitingBooks, 4000);
     syncNotebook();
   })());
 }
@@ -120,7 +124,8 @@ function keep(n) {
   waiting.delete(n.id);
   // a note this device doesn't keep: only what the list needs (its name stays, its text goes)
   // (a linked note: its file is the copy; this device keeps only where it is)
-  const v = n.link ? { ...plain(n), body: "", thin: true } : keptHere(n) || n.thin ? plain(n) : { ...plain(n), body: "", thin: true };
+  // (R) a book's words are only what names its file: always kept (its file is kept here, or not, on its own)
+  const v = n.link ? { ...plain(n), body: "", thin: true } : n.type === "book" ? { ...plain(n), thin: false } : keptHere(n) || n.thin ? plain(n) : { ...plain(n), body: "", thin: true };
   if (v.thin) { v.body = ""; if (v.base) v.base = { ...v.base, body: "" }; }
   writes = writes.then(async () => {
     // one with a password of its own is kept locked here too (its words only ever on the page, while it's unlocked)
@@ -422,8 +427,8 @@ async function smaller(file) {
 }
 const seen = new Map(); // picture id → its address on this page
 // Keeps a picked, pasted or dropped picture and gives its address for the note ("note-image:…"), or null (and says why).
-export async function addPicture(file) {
-  const no = (message) => { toast(`${file.name || "The picture"} wasn't added`, { message, level: "error" }); return null; };
+export async function addPicture(file, { quiet = false } = {}) {
+  const no = (message) => { if (quiet) return null; toast(`${file.name || "The picture"} wasn't added`, { message, level: "error" }); return null; };
   let blob;
   try { blob = await smaller(file); } catch { return no("This kind of picture can't be shown. Use a JPEG, PNG, WebP or GIF."); }
   if (!blob || blob.size > BIGGEST) return no("It's larger than 10 MB.");
@@ -499,7 +504,137 @@ async function dropPictures() {
   if (noServer()) for (const n of notebook.notes.filter((x) => x.gone && Date.now() - (x.deleted ?? 0) > KEEP_DELETED)) { notebook.notes = notebook.notes.filter((x) => x !== n); db.remove("notes", n.id).catch(() => {}); }
   const used = new Set(notebook.notes.filter((n) => !n.gone || noServer()).flatMap((n) => pictureIds(n.body)));
   for (const p of await db.all("pictures").catch(() => [])) if (!used.has(p.id) && Date.now() - p.at > 86_400_000) db.remove("pictures", p.id).catch(() => {});
+  // (R) a book's file in no note any more goes a day later too
+  const books = new Set(notebook.notes.filter((n) => !n.gone || noServer()).flatMap((n) => bookIds(n.body)));
+  for (const b of await db.all("books").catch(() => [])) if (!books.has(b.id) && Date.now() - b.at > 86_400_000) db.remove("books", b.id).catch(() => {});
 }
+
+// ---- (R) books: a note of type "book" whose words name its file (lib/books.js). The file is kept on this device in its
+// own store (as it came, up to 500 MB) and sent to the server after the note, by itself and one at a time; a device that
+// doesn't have it reads it from the server in pieces (core/rangeFile.js), and keeps a copy once it's opened when the
+// note is kept on this device. In an encrypted folder the file goes locked, in pieces, and is opened here piece by piece.
+export const bookState = reactive({ sending: {}, keeping: {} }); // file id → 0..1 while it's being sent / kept here
+// What a file is (null: not a book): { kind } | { drm } | { cant }. Zips are looked into.
+export async function bookKind(file) {
+  const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+  let got = sniff(head, file.name);
+  if (got?.zip) {
+    const { ZipReader, BlobReader, TextWriter, configure } = await import("foliate-js/vendor/zip.js");
+    configure({ useWebWorkers: false });
+    const z = new ZipReader(new BlobReader(file));
+    const entries = await z.getEntries();
+    const enc = entries.find((e) => e.filename === "META-INF/encryption.xml");
+    got = zipKind(entries.map((e) => e.filename), { byName: got.byName, encryption: enc ? await enc.getData(new TextWriter()) : "" });
+    await z.close().catch(() => {});
+  }
+  return got;
+}
+// A file as a new book in this folder: { id } or { error } (what to tell the person)
+export async function addBook(file, { folder = null, kind = null } = {}) {
+  await ensureNotebook();
+  if (!file?.size) return { error: "The file is empty." };
+  if (file.size > MAX_BOOK) return { error: "It's larger than 500 MB." };
+  const got = kind ? { kind } : await bookKind(file).catch(() => null);
+  if (!got?.kind) return { error: cantSay(got) };
+  const fileId = crypto.randomUUID();
+  // (kept as a Blob of its own, not the picked file, which can go when the page forgets it)
+  const blob = file instanceof RangeFile ? await file.blob() : new Blob([file], { type: KINDS[got.kind].mime });
+  try { await db.put("books", { id: fileId, blob, kind: got.kind, size: blob.size, at: Date.now(), sent: false }); } catch { return { error: "There's no room left on this device." }; }
+  const id = addNote({ title: titleFromName(file.name), body: bookBody({ file: fileId, kind: got.kind, size: blob.size }), type: "book", folder });
+  describeBook(id, blob, got.kind, file.name);
+  return { id, kind: got.kind };
+}
+// The book's own title, author and cover, read from the file (the note keeps them, as a name, a line and a picture)
+async function describeBook(id, blob, kind, name) {
+  try {
+    const { bookInfo } = await import("../lib/bookOpen.js");
+    const info = await bookInfo(blob, kind, name);
+    const n = noteById(id), b = n && bookOf(n.body);
+    if (!b) return;
+    let cover = null;
+    if (info.cover) { const src = await addPicture(new File([info.cover], "Cover", { type: info.cover.type || "image/jpeg" }), { quiet: true }); cover = src ? src.slice(PICTURE.length) : null; }
+    editNote(id, { ...(info.title ? { title: info.title.slice(0, 200) } : {}), body: bookBody({ ...b, cover, author: info.author }) }, { touch: false });
+  } catch { /* the name of the file stays */ }
+}
+// The book's file, to read: from this device, else from the server in pieces (null: not here and no server now)
+export async function bookFile(n) {
+  await ensureNotebook();
+  const b = bookOf(n?.body);
+  if (!b) return null;
+  const name = `${n.title || "Book"}.${KINDS[b.kind]?.ext[0] ?? "book"}`, type = KINDS[b.kind]?.mime ?? "";
+  const here = await db.get("books", b.file).catch(() => null);
+  if (here?.blob) return new File([here.blob], name, { type });
+  if (noServer()) return null;
+  const enc = n.enc || encOf(n), key = enc ? keyOf(n, enc) : null;
+  if (enc && !key) return null;
+  const f = new RangeFile({ size: b.size, name, type, key, read: urlReader(new URL(api("notebook/book?id=" + b.file), location.href).href, () => (token() ? { authorization: "Bearer " + token() } : {})) });
+  // kept here once it's opened, when the note is kept on this device (never one with a password of its own, unlocked)
+  if (keptHere(n) && enc !== 2) keepBook(b.file, f, b.kind);
+  return f;
+}
+// Is the book's file on this device?
+export async function bookHere(n) { const b = bookOf(n?.body); return !!(b && (await ensureNotebook(), await db.get("books", b.file).catch(() => null))?.blob); }
+async function keepBook(fileId, f, kind) {
+  if (bookState.keeping[fileId] != null) return;
+  bookState.keeping[fileId] = 0;
+  try {
+    const parts = [], step = 4 * 1024 * 1024;
+    for (let at = 0; at < f.size; at += step) { parts.push(await f.slice(at, Math.min(f.size, at + step)).bytes()); bookState.keeping[fileId] = Math.min(1, (at + step) / f.size); }
+    await db.put("books", { id: fileId, blob: new Blob(parts, { type: KINDS[kind]?.mime ?? "" }), kind, size: f.size, at: Date.now(), sent: true });
+  } catch { /* read from the server again next time */ }
+  delete bookState.keeping[fileId];
+}
+// Sending, one book at a time, after the note that names it has gone
+const bookQueue = [];
+let bookRunning = false;
+function queueBook(fileId, noteId) {
+  if (!bookQueue.some((q) => q.fileId === fileId)) bookQueue.push({ fileId, noteId });
+  if (!bookRunning) runBooks();
+}
+async function runBooks() {
+  bookRunning = true;
+  while (bookQueue.length) {
+    const { fileId, noteId } = bookQueue.shift();
+    try { await sendBook(fileId, noteId); } catch { setTimeout(() => queueBook(fileId, noteId), 30_000); }
+  }
+  bookRunning = false;
+}
+async function sendBook(fileId, noteId) {
+  const rec = await db.get("books", fileId).catch(() => null);
+  const n = notebook.notes.find((x) => x.id === noteId);
+  if (!rec?.blob || !n) return;
+  const enc = encOf(n), key = keyOf(n, enc);
+  if (enc && !key) return;
+  bookState.sending[fileId] = 0;
+  try {
+    const body = key ? await sealPieces(sealBytes, key, rec.blob, (p) => (bookState.sending[fileId] = p * 0.2)) : rec.blob;
+    await new Promise((ok, no) => {
+      // (an XMLHttpRequest, for how far it has got: fetch can't tell)
+      const x = new XMLHttpRequest();
+      x.open("POST", api(`notebook/book?id=${fileId}&size=${rec.blob.size}${key ? "&enc=1" : ""}`));
+      if (token()) x.setRequestHeader("authorization", "Bearer " + token());
+      x.upload.onprogress = (e) => { if (e.lengthComputable) bookState.sending[fileId] = (key ? 0.2 : 0) + (e.loaded / e.total) * (key ? 0.8 : 1); };
+      x.onload = () => (x.status < 300 ? ok() : no(Object.assign(new Error("not sent"), { status: x.status })));
+      x.onerror = () => no(Object.assign(new Error("not sent"), { status: 0 }));
+      x.send(body);
+    });
+    await db.put("books", { ...rec, sent: true });
+  } catch (e) {
+    if (e.status === 413) toast("A book stays on this device only", { message: "Your server has no room left for it.", level: "warn" });
+    else if (e.status === 415) toast("A book stays on this device only", { message: "The server didn't take it as a book.", level: "warn" });
+    else throw e;
+  } finally { delete bookState.sending[fileId]; }
+}
+// After the app opens: books still waiting to be sent go now
+async function sendWaitingBooks() {
+  if (noServer()) return;
+  for (const b of await db.all("books").catch(() => [])) {
+    if (b.sent) continue;
+    const n = notebook.notes.find((x) => !x.gone && x.rev && bookIds(x.body).includes(b.id));
+    if (n) queueBook(b.id, n.id);
+  }
+}
+export { kindOfName };
 
 // ---- the server ----
 let timer, running = null, again = false, wait = 0;
@@ -586,7 +721,7 @@ async function sendNote(n) {
         await db.remove("notes", n.id).catch(() => {});
         return;
       }
-      const enc = n.link ? 0 : encOf(n), key = keyOf(n, enc), pics = n.link ? [] : pictureIds(n.body);
+      const enc = n.link ? 0 : encOf(n), key = keyOf(n, enc), pics = n.link ? [] : pictureIds(n.body), books = n.link ? [] : bookIds(n.body);
       for (const id of pics) await sendPicture(id, false, key);
       // locked: the title and text go as one locked piece (a note with a password of its own: as kept here)
       let out = { ...sent, id: n.id, at, created: n.created, enc, by: n.by ?? null };
@@ -595,7 +730,7 @@ async function sendNote(n) {
       if (enc) {
         const cipher = enc === 2 && (!key || n.sealed) ? n.cipher : await sealWith(key, JSON.stringify({ t: sent.title ?? "", b: sent.body ?? "" }));
         if (enc === 2) n.cipher = cipher;
-        out = { ...out, title: "", body: cipher, pictures: pics, lock: enc === 2 && lockOf(n).owner === n.id ? n.lock ?? null : null };
+        out = { ...out, title: "", body: cipher, pictures: pics, books, lock: enc === 2 && lockOf(n).owner === n.id ? n.lock ?? null : null };
       }
       n.enc = enc;
       // keep: a version is going back in (Version history): what the server has now is kept as a version first
@@ -603,6 +738,8 @@ async function sendNote(n) {
       Object.assign(n, { rev: r.rev, base: sent, stuck: undefined, keepWas: undefined });
       n.dirty = !!n.gone || differs(n, sent);
       for (const id of r.missing ?? []) await sendPicture(id, true, key);
+      // (R) a book's file goes after its note, on its own (it may be big): the note doesn't wait for it
+      for (const id of r.missingBooks ?? []) queueBook(id, n.id);
     } catch (e) {
       if (e.status === 413 || (e.status === 409 && e.data?.error === "too-many")) {
         // it stays here; trying again won't help until it is shorter
