@@ -50,7 +50,7 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   s = await onServer(d);
   check("the folder is on the server", s.folders.some((f) => f.name === "Recipes"), s.folders);
   await d.locator(".nb-top .nb-newmore").click();
-  await d.getByText("Markdown note", { exact: true }).click();
+  await d.getByText("New Markdown note", { exact: true }).click();
   await d.locator(".nb-title").fill("Ideas");
   await d.locator(".nb-plain").fill("# Plans\n\n- one\n- two");
   await saved(d);

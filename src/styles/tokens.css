@@ -169,7 +169,9 @@ html[data-surf="glass"] {
   --card: color-mix(in srgb,var(--s1) calc(var(--gop) * 100%),transparent);
   /* (R) the edge is a ring drawn inside the card's own shape (not a border beside the see-through blur), so the
      rounded corners stay clean: a border there left a darker grey rim at each corner */
-  --card-bd: 1px solid transparent;
+  /* (R) "two borders": a see-through 1px border left a lighter ring outside the inner one. No border at all: the one
+     ring is the only edge */
+  --card-bd: 0 solid transparent;
   --card-sh: inset 0 0 0 1px color-mix(in srgb,var(--tx) 8%,transparent), 0 8px 32px -12px color-mix(in srgb,#000 30%,transparent);
   --card-fx: blur(var(--gbl)) saturate(1.5);
   --panel: var(--card); --panel-line: color-mix(in srgb,var(--tx) 10%,transparent); --panel-fx: var(--card-fx);

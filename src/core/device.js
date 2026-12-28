@@ -4,9 +4,11 @@ import { ref } from "vue";
 // - a touch screen whose short side is under 500px, in either orientation (a phone turned sideways is still a phone).
 // <html> gets the class "phone" (and "landscape" when it is wider than tall) so styles can follow the same rule.
 const mq = matchMedia("(max-width: 640px), (pointer: coarse) and (hover: none) and (max-height: 500px), (pointer: coarse) and (hover: none) and (max-width: 500px)");
-const land = matchMedia("(orientation: landscape)");
+// (R) sideways is the phone itself turned, not the page getting short: the keyboard coming up makes the page wider than
+// tall, which read as "sideways" and hid the note's top bar while typing. So it's taken from the screen, not the page.
+const screenSideways = () => { const sc = globalThis.screen; if (!sc) return false; return sc.orientation?.type ? sc.orientation.type.startsWith("landscape") : sc.width > sc.height; };
 export const phone = ref(mq.matches);
-export const landscape = ref(land.matches);
+export const landscape = ref(screenSideways());
 // The window's size, for things sized by hand.
 export const vw = ref(innerWidth);
 export const vh = ref(innerHeight);
@@ -16,7 +18,8 @@ function mark() {
   h.classList.toggle("landscape", phone.value && landscape.value);
 }
 mq.addEventListener("change", (e) => { phone.value = e.matches; mark(); });
-land.addEventListener("change", (e) => { landscape.value = e.matches; mark(); });
+const turned = () => { const l = screenSideways(); if (l !== landscape.value) { landscape.value = l; mark(); } };
+globalThis.screen?.orientation?.addEventListener?.("change", turned); addEventListener("orientationchange", turned); addEventListener("resize", turned, { passive: true });
 addEventListener("resize", () => { vw.value = innerWidth; vh.value = innerHeight; }, { passive: true });
 mark();
 // What this device is called where a note says where it was made or changed ("Linux computer", "Android phone",

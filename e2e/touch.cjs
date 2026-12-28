@@ -701,6 +701,21 @@ async function seed() {
         await p.evaluate(() => window.notesBack?.() ?? history.back()); await sleep(700);
       }
       check(`${tag}: the note bar has the same buttons on every note`, bars.length === 3 && bars.every((b) => b && b === bars[0]), bars);
+      // (R) Open notes: a swipe follows the finger on every row (not only the open note's), and springs back
+      for (const k of [3, 4]) { await p.locator(".nb-tile:not(.fold), .n-list .n-item").nth(k).tap({ timeout: 3000 }).catch(() => {}); await sleep(700); if (k === 3) { await p.evaluate(() => window.notesBack?.() ?? history.back()); await sleep(600); } }
+      await p.locator(".nb-recent").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+      const rowsSeen = [];
+      for (let r = 0; r < await p.locator(".on-row").count(); r++) {
+        const bb = await p.locator(".on-row").nth(r).boundingBox(); const y = bb.y + bb.height / 2, x0 = bb.x + bb.width * 0.4;
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
+        for (let i = 1; i <= 5; i++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + i * 10, y }] }); await sleep(30); }
+        const mid = await p.evaluate((r) => Math.round(document.querySelectorAll(".on-row")[r].getBoundingClientRect().left), r);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(400);
+        const back = await p.evaluate((r) => Math.round(document.querySelectorAll(".on-row")[r].getBoundingClientRect().left), r);
+        rowsSeen.push({ r, moved: mid - Math.round(bb.x), back: back - Math.round(bb.x) });
+      }
+      check(`${tag}: in Open notes a swipe follows the finger on every row and springs back`, rowsSeen.length >= 2 && rowsSeen.every((x) => x.moved > 20 && Math.abs(x.back) <= 1), rowsSeen);
+      await p.keyboard.press("Escape"); await sleep(400);
     }
     await c.close();
   }

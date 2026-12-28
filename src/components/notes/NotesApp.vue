@@ -727,7 +727,7 @@ const explorerMenu = (e) => openMenu(e, [
   { label: "Settings", icon: "settings", hint: `${MOD}+,`, run: () => emit("settings") },
 ].filter(Boolean), below(e));
 const folderMenuAt = (e, f, opts) => openMenu(e, [
-  { label: "New note here", icon: "plus", run: () => add("rich", f.id) },
+  ...newItems(f.id, " here"),
   canHold(f.id) ? { label: "New folder inside…", icon: "folderplus", run: async () => { const id = await addFolder(f.id); if (id) pick(id); } } : null,
   "-",
   { label: "Move to…", icon: "folder", run: () => moveFolderTo(f) },
@@ -910,7 +910,7 @@ const listMenu = (e) => openMenu(e, [
   { label: "View", seg: [{ label: "List", on: !browse.value, run: () => switchView("panel") }, { label: "Tiles", on: browse.value, run: () => switchView("browse") }] },
   { label: "Sort by", seg: Object.entries(sortLabel).map(([k, l]) => ({ label: l, on: sortBy.value === k, run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })) },
   "-",
-  { label: "New Markdown note", icon: "code", run: () => add("plain") },
+  ...newItems(inFolder.value),
   { label: inFolder.value && canHold(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
   { label: "Import files…", icon: "import", run: openFiles },
   ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "sliders", run: () => (editing.value = inFolder.value) },
@@ -1169,9 +1169,13 @@ const topMenu = (e) => openMenu(e, [
   { label: tree.value ? "Go to the top" : browse.value ? "Go to the top level" : "All notes", icon: "inbox", run: goTop },
   !noServer() && { label: "Nickname this server…", icon: "edit", run: nickHere },
 ].filter(Boolean), { at: e.currentTarget.getBoundingClientRect() });
+// (R) every way to make a note agrees: "New note" makes this device's default kind (Settings, or the folder's own),
+// and next to it the other kind is named: "New Markdown note" (or "New rich note" where Markdown is the default)
+const kindIn = (folder) => effective("type", { folder: folder ?? null, folders: notebook.folders, account: notebook.settings }).value;
+const otherKind = (folder) => (kindIn(folder) === "plain" ? { type: "rich", label: "New rich note", icon: "bold" } : { type: "plain", label: "New Markdown note", icon: "code" });
+const newItems = (folder, here = "") => { const o = otherKind(folder); return [{ label: `New note${here}`, icon: "plus", run: () => add(null, folder) }, { label: `${o.label}${here}`, icon: o.icon, run: () => add(o.type, folder) }]; };
 const kinds = (e) => openMenu(e, [
-  { label: "Rich note", icon: "bold", run: () => add("rich") },
-  { label: "Markdown note", icon: "code", run: () => add("plain") },
+  ...newItems(inFolder.value),
   { label: "From a template", icon: "template", items: templateItems() },
   { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() },
   "-",
@@ -1212,8 +1216,9 @@ const palFolders = computed(() => folders.value.filter((f) => !f.gone).map((f) =
 const palCommands = computed(() => {
   const n = note.value, here = !!n && !shut(n);
   return [
-    { id: "new", label: "New note", icon: "plus", keys: "N", run: () => add("rich") },
+    { id: "new", label: "New note", icon: "plus", keys: "N", run: () => add() },
     { id: "new-md", label: "New Markdown note", icon: "code", run: () => add("plain") },
+    { id: "new-rich", label: "New rich note", icon: "bold", run: () => add("rich") },
     { id: "new-folder", label: "New folder", icon: "folderplus", run: () => newFolder() },
     { id: "today", label: "Today's note", icon: "calendar", also: "daily journal log", keys: `${MOD}+Shift+D`, run: () => openToday() },
     { id: "template", label: "New note from a template", icon: "template", also: "templates", run: () => fromTemplate() },
@@ -2060,6 +2065,7 @@ const appItems = () => {
   const here = inFolder.value && folderOf(inFolder.value);
   return groups(
     [null, [{ label: here ? `New note in “${here.name}”` : "New note", icon: "plus", run: () => add() },
+      { label: here ? `${otherKind(inFolder.value).label} in “${here.name}”` : otherKind(inFolder.value).label, icon: otherKind(inFolder.value).icon, run: () => add(otherKind(inFolder.value).type) },
       (!inFolder.value || canHold(inFolder.value)) && { label: here ? `New folder in “${here.name}”` : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
       { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() }]],
     [null, [{ label: "Search", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? (topSearchEl.value?.focus(), topSearchEl.value?.select()) : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
@@ -2287,7 +2293,7 @@ function onKey(e) {
         </button>
       </div>
       <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>{{ tree ? "Notes" : "Folders" }}</span>
-        <span class="nb-navsec-acts"><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add('rich', null)"><Icon name="plus" :size="17" /></button><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></span></div>
+        <span class="nb-navsec-acts"><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add(null, null)"><Icon name="plus" :size="17" /></button><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></span></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
       <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" @before-leave="pinLeave" :class="{ ramp: treePage.ramping.value }" role="tree" aria-label="Folders and notes">
         <li v-for="r in treeRows.slice(0, treeShown)" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
@@ -2303,7 +2309,7 @@ function onKey(e) {
               <span v-if="countIn(r.f.id) && !folderShut(r.f.id)" class="n-count">{{ countIn(r.f.id) }}</span>
               <Icon v-if="subsOf(r.f.id).length || countIn(r.f.id)" name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
             </button>
-            <span class="nb-tacts"><button class="ib nb-tadd" :aria-label="`New note in ${r.f.name}`" data-tip="New note here" @click="add('rich', r.f.id)"><Icon name="plus" :size="15" /></button><button class="ib n-more" :aria-label="`More for ${r.f.name}`" aria-haspopup="menu" @click="folderMenu($event, r.f, below($event))"><Icon name="more" :size="15" /></button></span>
+            <span class="nb-tacts"><button class="ib nb-tadd" :aria-label="`New note in ${r.f.name}`" data-tip="New note here" @click="add(null, r.f.id)"><Icon name="plus" :size="15" /></button><button class="ib n-more" :aria-label="`More for ${r.f.name}`" aria-haspopup="menu" @click="folderMenu($event, r.f, below($event))"><Icon name="more" :size="15" /></button></span>
           </div>
           <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @contextmenu="noteMenu($event, r.n)">
             <Icon :name="shut(r.n) ? 'lock' : 'file'" :size="15" /><bdi dir="auto">{{ titleOf(r.n) }}</bdi><Icon v-if="r.n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="r.n.type === 'plain'" class="nb-mark-t">MD</span></button>

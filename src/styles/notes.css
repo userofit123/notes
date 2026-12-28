@@ -1593,9 +1593,9 @@ html.phone .nb-files-enter-active > .set { transition: transform var(--dur-3) va
 html.phone .nb-files-enter-from > .set { transform: translateY(100%); }
 /* (audit P-B2) a phone turned sideways: the drawer's foot becomes one row of icons, so the folders keep the height */
 @media (max-height: 520px) {
-  .nb.stack .nb-drawfoot { display: flex; justify-content: space-around; gap: 4px; padding-block: 4px; }
-  .nb.stack .nb-drawfoot .nb-drawact { flex: 1; justify-content: center; min-height: 44px; gap: 0; padding: 0; }
-  .nb.stack .nb-drawfoot .nb-drawact > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html.landscape .nb.stack .nb-drawfoot { display: flex; justify-content: space-around; gap: 4px; padding-block: 4px; }
+  html.landscape .nb.stack .nb-drawfoot .nb-drawact { flex: 1; justify-content: center; min-height: 44px; gap: 0; padding: 0; }
+  html.landscape .nb.stack .nb-drawfoot .nb-drawact > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* (audit D-L9) a long folder name ends in "…" before the header's buttons */
 .nb.desk .nb-lhead-d > .nb-ltt { flex: 0 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
@@ -1646,7 +1646,8 @@ html.phone .set-catch > .set.sheet, html.phone .set { border-start-start-radius:
 .vh-row small, .vh-now small { font-size: var(--fs-small); color: var(--tx2); }
 .nb.stack .nb-fab.away { transform: translateY(calc(100% + 32px + var(--sb, 0px))); pointer-events: none; }
 /* (audit P-L13) a phone sideways with the keyboard up: the note's top bar steps aside so the text has the height */
-@media (max-height: 500px) { html.phone .nb.stack:has(.nb-tools.docked.up) .n-read .n-rbar { display: none; } }
+/* sideways only (the phone turned, html.landscape), never because the keyboard made the page short */
+@media (max-height: 500px) { html.phone.landscape .nb.stack:has(.nb-tools.docked.up) .n-read .n-rbar { display: none; } }
 .n-prog { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 6px; color: var(--tx2); font-variant-numeric: tabular-nums; }
 .n-prog.all { color: var(--acc); }
 /* (audit P-M1) swipe a row: it slides over its action, which shows underneath in the action's colour */
@@ -1706,30 +1707,24 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
    unread count, so the glyph reads as "notes open" and never as a version number */
 .nb .nb-recent .nb-recent-n { left: auto; top: 3px; inset-inline-end: 1px; translate: none; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
   background: var(--acc); color: var(--onacc, #fff); font-size: 10px; line-height: 16px; box-shadow: 0 0 0 2px var(--bar-bg, var(--bg)); }
-/* (R) "the sidebar's outline jumps into place first, then its content". A frosted (blurred) panel that moves can have
-   its blur drawn where it ends up before it gets there. So the frosted box itself never moves: it's revealed from its
-   edge (clip), while its content and its edge line slide in with that edge, all on one curve, so box, edge and
-   content arrive as one. Keyframes start in the very first frame. Closing is the same, reversed. */
-.nb.stack .n-nav.nb-drawer { border-inline-end-color: transparent; }
-.nb.stack .n-nav.nb-drawer::after { content: ""; position: fixed; inset-block: 0; inset-inline-start: calc(min(86vw, 320px) - 1px); width: 1px; background: var(--ol); pointer-events: none; z-index: 1; }
-.nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: none; translate: none; }
+/* (R) The phone's sidebar is one piece: its box, edge and content move together (one translate on the whole
+   panel), and the dim behind fades with it. A frosted (blurred) panel that moves can have its blur drawn where it
+   ends up before it gets there (Android draws the blur apart from the panel): so while it moves, it has no blur and a
+   near-solid ground, and the blur comes back once it has stopped (the ground is nearly solid either way, so the
+   change doesn't show). Keyframes start in the very first frame. Closing is the same, reversed. */
+.nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active), .nb.stack .n-nav.nb-drawer.dragging {
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: color-mix(in srgb, var(--bg) 97%, transparent) !important; transition: none; }
+.nb.stack .n-nav.nb-drawer-enter-active { animation: dr-in var(--dur-3) var(--ease-drawer) both; }
+.nb.stack .n-nav.nb-drawer-leave-active { animation: dr-in calc(var(--dur-3) * .7) var(--ease-drawer) reverse both; }
 .nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to), :root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to) { translate: none; }
-.nb.stack .n-nav.nb-drawer-enter-active { animation: dr-reveal var(--dur-3) var(--ease-drawer) both; }
-.nb.stack .n-nav.nb-drawer-leave-active { animation: dr-reveal calc(var(--dur-3) * .7) var(--ease-drawer) reverse both; }
-.nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > *, .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active)::after { animation: dr-slide var(--dur-3) var(--ease-drawer) both; }
-.nb.stack .n-nav.nb-drawer-leave-active > *, .nb.stack .n-nav.nb-drawer-leave-active::after { animation-duration: calc(var(--dur-3) * .7); animation-direction: reverse; }
-@keyframes dr-reveal { from { clip-path: inset(0 100% 0 0); box-shadow: none; } to { clip-path: inset(0 0 0 0); } }
-@keyframes dr-slide { from { translate: calc(-1 * min(86vw, 320px)) 0; } to { translate: none; } }
-:root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation-name: dr-reveal-rtl; }
-:root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > *, :root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active)::after { animation-name: dr-slide-rtl; }
-@keyframes dr-reveal-rtl { from { clip-path: inset(0 0 0 100%); box-shadow: none; } to { clip-path: inset(0 0 0 0); } }
-@keyframes dr-slide-rtl { from { translate: min(86vw, 320px) 0; } to { translate: none; } }
+@keyframes dr-in { from { translate: -100% 0; } to { translate: 0 0; } }
+:root[dir=rtl] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation-name: dr-in-rtl; }
+@keyframes dr-in-rtl { from { translate: 100% 0; } to { translate: 0 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active), .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > *, .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active)::after { animation: none; }
-  .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { transition: opacity var(--d-s) var(--ease-out); }
+  .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation: none; transition: opacity var(--d-s) var(--ease-out); }
   .nb.stack .n-nav:is(.nb-drawer-enter-from, .nb-drawer-leave-to) { opacity: 0; }
 }
-html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active), html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) > * { animation: none; }
+html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-leave-active) { animation: none; }
 /* (R) swiping a note back: while the finger holds it, the list lies under the note, both filling the screen */
 .nb.stack.peek > :is(.n-list, .n-read) { position: absolute; inset: 0; width: 100%; }
 .nb.stack.peek > .n-list { z-index: 1; pointer-events: none; }
@@ -1755,3 +1750,5 @@ html[data-motion="off"] .nb.stack .n-nav:is(.nb-drawer-enter-active, .nb-drawer-
 /* (coordinator) a tab is as wide as its title, 136 to 220px; tabs don't stretch to fill the row */
 .nb.desk .nb-top .nb-tab, .nb.desk .nb-top.many .nb-tab { flex: 0 0 auto; width: auto; min-width: 128px; max-width: 220px; }
 .nb.desk .nb-top .nb-tab.on .nb-tab-b > bdi { font-weight: inherit; }
+/* the sidebar's ground settles from near-solid (moving) to frosted (still) in a short fade, not a jump */
+.nb.stack .n-nav.nb-drawer:not(.nb-drawer-enter-active):not(.nb-drawer-leave-active):not(.dragging) { transition: background-color 180ms var(--ease-out); }

@@ -1,4 +1,5 @@
 <script setup>
+import { motionMs } from "../../core/motion.js";
 // (R) "how do I close a note? And close all notes?": the notes you have open, each with its own close button (and,
 // on a phone, swipe a row sideways to close it), Close all at the top, and Close others on a row's menu (hold it or
 // right-click it). Closing never deletes a note and never loses what was typed: the note stays in its folder.
@@ -16,23 +17,39 @@ const box = ref(null);
 onMounted(() => nextTick(() => box.value?.focus({ preventScroll: true })));
 const swipe = useSheetSwipe(() => (phone.value ? box.value : null), () => emit("close"), { handle: ".set-head" });
 
-// a row swiped sideways past a third of its width closes that note; less, it springs back
-const drag = ref(null);
-function rowStart(e, id) { const t = e.touches[0]; drag.value = { id, x: t.clientX, y: t.clientY, dx: 0, on: false }; }
+// a row swiped sideways past a third of its width (or flicked) slides away and closes that note; less, it springs back.
+// (R) The row is moved straight on its element (its own `translate`), not through the list's render: the list's
+// re-render on every move ran its "rows moved" step, which wiped the moving row's position on every row but the first.
+const drag = { value: null }; // not reactive: nothing in the list is drawn again while a row moves
+function rowStart(e, id) { const t = e.touches[0]; drag.value = { id, el: e.currentTarget, x: t.clientX, y: t.clientY, dx: 0, on: false, v: 0, lt: performance.now(), lx: t.clientX }; }
 function rowMove(e) {
   const d = drag.value; if (!d) return;
   const t = e.touches[0], dx = t.clientX - d.x, dy = t.clientY - d.y;
-  if (!d.on) { if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { drag.value = null; return; } if (Math.abs(dx) < 10) return; d.on = true; }
+  if (!d.on) { if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { drag.value = null; return; } if (Math.abs(dx) < 10) return; d.on = true; d.x += Math.sign(dx) * 10; }
   e.preventDefault(); e.stopPropagation();
-  d.dx = dx;
+  const now = performance.now(); d.v = (t.clientX - d.lx) / Math.max(1, now - d.lt); d.lt = now; d.lx = t.clientX;
+  d.dx = t.clientX - d.x;
+  d.el.style.transition = "none";
+  d.el.style.translate = `${d.dx}px 0`;
+  d.el.style.opacity = String(1 - Math.min(0.6, Math.abs(d.dx) / 400));
 }
-function rowEnd(e) {
+function rowEnd() {
   const d = drag.value; drag.value = null;
   if (!d?.on) return;
-  const w = e.currentTarget.getBoundingClientRect().width;
-  if (Math.abs(d.dx) > w / 3) emit("shut", d.id);
+  const el = d.el, w = el.getBoundingClientRect().width, still = motionMs(200) === 0;
+  const go = Math.abs(d.dx) > w / 3 || (Math.abs(d.v) > 0.5 && Math.sign(d.v) === Math.sign(d.dx) && Math.abs(d.dx) > 24);
+  if (go) {
+    const ms = still ? 0 : Math.round(Math.max(120, (1 - Math.abs(d.dx) / w) * 220));
+    el.style.transition = ms ? `translate ${ms}ms cubic-bezier(.2, .8, .2, 1), opacity ${ms}ms ease-out` : "none";
+    el.style.translate = `${Math.sign(d.dx) * w}px 0`; el.style.opacity = "0";
+    setTimeout(() => emit("shut", d.id), ms);
+  } else {
+    el.style.transition = still ? "none" : "translate 220ms cubic-bezier(.2, .8, .2, 1), opacity 220ms ease-out";
+    el.style.translate = ""; el.style.opacity = "";
+    setTimeout(() => { el.style.transition = ""; }, 240);
+  }
 }
-const rowStyle = (id) => (drag.value?.on && drag.value.id === id ? { transform: `translateX(${drag.value.dx}px)`, opacity: 1 - Math.min(0.6, Math.abs(drag.value.dx) / 400), transition: "none" } : null);
+function rowCancel() { const d = drag.value; drag.value = null; if (d?.el) { d.el.style.translate = ""; d.el.style.opacity = ""; d.el.style.transition = ""; } }
 </script>
 
 <template>
@@ -45,8 +62,8 @@ const rowStyle = (id) => (drag.value?.on && drag.value.id === id ? { transform: 
       </header>
       <div class="set-body">
         <TransitionGroup tag="ul" name="nbl" class="on-list">
-          <li v-for="id in ids" :key="id" class="on-row" :class="{ on: id === current }" :style="rowStyle(id)"
-              @touchstart="rowStart($event, id)" @touchmove="rowMove" @touchend="rowEnd" @touchcancel="drag = null" @contextmenu.prevent="emit('menu', $event, id)">
+          <li v-for="id in ids" :key="id" class="on-row" :class="{ on: id === current }"
+              @touchstart="rowStart($event, id)" @touchmove="rowMove" @touchend="rowEnd" @touchcancel="rowCancel" @contextmenu.prevent="emit('menu', $event, id)">
             <button class="on-open" :aria-current="id === current ? 'page' : undefined" @click="emit('open', id)">
               <Icon :name="shut(id) ? 'lock' : 'file'" :size="18" />
               <span class="on-t"><b dir="auto">{{ title(id) }}</b><small dir="auto">{{ id === current ? "On screen · " : "" }}{{ where(id) }}</small></span>
