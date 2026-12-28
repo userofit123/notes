@@ -289,8 +289,16 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       send(res, 200, {
         keep: KEEP_DELETED,
         notes: Object.entries(b.db.trash.notes).map(([id, n]) => ({ id, title: n.title, type: n.type, enc: n.enc, folder: n.folder, folderName: n.folderName, deleted: n.deleted, at: n.at, start: n.enc ? "" : start(id) })).sort((a, z) => z.deleted - a.deleted),
-        folders: Object.entries(b.db.trash.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, deleted: f.deleted, notes: f.notes?.length ?? 0, folders: f.folders?.length ?? 0 })).sort((a, z) => z.deleted - a.deleted),
+        folders: Object.entries(b.db.trash.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, deleted: f.deleted, notes: f.notes?.length ?? 0, folders: f.folders?.length ?? 0, noteIds: f.notes ?? [], folderIds: f.folders ?? [] })).sort((a, z) => z.deleted - a.deleted),
       });
+    },
+    // (R) a deleted note's words, to look at before putting it back (a locked note's stay locked: not sent)
+    "GET /api/notebook/trash/note": (req, res, url, send) => {
+      const b = book(req.user.id), id = url.searchParams.get("id"), n = ID.test(id ?? "") ? b.db.trash.notes[id] : null;
+      if (!n) return send(res, 404, { error: "not-found" });
+      if (n.enc) return send(res, 200, { id, title: n.title, type: n.type, enc: n.enc, body: "" });
+      let body = ""; try { body = fs.readFileSync(path.join(b.dir, "t", id + ".md"), "utf8"); } catch { /* gone */ }
+      send(res, 200, { id, title: n.title, type: n.type, enc: 0, body });
     },
     // Put back: a note (to its folder, if that folder is there) or a folder (with the folders and notes that were in it
     // and are still where its deletion put them)

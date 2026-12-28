@@ -115,16 +115,18 @@ async function slideSide(instant = false) {
     at += ws[i];
     // the margin pulls the pane (and the panes after it) in; once a pane is fully out of view it keeps going left
     // with the block (translate), so every pane stays joined to its neighbour the whole way, both ways
-    const rest = `${-(W - at)}px 0`;
-    let kf = [{ marginInlineStart: "0px", translate: "0 0", offset: 0 }, { marginInlineStart: "0px", translate: "0 0", offset: a }, { marginInlineStart: off, translate: "0 0", offset: b }, { marginInlineStart: off, translate: rest, offset: 1 }];
+    // (R) all of it moves by layout (margin and left), none by the compositor's own moves (translate): on a real
+    // screen those two run apart, which let the tabs start before the sidebar; this way every part moves in one step
+    const rest = `${-(W - at)}px`;
+    let kf = [{ marginInlineStart: "0px", left: "0px", offset: 0 }, { marginInlineStart: "0px", left: "0px", offset: a }, { marginInlineStart: off, left: "0px", offset: b }, { marginInlineStart: off, left: rest, offset: 1 }];
     if (!hiding) kf = kf.reverse().map((k) => ({ ...k, offset: 1 - k.offset }));
     return el.animate(kf, { duration: PANE_MS, easing: PANE_EASE, fill: "both" });
   });
   // the view switch over the leftmost column goes and comes with it
   const vb = viewbarEl.value;
   if (vb && panes.length) {
-    const b0 = ws[0] / W, off = `${-ws[0]}px 0`;
-    let kf = [{ translate: "0 0", offset: 0 }, { translate: off, offset: b0 }, { translate: off, offset: 1 }];
+    const b0 = ws[0] / W, off = `${-ws[0]}px`;
+    let kf = [{ marginLeft: "0px", offset: 0 }, { marginLeft: off, offset: b0 }, { marginLeft: off, offset: 1 }];
     if (!hiding) kf = kf.reverse().map((k) => ({ ...k, offset: 1 - k.offset }));
     if (!hiding) vb.style.display = "";
     sliding.push(vb.animate(kf, { duration: PANE_MS, easing: PANE_EASE, fill: "both" }));
@@ -448,6 +450,7 @@ function moveDrawer(el, open, done) {
   const a = el.animate(off ? [{ opacity: open ? 0 : 1 }, { opacity: open ? 1 : 0 }] : [{ translate: at(from) }, { translate: at(open ? 1 : 0) }], { duration: off ? 120 : ms, easing, fill: "forwards" });
   scrim?.animate([{ opacity: dimFrom }, { opacity: open ? 1 : 0 }], { duration: off ? 120 : ms, easing, fill: "forwards" });
   a.finished.then(() => {
+    el.style.translate = open ? "" : el.style.translate; if (scrim && open) scrim.style.opacity = "";
     el.classList.remove("moving", "closing"); scrim?.classList.remove("closing");
     if (open) { el.classList.add("frosting"); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("frosting"))); }
     else drawerDim.value = false;
@@ -457,7 +460,10 @@ function moveDrawer(el, open, done) {
 }
 const drawerHooks = computed(() => (!stack.value ? { name: "nb-drawer", css: overlay.value && !quietLeave.value } : {
   css: false,
-  onBeforeEnter: () => { drawerDim.value = true; },
+  // (R) before the sidebar is first painted it already sits off the screen, near-solid and with no blur, and the dim is
+  // clear: on a real phone the slide's first frame can come a frame late (the phone's own drawing starts it), and
+  // without this that frame showed the sidebar's box, and the dim, in their open place
+  onBeforeEnter: (el) => { el.classList.add("moving"); el.style.translate = getComputedStyle(el).direction === "rtl" ? "100% 0" : "-100% 0"; if (scrimEl.value) scrimEl.value.style.opacity = "0"; drawerDim.value = true; },
   onEnter: (el, done) => moveDrawer(el, true, done),
   onLeave: (el, done) => { if (quietLeave.value) { drawerDim.value = false; done(); return; } moveDrawer(el, false, done); },
 }));
@@ -494,8 +500,8 @@ const TAGS_OPEN = "notes:tags-open", TAGS_HIDDEN = "notes:tags-hidden";
 const tagsOpen = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(TAGS_OPEN) ?? "[]"); } catch { return []; } })()));
 const tagsHidden = ref(localStorage.getItem(TAGS_HIDDEN) === "1");
 const tagKey = (p) => p.toLowerCase();
-function tagToggle(path) { const k = tagKey(path), s = new Set(tagsOpen.value); if (s.has(k)) s.delete(k); else s.add(k); tagsOpen.value = s; localStorage.setItem(TAGS_OPEN, JSON.stringify([...s])); }
-function toggleTags() { tagsHidden.value = !tagsHidden.value; localStorage.setItem(TAGS_HIDDEN, tagsHidden.value ? "1" : "0"); }
+function tagToggle(path) { const k = tagKey(path), s = new Set(tagsOpen.value), opening = !s.has(k); unfold("tg:" + path, opening, () => { if (opening) s.add(k); else s.delete(k); tagsOpen.value = s; localStorage.setItem(TAGS_OPEN, JSON.stringify([...s])); }); }
+function toggleTags() { const opening = tagsHidden.value; unfold("tags", opening, () => { tagsHidden.value = !opening; localStorage.setItem(TAGS_HIDDEN, tagsHidden.value ? "1" : "0"); }, (all) => all.filter((el) => /^t[gn]:/.test(el.dataset.k))); }
 const tagTop = computed(() => tagTree(all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)))));
 const tagRows = computed(() => {
   const out = [];
@@ -606,7 +612,7 @@ const colorOf = (f) => { const c = f ? ownSet("folder", f).color : null; return 
 // Folders opened or closed in the side (which top folders show their subfolders), this device's own
 const CLOSED = "notes:closed";
 const closed = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(CLOSED)) ?? []; } catch { return []; } })()));
-function toggleOpen(id) { const s = new Set(closed.value); s.has(id) ? s.delete(id) : s.add(id); closed.value = s; localStorage.setItem(CLOSED, JSON.stringify([...s])); }
+function toggleOpen(id) { const s = new Set(closed.value), opening = s.has(id); unfold("f" + id, opening, () => { opening ? s.delete(id) : s.add(id); closed.value = s; localStorage.setItem(CLOSED, JSON.stringify([...s])); }); }
 // a folder's lock (its own, or its folder's): asked before it opens
 const folderLock = (id) => lockOf({ folder: id, set: {} });
 const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !vault.own.has(l.owner)); };
@@ -1282,7 +1288,7 @@ const palCommands = computed(() => {
     { id: "today", label: "Today's note", icon: "calendar", also: "daily journal log", keys: `${MOD}+Shift+D`, run: () => openToday() },
     { id: "template", label: "New note from a template", icon: "template", also: "templates", run: () => fromTemplate() },
     { id: "go", label: "Go to a note", icon: "search", keys: `${MOD}+O`, also: "switch open find", run: () => nextTick(() => (palette.value = "notes")) },
-    { id: "search", label: "Search notes", icon: "search", keys: `${MOD}+K`, run: () => topSearchEl.value?.focus() },
+    { id: "search", label: "Search notes", icon: "search", keys: `${MOD}+K`, run: () => openDq() },
     { id: "find", label: "Find and replace in this note", icon: "find", keys: `${MOD}+F`, off: !here, run: () => openFind(true) },
     { id: "view", label: viewing.value ? "Edit this note" : "View this note", icon: viewing.value ? "edit" : "eye", keys: `${MOD}+E`, off: !here, run: () => setViewing(!viewing.value) },
     { id: "copy", label: "Copy note", icon: "copy", keys: `${MOD}+Shift+C`, off: !here, run: () => copyNote(n) },
@@ -1612,11 +1618,13 @@ const heads = computed(() => {
   const n = note.value;
   if (!n || shut(n) || n.thin || !n.body) return [];
   const out = [];
-  if (n.type === "plain") {
+  // (R) a note switched from Markdown to rich keeps its Markdown words until it is first edited (opening a note never
+  // writes it), so a rich note's headings are read from its Markdown then, not only from <h1>..<h3>
+  if (n.type === "plain" || !/^\s*</.test(n.body)) {
     let fence = false;
     n.body.split("\n").forEach((line, i) => {
       if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-      const m = !fence && line.match(/^(#{1,3})\s+(.+?)\s*#*\s*$/);
+      const m = !fence && line.match(/^(?:\s{0,3}(?:>|[-*+]|\d+[.)])\s+)*(#{1,3})\s+(.+?)\s*#*\s*$/);
       if (m) out.push({ lvl: m[1].length, text: m[2].replace(/[*_`]/g, ""), line: i });
     });
   } else for (const m of n.body.matchAll(/<h([1-3])\b[^>]*>([\s\S]*?)<\/h\1>/gi)) { const t = plainText(m[2]); if (t) out.push({ lvl: +m[1], text: t }); }
@@ -1889,8 +1897,45 @@ onUnmounted(() => hereRo?.disconnect());
 const TREE = "notes:tree-open";
 const treeOpen = ref(new Set((() => { try { return JSON.parse(localStorage.getItem(TREE)) ?? []; } catch { return []; } })()));
 function treeToggle(id, open) {
-  const sOpen = new Set(treeOpen.value); (open ?? !sOpen.has(id)) ? sOpen.add(id) : sOpen.delete(id);
-  treeOpen.value = sOpen; localStorage.setItem(TREE, JSON.stringify([...sOpen]));
+  const sOpen = new Set(treeOpen.value); const was = sOpen.has(id), will = open ?? !was;
+  const apply = () => { will ? sOpen.add(id) : sOpen.delete(id); treeOpen.value = sOpen; localStorage.setItem(TREE, JSON.stringify([...sOpen])); };
+  if (was === will) return apply();
+  return unfold("f" + id, will, apply);
+}
+// (R) A folder opens in place: the rows under it move down to make room, then its folders and notes fade in where
+// they belong; closing is the other way round (they fade out, then the rows close up). Nothing is ever drawn over
+// another row, nothing comes from outside the folder. One motion for every row that opens or closes in the sidebar
+// (the tree, folders in Panels and Explorer and on the phone, tags). Rows are the elements with data-k in the
+// sidebar's scroll area; a row's children are the rows after it that sit deeper (--lvl), unless kids says otherwise.
+let unfoldRun = 0;
+const rowLvl = (el) => +(el.style.getPropertyValue("--lvl") || 0);
+async function unfold(parentKey, opening, apply, kids) {
+  const root = navScroll.value;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!root || calm || !root.animate) return apply();
+  const run = ++unfoldRun;
+  const rows = () => [...root.querySelectorAll("[data-k]")];
+  for (const el of rows()) el.getAnimations().forEach((x) => x.cancel());
+  root.classList.add("unfolding");
+  const css = getComputedStyle(root), ms = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? (/ms$/.test(v.trim()) ? n : n * 1000) : d; };
+  const mv = ms(css.getPropertyValue("--d-m"), 220), fade = ms(css.getPropertyValue("--d-s"), 160);
+  const top = (el) => el.getBoundingClientRect().top;
+  const before = new Map(rows().map((el) => [el.dataset.k, top(el)]));
+  if (!opening) {
+    const all = rows(), at = all.findIndex((el) => el.dataset.k === parentKey);
+    const going = kids ? kids(all) : (() => { const out = [], l = rowLvl(all[at] ?? root); for (let i = at + 1; at >= 0 && i < all.length && rowLvl(all[i]) > l; i++) out.push(all[i]); return out; })();
+    await Promise.all(going.map((el) => el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fade * 0.75, easing: "ease-out", fill: "forwards" }).finished.catch(() => {})));
+    if (run !== unfoldRun) { root.classList.remove("unfolding"); return apply(); }
+  }
+  apply(); await nextTick();
+  const after = rows(), moves = [];
+  for (const el of after) {
+    const k = el.dataset.k;
+    if (before.has(k)) { const dy = before.get(k) - top(el); if (Math.abs(dy) > 0.5) moves.push(el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: mv, easing: "cubic-bezier(.23,1,.32,1)" }).finished.catch(() => {})); }
+    else moves.push(el.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: fade, delay: opening ? mv * 0.9 : 0, easing: "ease-out", fill: "backwards" }).finished.catch(() => {}));
+  }
+  await Promise.all(moves);
+  if (run === unfoldRun) root.classList.remove("unfolding");
 }
 const notesIn = (id) => visible.value.filter((n) => (n.folder && folderOf(n.folder) ? n.folder : null) === id)
   .sort(SORTS[effective("sort", { folder: id, folders: notebook.folders, account: notebook.settings }).value] ?? SORTS.edited);
@@ -2075,28 +2120,73 @@ watch([lheadLevel, lheadW, () => boxName.value, () => countText.value, () => vie
 }, { flush: "post" });
 watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(([e]) => { lheadW.value = Math.round(e.contentRect.width); }); lheadRo.observe(el); } });
 onUnmounted(() => lheadRo?.disconnect());
+// (R) Explorer: where you are, as a path to click (All notes › … › Parent › Folder); a long path folds its middle
+// into "…" with a menu. Alt+Left, Alt+Up, Backspace and the mouse's Back button go up one level, and a folder you
+// come back to is where you left it (its scroll is kept for this visit).
+const xFold = ref(0), xPathEl = ref(null);
+const xPath = computed(() => {
+  const all = inFolder.value ? folderPath(inFolder.value) : [], root = { id: null, name: whereName.value };
+  // short of room: first the middle folds into "…", then everything but the folder you're in (never cut to a letter or two)
+  if (xFold.value >= 3) return { root: null, hidden: [], shown: all.slice(-1) }; // (the Up button beside it still goes up)
+  if (xFold.value >= 2) return { root: null, hidden: [root, ...all.slice(0, -1)], shown: all.slice(-1) };
+  if (xFold.value >= 1 || all.length > 3) return { root, hidden: all.slice(0, all.length - (xFold.value >= 1 ? 1 : 2)), shown: all.slice(xFold.value >= 1 ? -1 : -2) };
+  return { root, hidden: [], shown: all };
+});
+watch([() => inFolder.value, lheadW, () => view.value], () => { xFold.value = 0; });
+watch([xFold, () => inFolder.value, lheadW], () => { const el = xPathEl.value; const cur = el?.querySelector('.cur'); if (el && (el.scrollWidth > el.clientWidth + 1 || (cur && cur.scrollWidth > cur.clientWidth + 1)) && xFold.value < 3) xFold.value++; }, { flush: "post" });
+const xPathMenu = (e) => openMenu(e, xPath.value.hidden.map((c) => ({ label: c.name, icon: c.id ? "folder" : "inbox", run: () => pick(c.id) })), below(e));
+const xUp = () => { if (!browse.value || !inFolder.value || q.value.trim()) return false; pick(parentOf(inFolder.value)); return true; };
+const typingIn = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+function xKeys(e) {
+  if (!desk.value || !root.value?.offsetParent || document.querySelector(".menu-catch, .set-catch, .ask-catch")) return;
+  const up = (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "ArrowLeft" || e.key === "ArrowUp")) || (e.key === "Backspace" && !e.altKey && !e.ctrlKey && !e.metaKey && !typingIn(e.target));
+  if (up && !typingIn(e.target) && xUp()) { e.preventDefault(); e.stopPropagation(); }
+}
+const xMouseBack = (e) => { if (e.button === 3 && desk.value && xUp()) e.preventDefault(); };
+onMounted(() => { addEventListener("keydown", xKeys, true); addEventListener("mouseup", xMouseBack, true); });
+onUnmounted(() => { removeEventListener("keydown", xKeys, true); removeEventListener("mouseup", xMouseBack, true); });
+const xScroll = new Map();
+watch(() => (browse.value ? win.nbox.id ?? win.nbox.kind : null), (now, was) => {
+  const el = root.value?.querySelector(".n-list .nb-tiles");
+  if (was != null && el) xScroll.set(was, el.scrollTop);
+  if (now != null && xScroll.has(now)) nextTick(() => requestAnimationFrame(() => { const t = root.value?.querySelector(".n-list .nb-tiles"); if (t) t.scrollTop = xScroll.get(now); }));
+}, { flush: "pre" });
+// (R) All notes in the Tree: switch to Panels, with all your notes beside the folders
+function allNotesRow() { if (tree.value) { switchView("panel"); nextTick(() => pick(null)); } else pick(null); }
 const VIEWS = [["tree", "list", "Tree: folders with their notes, in one column"], ["panel", "sidebar", "Panels: folders, then their notes beside them"], ["browse", "grid", "Explorer: folders and notes as tiles, one folder at a time"]];
 const sortMenu = (e) => openMenu(e, Object.entries(sortLabel).map(([k, l]) => ({ label: l, icon: sortBy.value === k ? "check" : "blank",
   run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...(folderOf(inFolder.value).set ?? {}), sort: k } }) : saveSettings({ sort: k })) })), below(e));
 // (desktop) The search box along the top: what it finds drops down under it, notes first, then folders. Nothing else
 // on screen changes while searching (R: "search should not open a sidebar"). ↑↓ move, Enter opens, Esc closes.
 const dq = ref(""), dqOpen = ref(false), dqAt = ref(0), topSearchEl = ref(null);
+// (R) the top row has a search button; it opens a wide search panel over the window (Ctrl+K too). It grows from the
+// button and shrinks back to it; Esc, a click outside or picking a result closes it and gives the button back its focus.
+const dqShow = ref(false), dqBtn = ref(null), dqFrom = ref("50% 0");
+async function openDq() {
+  if (dqShow.value) { topSearchEl.value?.focus(); topSearchEl.value?.select(); return; }
+  const r = dqBtn.value?.getBoundingClientRect(), w = Math.min(640, innerWidth - 48), left = (innerWidth - w) / 2;
+  if (r) dqFrom.value = `${Math.round(Math.min(Math.max(r.left + r.width / 2 - left, 0), w))}px 0`;
+  dqShow.value = true; await nextTick(); topSearchEl.value?.focus(); topSearchEl.value?.select();
+}
+function closeDq(back = true) { dqShow.value = false; dqOpen.value = false; dq.value = ""; if (back) dqBtn.value?.focus({ preventScroll: true }); }
+const dqTagList = computed(() => { const out = []; const walk = (xs) => xs.forEach((t) => { out.push(t); walk(t.kids); }); walk(tagTop.value); return out; });
 const dqRows = computed(() => {
   const t = dq.value.trim(); if (!t) return [];
   const low = t.toLowerCase();
   const notes = findNotes(visible.value.filter((n) => !shut(n)), t).slice(0, 30).map((n) => ({ k: "n", id: n.id, n }));
   const fs = folders.value.filter((f) => !folderShut(f.id) && f.name.toLowerCase().includes(low)).slice(0, 8).map((f) => ({ k: "f", id: f.id, f }));
-  return [...notes, ...fs];
+  const ts = dqTagList.value.filter((x) => x.path.toLowerCase().includes(low.replace(/^#/, ""))).slice(0, 8).map((x) => ({ k: "t", id: "tag-" + x.path, t: x }));
+  return [...notes, ...fs, ...ts];
 });
 const dqNotes = computed(() => dqRows.value.filter((r) => r.k === "n").length);
 watch(dq, () => { dqAt.value = 0; dqOpen.value = !!dq.value.trim(); });
 async function dqPick(r) {
   if (!r) return;
-  dqOpen.value = false; dq.value = ""; topSearchEl.value?.blur();
-  if (r.k === "n") open(r.id); else if (tree.value) goTo(r.id); else pick(r.id);
+  closeDq(false);
+  if (r.k === "n") open(r.id); else if (r.k === "t") showTag(r.t.path); else if (tree.value) goTo(r.id); else pick(r.id);
 }
 function dqKey(e) {
-  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (dqOpen.value || dq.value) { dq.value = ""; dqOpen.value = false; } else e.target.blur(); return; }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDq(); return; }
   const n = dqRows.value.length;
   if (!dqOpen.value || !n) return;
   if (e.key === "ArrowDown") { e.preventDefault(); dqAt.value = (dqAt.value + 1) % n; }
@@ -2106,7 +2196,7 @@ function dqKey(e) {
 function dqOut(e) { if (!e.currentTarget.contains(e.relatedTarget)) dqOpen.value = false; }
 // (the panel hangs under the search box, as wide as it; it lives on the page itself so it's drawn over everything)
 const dqBox = ref({});
-function placeDq() { const r = topSearchEl.value?.closest(".nb-top-search")?.getBoundingClientRect(); if (r) dqBox.value = { top: `${Math.round(r.bottom + 6)}px`, left: `${Math.round(r.left)}px`, width: `${Math.round(r.width)}px` }; }
+function placeDq() { dqBox.value = {}; }
 watch(dqOpen, (on) => on && placeDq());
 watch(width, () => dqOpen.value && placeDq());
 watch(dqAt, async () => { await nextTick(); document.querySelector(".nb-sres .on")?.scrollIntoView({ block: "nearest" }); });
@@ -2127,7 +2217,7 @@ const appItems = () => {
       { label: here ? `New note in “${here.name}”` : "New note", icon: "noteplus", run: () => add() },
       { label: here ? `${otherKind(inFolder.value).label} in “${here.name}”` : otherKind(inFolder.value).label, icon: otherKind(inFolder.value).icon, run: () => add(otherKind(inFolder.value).type) },
       { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() }]],
-    [null, [{ label: "Search", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? (topSearchEl.value?.focus(), topSearchEl.value?.select()) : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
+    [null, [{ label: "Search", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? openDq() : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
       desk.value && { label: "Go to a note…", icon: "command", hint: `${MOD}+O`, run: () => (palette.value = "notes") },
       desk.value && { label: "All actions…", icon: "command", hint: `${MOD}+P`, run: () => (palette.value = "commands") }]],
     [null, desk.value && [{ label: "View", icon: "panels", items: [["tree", "Tree"], ["panel", "Panels"], ["browse", "Explorer"]].map(([v, l]) => ({ label: l, icon: view.value === v ? "check" : "blank", run: () => switchDesk(v) })) },
@@ -2243,7 +2333,7 @@ function deskKeys(e) {
   if (desk.value && e.ctrlKey && !e.altKey && e.key === "Tab" && root.value?.offsetParent && !document.querySelector(".menu-catch, .set-catch, .ask-catch")) { e.preventDefault(); e.stopPropagation(); stepTab(e.shiftKey ? -1 : 1); return; }
   if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && !/^[CcOoDd]$/.test(e.key)) || !root.value?.offsetParent) return;
   if (document.querySelector(".menu-catch, .set-catch, .ask-catch")) return;
-  if (e.key === "k" || e.key === "K") { e.preventDefault(); topSearchEl.value?.focus(); topSearchEl.value?.select(); }
+  if (e.key === "k" || e.key === "K") { e.preventDefault(); openDq(); }
   else if ((e.key === "e" || e.key === "E") && note.value && !source.value) { e.preventDefault(); e.stopPropagation(); setViewing(!viewing.value); }
   else if ((e.key === "C" || e.key === "c") && e.shiftKey && note.value && !window.getSelection()?.toString()) { e.preventDefault(); copyNote(note.value); }
   else if ((e.key === "O" || e.key === "o") && e.shiftKey && note.value && heads.value.length) { e.preventDefault(); setOutline(!outlineOn.value); }
@@ -2264,7 +2354,7 @@ onUnmounted(() => removeEventListener("keydown", deskKeys, true));
 function onKey(e) {
   if (!forApp(root.value, e)) return;
   if (e.key === "n") add();
-  else if (e.key === "/" && desk.value) topSearchEl.value?.focus();
+  else if (e.key === "/" && desk.value) { e.preventDefault(); openDq(); }
   else if (e.key === "/" && shows(1)) searchEl.value?.focus();
   else return;
   e.preventDefault();
@@ -2294,22 +2384,30 @@ function onKey(e) {
         <button v-if="tabs.length && desk && !solo" class="ib nb-tab-new" aria-label="New note in a new tab" :data-tip="`New note in a new tab · ${MOD}+T`" @click="newTabNote"><Icon name="noteplus" :size="15" /></button>
         <button v-if="tabsOver" class="ib nb-tab-list" :aria-label="`All open notes (${tabs.length})`" data-tip="All open notes" aria-haspopup="menu" @click="tabList"><Icon name="chevron" :size="15" class="nb-down" /></button>
       </div>
-      <div class="nb-topfind" @focusout="dqOut">
-        <label class="n-search nb-top-search"><Icon name="search" :size="16" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes" aria-label="Search notes" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" @focus="dqOpen = !!dq.trim()" /><kbd aria-hidden="true">{{ MOD }} K</kbd></label>
-        <Teleport to="body"><Transition name="nb-sres">
-          <div v-if="dqOpen" id="nb-sres" class="nb-sres glass-pop" :style="dqBox" role="listbox" aria-label="Found" @mousedown.prevent>
+      <div class="nb-topfind">
+        <button ref="dqBtn" class="ib nb-top-searchbtn" :class="{ on: dqShow }" aria-label="Search" aria-haspopup="dialog" :aria-expanded="dqShow" :data-tip="`Search · ${MOD} K`" @click="openDq"><Icon name="search" :size="18" /></button>
+        <Teleport to="body"><Transition name="nb-spanel">
+          <div v-if="dqShow" class="nb-spanel-catch" @mousedown.self="closeDq()">
+            <div class="nb-spanel glass-pop" role="dialog" aria-label="Search" :style="{ transformOrigin: dqFrom }" @mousedown.stop>
+              <label class="n-search nb-spanel-in"><Icon name="search" :size="18" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes, folders and tags" aria-label="Search notes, folders and tags" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" /><kbd aria-hidden="true">Esc</kbd></label>
+              <div v-if="dq.trim()" id="nb-sres" class="nb-sres" role="listbox" aria-label="Found" @mousedown.prevent>
             <template v-if="dqRows.length">
               <template v-for="(r, i) in dqRows" :key="r.k + r.id">
                 <div v-if="i === 0 && r.k === 'n'" class="nb-sres-h">Notes · {{ dqNotes }}</div>
-                <div v-if="r.k === 'f' && (i === 0 || dqRows[i - 1].k === 'n')" class="nb-sres-h">Folders · {{ dqRows.length - dqNotes }}</div>
+                <div v-if="r.k === 'f' && (i === 0 || dqRows[i - 1].k !== 'f')" class="nb-sres-h">Folders · {{ dqRows.filter((x) => x.k === 'f').length }}</div>
+                <div v-if="r.k === 't' && (i === 0 || dqRows[i - 1].k !== 't')" class="nb-sres-h">Tags · {{ dqRows.filter((x) => x.k === 't').length }}</div>
                 <button :id="'sr-' + r.id" class="nb-sres-r" :class="{ on: i === dqAt }" role="option" :aria-selected="i === dqAt" tabindex="-1" @mousedown.prevent @mousemove="dqAt = i" @click="dqPick(r)">
                   <template v-if="r.k === 'n'"><span class="nb-sres-t" dir="auto"><template v-for="(w, k) in markWords(titleOf(r.n), dq)" :key="k"><mark v-if="w.m">{{ w.t }}</mark><template v-else>{{ w.t }}</template></template></span><span class="nb-sres-s" dir="auto"><template v-for="(w, k) in markWords([pathName(r.n.folder), r.n.thin || shut(r.n) ? '' : hitText(r.n, dq) ?? snippet(r.n)].filter(Boolean).join(' · '), dq)" :key="k"><mark v-if="w.m">{{ w.t }}</mark><template v-else>{{ w.t }}</template></template></span></template>
+                  <template v-else-if="r.k === 't'"><span class="nb-sres-t" dir="auto"><Icon name="tag" :size="15" />#<template v-for="(w, k) in markWords(r.t.path, dq.replace(/^#/, ''))" :key="k"><mark v-if="w.m">{{ w.t }}</mark><template v-else>{{ w.t }}</template></template></span><span class="nb-sres-s">{{ r.t.count }} {{ r.t.count === 1 ? "note" : "notes" }}</span></template>
                   <template v-else><span class="nb-sres-t" dir="auto"><Icon name="folder" :size="15" /><template v-for="(w, k) in markWords(r.f.name, dq)" :key="k"><mark v-if="w.m">{{ w.t }}</mark><template v-else>{{ w.t }}</template></template></span><span class="nb-sres-s" dir="auto">{{ pathName(parentOf(r.f.id)) || whereName }} · {{ countIn(r.f.id) }} {{ countIn(r.f.id) === 1 ? "note" : "notes" }}</span></template>
                 </button>
               </template>
               <div class="nb-sres-k" aria-hidden="true">↑↓ to move · Enter to open · Esc to close</div>
             </template>
-            <p v-else class="nb-sres-none">No notes or folders with “{{ dq.trim() }}”.</p>
+            <p v-else class="nb-sres-none">No notes, folders or tags with “{{ dq.trim() }}”.</p>
+              </div>
+              <p v-else class="nb-spanel-hint">Type to find notes by their words, folders by name, and #tags.</p>
+            </div>
           </div>
         </Transition></Teleport>
       </div>
@@ -2348,20 +2446,21 @@ function onKey(e) {
       </div>
       <!-- (R) the folders scroll in their own area; the view switch above and Files/Settings below stay put -->
       <div ref="navScroll" class="nb-navscroll">
-      <!-- (the tree is all your notes already: it has a Pinned group in place of these two) -->
-      <div v-if="!tree" class="n-boxes">
-        <button class="n-box" :class="[{ on: allLit }, dropCls(null)]" :aria-current="allLit ? 'true' : undefined" v-bind="dropProps(null)" @click="pick(null)">
+      <!-- (R) All notes is the first row in every view; in the Tree it opens Panels with all your notes (the tree has a
+           Pinned group of its own, so Pinned shows here only outside the Tree) -->
+      <div class="n-boxes">
+        <button class="n-box" :class="[{ on: allLit && !tree }, dropCls(null)]" :aria-current="allLit && !tree ? 'true' : undefined" v-bind="dropProps(null)" @click="allNotesRow">
           <span class="n-bi"><Icon name="inbox" :size="18" /></span><span class="n-bn">All notes</span><span v-if="all.length" class="n-count">{{ all.length }}</span>
         </button>
-        <button v-if="pinnedCount" class="n-box" :class="{ on: pinnedBox && !browsing }" :aria-current="pinnedBox && !browsing ? 'true' : undefined" @click="pick('pinned')">
+        <button v-if="pinnedCount && !tree" class="n-box" :class="{ on: pinnedBox && !browsing }" :aria-current="pinnedBox && !browsing ? 'true' : undefined" @click="pick('pinned')">
           <span class="n-bi"><Icon name="pin" :size="18" /></span><span class="n-bn">Pinned</span><span class="n-count">{{ pinnedCount }}</span>
         </button>
       </div>
-      <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>{{ tree ? "Notes" : "Folders" }}</span>
+      <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>Notes</span>
         <span class="nb-navsec-acts"><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add(null, null)"><Icon name="noteplus" :size="17" /></button></span></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
       <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" @before-leave="pinLeave" :class="{ ramp: treePage.ramping.value }" role="tree" aria-label="Folders and notes">
-        <li v-for="r in treeRows.slice(0, treeShown)" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
+        <li v-for="r in treeRows.slice(0, treeShown)" :key="r.k + r.id" :data-k="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
           <button v-if="r.k === 'p'" class="nb-tpin" role="treeitem" :aria-level="1" :aria-expanded="r.open" :aria-label="`Pinned notes, ${pinnedCount}`" @click="treeToggle('pinned')">
             <span>Pinned</span><span class="nb-tpin-n">{{ pinnedCount }}</span><Icon name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
           </button>
@@ -2383,7 +2482,7 @@ function onKey(e) {
       </TransitionGroup>
       <template v-for="{ f, lvl } in (tree ? [] : navRows)" :key="f.id">
           <div v-if="!lvl && f.id === firstLinked" class="nb-navsec nb-linksec"><span>Linked folders</span></div>
-          <div class="n-src nb-fold" :class="[{ sub: lvl }, rowCls(f.id)]" :style="{ '--lvl': lvl, '--cw': countIn(f.id) && !folderShut(f.id) ? String(countIn(f.id)).length : 0 }" v-bind="{ ...dropProps(f.id, true), ...longPress((e) => folderMenu(e, f)) }" @contextmenu="folderMenu($event, f)">
+          <div class="n-src nb-fold" :data-k="'f' + f.id" :class="[{ sub: lvl }, rowCls(f.id)]" :style="{ '--lvl': lvl, '--cw': countIn(f.id) && !folderShut(f.id) ? String(countIn(f.id)).length : 0 }" v-bind="{ ...dropProps(f.id, true), ...longPress((e) => folderMenu(e, f)) }" @contextmenu="folderMenu($event, f)">
             <button class="n-box" :class="{ on: inFolder === f.id && !browsing }" v-bind="dragProps(f)" :aria-current="inFolder === f.id && !browsing ? 'true' : undefined" @click="pick(f.id)">
               <span class="n-bi" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ f.name }}</span>
               <Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" :aria-label="folderShut(f.id) ? 'Locked' : 'Unlocked'" />
@@ -2395,11 +2494,12 @@ function onKey(e) {
       </template>
       <!-- (R, Round B) Tags: every #tag in the notes, a tag's tags under it; a tag shows its notes (in the tree: under it) -->
       <template v-if="tagTop.length">
-        <div class="nb-navsec nb-tagsec"><span>Tags</span>
-          <span class="nb-navsec-acts"><button class="ib sm nb-tagfold" :class="{ shut: tagsHidden }" :aria-expanded="!tagsHidden" :aria-label="tagsHidden ? 'Show the tags' : 'Hide the tags'" :data-tip="tagsHidden ? 'Show the tags' : 'Hide the tags'" @click="toggleTags"><Icon name="chevron" :size="15" /></button></span></div>
+        <!-- (R) the whole header row opens and closes the section (a click, Enter or Space), not only its arrow -->
+        <div class="nb-navsec nb-tagsec nb-secrow" role="button" tabindex="0" :aria-expanded="!tagsHidden" :aria-label="tagsHidden ? 'Show the tags' : 'Hide the tags'" :data-tip="tagsHidden ? 'Show the tags' : 'Hide the tags'" @click="toggleTags" @keydown.enter.prevent="toggleTags" @keydown.space.prevent="toggleTags"><span>Tags</span>
+          <span class="nb-navsec-acts"><span class="ib sm nb-tagfold" :class="{ shut: tagsHidden }" aria-hidden="true"><Icon name="chevron" :size="15" /></span></span></div>
         <template v-if="!tagsHidden">
           <template v-for="t in tagRows" :key="'tag-' + t.path">
-            <div class="n-src nb-fold nb-tag" :class="{ sub: t.depth }" :style="{ '--lvl': t.depth, '--cw': String(t.count ?? '').length }" v-bind="longPress((e) => tagMenu(e, t))" @contextmenu.prevent="tagMenu($event, t)">
+            <div class="n-src nb-fold nb-tag" :data-k="'tg:' + t.path" :class="{ sub: t.depth }" :style="{ '--lvl': t.depth, '--cw': String(t.count ?? '').length }" v-bind="longPress((e) => tagMenu(e, t))" @contextmenu.prevent="tagMenu($event, t)">
               <button class="n-box" :class="{ on: tagOn(t.path) && !browsing }" :aria-current="tagOn(t.path) && !browsing ? 'true' : undefined" :aria-expanded="tree ? t.open : undefined" @click="tagClick(t)">
                 <span class="n-bi"><Icon name="tag" :size="17" /></span><span class="n-bn" dir="auto" @pointerenter="fullName">{{ t.name }}</span><span class="n-count">{{ t.count }}</span>
                 <Icon v-if="tree" name="chevron" :size="13" class="nb-tchev" :class="{ open: t.open }" />
@@ -2408,7 +2508,7 @@ function onKey(e) {
               <button class="ib n-more" :aria-label="`More for #${t.path}`" aria-haspopup="menu" data-tip="More" @click="tagMenu($event, t, below($event))"><Icon name="more" :size="16" /></button>
             </div>
             <template v-if="tree && t.open">
-              <button v-for="n in tagNotes(t.path)" :key="'tn-' + t.path + n.id" class="nb-tnote nb-tagnote" :style="{ '--lvl': t.depth + 1 }" :class="{ on: n.id === win.nitem }" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)"><Icon name="file" :size="15" /><bdi dir="auto">{{ titleOf(n) }}</bdi></button>
+              <button v-for="n in tagNotes(t.path)" :key="'tn-' + t.path + n.id" :data-k="'tn:' + t.path + '/' + n.id" class="nb-tnote nb-tagnote" :style="{ '--lvl': t.depth + 1 }" :class="{ on: n.id === win.nitem }" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)"><Icon name="file" :size="15" /><bdi dir="auto">{{ titleOf(n) }}</bdi></button>
             </template>
           </template>
         </template>
@@ -2447,9 +2547,13 @@ function onKey(e) {
         </div>
       </div>
       <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadLevel >= 1, tighter: lheadLevel >= 2, tightest: lheadLevel >= 3 }">
-        <button v-if="browse && inFolder && !q.trim()" class="ib sm nb-up" :aria-label="`Up to ${folderName(parentOf(inFolder)) ?? 'the top'}`" :data-tip="`Up to ${folderName(parentOf(inFolder)) ?? 'the top'}`" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="16" class="flip" /></button>
+        <button v-if="browse && inFolder && !q.trim()" class="ib sm nb-up" :aria-label="`Up to ${folderName(parentOf(inFolder)) ?? 'All notes'}`" :data-tip="`Up to ${folderName(parentOf(inFolder)) ?? 'All notes'}`" @click="pick(parentOf(inFolder))"><Icon name="chevron" :size="16" class="flip" /></button>
         <!-- the name and its count: side by side, or (short of room) the count on a line under the name -->
-        <div class="nb-ltt"><h2 class="nb-lname" dir="auto">{{ q.trim() ? "Search" : boxName }}</h2>
+        <div class="nb-ltt"><nav v-if="browse && inFolder && !q.trim()" ref="xPathEl" class="nb-lname nb-lpath" aria-label="Where you are">
+          <button v-if="xPath.root" class="nb-lcrumb" dir="auto" @click="pick(null)">{{ xPath.root.name }}</button>
+          <template v-if="xPath.hidden.length"><Icon v-if="xPath.root" name="chevron" :size="12" class="nb-lsep" /><button class="nb-lcrumb nb-lmore" aria-label="Folders on the way" aria-haspopup="menu" data-tip="Folders on the way" @click="xPathMenu">…</button></template>
+          <template v-for="c in xPath.shown" :key="c.id"><Icon name="chevron" :size="12" class="nb-lsep" /><button v-if="c.id !== inFolder" class="nb-lcrumb" dir="auto" @click="pick(c.id)">{{ c.name }}</button><h2 v-else class="nb-lcrumb cur" dir="auto" aria-current="page">{{ c.name }}</h2></template>
+        </nav><h2 v-else class="nb-lname" dir="auto">{{ q.trim() ? "Search" : boxName }}</h2>
         <span class="nb-count" aria-live="polite">{{ countText }}</span></div>
         <span class="grow" />
         <!-- (R) a folder (or all your notes): a new folder in it, beside the new note -->

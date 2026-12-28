@@ -132,7 +132,8 @@ html.phone .set-wide { height: 100%; max-height: 100%; }
    No system title bar: the app's top bar is the window's. It moves the window when dragged (its buttons, fields and
    tabs don't), and the window buttons sit at its very end, right after the app's own buttons, on every screen. */
 html.frameless { --winbtns-w: 130px; }
-.winbtns { position: fixed; top: 10px; right: 6px; z-index: calc(var(--z-winbar) + 1); display: flex; gap: 2px; height: 36px; -webkit-app-region: no-drag; }
+/* (R) on the top row's middle line, like every other control there (the row is 48px; the buttons 36px) */
+.winbtns { position: fixed; top: calc((var(--toprow-h, 48px) - 36px) / 2); right: 6px; z-index: calc(var(--z-winbar) + 1); display: flex; gap: 2px; height: 36px; -webkit-app-region: no-drag; }
 .winbtns button { all: unset; display: grid; place-items: center; width: 42px; height: 36px; border-radius: var(--r-md); color: var(--tx2); cursor: default;
   transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .winbtns svg { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }

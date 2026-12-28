@@ -329,6 +329,16 @@ export async function trashList() {
   if (notebook.notes.some((n) => n.gone && n.dirty) || notebook.folders.some((f) => f.gone && f.dirty)) await push().catch(() => {});
   return call("notebook/trash");
 }
+// (R) a deleted note's words (Recently deleted's preview); a folder's: what was in it, by name (they stay where they are)
+export async function trashNote(item) {
+  if (noServer()) { const n = notebook.notes.find((x) => x.id === item.id); return { id: item.id, title: n?.title, type: n?.type, enc: 0, body: n?.body ?? "" }; }
+  return call(`notebook/trash/note?id=${encodeURIComponent(item.id)}`);
+}
+export function trashFolderKids(item) {
+  const rec = noServer() ? localTrash().find((x) => x.id === item.id) : { folders: item.folderIds, notes: item.noteIds };
+  return { folders: (rec?.folders ?? []).map((id) => notebook.folders.find((f) => f.id === id)).filter(Boolean).map((f) => ({ id: f.id, name: f.name })),
+    notes: (rec?.notes ?? []).map((id) => notebook.notes.find((n) => n.id === id)).filter(Boolean).map((n) => ({ id: n.id, title: n.title })) };
+}
 export async function restoreTrash(item) {
   if (noServer()) {
     if (item.kind === "folder") {

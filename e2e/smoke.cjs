@@ -92,9 +92,9 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.locator(".n-nav .n-box", { hasText: "All notes" }).click(); await d.waitForTimeout(400);
   // (R) a computer's search drops its results down under the box; the sidebar and the list stay as they are
   const rowsBefore = await d.locator(".n-list .n-item").count();
-  await d.locator(".nb-top-search input").fill("Shopping"); await d.waitForTimeout(300);
-  check("search shows its results under the box and leaves the list", (await d.locator(".nb-sres", { hasText: "Shopping list" }).count()) === 1 && (await d.locator(".n-list .n-item").count()) === rowsBefore);
-  await d.keyboard.press("Escape"); await d.locator(".nb-top-search input").fill(""); await d.waitForTimeout(200);
+  await d.locator(".nb-top-searchbtn").click(); await d.waitForTimeout(250); await d.locator(".nb-spanel input").fill("Shopping"); await d.waitForTimeout(300);
+  check("search shows its results in the search panel and leaves the list", (await d.locator(".nb-sres", { hasText: "Shopping list" }).count()) === 1 && (await d.locator(".n-list .n-item").count()) === rowsBefore);
+  await d.keyboard.press("Escape"); await d.waitForTimeout(250);
   // rows move when one is deleted and when Undo brings it back (they don't snap)
   await d.locator(".n-list .n-item").first().click({ button: "right" });
   const gone = rowMotion(d); await d.locator(".menu-catch [role=menuitem]", { hasText: /^Delete/ }).first().click(); const out1 = await gone;

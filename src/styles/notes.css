@@ -985,7 +985,8 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
    The explorer beside a note, still short of room (tightest): the way up and the sort go (the path above and its ⋮ have them) */
 .nb.desk .nb-lhead-d.tighter .nb-ltt { min-width: min-content; }
 .nb.desk .nb-lhead-d.tighter .nb-lname { min-width: 0; }
-.nb.desk.browse .nb-lhead-d.tightest :is(.nb-up, .nb-sortbtn) { display: none; }
+/* (R) Up and Sort are never hidden: short of room, the count goes */
+.nb.desk.browse .nb-lhead-d.tightest .nb-count { display: none; }
 /* rows drawn in steps (N-4) come in as part of the list, not each with its own entrance */
 .n-items.ramp > *, .nb-tree.ramp > * { transition: none !important; animation: none !important; }
 /* a window just over the narrow size: the search box gives up a little width (it stays centred), so where you are
@@ -995,7 +996,11 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 /* each tile lays out on its own: while its pane is widening, the grid only moves the tiles, not what's inside them */
 .nb-tile-w { contain: layout style; }
 /* rows and tiles off screen aren't laid out (their size is remembered): a pane that's widening only lays out what shows */
-.nb.desk .n-items > li:not(.n-more-row), .nb.desk .nb-tree > li:not(.n-more-row), .nb.desk .nb-tile-w { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+/* (R) not the tree's rows: a row just added was laid out 64px tall for its first frame (the size guessed for a row
+   not drawn yet), so the rows under a folder that opened started from the wrong place and jumped up over it */
+/* (R "grey corners") not the tiles: skipping a tile's drawing also cut its shadow off square at the tile's box, which
+   showed as grey at the bottom corners */
+.nb.desk .n-items > li:not(.n-more-row) { content-visibility: auto; contain-intrinsic-size: auto 64px; }
 
 /* ===== R3: the sidebar is one block (motion-map.md). Tree: one pane (300px). Panels: the folders (240) and their notes
    (300). Explorer: one pane as wide as Panels' two (540). ☰ slides the whole block out to the left and back
@@ -1379,7 +1384,7 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb .n-nav { overflow: hidden; }
 .nb .nb-navscroll { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: inherit; overflow-x: hidden; overflow-y: auto;
   overscroll-behavior: contain; margin-inline: -8px; padding-inline: 8px; scrollbar-gutter: auto; }
-.nb.desk .nb-navscroll { padding-bottom: 8px; }
+.nb.desk .nb-navscroll { padding-bottom: 26px; }
 .nb.desk .nb-navend { position: static; flex: none; }
 .nb.desk:not(.float) > .n-nav > .nb-navscroll > :not(.nb-navsize) { min-width: calc(var(--nb-navw) - 16px); }
 .nb .n-nav.nb-drawer .nb-navscroll { margin-inline: calc(-8px - var(--sl, 0px)) -8px; padding-inline: calc(8px + var(--sl, 0px)) 8px; }
@@ -1770,6 +1775,85 @@ html[data-rad="soft"] .nb .nb-fab2, html[data-rad="sharp"] .nb .nb-fab2 { border
    fading out), so nothing ever shows through it. Explorer's foot the same: its tiles scroll in a box of their own above it. */
 .nb.desk .nb-navend { background: none; }
 .nb.desk > .n-list:has(> .nb-xend) { overflow: hidden; display: flex; flex-direction: column; }
-.nb.desk > .n-list:has(> .nb-xend) > .nb-pullbody { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); scroll-padding-block-end: 28px; }
+.nb.desk > .n-list:has(> .nb-xend) > .nb-pullbody { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+/* the header stays put at the top row's one height (it is never squeezed); only the tiles under it scroll */
+.nb.desk .nb-lhead-d { flex: none; }
+.nb.desk > .n-list:has(> .nb-xend) .nb-tiles { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block-end: 28px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }
 .nb.desk > .n-list > .nb-navend.nb-xend { position: static; flex: none; }
+
+/* (R) while a folder opens or closes in the tree, its own motion (unfold) runs the rows: no other row motion on top */
+.unfolding .nb-tree > li { transition: none !important; }
+/* (R "why does the tabs bar shrink") the note's column, with its tabs, always keeps room (480px at least): a wide list
+   or Explorer gives way to it in a narrower window instead of squeezing the tabs */
+.nb.desk > .n-list { --lw: min(var(--nb-listw), calc(100vw - var(--nb-navw) - 480px)); }
+.nb.desk.browse > .n-list { --lw: min(calc(var(--nb-navw) + var(--nb-listw)), calc(100vw - 480px)); }
+/* (R) a selected or hovered row never touches the top row's line or the foot: the folders' area keeps the rows'
+   own inset above the first and below the last */
+.nb.desk .nb-navscroll { padding-top: 6px; }
+
+/* (R) Explorer's path: each folder on the way is a button; the folder you're in is bold */
+.nb.desk .nb-lpath { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: var(--fw-medium, 500); }
+.nb.desk .nb-lcrumb { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: none; color: var(--tx2); font: inherit; font-size: var(--fs-row); padding: 2px 6px; margin: 0; border-radius: var(--r-sm); cursor: pointer; }
+.nb.desk .nb-lcrumb:first-child { padding-inline-start: 0; }
+@media (hover: hover) { .nb.desk button.nb-lcrumb:hover { color: var(--tx); background: var(--hover); } }
+.nb.desk .nb-lcrumb:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.nb.desk .nb-lcrumb.cur { flex: 0 1 auto; min-width: 0; color: var(--tx); font-weight: var(--fw-bold); cursor: default; }
+.nb.desk .nb-lmore { min-width: 0; flex: none; }
+.nb.desk .nb-lsep { flex: none; color: var(--tx3, var(--tx2)); opacity: .7; }
+/* the path gives way before the buttons do: folders on the way shrink first (down to "…"), the folder you're in stays
+   whole as long as it can, and New folder, New note and Sort always show */
+.nb.desk .nb-lhead-d > .nb-ltt:has(> .nb-lpath) { flex: 0 1 auto; min-width: 0 !important; }
+.nb.desk .nb-lpath > .nb-lcrumb:not(.cur) { flex: none; min-width: 0; }
+.nb.desk .nb-lpath > .nb-lcrumb.cur { flex: 0 1 auto; min-width: 3em; }
+.nb.desk .nb-lhead-d > :is(.nb-up, .nb-lfold, .nb-ladd, .nb-sortbtn, .nb-fmore, .nb-xmore) { flex: none; }
+/* (R) search is a button on the top row, the same as the others; it opens the search panel */
+.nb.desk > .nb-top > .nb-topfind, .nb.desk .nb-top.many > .nb-topfind { width: auto !important; flex: none; }
+.nb-top-searchbtn { color: var(--tx2); }
+.nb-top-searchbtn.on { color: var(--tx); background: var(--hover); }
+html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag; }
+.nb-spanel-catch { position: fixed; inset: 0; z-index: 70; }
+.nb-spanel { position: fixed; top: 64px; left: 50%; width: min(640px, calc(100vw - 48px)); translate: -50% 0; display: grid; gap: 0;
+  max-height: min(70vh, 600px); overflow: hidden; border-radius: var(--r-lg, 14px); padding: 6px; grid-template-rows: auto minmax(0, 1fr); }
+.nb-spanel-in { height: 44px; margin: 0; }
+.nb-spanel-in input { height: 44px; font-size: var(--fs-row); padding-inline-end: 52px; }
+.nb-spanel-in kbd { position: absolute; inset-inline-end: 10px; pointer-events: none; opacity: .75; }
+.nb-spanel .nb-sres { position: static; max-height: none; overflow-y: auto; padding: 4px 0 0; border-top: 1px solid var(--ol); margin-top: 6px; border-radius: 0; }
+.nb-spanel-hint { margin: 0; padding: 12px 12px 8px; color: var(--tx2); font-size: var(--fs-small); }
+.nb-spanel-enter-active .nb-spanel { transition: opacity 150ms var(--ease-out), transform 180ms cubic-bezier(.23,1,.32,1); }
+.nb-spanel-leave-active .nb-spanel { transition: opacity 110ms ease-in, transform 110ms ease-in; }
+.nb-spanel-enter-active, .nb-spanel-leave-active { transition: opacity 180ms; }
+.nb-spanel-enter-from .nb-spanel, .nb-spanel-leave-to .nb-spanel { opacity: 0; transform: scale(.96); }
+@media (prefers-reduced-motion: reduce) { .nb-spanel-enter-from .nb-spanel, .nb-spanel-leave-to .nb-spanel { transform: none; } }
+.nb-spanel { background: color-mix(in srgb, var(--bg) 94%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2);
+  box-shadow: 0 0 0 1px var(--ol), 0 18px 48px -12px color-mix(in srgb, #000 35%, transparent); }
+.nb-spanel-in:has(input:not(:placeholder-shown)) kbd { opacity: 0; }
+.nb-spanel-in:has(input:not(:placeholder-shown)) input { padding-inline-end: 12px; }
+/* (R) a section's header row is one button: a hover all along it, and the pointer */
+.nb .nb-secrow { cursor: pointer; border-radius: var(--r-sm); transition: background-color var(--d-hover, 120ms) ease; user-select: none; }
+@media (hover: hover) { .nb .nb-secrow:hover { background: var(--hover); } .nb .nb-secrow:hover .nb-tagfold { color: var(--tx); } }
+.nb .nb-secrow:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+.nb .nb-secrow .nb-tagfold { pointer-events: none; display: inline-grid; place-items: center; }
+/* (R "this header should be sticky") the list's header stays put in every view: what's under it (rows, tiles, an empty
+   or loading page) scrolls in its own area below it, whose last line fades out; the header has no ground of its own and
+   nothing passes under it */
+.nb.desk > .n-list { overflow: hidden; display: flex; flex-direction: column; }
+.nb.desk > .n-list > .nb-pullbody { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.nb.desk > .n-list > .nb-pullbody > :is(.n-items, .n-empty, .n-wait, .nb-tiles) { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.nb.desk > .n-list > .nb-pullbody > .n-items { align-content: start; padding-bottom: 28px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }
+.nb.desk > .n-list > .nb-pullbody > :is(.nb-navtop, .n-lhead, .nb-sealed) { flex: none; }
+/* (the sidebar's panes move by "left" while it slides) */
+.nb.desk > :is(.n-nav, .n-list) { position: relative; }
+/* (R) Files opens in the note's column in every view (in Explorer it covered the sidebar): it takes the note's own
+   place on the page, under the top row, beside whatever sidebar and list are showing */
+.nb.desk > .set-catch:has(> .fb) { position: relative; z-index: 6; grid-area: 2 / 4 / 4 / 5; inset: auto !important; translate: none !important; margin: 0 !important; min-width: 0; min-height: 0; overflow: hidden; }
+.nb.desk.split > .set-catch:has(> .fb) { grid-area: 2 / 4 / 4 / -1; }
+/* (R) the Outline's place doesn't hang on whether the note has one: leaving (the next tab has no headings) it fades
+   from exactly where it stands instead of jumping to the left edge first */
+.nb.desk .n-read .nb-outline { inset-inline-start: max(8px, (100% - 776px - 232px) / 2 + 8px); }
+/* (R) the sidebar's rows sit as close to its edges in the Tree as in Panels (8px), and every row button's icon is in
+   the exact middle of its square */
+.nb.desk .nb-tree { padding-inline: 0; }
+.nb .nb-trow .nb-tacts .ib, .nb .nb-trow .n-more, .nb .n-src .n-more, .nb .n-src .nb-twist, .nb .n-src .nb-tadd { display: grid !important; place-items: center !important; padding: 0 !important; width: 28px !important; min-width: 28px !important; height: 28px !important; grid-template: 100% / 100% !important; justify-content: stretch !important; align-content: stretch !important; }
+.nb .nb-trow .nb-tacts .ib > svg, .nb .nb-trow .n-more > svg, .nb .n-src .n-more > svg, .nb .n-src .nb-twist > svg { margin: 0 !important; grid-area: 1 / 1; }
