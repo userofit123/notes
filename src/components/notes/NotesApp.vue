@@ -97,6 +97,11 @@ const sideHidden = ref(localStorage.getItem(SIDE) === "hidden");
 // along one shared timing, so together they move as one block.)
 let animTimer = null, sliding = [];
 const gliding = ref(false);
+// (R) while the panes slide, sizes read from the page (the note's width, the list header's, the tab row's) wait until the
+// slide ends: each change redrew the whole notes screen under the moving panes, on every frame, which stalled the slide
+const afterGlide = new Map();
+const glideSet = (r, v) => { if (gliding.value) afterGlide.set(r, v); else r.value = v; };
+watch(gliding, (g) => { if (g) return; for (const [r, v] of afterGlide) typeof r === "function" ? r() : (r.value = v); afterGlide.clear(); });
 const PANE_MS = 220, PANE_EASE = "cubic-bezier(.4, 0, .2, 1)";
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.motion === "off";
 const sidePanes = () => [...(root.value?.querySelectorAll(":scope > :is(.n-nav, .n-list)") ?? [])].filter((el) => !el.classList.contains("gone") && !el.classList.contains("nb-drawer") && el.getBoundingClientRect().width > 0);
@@ -208,7 +213,11 @@ function flipSide() {
   sideHidden.value = !sideHidden.value; localStorage.setItem(SIDE, sideHidden.value ? "hidden" : "shown");
 }
 // the folders aren't beside the notes (a phone, a narrower window, or hidden): a folder's subfolders show above its notes
-const slim = computed(() => desk.value && (float.value || sideHidden.value));
+// (the list's own layout for a hidden sidebar changes once the slide that shows the sidebar has ended, not as it starts:
+// changing it then redraws the list under the moving panes and stalls the slide)
+const slimSide = ref(sideHidden.value);
+watch(sideHidden, (h) => { if (h) slimSide.value = true; else setTimeout(() => { if (!sideHidden.value) slimSide.value = false; }, PANE_MS + 80); });
+const slim = computed(() => desk.value && (float.value || slimSide.value));
 // The view, this device's own: the folders down the side ("panel"), or folders and notes as tiles, one folder at a time
 // ("browse", like a file browser), with the path to it along the top.
 const VIEW = "notes:view";
@@ -1633,7 +1642,7 @@ const heads = computed(() => {
 });
 const readEl = ref(null), readW = ref(0);
 let readRo = null;
-watch(readEl, (el) => { readRo?.disconnect(); if (!el) return; readRo = new ResizeObserver(([x]) => (readW.value = x.contentRect.width)); readRo.observe(el); });
+watch(readEl, (el) => { readRo?.disconnect(); if (!el) return; readRo = new ResizeObserver(([x]) => glideSet(readW, x.contentRect.width)); readRo.observe(el); });
 onUnmounted(() => readRo?.disconnect());
 // the column needs room beside the note (the note keeps 440px or more); a narrower note opens the outline as a list
 // from its button, as a phone does
@@ -1853,7 +1862,7 @@ function tabList(e) { openMenu(e, tabs.value.map((t) => ({ label: titleOf(noteBy
 watch(() => [tabs.value.length, win.nitem, desk.value], () => nextTick(() => {
   tabsFit(); clearTimeout(tabsFitT); tabsFitT = setTimeout(() => { tabsFit(); document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }); }, 320);
   const t = document.querySelector(".nb-top .nb-tabs"); if (!t) return;
-  if (!tabsRo) { tabsRo = new ResizeObserver(tabsFit); }
+  if (!tabsRo) { tabsRo = new ResizeObserver(() => (gliding.value ? afterGlide.set(tabsFit, null) : tabsFit())); }
   tabsRo.disconnect(); tabsRo.observe(t.parentElement ?? t);
   t.querySelector(".nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }), { immediate: true });
@@ -1889,7 +1898,7 @@ watch([hereShown, hereW, hereTopIcon, hereNoEdit], () => {
 watch(hereEl, (el) => {
   hereRo?.disconnect();
   if (!el) return;
-  hereRo = new ResizeObserver(([e]) => { hereW.value = Math.round(e.contentRect.width); });
+  hereRo = new ResizeObserver(([e]) => { glideSet(hereW, Math.round(e.contentRect.width)); });
   hereRo.observe(desk.value && el.parentElement ? el.parentElement : el); // the bar's room, which "Edited" leaving doesn't change
 });
 onUnmounted(() => hereRo?.disconnect());
@@ -1962,7 +1971,9 @@ const treeRows = computed(() => {
   if (firstLinked.value) { out.push({ k: "h", id: "linked", lvl: 0 }); for (const f of tops.value) if (f.link) walk(f, 0); }
   return out;
 });
-const treePage = paged(() => [view.value, sideHidden.value]);
+// (R) not again when the sidebar shows: starting the tree over took its rows out and put them back, each one measured
+// with the list's row motion, which held the page up to 0.4s just as the sidebar began to slide (it then jumped)
+const treePage = paged(() => [view.value]);
 const treeShown = treePage.shown, treeMore = treePage.more;
 async function treePick(f) {
   const was = inFolder.value === f.id;
@@ -2118,7 +2129,7 @@ watch([lheadLevel, lheadW, () => boxName.value, () => countText.value, () => vie
   const over = el.scrollWidth > el.clientWidth + 1 || isCut(el.querySelector(".nb-lname"));
   if (over && lheadLevel.value < (browse.value ? 3 : 2)) lheadLevel.value++;
 }, { flush: "post" });
-watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(([e]) => { lheadW.value = Math.round(e.contentRect.width); }); lheadRo.observe(el); } });
+watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(([e]) => { glideSet(lheadW, Math.round(e.contentRect.width)); }); lheadRo.observe(el); } });
 onUnmounted(() => lheadRo?.disconnect());
 // (R) Explorer: where you are, as a path to click (All notes › … › Parent › Folder); a long path folds its middle
 // into "…" with a menu. Alt+Left, Alt+Up, Backspace and the mouse's Back button go up one level, and a folder you
