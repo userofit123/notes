@@ -119,6 +119,10 @@ html.phone .s-back { height: 44px; }
    dragged, and the window buttons sit over the end of the last pane's bar, which keeps room for them. */
 html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar, .nb-top) { -webkit-app-region: drag; user-select: none; }
 html.frameless .nb :is(.n-navhead, .n-lhead, .n-rbar, .nb-top) :is(button, input, label, a, [role=group], [role=tablist]) { -webkit-app-region: no-drag; }
+/* (R) every control that sits over the bar that moves the window is a control, never part of the drag: the sidebar
+   button and the view switch lie over the top bar (siblings of it, not in it), and once the sidebar was closed the bar
+   reached under them, so a click on them moved the window and nothing else */
+html.frameless .nb :is(button, input, select, textarea, a, label, [role=button], [role=tab], [role=radio], [role=group], [role=tablist], .nb-viewbar, .nb-top-side) { -webkit-app-region: no-drag; }
 html.frameless .nb.desk :is(.n-lhead, .n-rbar) { -webkit-app-region: no-drag; } /* on a computer only the top bar moves the window */
 html.frameless .nb.solo .n-rbar, html.frameless .nb.stack :is(.n-navhead, .n-lhead, .n-rbar) { padding-inline-end: calc(var(--winbtns-w) + 8px); }
 html.frameless .nb.stack .n-lhead { padding-top: 18px; }
@@ -886,7 +890,7 @@ html[data-rad=soft] .nb-top .nb-newbtn, html[data-rad=sharp] .nb-top .nb-newbtn 
 /* the explorer's own row: the view switch first, then a way up */
 .nb.desk .nb-lhead-d .nb-viewseg-x { flex: none; margin-inline-end: 6px; }
 .nb.desk .nb-lhead-d .nb-viewseg-x button { width: 32px; height: 28px; }
-.nb.desk .nb-lhead-d .nb-up, .nb.desk .nb-lhead-d .nb-ladd { flex: none; color: var(--tx2); }
+.nb.desk .nb-lhead-d .nb-up, .nb.desk .nb-lhead-d .nb-ladd, .nb.desk .nb-lhead-d .nb-lfold { flex: none; color: var(--tx2); }
 /* a folder held over a row: into it (filled), or a line where it goes, set in to its level */
 .nb.desk .n-src.nb-fold.drop > .n-box { background: color-mix(in srgb, var(--acc) 18%, transparent) !important; box-shadow: inset 0 0 0 2px var(--acc); }
 .nb.desk :is(.n-src.nb-fold, .nb-trow, .nb-navsec) { position: relative; }
@@ -1746,3 +1750,18 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
 .nb.desk .nb-top .nb-tab.on .nb-tab-b > bdi { font-weight: inherit; }
 /* the sidebar's ground settles from near-solid (moving) to frosted (still) in a short fade, not a jump */
 .nb.stack .n-nav.nb-drawer:not(.moving):not(.frosting):not(.dragging) { transition: background-color 180ms var(--ease-out); }
+
+/* (R) the hole in the top bar's drag area over the sidebar button (only there once the sidebar is closed) */
+.nb-top-hole { display: none; }
+html.frameless .nb.desk.side-off .nb-top-hole { display: block; position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 56px; -webkit-app-region: no-drag; pointer-events: none; }
+
+/* (R) the phone's New folder, beside New note: a smaller, quieter round button, centred on the same line */
+.nb .nb-fab2 { position: fixed; z-index: 30; inset-inline-end: calc(var(--sr, 0px) + 18px + 52px + 12px); bottom: calc(var(--sb, 0px) + 24px);
+  display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 999px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  background: color-mix(in srgb, var(--acc) 14%, var(--bg)); color: var(--acc);
+  box-shadow: 0 3px 10px -4px color-mix(in srgb, #000 26%, transparent), 0 0 0 1px color-mix(in srgb, var(--acc) 18%, transparent);
+  transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out), translate var(--dur-3) var(--ease-drawer); }
+.nb .nb-fab2:active { transform: scale(.94); }
+.nb.stack .nb-fab2.away { transform: translateY(calc(100% + 36px + var(--sb, 0px))); pointer-events: none; }
+.nb.stack:has(> .upd.bar) .nb-fab2 { translate: 0 calc(-1 * (var(--upd-bar-h, 56px) + 4px)); }
+html[data-rad="soft"] .nb .nb-fab2, html[data-rad="sharp"] .nb .nb-fab2 { border-radius: var(--r-ctl); }

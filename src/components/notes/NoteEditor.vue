@@ -147,7 +147,7 @@ const folderName = (id) => (id ? notebook.folders.find((f) => f.id === id)?.name
 function linkItems(query) {
   const q = String(query ?? "").trim();
   const list = linkChoices(notebook.notes, q, props.id, nameOf).map((n) => ({ k: n.id, id: n.id, name: nameOf(n), label: nameOf(n), sub: folderName(n.folder), icon: "file" }));
-  if (q && !list.some((x) => x.name.toLowerCase() === q.toLowerCase())) list.push({ k: "new", name: q, label: `New note “${q}”`, icon: "plus", make: () => { const id = newNote({ folder: noteById(props.id)?.folder ?? null }); editNote(id, { title: q }); return id; } });
+  if (q && !list.some((x) => x.name.toLowerCase() === q.toLowerCase())) list.push({ k: "new", name: q, label: `New note “${q}”`, icon: "noteplus", make: () => { const id = newNote({ folder: noteById(props.id)?.folder ?? null }); editNote(id, { title: q }); return id; } });
   return list;
 }
 function linkRender() { return listRender(linkPick); }

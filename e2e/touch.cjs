@@ -556,6 +556,42 @@ async function seed() {
   for (const w of [1024, 1280, 1440, 1920]) {
     const { c, p } = await ctx({ viewport: { width: w, height: 860 } });
     check(`${w}: the top bar's buttons are clear`, !(await buttons(p, ".nb-top", 0)).length, await buttons(p, ".nb-top", 0));
+    // (R) in the desktop app the top bar moves the window: every button over it must take a click, with the sidebar open
+    // and closed and tabs open. Its drag area is worked out as the app does it (the elements marked drag or no-drag, in
+    // page order, each one over those before it), with the page set up as the desktop app's (html.frameless).
+    {
+      const tabOpen = async (name) => { await p.locator(".n-list .n-item", { hasText: name }).first().click({ modifiers: ["Control"], timeout: 3000 }).catch(() => {}); await sleep(300); };
+      for (const name of ["Note 1", "Note 2", "Note 3"]) await tabOpen(name);
+      const dead = () => p.evaluate(() => {
+        document.documentElement.classList.add("frameless");
+        const reg = (e) => getComputedStyle(e).webkitAppRegion || getComputedStyle(e).appRegion;
+        const live = [...document.querySelectorAll("body *")].filter((e) => (reg(e) === "drag" || reg(e) === "no-drag") && e.getClientRects().length);
+        const at = (e, x, y) => [...e.getClientRects()].some((b) => x >= b.left && x < b.right && y >= b.top && y < b.bottom);
+        const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        // (as the desktop app was seen to do it, with real clicks) a drag area over a button is cut away there only by a
+        // no-drag part that comes after it in the page and either holds the button or lies inside that drag area: the
+        // button's own no-drag, before the area, isn't enough
+        const dragAt = (x, y, btn) => live.filter((d) => reg(d) === "drag" && at(d, x, y))
+          .some((d) => !live.some((n) => reg(n) === "no-drag" && after(d, n) && at(n, x, y) && (n.contains(btn) || d.contains(n))));
+        const top = document.querySelector(".nb-top")?.getBoundingClientRect().bottom ?? 48;
+        const out = [];
+        for (const b of document.querySelectorAll("button, input, [role=tab], [role=radio], a[href]")) {
+          const r = b.getBoundingClientRect();
+          if (!r.width || !r.height || r.top >= top || getComputedStyle(b).visibility === "hidden") continue;
+          const x = r.left + r.width / 2, y = r.top + r.height / 2;
+          if (document.elementFromPoint(x, y)?.closest("button, input, [role=tab], [role=radio], a") !== b) continue;
+          if (dragAt(x, y, b)) out.push((b.getAttribute("aria-label") || b.textContent || b.className).trim().slice(0, 30));
+        }
+        document.documentElement.classList.remove("frameless");
+        return out;
+      });
+      const open = await dead();
+      await p.locator(".nb-top-side").click({ timeout: 3000 }).catch(() => {}); await sleep(700);
+      const sideOff = await p.evaluate(() => document.querySelector(".nb").classList.contains("side-off"));
+      const closed = await dead();
+      await p.locator(".nb-top-side").click({ timeout: 3000 }).catch(() => {}); await sleep(700);
+      check(`${w}: in the desktop app every button over the top bar takes a click (sidebar open and closed, tabs open)`, sideOff && !open.length && !closed.length, { sideOff, open, closed });
+    }
     // the path in the top bar: every step that fits, always the note's own folder
     await p.locator(".n-list .n-item", { hasText: "Note 4" }).first().click({ timeout: 3000 }).catch(() => {}); await sleep(600);
     const path = await p.evaluate(() => { const h = document.querySelector(".nb-here"); return { text: h.innerText.replace(/\n/g, " › "), folded: !!h.querySelector(".nb-here-more") }; });

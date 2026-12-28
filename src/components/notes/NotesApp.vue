@@ -797,7 +797,7 @@ const pickMenu = (e) => openMenu(e, [
   { label: "All notes", icon: inFolder.value ? "inbox" : "check", run: () => pick(null) },
   ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: inFolder.value === f.id ? "check" : "folder", run: () => pick(f.id) })),
   "-",
-  { label: "New folder…", icon: "plus", run: () => newFolder(null) },
+  { label: "New folder…", icon: "folderplus", run: () => newFolder(null) },
   ...(inFolder.value ? [{ label: "This folder's settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
     { label: "Rename this folder…", icon: "edit", run: () => renameFolder(folderOf(inFolder.value)) },
     { label: "Delete this folder…", icon: "trash", danger: true, run: () => removeFolder(folderOf(inFolder.value)) }] : []),
@@ -1227,7 +1227,7 @@ const topMenu = (e) => openMenu(e, [
 // and next to it the other kind is named: "New Markdown note" (or "New rich note" where Markdown is the default)
 const kindIn = (folder) => effective("type", { folder: folder ?? null, folders: notebook.folders, account: notebook.settings }).value;
 const otherKind = (folder) => (kindIn(folder) === "plain" ? { type: "rich", label: "New rich note", icon: "bold" } : { type: "plain", label: "New Markdown note", icon: "code" });
-const newItems = (folder, here = "") => { const o = otherKind(folder); return [{ label: `New note${here}`, icon: "plus", run: () => add(null, folder) }, { label: `${o.label}${here}`, icon: o.icon, run: () => add(o.type, folder) }]; };
+const newItems = (folder, here = "") => { const o = otherKind(folder); return [{ label: `New note${here}`, icon: "noteplus", run: () => add(null, folder) }, { label: `${o.label}${here}`, icon: o.icon, run: () => add(o.type, folder) }]; };
 const kinds = (e) => openMenu(e, [
   ...newItems(inFolder.value),
   { label: "From a template", icon: "template", items: templateItems() },
@@ -1270,7 +1270,7 @@ const palFolders = computed(() => folders.value.filter((f) => !f.gone).map((f) =
 const palCommands = computed(() => {
   const n = note.value, here = !!n && !shut(n);
   return [
-    { id: "new", label: "New note", icon: "plus", keys: "N", run: () => add() },
+    { id: "new", label: "New note", icon: "noteplus", keys: "N", run: () => add() },
     { id: "new-md", label: "New Markdown note", icon: "code", run: () => add("plain") },
     { id: "new-rich", label: "New rich note", icon: "bold", run: () => add("rich") },
     { id: "new-folder", label: "New folder", icon: "folderplus", run: () => newFolder() },
@@ -1391,7 +1391,7 @@ function mdLinkLook() {
   const q = mdLinkQuery(a.value, a.selectionStart); if (!q) { mdLink.value = null; return; }
   const items = linkChoices(notebook.notes, q.query, n.id, nameOf).map((x) => ({ k: x.id, id: x.id, name: nameOf(x), label: nameOf(x), sub: folderOf(x.folder)?.name ?? "", icon: "file" }));
   const words = q.query.trim();
-  if (words && !items.some((x) => x.name.toLowerCase() === words.toLowerCase())) items.push({ k: "new", name: words, label: `New note “${words}”`, icon: "plus", make: true });
+  if (words && !items.some((x) => x.name.toLowerCase() === words.toLowerCase())) items.push({ k: "new", name: words, label: `New note “${words}”`, icon: "noteplus", make: true });
   const r = caretRect(a, q.from), vv = window.visualViewport, visBottom = (vv ? vv.height + vv.offsetTop : innerHeight) - 6;
   const topEdge = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--st")) || 0) + 62;
   const below = visBottom - (r.bottom + 6), above = r.top - 6 - topEdge, up = below < 220 && above > below;
@@ -1539,7 +1539,7 @@ const noteItems = (n, inBar) => groups(
   { label: "Move to", icon: "folder", items: [
     { label: "No folder", icon: n.folder && folderName(n.folder) ? "blank" : "check", run: () => move(n, null) },
     ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: n.folder === f.id ? "check" : "blank", run: () => move(n, f.id) })),
-    { label: "New folder…", icon: "plus", run: async () => { const id = await addFolder(); if (id) move(n, id); } },
+    { label: "New folder…", icon: "folderplus", run: async () => { const id = await addFolder(); if (id) move(n, id); } },
   ] },
   ]],
   ["Keep", [
@@ -2118,7 +2118,7 @@ const refreshing = computed(() => pull.value.held);
 const appItems = () => {
   const here = inFolder.value && folderOf(inFolder.value);
   return groups(
-    [null, [{ label: here ? `New note in “${here.name}”` : "New note", icon: "plus", run: () => add() },
+    [null, [{ label: here ? `New note in “${here.name}”` : "New note", icon: "noteplus", run: () => add() },
       { label: here ? `${otherKind(inFolder.value).label} in “${here.name}”` : otherKind(inFolder.value).label, icon: otherKind(inFolder.value).icon, run: () => add(otherKind(inFolder.value).type) },
       (!inFolder.value || canHold(inFolder.value)) && { label: here ? `New folder in “${here.name}”` : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
       { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() }]],
@@ -2272,6 +2272,9 @@ function onKey(e) {
     <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="shows(0)" :data-tip="`Sidebar · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
     <header v-if="desk" class="nb-top" :class="{ many: tabs.length >= 3 }">
+      <!-- (R) a hole in the window's drag area where the sidebar button lies over this bar: the window's drag regions are
+           read in page order, so a control that comes before this bar can't take a click from it; this comes after -->
+      <span class="nb-top-hole" aria-hidden="true" />
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
       <div class="nb-tabwrap">
       <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
@@ -2283,7 +2286,7 @@ function onKey(e) {
         </div>
       </TransitionGroup></Transition>
         <!-- (review) + and ▾ sit outside the strip that scrolls, so they stay in view however many tabs there are -->
-        <button v-if="tabs.length && desk && !solo" class="ib nb-tab-new" aria-label="New note in a new tab" :data-tip="`New note in a new tab · ${MOD}+T`" @click="newTabNote"><Icon name="plus" :size="15" /></button>
+        <button v-if="tabs.length && desk && !solo" class="ib nb-tab-new" aria-label="New note in a new tab" :data-tip="`New note in a new tab · ${MOD}+T`" @click="newTabNote"><Icon name="noteplus" :size="15" /></button>
         <button v-if="tabsOver" class="ib nb-tab-list" :aria-label="`All open notes (${tabs.length})`" data-tip="All open notes" aria-haspopup="menu" @click="tabList"><Icon name="chevron" :size="15" class="nb-down" /></button>
       </div>
       <div class="nb-topfind" @focusout="dqOut">
@@ -2308,7 +2311,7 @@ function onKey(e) {
       <div class="nb-top-acts">
         <button class="ib" :class="{ spin: refreshing }" aria-label="Refresh, and look for a newer Notes" data-tip="Refresh" @click="holdPull"><Icon name="refresh" :size="18" /></button>
         <div class="nb-newbtn">
-          <button class="btn filled sm" aria-label="New note" data-tip="New note · N" @click="add()"><Icon name="plus" :size="16" />New note</button>
+          <button class="btn filled sm" aria-label="New note" data-tip="New note · N" @click="add()"><Icon name="noteplus" :size="16" />New note</button>
           <button class="btn filled sm nb-newmore" aria-label="More things to make" data-tip="Markdown note, folder or files" aria-haspopup="menu" @click="kinds"><Icon name="chevron" :size="15" class="nb-down" /></button>
         </div>
       </div>
@@ -2350,7 +2353,7 @@ function onKey(e) {
         </button>
       </div>
       <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>{{ tree ? "Notes" : "Folders" }}</span>
-        <span class="nb-navsec-acts"><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add(null, null)"><Icon name="plus" :size="17" /></button><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></span></div>
+        <span class="nb-navsec-acts"><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add(null, null)"><Icon name="noteplus" :size="17" /></button><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button></span></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
       <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" class="nb-tree" @before-leave="pinLeave" :class="{ ramp: treePage.ramping.value }" role="tree" aria-label="Folders and notes">
         <li v-for="r in treeRows.slice(0, treeShown)" :key="r.k + r.id" role="none" :style="{ '--lvl': r.lvl }">
@@ -2366,7 +2369,7 @@ function onKey(e) {
               <span v-if="countIn(r.f.id) && !folderShut(r.f.id)" class="n-count">{{ countIn(r.f.id) }}</span>
               <Icon v-if="subsOf(r.f.id).length || countIn(r.f.id)" name="chevron" :size="13" class="nb-tchev" :class="{ open: r.open }" />
             </button>
-            <span class="nb-tacts"><button class="ib nb-tadd" :aria-label="`New note in ${r.f.name}`" data-tip="New note here" @click="add(null, r.f.id)"><Icon name="plus" :size="15" /></button><button class="ib n-more" :aria-label="`More for ${r.f.name}`" aria-haspopup="menu" @click="folderMenu($event, r.f, below($event))"><Icon name="more" :size="15" /></button></span>
+            <span class="nb-tacts"><button class="ib nb-tadd" :aria-label="`New note in ${r.f.name}`" data-tip="New note here" @click="add(null, r.f.id)"><Icon name="noteplus" :size="15" /></button><button class="ib n-more" :aria-label="`More for ${r.f.name}`" aria-haspopup="menu" @click="folderMenu($event, r.f, below($event))"><Icon name="more" :size="15" /></button></span>
           </div>
           <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @contextmenu="noteMenu($event, r.n)">
             <Icon :name="shut(r.n) ? 'lock' : 'file'" :size="15" /><bdi dir="auto">{{ titleOf(r.n) }}</bdi><Icon v-if="r.n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="r.n.type === 'plain'" class="nb-mark-t">MD</span></button>
@@ -2444,7 +2447,9 @@ function onKey(e) {
         <div class="nb-ltt"><h2 class="nb-lname" dir="auto">{{ q.trim() ? "Search" : boxName }}</h2>
         <span class="nb-count" aria-live="polite">{{ countText }}</span></div>
         <span class="grow" />
-        <button v-if="!q.trim()" class="ib sm nb-ladd" :aria-label="inFolder ? `New note in ${boxName}` : 'New note'" :data-tip="`New note · N`" @click="add()"><Icon name="plus" :size="17" /></button>
+        <!-- (R) a folder (or all your notes): a new folder in it, beside the new note -->
+        <button v-if="!q.trim() && !pinnedBox && !tagBox && (inFolder ? canHold(inFolder) : true)" class="ib sm nb-lfold" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" :data-tip="inFolder ? 'New folder inside' : 'New folder'" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="17" /></button>
+        <button v-if="!q.trim()" class="ib sm nb-ladd" :aria-label="inFolder ? `New note in ${boxName}` : 'New note'" :data-tip="`New note · N`" @click="add()"><Icon name="noteplus" :size="17" /></button>
         <button v-if="browse && !q.trim() && (!inFolder || canHold(inFolder))" class="ib sm" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" data-tip="New folder" @click="newFolder()"><Icon name="folderplus" :size="17" /></button>
         <button v-if="!q.trim() && !pinnedBox" class="nb-sortbtn" aria-haspopup="menu" :aria-label="`Sort: ${sortLabel[sortBy] ?? 'Last edited'}`" :data-tip="'Sort'" @click="sortMenu"><Icon name="sort" :size="14" /><span class="nb-sortlbl">{{ sortLabel[sortBy] ?? "Last edited" }}</span><Icon name="chevron" :size="13" class="nb-down" /></button>
         <button v-if="inFolder && !q.trim()" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="This folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
@@ -2468,7 +2473,7 @@ function onKey(e) {
           <button v-if="stack" class="ib nb-listmore" :class="{ on: searching }" aria-label="Search notes" :aria-expanded="searching" @click="toggleSearch"><Icon name="search" :size="20" /></button>
           <button v-if="stack" class="ib nb-listmore" :aria-label="`View, sort and more for ${boxName}`" aria-haspopup="menu" @click="listMenu"><Icon name="more" :size="20" /></button>
           <div v-else class="n-ltools nb-new">
-            <button class="btn tonal sm" data-tip="New note · N" @click="add()"><Icon name="plus" :size="16" />New note</button>
+            <button class="btn tonal sm" data-tip="New note · N" @click="add()"><Icon name="noteplus" :size="16" />New note</button>
             <button class="ib sm" aria-label="More things to make" data-tip="Rich or Markdown note, or a folder" aria-haspopup="menu" @click="kinds"><Icon name="chevron" :size="16" class="nb-down" /></button>
             <button v-if="browse || slim || stack" class="ib sm" :aria-label="browse ? 'Show folders down the side' : 'Show as tiles, like a file browser'" :data-tip="browse ? 'Side view' : 'Browser view'" @click="switchView(browse ? 'panel' : 'browse')"><Icon :name="browse ? 'list' : 'grid'" :size="18" /></button>
             <button v-if="slim || browse" class="ib sm" aria-label="Settings" data-tip="Settings · Ctrl+," @click="emit('settings')"><Icon name="settings" :size="18" /></button>
@@ -2532,7 +2537,7 @@ function onKey(e) {
         <li v-if="noteRowsAll.length > noteRows.length" key="more" ref="moreEl" class="n-more-row" aria-hidden="true"></li>
       </component>
       <div v-else class="n-empty"><Icon :name="q ? 'search' : 'file'" :size="28" /><p v-if="q">No notes with “{{ q.trim() }}”.</p><p v-else>{{ inFolder ? "This folder is empty." : browse ? "No notes here yet." : "No notes yet." }}</p>
-        <div v-if="!q" class="n-empty-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button v-if="!inFolder || canHold(inFolder)" class="btn ghost sm" @click="newFolder(inFolder || null)"><Icon name="folder" :size="16" />{{ inFolder ? "New folder inside" : "New folder" }}</button></div></div>
+        <div v-if="!q" class="n-empty-go"><button class="btn tonal sm" @click="add()"><Icon name="noteplus" :size="16" />New note</button><button v-if="!inFolder || canHold(inFolder)" class="btn ghost sm" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="16" />{{ inFolder ? "New folder inside" : "New folder" }}</button></div></div>
       </div>
       <div v-if="browse && !stack" class="nb-navend nb-xend">
         <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
@@ -2546,7 +2551,9 @@ function onKey(e) {
         <button class="ib" aria-label="Move to a folder" @click="selMove"><Icon name="folder" :size="20" /></button>
         <button class="ib" aria-label="Delete" @click="selDelete"><Icon name="trash" :size="20" /></button>
       </div></Transition>
-      <button v-if="stack && !solo && !pinnedBox && !tagBox && !selecting" class="nb-fab" :class="{ away: fabAway }" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="plus" :size="24" /></button>
+      <!-- (R) a phone, in a folder or all your notes: New folder beside New note, smaller, so New note stays the main one -->
+      <button v-if="stack && !solo && !pinnedBox && !tagBox && !selecting && !q.trim() && (inFolder ? canHold(inFolder) : true)" class="nb-fab2" :class="{ away: fabAway }" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="21" /></button>
+      <button v-if="stack && !solo && !pinnedBox && !tagBox && !selecting" class="nb-fab" :class="{ away: fabAway }" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="noteplus" :size="24" /></button>
     </section>
     </Transition>
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
@@ -2638,7 +2645,7 @@ function onKey(e) {
           <Icon name="edit" :size="26" class="nb-hello-ic" />
           <p class="nb-hello-t">No note open</p>
           <p class="nb-hello-s">Pick one from the list, or start a new one.</p>
-          <div class="nb-hello-go"><button class="btn tonal sm" @click="add()"><Icon name="plus" :size="16" />New note</button><button class="btn ghost sm" @click="add('plain')"><Icon name="code" :size="16" />Markdown note</button></div>
+          <div class="nb-hello-go"><button class="btn tonal sm" @click="add()"><Icon name="noteplus" :size="16" />New note</button><button class="btn ghost sm" @click="add('plain')"><Icon name="code" :size="16" />Markdown note</button></div>
           <p class="nb-hello-k"><kbd>N</kbd> new note <span aria-hidden="true">·</span> <kbd>{{ MOD }} K</kbd> search <span aria-hidden="true">·</span> <kbd>{{ MOD }} \</kbd> folders</p>
           <div v-if="lately.length && width >= 1100" class="nb-lately">
             <p>Lately</p>

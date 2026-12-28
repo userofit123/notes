@@ -103,6 +103,7 @@ const P = {
   windows: "M9 9h12v11H9zM9 12.5h12M6 17V6h12M3 14V3h12", // stacked windows: the open-apps overview
   more: "M12 6h.01M12 12h.01M12 18h.01",
   bookmark: "M6 4h12v17l-6-4-6 4z",
+  noteplus: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 11.5v6M9 14.5h6", // (R) a new note: a page with a plus (a bare + could be a note or a folder)
   file: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5",
   folder: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
   inbox: "M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5a3 3 0 0 0 6 0h5",
