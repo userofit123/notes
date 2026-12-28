@@ -73,7 +73,8 @@ jobs:
         include:
           - { os: ubuntu-24.04, target: linux }
           - { os: windows-latest, target: win }
-          - { os: macos-latest, target: mac }
+          # (macos-latest, the arm64 machines, were often all busy: a job waited and was cancelled)
+          - { os: macos-14, target: mac }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
