@@ -182,7 +182,12 @@ html.phone .set .set-push-enter-from { transform: translateX(100%); }
 html.phone .set .set-push-leave-to { transform: translateX(-25%); opacity: .4; }
 html.phone .set .set-pop-enter-from { transform: translateX(-25%); opacity: .4; }
 html.phone .set .set-pop-leave-to { transform: translateX(100%); }
-html.phone .set .set-push-enter-active, html.phone .set .set-pop-leave-active { z-index: 1; background: var(--pop, var(--bg)); }
+/* (R "during transition it has a different background colour") the page that moves over the other is solid, in the
+   sheet's own ground (the page colour), from its first frame to its last: the menus' see-through material it had let
+   the page under it show through, in a lighter colour than the sheet's, until it stopped */
+html.phone .set .set-push-enter-active, html.phone .set .set-pop-leave-active { z-index: 1; background: var(--bg); }
+/* and the phone's Settings sheet is that same solid ground at rest, so a page looks the same moving and stopped */
+html.phone .set.set-wide.glass-pop { background: var(--bg); }
 @media (prefers-reduced-motion: reduce) { html.phone .set :is(.set-push-enter-from, .set-push-leave-to, .set-pop-enter-from, .set-pop-leave-to) { transform: none; opacity: 0; } }
 /* (M-32) a phone's Settings buttons are full 44px targets */
 html.phone .set .set-head .ib.sm, html.phone .set .set-head .ib { width: 44px; height: 44px; }

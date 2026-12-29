@@ -71,7 +71,12 @@ function rowCancel() { const d = drag.value; drag.value = null; if (d?.el) { d.e
             <button class="ib on-x" :aria-label="`Close ${title(id)}`" data-tip="Close" @click="emit('shut', id)"><Icon name="close" :size="18" /></button>
           </li>
         </TransitionGroup>
-        <p class="muted on-hint">Closing a note only takes it off this list. It stays in its folder.</p>
+        <p v-if="ids.length" class="muted on-hint">Closing a note only takes it off this list. It stays in its folder.</p>
+        <div v-else class="on-empty">
+          <Icon name="opennotes" :size="26" />
+          <b>No open notes</b>
+          <p class="muted">Notes you open show up here, so you can go back to them in one tap.</p>
+        </div>
       </div>
     </section>
   </div>
@@ -96,4 +101,8 @@ function rowCancel() { const d = drag.value; drag.value = null; if (d?.el) { d.e
 .on-t small { color: var(--tx2); font-size: var(--fs-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .on-x { flex: none; position: relative; width: 44px; height: 44px; color: var(--tx2); }
 .on-hint { margin: 4px 12px 0; font-size: var(--fs-label); }
+.on-empty { display: grid; justify-items: center; gap: 6px; padding: 20px 16px 28px; text-align: center; }
+.on-empty > .icon { color: var(--tx2); margin-bottom: 4px; }
+.on-empty b { font-weight: var(--fw-medium); }
+.on-empty p { margin: 0; max-width: 32ch; font-size: var(--fs-label); }
 </style>
