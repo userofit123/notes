@@ -1914,3 +1914,6 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 @keyframes m-bar-in { from { opacity: 0; } }
 @keyframes m-bar-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .nb.stack > * > * { --push-in: 0; --push-away: 0; } }
+/* (R) a folder tile next to a taller one (a two-line name) keeps its name and count together, in the middle of the
+   tile, with the same gap as every other tile; the tile grows, its lines don't spread apart */
+.nb-tile.fold { align-content: center; }
