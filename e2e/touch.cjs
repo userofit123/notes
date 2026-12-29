@@ -1274,34 +1274,56 @@ const ctx = async (opts) => {
       const step = () => {
         const bars = [...document.querySelectorAll(".nb > .n-read > .n-rbar, .nb > .n-list > .nb-pullbody > .n-lhead")].filter((e) => e.getClientRects().length && getComputedStyle(e.closest(".n-read, .n-list")).visibility !== "hidden")
           .filter((e) => { let o = 1; for (let x = e; x && x !== document.body; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o > 0.05; }).map((e) => Math.round(e.getBoundingClientRect().left));
-        const lh = document.querySelector(".nb > .n-list > .nb-pullbody > .n-lhead"), pg = document.querySelector(".nb > .n-read > .nb-page");
-        out.push({ bars, lw: lh?.getClientRects().length ? Math.round(lh.getBoundingClientRect().width) : null, page: pg?.getClientRects().length ? Math.round(pg.getBoundingClientRect().left) : null });
-        if (performance.now() - t0 < ms) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }), ms);
+        const lh = document.querySelector(".nb > .n-list > .nb-pullbody > .n-lhead"), pg = document.querySelector(".nb > .n-read > .nb-page"), rb = document.querySelector(".nb > .n-read > .n-rbar");
+        const op = (e) => { let o = 1; for (let x = e; x && x !== document.body; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o; };
+        const rt = rb?.getClientRects().length && getComputedStyle(rb.closest(".n-read")).visibility !== "hidden" ? rb.querySelector("b, span") ?? rb : null, lt = lh?.getClientRects().length ? lh.querySelector("b, h1, h2, span") ?? lh : null;
+        out.push({ bars, lw: lh?.getClientRects().length ? Math.round(lh.getBoundingClientRect().width) : null, page: pg?.getClientRects().length ? Math.round(pg.getBoundingClientRect().left) : null, both: !!rt && !!lt && op(rt) > 0.12 && op(lt) > 0.12 });
+        // (each frame, and with late frames every 8ms too: what the page would draw then)
+        if (performance.now() - t0 < ms) (window.__raf ? setTimeout(step, 8) : requestAnimationFrame(step)); else res(out); }; requestAnimationFrame(step); }), ms);
     const swipe = async (dist) => { await t("touchStart", 6); for (let k = 1; k <= 12; k++) { await sleep(25); await t("touchMove", 6 + (dist * k) / 12); } await sleep(80); await t("touchEnd", 0); };
-    const sum = (f) => { const pages = f.map((x) => x.page).filter((x) => x != null); return { places: [...new Set(f.flatMap((x) => x.bars))], narrow: f.filter((x) => x.lw != null && x.lw < W - 2).length, moved: pages.length ? Math.max(...pages) - Math.min(...pages) : 0 }; };
-    await p.locator(".n-list .n-item").first().tap(); await sleep(1200);
+    const sum = (f) => { const pages = f.map((x) => x.page).filter((x) => x != null); return { places: [...new Set(f.flatMap((x) => x.bars))], narrow: f.filter((x) => x.lw != null && x.lw < W - 2).length, both: f.filter((x) => x.both).length, moved: pages.length ? Math.max(...pages) - Math.min(...pages) : 0 }; };
+    await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await sleep(1200);
     let f = frames(1700); await sleep(30); await swipe(W * 0.7); const full = sum(await f); await sleep(600);
     const closed = await p.evaluate(() => !document.querySelector(".nb > .n-read")?.getClientRects().length);
-    await p.locator(".n-list .n-item").first().tap(); await sleep(1200);
+    await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await sleep(1200);
     f = frames(1200); await sleep(30); await swipe(W * 0.15); const back = sum(await f); await sleep(500);
     const stillOpen = await p.evaluate(() => !!document.querySelector(".nb > .n-read")?.getClientRects().length);
     check(`${W}: swiping a note closed (CPU 4x), the top bar stays put and only the note's page moves`, full.places.length === 1 && full.places[0] === 0 && full.moved >= W - 2 && closed, { full, closed });
     check(`${W}: a short swipe springs the note back, the top bar staying put`, back.places.length === 1 && back.places[0] === 0 && stillOpen, { back, stillOpen });
     check(`${W}: the list is full width in every frame of the swipe and after it`, full.narrow === 0, { narrow: full.narrow });
-    // half way, with the note's words hidden: its area shows only its own ground, nothing of the list or its buttons
+    check(`${W}: the note's title is gone before the list's comes (never two titles at once)`, full.both === 0 && back.both === 0, { full: full.both, back: back.both });
+    // (review) a slow phone: eight full swipes at CPU 6x, every frame, none ends with the list at half width or the bar off its place
+    { const open = () => p.evaluate(() => !!document.querySelector(".nb > .n-read")?.getClientRects().length);
+      if (await open()) { await p.locator(".nb > .n-read .nb-backonly").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900); }
+      // and late frames, as a busy phone draws them: every frame comes 50ms after it's asked for (timers keep their time)
+      await p.evaluate(() => { const raf = window.requestAnimationFrame.bind(window); window.__raf = raf; window.requestAnimationFrame = (cb) => setTimeout(() => raf(cb), 50); });
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 }); let bad = 0;
+      for (let i = 0; i < 8; i++) { await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await sleep(2200);
+        f = frames(2600); await sleep(30); await swipe(W * 0.7); const r = sum(await f); if (r.narrow || r.places.length !== 1 || r.places[0] !== 0) bad++;
+        if (await p.evaluate(() => !!document.querySelector(".nb > .n-read")?.getClientRects().length)) { await p.locator(".nb > .n-read .nb-backonly").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(1500); } }
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await p.evaluate(() => { if (window.__raf) window.requestAnimationFrame = window.__raf; });
+      check(`${W}: eight full swipes on a slow phone (CPU 6x, late frames) never end with the list at half width`, bad === 0, { bad }); }
+    // (review) the moving note looks as it does at rest: with its words and bar hidden, the screen in the note's area 20px
+    // and half way into the swipe is the same as at rest (3d11a82: a flat ground, 14-24% of the pixels changed; 0.1.20:
+    // the list showed through); the same check catches anything of the list or its + buttons showing through
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-    await t("touchStart", 6); for (let k = 1; k <= 10; k++) { await sleep(25); await t("touchMove", 6 + (W * 0.5 * k) / 10); } await sleep(400);
-    const g = await p.evaluate(() => { const st = document.createElement("style"); st.id = "hide-words"; st.textContent = ".nb > .n-read > :not(.n-rbar) { visibility: hidden !important; }"; document.head.append(st);
-      return { left: Math.round(document.querySelector(".nb > .n-read > .nb-page").getBoundingClientRect().left), top: Math.round(document.querySelector(".nb > .n-read > .n-rbar").getBoundingClientRect().bottom) }; });
-    await sleep(100);
-    const png = await p.screenshot({ clip: { x: g.left + 16, y: g.top + 10, width: W - 8 - g.left - 16, height: 844 - 20 - g.top } });
-    await t("touchEnd", 0); await sleep(600); await p.evaluate(() => document.getElementById("hide-words")?.remove());
-    const through = await p.evaluate(async (b64) => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u], { type: "image/png" }));
-      const cv = new OffscreenCanvas(im.width, im.height), x = cv.getContext("2d"); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, im.width, im.height).data;
-      const m = new Map(); for (let i = 0; i < d.length; i += 16) { const k = (d[i] >> 3) + "," + (d[i + 1] >> 3) + "," + (d[i + 2] >> 3); m.set(k, (m.get(k) || 0) + 1); }
-      const [r, gg, bb] = [...m.entries()].sort((a, b) => b[1] - a[1])[0][0].split(",").map((v) => v * 8 + 4);
-      let off = 0, all = 0; for (let i = 0; i < d.length; i += 4) { all++; if (Math.abs(d[i] - r) + Math.abs(d[i + 1] - gg) + Math.abs(d[i + 2] - bb) > 40) off++; } return +(off / all * 100).toFixed(2); }, png.toString("base64"));
-    check(`${W}: half way through the swipe, nothing of the list or its + buttons shows through or over the note`, through <= 0.5, { through });
+    const hide = (on) => p.evaluate((on) => { document.getElementById("hide-words")?.remove(); if (on) { const st = document.createElement("style"); st.id = "hide-words"; st.textContent = ".nb > .n-read > :not(.nb-peekground) { visibility: hidden !important; }"; document.head.append(st); } }, on);
+    const pix = (a, z) => p.evaluate(async ([a, z]) => { const load = async (b64) => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u], { type: "image/png" })); const cv = new OffscreenCanvas(im.width, im.height), x = cv.getContext("2d"); x.drawImage(im, 0, 0); return x.getImageData(0, 0, im.width, im.height).data; };
+      const A = await load(a), B = await load(z); let off = 0, all = 0; for (let i = 0; i < A.length; i += 4) { all++; if (Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]) > 30) off++; } return +(off / all * 100).toFixed(2); }, [a, z]);
+    if (!(await p.evaluate(() => !!document.querySelector(".nb > .n-read")?.getClientRects().length))) { await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await sleep(1500); }
+    const top = await p.evaluate(() => Math.round(document.querySelector(".nb > .n-read > .n-rbar").getBoundingClientRect().bottom));
+    const surf = {};
+    for (const [name, d] of [["20px", 34], ["half", W * 0.5]]) {
+      await t("touchStart", 6); for (let k = 1; k <= 8; k++) { await sleep(25); await t("touchMove", 6 + (d * k) / 8); } await sleep(350);
+      const edge = await p.evaluate(() => Math.round(document.querySelector(".nb > .n-read > .nb-page").getBoundingClientRect().left));
+      const box = { x: edge + 12, y: top + 6, width: W - 18 - edge, height: 844 - 12 - top };
+      await hide(true); await sleep(150); const mid = (await p.screenshot({ clip: box })).toString("base64");
+      await t("touchEnd", 0); await hide(false); await sleep(900);
+      if (!(await p.evaluate(() => !!document.querySelector(".nb > .n-read")?.getClientRects().length))) { await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await sleep(1500); }
+      await hide(true); await sleep(200); const rest = (await p.screenshot({ clip: box })).toString("base64"); await hide(false);
+      surf[name] = await pix(rest, mid);
+    }
+    check(`${W}: the note looks as it does at rest while the finger moves it (its ground, 20px and half way)`, surf["20px"] <= 0.5 && surf.half <= 0.5, surf);
     await c.close();
   }
 

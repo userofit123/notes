@@ -346,7 +346,7 @@ const push = computed(() => (stack.value && !peeking.value && !peekQuiet.value ?
 // it (a little to the left and dimmed, coming forward as the note goes), the same picture as the Back button's slide.
 // Let go past a third of the way, or with a flick, and the note slides out; otherwise it springs back. Not while
 // typing (the keyboard is up), selecting text, or in something that scrolls sideways (a table, code, a diagram).
-const peeking = ref(false), peekQuiet = ref(false);
+const peeking = ref(false), peekQuiet = ref(false), peekHold = ref(false);
 let peek = null;
 const NOSWIPE = "pre, table, .nb-tools, input:focus, textarea:focus, select, .nb-drawn, .ctx, [data-noswipe], .tableWrapper, .nb-find";
 function peekStart(e) {
@@ -374,16 +374,45 @@ function peekMove(e) {
 // (R "only the note swipes away, not the top bar") the finger moves the note's page only, as the Back button does: the
 // panes stay where they are, the one top bar stays put (the note's fades as the list's comes in, in the same place), the
 // list's page comes in from under the note, and the note's page carries its own ground so nothing shows through it
+// Each frame sets only what moves or fades, on the few elements that do (a value set on the whole app made every frame
+// restyle the whole note: a long note's swipe ran at a few frames a second on a slow phone)
+let peekEls = null;
+function peekFind() {
+  const r = readEl.value, l = listEl.value; if (!r || !l) return null;
+  const body = l.querySelector(":scope > .nb-pullbody"), lhead = body?.querySelector(":scope > .n-lhead");
+  const ground = r.querySelector(":scope > .nb-peekground"), rbar = r.querySelector(":scope > .n-rbar");
+  const els = {
+    read: [...r.children].filter((x) => x !== rbar && x !== ground), rbar, ground,
+    list: [...l.children].filter((x) => x !== body && !x.matches(".nb-fab, .nb-fab2")).concat(body ? [...body.children].filter((x) => x !== lhead) : []),
+    lhead, lheadKids: lhead ? [...lhead.children] : [], fabs: [...l.querySelectorAll(":scope > :is(.nb-fab, .nb-fab2)")],
+  };
+  if (ground) {
+    if (rbar) ground.style.top = `${Math.round(rbar.getBoundingClientRect().bottom)}px`;
+    // the note's own ground is the wallpaper and its texture, as they are behind it at rest (the texture's strength comes
+    // from the page's own layer, so it matches in every look)
+    const t = getComputedStyle(document.body, "::before"); ground.style.setProperty("--peek-tex", t.display === "none" ? "0" : t.opacity);
+  }
+  return els;
+}
 function peekPaint(p, rtl = document.documentElement.dir === "rtl") {
   const el = root.value; if (!el) return;
-  const W = el.clientWidth, s = rtl ? -1 : 1;
-  el.style.setProperty("--peek-x", `${s * p * W}px`);
-  el.style.setProperty("--peek-edge", `${p * W}px`);
-  el.style.setProperty("--peek-p", String(p));
-  const bar = readEl.value?.querySelector(":scope > .n-rbar");
-  if (bar) el.style.setProperty("--peek-top", `${Math.round(bar.getBoundingClientRect().bottom - el.getBoundingClientRect().top)}px`);
+  peekEls ??= peekFind(); if (!peekEls) return;
+  const W = el.clientWidth, s = rtl ? -1 : 1, x = `${s * p * W}px 0`, lx = `${s * -25 * (1 - p)}% 0`, clamp = (v) => String(Math.max(0, Math.min(1, v)));
+  for (const e of peekEls.read) e.style.translate = x;
+  for (const e of peekEls.list) { e.style.translate = lx; e.style.opacity = String(0.35 + 0.65 * p); }
+  // the titles never both show: the note's goes first (by 40% of the way), then the list's comes (from 40% to 80%)
+  if (peekEls.rbar) peekEls.rbar.style.opacity = clamp(1 - p * 2.5);
+  if (peekEls.lhead) peekEls.lhead.style.opacity = clamp(p * 2.5);
+  for (const e of peekEls.lheadKids) e.style.opacity = clamp((p - 0.4) * 2.5);
+  for (const e of peekEls.fabs) e.style.opacity = clamp((p - 0.4) * 1.7);
+  const g = peekEls.ground;
+  if (g) { g.style[rtl ? "right" : "left"] = `${p * W}px`; g.style.setProperty("--peek-sh", `${Math.round((1 - p) * 22)}%`); }
 }
-const peekClear = () => { const el = root.value; if (el) for (const k of ["--peek-x", "--peek-edge", "--peek-p", "--peek-top"]) el.style.removeProperty(k); };
+const peekClear = () => {
+  const els = peekEls; peekEls = null; if (!els) return;
+  for (const e of [...els.read, ...els.list, ...els.lheadKids, ...els.fabs, els.rbar, els.lhead, els.ground].filter(Boolean)) { e.style.translate = ""; e.style.opacity = ""; }
+  if (els.ground) for (const k of ["left", "right", "top"]) els.ground.style[k] = "";
+};
 // the rest of the way (or back), on the finger's own curve, frame by frame
 function peekTo(from, to, ms) {
   const ease = (t) => 1 - Math.pow(1 - t, 3);
@@ -407,10 +436,23 @@ async function peekEnd() {
     // the note's pane has gone (it left the list at half the screen for a frame or two: the two panes side by side)
     peekQuiet.value = true; dir.value = "back";
     win.nlevel = 1;
-    await nextTick(); await new Promise((r) => setTimeout(r, pushMs().leave + 40));
+    // the panes stay as they are until the note's pane is really gone from the screen (on a slow phone its leave can end
+    // after a fixed wait, and for that one frame the two panes sat side by side)
+    await nextTick();
+    await new Promise((res) => { const t0 = performance.now(); const step = () => { const r = readEl.value; if (!r || !r.getClientRects().length || performance.now() - t0 > 2000) res(); else requestAnimationFrame(step); }; requestAnimationFrame(step); });
     peeking.value = false; peekClear();
     await nextTick(); peekQuiet.value = false;
-  } else { peeking.value = false; peekClear(); }
+  } else {
+    // sprung back: the list goes away under the note at once, with no leave of its own (it played one, its title fading
+    // out over the note's)
+    // (the panes stay laid over each other, and the note's ground stays under it, until the list has gone: side by side
+    // for a frame, the list showed at half the screen)
+    peekQuiet.value = true; peekHold.value = true; peeking.value = false;
+    await nextTick();
+    await new Promise((res) => { const t0 = performance.now(); const step = () => { const l = listEl.value; if (!l || !l.getClientRects().length || performance.now() - t0 > 2000) res(); else requestAnimationFrame(step); }; requestAnimationFrame(step); });
+    peekHold.value = false; peekClear();
+    await nextTick(); peekQuiet.value = false;
+  }
 }
 const paneClass = (lv) => stack.value && lv > 0 && { "m-push-top": lvl.value === lv, "m-push-under": lvl.value === lv + 1 };
 watch(overlay, (on) => { if (!on) drawer.value = false; });
@@ -2541,7 +2583,7 @@ function onKey(e) {
 </script>
 
 <template>
-  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, peek: peeking, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
+  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, peek: peeking || peekHold, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
     <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
     <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="shows(0)" :data-tip="`Sidebar · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
@@ -2861,6 +2903,7 @@ function onKey(e) {
     <Transition :name="push" :css="stack" :duration="pushMs()">
     <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
              @touchstart.passive="pullStart($event, 'note'); peekStart($event)" @touchmove="peeking || peek ? peekMove($event) : null; !peeking && pullMove($event)" @touchend="pullEnd(); peekEnd()" @touchcancel="pullEnd(); peekEnd()">
+      <div v-if="stack" class="nb-peekground" aria-hidden="true" />
       <div v-if="stack && note" class="nb-pull nb-pull-note" :class="{ spin: pull.held && pull.at === 'note' }" :style="pull.at === 'note' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
       <template v-if="note">
         <Teleport defer to="#nb-notebar" :disabled="!desk || solo">
