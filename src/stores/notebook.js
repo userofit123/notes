@@ -185,6 +185,44 @@ export function deleteNote(id) {
   Object.assign(n, { gone: true, dirty: true, deleted: Date.now() });
   changed(n);
 }
+// (R) a linked note or folder (a file or folder that stays where it is, on a device or the server, shown in Notes):
+// "Unlink" takes it out of Notes and never touches the file. It doesn't wait in Recently deleted, as nothing of it was
+// Notes' own. A linked folder goes with the links inside it; anything of Notes' own inside is moved out first (NotesApp).
+export async function unlinkNote(id) {
+  const n = noteById(id);
+  if (!n?.link) return;
+  hideInLinked(n.folder, n.link.path);
+  deleteNote(id);
+  await forgetGone([{ id, kind: "note" }]);
+}
+export async function unlinkFolder(id) {
+  const f = notebook.folders.find((x) => x.id === id);
+  if (!f) return;
+  if (f.link) hideInLinked(f.parent, f.link.path);
+  const below = notebook.folders.filter((x) => !x.gone && x.link && isUnder(x.id, id));
+  const ids = new Set([id, ...below.map((x) => x.id)]);
+  const notes = notebook.notes.filter((n) => !n.gone && n.link && ids.has(n.folder));
+  for (const n of notes) deleteNote(n.id);
+  // the deepest first, so nothing is moved up into a folder that's about to go
+  for (const x of below.sort((a, b) => depthOf(b.id) - depthOf(a.id))) deleteFolder(x.id);
+  deleteFolder(id);
+  await forgetGone([...notes.map((n) => ({ id: n.id, kind: "note" })), ...below.map((x) => ({ id: x.id, kind: "folder" })), { id, kind: "folder" }]);
+}
+// a file or folder unlinked from inside a linked folder stays out of it: the folder lists what's on the disk each time
+// it's opened, and would bring it back (src/core/linked.js skips what's in link.hide)
+function hideInLinked(folderId, p) {
+  const up = notebook.folders.find((x) => x.id === folderId && !x.gone);
+  if (!up?.link || !p) return;
+  const hide = [...new Set([...(up.link.hide ?? []), p])].slice(-500);
+  saveFolder(up.name, up.id, { link: { ...up.link, hide } });
+}
+const parentOfId = (id) => notebook.folders.find((x) => x.id === id)?.parent ?? null;
+function isUnder(id, top) { for (let p = parentOfId(id), k = 0; p && k < 50; p = parentOfId(p), k++) if (p === top) return true; return false; }
+function depthOf(id) { let d = 0; for (let p = parentOfId(id); p && d < 50; p = parentOfId(p)) d++; return d; }
+async function forgetGone(items) {
+  if (!noServer()) await push().catch(() => {});
+  for (const it of items) await forgetTrash(it).catch(() => {});
+}
 export function undelete(n) {
   const have = notebook.notes.find((x) => x.id === n.id);
   // the server has let go of it: it goes there as a new one

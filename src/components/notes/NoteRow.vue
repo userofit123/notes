@@ -46,7 +46,7 @@ function found(text) {
 
 <template>
   <li :class="{ 'in-pinned': pinSec, swiped: dx !== 0 }" :style="dx ? { '--dx': dx + 'px' } : null" @contextmenu="fx.menu($event, n)" v-bind="hold" @touchstart.passive="sStart" @touchmove="sMove" @touchend="sEnd" @touchcancel="sEnd">
-    <span v-if="stack && dx" class="n-swipe" :class="dx > 0 ? 'pin' : 'del'" aria-hidden="true"><Icon :name="dx > 0 ? 'pin' : 'trash'" :size="20" /><span>{{ dx > 0 ? (n.pinned ? "Unpin" : "Pin") : "Delete" }}</span></span>
+    <span v-if="stack && dx" class="n-swipe" :class="dx > 0 ? 'pin' : 'del'" aria-hidden="true"><Icon :name="dx > 0 ? 'pin' : n.link ? 'unlink' : 'trash'" :size="20" /><span>{{ dx > 0 ? (n.pinned ? "Unpin" : "Pin") : n.link ? "Unlink" : "Delete" }}</span></span>
     <span v-if="fx.selecting?.()" class="n-pick" :class="{ on: fx.picked?.(n) }" aria-hidden="true"><Icon v-if="fx.picked?.(n)" name="check" :size="14" /></span>
     <button class="n-item unread" :class="{ on: on || fx.picked?.(n), swiping, picking: fx.selecting?.() }" :aria-pressed="fx.selecting?.() ? !!fx.picked?.(n) : undefined" :dir="textDir(fx.title(n))" :aria-current="on ? 'true' : undefined" :draggable="desk" @dragstart="fx.drag($event, n)" @click="fx.click($event, n.id)" @auxclick.prevent="$event.button === 1 && fx.tab(n.id)">
       <span class="n-title"><bdi><template v-if="query"><template v-for="(p, i) in found(fx.title(n))" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template></template><template v-else>{{ fx.title(n) }}</template></bdi></span>

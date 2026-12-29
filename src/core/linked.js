@@ -94,7 +94,9 @@ export async function refreshFolder(id) {
   let items;
   try { items = await list(f.link.where, f.link.root, f.link.path); } catch { return; }
   const { canOpen } = await import("../lib/docFiles.js");
+  const hidden = new Set(f.link.hide ?? []);
   for (const it of items) {
+    if (hidden.has(it.path)) continue; // unlinked from Notes: the file stays, out of the folder's list
     if (!it.dir && canOpen(it.name)) await linkFile(f.link.where, it, { folder: f.id, root: f.link.root });
     else if (it.dir && roomInside(notebook.folders, f.id) && !notebook.folders.some((x) => !x.gone && x.parent === f.id && x.link?.path === it.path)) {
       saveFolder(it.name.slice(0, 80), undefined, { parent: f.id, link: { ...f.link, path: it.path, name: it.name } });

@@ -23,7 +23,7 @@ import { refreshUpdate } from "../../core/update.js";
 import { activeAccount, thisDevice } from "../../core/accounts.js";
 import { animate, moves, motionMs, EASE } from "../../core/motion.js";
 import { ownChecker, spelling, mistakes, suggestions, addWord, ignoreWord, WORD } from "../../core/spell.js";
-import { notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName } from "../../stores/notebook.js";
+import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
 import { ancestors, canNest, descendants, roomInside } from "../../lib/folders.js";
@@ -707,6 +707,7 @@ async function renameFolder(f) {
 // deleted from Notes; in a linked folder only the link goes, and its files stay where they are on the disk. With
 // anything in it, it asks whether to delete that too or move it to another folder (R).
 async function removeFolder(f) {
+  if (f.link) return unlinkFolderAsk(f);
   const below = descendants(folders.value, f.id);
   const inside = all.value.filter((x) => x.folder === f.id || below.has(x.folder));
   const subs = below.size, linkedHere = f.link || [...below].some((id) => folderOf(id)?.link);
@@ -850,7 +851,7 @@ const explorerMenu = (e) => openMenu(e, [
     { label: "Move to…", icon: "folder", run: () => moveFolderTo(folderOf(inFolder.value)) },
     { label: "Folder settings…", icon: "sliders", run: () => (editing.value = inFolder.value) },
     { label: "Rename…", icon: "edit", run: () => renameFolder(folderOf(inFolder.value)) },
-    { label: "Delete folder…", icon: "trash", danger: true, run: () => removeFolder(folderOf(inFolder.value)) },
+    folderOf(inFolder.value)?.link ? { label: "Unlink folder…", icon: "unlink", danger: true, run: () => removeFolder(folderOf(inFolder.value)) } : { label: "Delete folder…", icon: "trash", danger: true, run: () => removeFolder(folderOf(inFolder.value)) },
   ] },
   "-",
   { label: "Files", icon: "linkfile", run: () => (browsing.value = true) },
@@ -866,7 +867,7 @@ const folderMenuAt = (e, f, opts) => openMenu(e, [
   { label: "Folder settings…", icon: "sliders", run: () => { pick(f.id); editing.value = f.id; } },
   { label: "Rename…", icon: "edit", run: () => renameFolder(f) },
   "-",
-  { label: "Delete folder…", icon: "trash", danger: true, run: () => removeFolder(f) },
+  f.link ? { label: "Unlink folder…", icon: "unlink", danger: true, run: () => removeFolder(f) } : { label: "Delete folder…", icon: "trash", danger: true, run: () => removeFolder(f) },
 ].filter(Boolean), opts);
 const below = (e) => ({ at: e.at ?? e.currentTarget?.getBoundingClientRect() ?? e.target?.getBoundingClientRect?.() }); // (M-13) a hold gives the button's place as e.at
 // the folders as a menu, where there's no room for their own pane (subfolders under theirs)
@@ -900,7 +901,7 @@ const pickMenu = (e) => openMenu(e, [
   { label: "New folder…", icon: "folderplus", run: () => newFolder(null) },
   ...(inFolder.value ? [{ label: "This folder's settings…", icon: "settings", run: () => (editing.value = inFolder.value) },
     { label: "Rename this folder…", icon: "edit", run: () => renameFolder(folderOf(inFolder.value)) },
-    { label: "Delete this folder…", icon: "trash", danger: true, run: () => removeFolder(folderOf(inFolder.value)) }] : []),
+    { label: folderOf(inFolder.value)?.link ? "Unlink this folder…" : "Delete this folder…", icon: folderOf(inFolder.value)?.link ? "unlink" : "trash", danger: true, run: () => removeFolder(folderOf(inFolder.value)) }] : []),
 ].filter(Boolean), below(e));
 
 // ---- the list ----
@@ -1167,8 +1168,11 @@ function selMove(e) {
 }
 async function selDelete() {
   const ns = selNotes(); if (!ns.length) return;
-  if (ns.length > 1 && !(await ask(`Delete ${ns.length} notes?`, "They wait in Recently deleted for 30 days.", "Delete notes"))) return;
-  for (const n of ns) remove(n); selDone();
+  const links = ns.filter((n) => n.link).length, own = ns.length - links;
+  if (ns.length > 1 && !(await ask(own && links ? `Delete ${own} and unlink ${links}?` : links ? `Unlink ${links} notes?` : `Delete ${ns.length} notes?`,
+    [own ? `${own === 1 ? "The note waits" : "They wait"} in Recently deleted for 30 days.` : "", links ? `The ${links === 1 ? "file" : "files"} of the linked ${links === 1 ? "note stays" : "notes stay"} where ${links === 1 ? "it is" : "they are"}; only ${links === 1 ? "its place" : "their place"} in Notes goes.` : ""].filter(Boolean).join(" "),
+    links && !own ? "Unlink notes" : own && links ? "Delete and unlink" : "Delete notes"))) return;
+  for (const n of ns) (n.link ? unlink(n, { asked: ns.length > 1 }) : remove(n)); selDone();
 }
 useBack(() => selecting.value, selDone); // Android Back ends choosing first
 const itemClick = (e, id) => (selecting.value ? selToggle(id) : open(id, { tab: e.ctrlKey || e.metaKey || e.button === 1 }));
@@ -1405,7 +1409,7 @@ const palCommands = computed(() => {
     { id: "pin", label: n?.pinned ? "Unpin this note" : "Pin this note", icon: "pin", off: !here, run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
     { id: "details", label: "Show or hide Details", icon: "info", keys: `${MOD}+.`, off: !here || !desk.value, run: () => setDetailsPanel(!detailsPanel.value) },
     { id: "outline", label: "Show or hide the outline", icon: "toc", keys: `${MOD}+Shift+O`, off: !here || !heads.value.length, run: () => (desk.value && outlineRoom.value ? setOutline(!outlineOn.value) : null) },
-    { id: "delete", label: "Delete this note", icon: "trash", off: !here, run: () => remove(n) },
+    { id: "delete", label: n?.link ? "Unlink this note" : "Delete this note", icon: n?.link ? "unlink" : "trash", off: !here, run: () => remove(n) },
     { id: "side", label: sideHidden.value ? "Show the sidebar" : "Hide the sidebar", icon: "sidebar", keys: `${MOD}+\\`, off: !desk.value, run: () => toggleSide() },
     { id: "tree", label: "View: Tree", icon: "list", off: !desk.value, run: () => switchDesk("tree") },
     { id: "panels", label: "View: Panels", icon: "panels", off: !desk.value, run: () => switchDesk("panel") },
@@ -1625,7 +1629,30 @@ async function switchType(n) {
   if (losesWords(n.body, throughRich(n.body)) && !(await ask("Switch to a rich note?", "Some of this note can't be shown as rich text, like HTML tags. Those parts are removed when you edit it.", "Switch", { danger: false }))) return;
   editNote(n.id, { type: "rich" }, { touch: false });
 }
+// (R) where a linked file or folder stays, in words
+const linkWhere = (l) => (l?.where === "server" ? "on the server" : "on the device it's on");
+// (R) a linked note isn't deleted, it's unlinked: the file stays where it is, and only its place in Notes goes
+async function unlink(n, { asked = false } = {}) {
+  if (!asked && !(await ask(`Unlink “${nameOf(n)}”?`, `The file stays ${linkWhere(n.link)}, as it is. Only its place in Notes goes.`, "Unlink note"))) return;
+  if (win.nitem === n.id) { win.nitem = null; if (win.nlevel === 2) win.nlevel = 1; }
+  await unlinkNote(n.id);
+  toast(`Unlinked “${nameOf(n)}”`, { message: `The file is still ${linkWhere(n.link)}.` });
+}
+async function unlinkFolderAsk(f) {
+  const below = descendants(folders.value, f.id), ids = new Set([f.id, ...below]);
+  // what's Notes' own in it (a note copied in, a folder made there) is kept: it moves out, with what's inside it
+  const linkedHere = (id) => ids.has(id) && !!folderOf(id)?.link;
+  const own = all.value.filter((x) => !x.link && linkedHere(x.folder)), ownFolders = [...below].filter((id) => !folderOf(id)?.link && linkedHere(folderOf(id)?.parent));
+  const keep = own.length || ownFolders.length ? ` Your own ${[own.length ? `${own.length} ${own.length === 1 ? "note" : "notes"}` : "", ownFolders.length ? `${ownFolders.length} ${ownFolders.length === 1 ? "folder" : "folders"}` : ""].filter(Boolean).join(" and ")} in it move to ${f.parent && folderOf(f.parent) ? folderName(f.parent) : "All notes"}.` : "";
+  if (!(await ask(`Unlink the folder “${f.name}”?`, `The folder and its files stay ${linkWhere(f.link)}, as they are. Only their place in Notes goes.${keep}`, "Unlink folder"))) return;
+  for (const x of own) editNote(x.id, { folder: f.parent ?? null }, { touch: false });
+  for (const id of ownFolders) { const x = folderOf(id); if (x) saveFolder(x.name, x.id, { parent: f.parent ?? null }); }
+  if (inFolder.value && ids.has(inFolder.value)) pick(f.parent ?? null);
+  await unlinkFolder(f.id);
+  toast(`Unlinked “${f.name}”`, { message: `The folder is still ${linkWhere(f.link)}.` });
+}
 function remove(n) {
+  if (n.link) return unlink(n);
   const was = JSON.parse(JSON.stringify(n)), name = nameOf(n);
   // (D-25) on a computer the next note in the list opens in its place (the one before, at the end)
   const rows = list.value, i = rows.findIndex((x) => x.id === n.id), next = desk.value && i >= 0 ? rows[i + 1] ?? rows[i - 1] : null;
@@ -1706,7 +1733,7 @@ const noteItems = (n, inBar) => groups(
     n.type === "rich" && { label: n.id === win.nitem && source.value ? "Back to the note" : "Show the Markdown", icon: "code", run: async () => { if (n.id !== win.nitem) { await open(n.id); source.value = true; } else source.value = !source.value; } },
     { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
   ].filter(Boolean) }]],
-  [null, [{ label: "Delete note", icon: "trash", danger: true, run: () => remove(n) }]],
+  [null, [n.link ? { label: "Unlink note", icon: "unlink", danger: true, run: () => remove(n) } : { label: "Delete note", icon: "trash", danger: true, run: () => remove(n) }]],
 ); 
 let wanted = false; // Enter in the title before the editor was there
 // The title wraps over several lines but is one line of text: Enter goes on to the note, pasted line breaks become spaces.
