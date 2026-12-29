@@ -1,6 +1,8 @@
 <script setup>
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useBack } from "../../core/back.js";
+import { phone } from "../../core/device.js";
+import { vSheet } from "../../lib/sheetSwipe.js";
 
 // The popup a form field opens: the day and time pickers and the lists that stand in for the browser's own.
 // The browser's pickers open as separate windows that hang outside the app; this one is drawn in the page, so it stays
@@ -20,7 +22,11 @@ const emit = defineEmits(["close"]);
 defineOptions({ inheritAttrs: false });
 const pop = ref(null), up = ref(false);
 // placed by hand: its natural height (without the room limit of the last placing) decides above or under
+// (R "as a bottom popup") a phone: the choices come up from the bottom as a sheet, in front of everything (the dialog
+// it was opened from too), its list scrolling inside it; swiped down, a tap outside, Back or Escape closes it
+const sheet = phone.value;
 function place() {
+  if (sheet) return;
   const a = props.anchor?.getBoundingClientRect(), el = pop.value;
   if (!a || !el) return;
   // the phone's bar under the app, or the on-screen keyboard, covers the bottom of the screen: the room ends on its top edge
@@ -41,7 +47,7 @@ function place() {
   el.style.setProperty("--fp-room", (up.value ? above : below) + "px");
   el.scrollTop = kept;
 }
-const outside = (e) => { if (!pop.value?.contains(e.target) && !props.anchor?.contains(e.target)) emit("close", false); };
+const outside = (e) => { if (!pop.value?.contains(e.target) && (sheet || !props.anchor?.contains(e.target))) { if (sheet) { e.preventDefault(); e.stopPropagation(); } emit("close", false); } };
 // the focus leaving for something else on the page (a press on it) closes it too
 function left(e) { if (e.relatedTarget && !pop.value?.contains(e.relatedTarget) && !props.anchor?.contains(e.relatedTarget)) emit("close", false); }
 // Tab at its edges: the field takes the focus back (before the Tab moves on from it, going forward)
@@ -73,14 +79,19 @@ defineExpose({ el: pop });
 
 <template>
   <Teleport to="body">
-    <div ref="pop" class="fp glass-pop" :class="{ up }" :role="role" :aria-label="label" v-bind="$attrs" @keydown.esc.prevent.stop="emit('close', true)" @keydown.tab="tab" @focusout="left">
+    <div v-if="sheet" class="fp-scrim" aria-hidden="true" />
+    <div v-if="sheet" ref="pop" v-sheet="{ close: () => emit('close', false) }" class="fp fp-sheet" :role="role" :aria-label="label" v-bind="$attrs" @keydown.esc.prevent.stop="emit('close', true)" @keydown.tab="tab">
+      <div class="fp-grab" aria-hidden="true" />
+      <div class="fp-sheet-body"><slot /></div>
+    </div>
+    <div v-else ref="pop" class="fp glass-pop" :class="{ up }" :role="role" :aria-label="label" v-bind="$attrs" @keydown.esc.prevent.stop="emit('close', true)" @keydown.tab="tab" @focusout="left">
       <slot />
     </div>
   </Teleport>
 </template>
 
 <style>
-.fp { position: fixed; z-index: var(--z-menu); box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px); display: grid; align-content: start; padding: 6px; border-radius: var(--r-md);
+.fp { position: fixed; z-index: calc(var(--z-ask) + 5); box-sizing: border-box; width: max-content; max-width: calc(100vw - 16px); display: grid; align-content: start; padding: 6px; border-radius: var(--r-md);
   max-height: var(--fp-room, 100dvh); overflow-y: auto; overscroll-behavior: contain; transform-origin: var(--fp-ox, 50%) top; animation: fp-in var(--d-s) var(--ease-out) both; }
 /* its choices are read over the form they belong to, often lines of text: a solid ground. The frost of the other floating
    surfaces (.glass-pop: 78% ground with the glass cards) let the rows behind show through, sharp, between its own. */
@@ -99,6 +110,16 @@ html[data-motion="off"] .fp { animation: none; }
 .fp-opt.on { background: color-mix(in srgb, var(--acc) 16%, transparent); }
 @media (hover: hover) and (pointer: fine) { .fp-opt:hover { background: color-mix(in srgb, var(--acc) 16%, transparent); } }
 html.phone .fp-opt { min-height: 44px; }
+/* a phone: a sheet from the bottom, like the app's other sheets (the menu's), over a dim, in front of any dialog */
+.fp-scrim { position: fixed; inset: 0; z-index: calc(var(--z-ask) + 4); background: var(--scrim, color-mix(in srgb, #000 30%, transparent)); animation: fp-dim var(--d-m, 240ms) var(--ease-out) both; }
+@keyframes fp-dim { from { opacity: 0; } }
+.fp.fp-sheet { inset: auto 0 0 0; width: auto; max-width: none; min-width: 0; max-height: min(70dvh, calc(100dvh - var(--st, 0px) - 48px)); padding: 0;
+  display: flex; flex-direction: column; overflow: hidden; border-radius: 20px 20px 0 0; background: var(--bg); box-shadow: 0 -12px 40px color-mix(in srgb, #000 22%, transparent);
+  animation: fp-up var(--dur-3, 320ms) var(--ease-drawer, cubic-bezier(.32, .72, 0, 1)) both; touch-action: none; }
+@keyframes fp-up { from { transform: translateY(100%); } }
+.fp-grab { flex: none; width: 36px; height: 4px; margin: 8px auto 4px; border-radius: 2px; background: color-mix(in srgb, var(--tx) 22%, transparent); }
+.fp-sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 4px 8px calc(12px + var(--sb, 0px)); }
+html[data-motion="off"] :is(.fp.fp-sheet, .fp-scrim) { animation: none; }
 
 /* the field that opens it: looks like the text fields around it, its value and an icon at the end */
 .pf { display: flex; align-items: center; gap: 8px; width: 100%; height: 42px; padding: 0 12px 0 14px; border-radius: var(--r-sm); border: 1px solid var(--ol);
