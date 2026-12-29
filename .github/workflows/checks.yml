@@ -48,3 +48,21 @@ jobs:
         run: cd android && npm ci && npm run sync
       - name: Compile the debug build
         run: cd android/android && chmod +x gradlew && ./gradlew assembleDebug
+      # (review) "Open with" Notes on Android: the built app's own manifest offers Notes for every book kind it reads,
+      # and for plain files and zips (an Xteink file from a file manager comes as application/octet-stream)
+      - name: Check the built app's "Open with" types
+        run: |
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          APK="$(ls android/android/app/build/outputs/apk/debug/*.apk | head -1)"
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          missing=0
+          for t in application/pdf application/epub+zip application/x-mobipocket-ebook application/vnd.amazon.ebook \
+                   application/vnd.amazon.mobi8-ebook application/x-fictionbook+xml application/x-zip-compressed-fb2 \
+                   application/vnd.comicbook+zip application/vnd.comicbook-rar application/x-cb7 application/vnd.palm \
+                   application/x-palm-database application/x-xtc application/x-xtch application/x-htmlz application/x-txtz \
+                   application/octet-stream application/zip; do
+            n=$(grep -c "\"$t\"" manifest.txt || true)
+            if [ "$n" -lt 2 ]; then echo "missing for Open with and Send: $t ($n)"; missing=1; else echo "ok $t ($n)"; fi
+          done
+          grep -q 'android.intent.action.VIEW' manifest.txt || { echo "no VIEW"; missing=1; }
+          exit $missing

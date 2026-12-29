@@ -407,7 +407,7 @@ ipcMain.handle("update-install", async (e) => {
 // (R) "Open with" Notes: a PDF or a book from the file manager opens in the reader (src/core/incoming.js). The file
 // comes as the program's argument (at start, or to the copy already running), or as macOS's open-file. Only these
 // kinds are read, and nothing larger than a book may be (500 MB)
-const OPEN_EXT = /\.(pdf|epub|mobi|prc|azw|azw3|kf8|fb2|fbz|cbz|cbr|cb7|xtc|xtch|htmlz|txtz)$/i;
+const OPEN_EXT = /\.(pdf|epub|mobi|prc|pdb|azw|azw3|kf8|fb2|fb2\.zip|fbz|cbz|cbr|cb7|xtc|xtch|htmlz|txtz)$/i;
 let openReady = false;
 const openQueue = [];
 const opensIn = (argv) => argv.slice(1).filter((a) => !a.startsWith("-") && OPEN_EXT.test(a) && path.isAbsolute(a));

@@ -54,7 +54,7 @@ public class NotesSharePlugin extends Plugin {
         JSObject item = new JSObject();
         if (ACTION_NEW.equals(action) || ACTION_TODAY.equals(action)) {
             item.put("kind", ACTION_NEW.equals(action) ? "new" : "today");
-        } else if (Intent.ACTION_VIEW.equals(action) || (Intent.ACTION_SEND.equals(action) && isBook(intent.getType()))) {
+        } else if (Intent.ACTION_VIEW.equals(action) || (Intent.ACTION_SEND.equals(action) && sentBook(intent))) {
             // (R) "Open with" Notes, or a PDF or book shared to it: copied into the app's own cache, where the page
             // reads it (src/core/incoming.js); it becomes a note only when the person saves it
             Uri u = Intent.ACTION_VIEW.equals(action) ? intent.getData() : intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -135,7 +135,19 @@ public class NotesSharePlugin extends Plugin {
     private static boolean isBook(String type) {
         if (type == null) return false;
         return type.equals("application/pdf") || type.equals("application/epub+zip") || type.contains("mobipocket") || type.contains("amazon")
-            || type.contains("fictionbook") || type.contains("comicbook") || type.equals("application/x-cbz") || type.equals("application/x-cbr") || type.equals("application/x-cb7");
+            || type.contains("fictionbook") || type.contains("comicbook") || type.equals("application/x-cbz") || type.equals("application/x-cbr") || type.equals("application/x-cb7")
+            || type.contains("palm") || type.equals("application/x-xtc") || type.equals("application/x-xtch") || type.equals("application/x-htmlz") || type.equals("application/x-txtz");
+    }
+    // (review) a book shared as a plain file or a zip (an XTC from a file manager comes as application/octet-stream): taken
+    // when its name says it's a book; the page reads its first bytes to be sure (src/lib/books.js)
+    private static final java.util.regex.Pattern BOOK_NAME = java.util.regex.Pattern.compile(
+        "(?i).*\\.(pdf|epub|mobi|prc|pdb|azw|azw3|kf8|fb2|fb2\\.zip|fbz|cbz|cbr|cb7|xtc|xtch|htmlz|txtz)$");
+    private boolean sentBook(Intent intent) {
+        String type = intent.getType();
+        if (isBook(type)) return true;
+        if (type == null || !(type.equals("application/octet-stream") || type.equals("application/zip") || type.equals("application/x-zip-compressed"))) return false;
+        Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        return u != null && BOOK_NAME.matcher(nameOf(u, "")).matches();
     }
 
     // The opened file, streamed into the cache (only the last one is kept there); null when it can't be read or is

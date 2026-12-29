@@ -1474,7 +1474,15 @@ onMounted(() => {
 });
 const sharedSaved = (id) => { shared.value = null; open(id); };
 // (R) a PDF or a book opened with Notes from outside: read at once, added only by "Save to Notes" (OutsideBook.vue)
-const outside = ref(null); // { file, kind }
+const outside = ref(null); // { id, file, kind }: the one shown
+// (review) a computer: each book opened from outside has its own tab, after the notes' tabs, marked as not in Notes yet;
+// going to another tab hides it, its tab brings it back, its close (or Save to Notes) ends it
+const outs = ref([]);
+const outName = (o) => o.file.name.replace(/\.[^.]+$/, "") || "Book";
+function showOut(o) { browsing.value = false; outside.value = o; }
+function closeOut(o = outside.value) { if (!o) return; outs.value = outs.value.filter((x) => x.id !== o.id); if (outside.value?.id === o.id) outside.value = null; }
+// a note's tab (or any note opened) takes the note's place back from a book opened from outside
+watch(() => win.nitem, () => { if (desk.value && outside.value) outside.value = null; });
 const outsideSaving = ref(false);
 const outsideFolders = computed(() => folderRows(false).map(({ f, lvl }) => ({ id: f.id, name: f.name, lvl })));
 async function openOutside(files) {
@@ -1483,8 +1491,9 @@ async function openOutside(files) {
     try { file = await fileFromApp(it); } catch { toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); continue; }
     const got = await bookKind(file).catch(() => null);
     if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`, { level: "error" }); continue; }
-    browsing.value = false;
-    outside.value = { file, kind: got.kind };
+    const o = { id: "out-" + crypto.randomUUID(), file, kind: got.kind };
+    if (desk.value) outs.value = [...outs.value, o];
+    showOut(o);
     return;
   }
 }
@@ -1494,8 +1503,8 @@ async function saveOutside(folder) {
   outsideSaving.value = true;
   try {
     const got = await addBook(o.file, { folder, kind: o.kind });
-    if (got?.error) { toast(got.error); return; }
-    outside.value = null;
+    if (got?.error) { toast(got.error, { level: "error" }); return; }
+    closeOut(o);
     open(got.id);
   } finally { outsideSaving.value = false; }
 }
@@ -2665,12 +2674,17 @@ function onKey(e) {
       <span class="nb-top-hole" aria-hidden="true" />
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
       <div class="nb-tabwrap">
-      <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
-        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
+      <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
+        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
-          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
+          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem && !outside" @click="outside = null; open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
           <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
+        </div>
+        <!-- (review) books opened from outside: their own tabs, marked as not in Notes yet -->
+        <div v-for="o in outs" :key="o.id" :data-tab="o.id" class="nb-tab nb-tab-out" :class="{ on: outside?.id === o.id }" @auxclick.prevent="$event.button === 1 && closeOut(o)">
+          <button role="tab" class="nb-tab-b" :aria-selected="outside?.id === o.id" :data-tip="`${outName(o)} · not in Notes yet`" @click="showOut(o)"><Icon name="book" :size="13" /><bdi>{{ outName(o) }}</bdi></button>
+          <button class="ib nb-tab-x" :aria-label="`Close ${outName(o)}`" data-tip="Close" @click="closeOut(o)"><Icon name="close" :size="13" /></button>
         </div>
       </TransitionGroup></Transition>
         <!-- (review) + and ▾ sit outside the strip that scrolls, so they stay in view however many tabs there are -->
@@ -3126,7 +3140,7 @@ function onKey(e) {
     <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
     <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
-    <Transition name="nb-files"><OutsideBook v-if="outside" :key="outside.file.name + outside.file.size" :file="outside.file" :kind="outside.kind" :folders="outsideFolders" :saving="outsideSaving" @close="outside = null" @save="saveOutside" /></Transition>
+    <Transition name="nb-files"><OutsideBook v-if="outside" :key="outside.id" :file="outside.file" :kind="outside.kind" :folders="outsideFolders" :saving="outsideSaving" :tabbed="desk" @close="closeOut()" @save="saveOutside" /></Transition>
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
     <div v-if="warmEd" class="nb-warm" aria-hidden="true" inert><NoteEditor id="warm" body="<p>Warm</p>" :readonly="true" @ready="warmDone" /></div>
   </div>

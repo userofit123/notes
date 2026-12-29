@@ -1955,10 +1955,15 @@ html.phone .nb.stack .n-read.nb-book:not(.m-push-fwd-leave-active, .m-push-back-
    under the finger, and a tap made as the bars go still turns the page */
 /* (review) the page starts under the bar, so its first line is never under it: the bar still lies over the page's
    own margin and goes while reading, and the text keeps its place (no reflow when the bars come and go) */
-html.phone .nb.stack .n-read.nb-book > .nb-bookpage { padding-top: calc(var(--st) + 52px); }
+html.phone .nb.stack .n-read.nb-book > .nb-bookpage { padding-top: calc(var(--st) + var(--nb-bar, 56px)); }
 html.phone .nb.stack .n-read.nb-book.bk-immersive > .n-rbar { transform: translateY(-100%); opacity: 0; pointer-events: none; }
 /* (R) books in the list and in Tiles: the cover beside the name, or above it */
 .nb .n-item.n-book { grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; }
 .nb .n-item.n-book > .bkc { grid-row: 1 / span 3; align-self: start; margin-top: 2px; }
 .nb .n-item.n-book > :not(.bkc) { grid-column: 2; }
 .nb-tile > .bkc-tile { justify-self: center; width: auto; height: 120px; max-width: 100%; margin-bottom: 4px; }
+
+/* (review) a book opened from outside has its own tab: a book mark before its name, which is in italics (not in Notes yet) */
+.nb-tab-out .nb-tab-b { display: inline-flex; align-items: center; gap: 6px; font-style: italic; }
+.nb-tab-out .nb-tab-b > .icon { flex: none; color: var(--tx2); }
+.nb-tab-out .nb-tab-b > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

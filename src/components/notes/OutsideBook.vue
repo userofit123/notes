@@ -15,6 +15,7 @@ const props = defineProps({
   kind: { type: String, required: true },
   folders: { type: Array, default: () => [] }, // [{ id, name, lvl }] to save into
   saving: { type: Boolean, default: false },
+  tabbed: { type: Boolean, default: false }, // a computer: it has a tab, so a press beside it doesn't close it
 });
 const emit = defineEmits(["close", "save"]);
 useBack(() => true, () => emit("close"));
@@ -32,7 +33,7 @@ function saveMenu(e) {
 </script>
 
 <template>
-  <div class="set-catch" @pointerdown.self="emit('close')">
+  <div class="set-catch" @pointerdown.self="!tabbed && emit('close')">
     <section class="set glass-pop fb obk" role="dialog" aria-modal="true" aria-labelledby="obk-t" tabindex="-1" @keydown.esc.stop="emit('close')">
       <header class="set-head obk-head">
         <div class="obk-name">

@@ -83,10 +83,10 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     await p.keyboard.press("ArrowRight"); await sleep(900); const w1 = await where(p);
     await p.keyboard.press("ArrowLeft"); await sleep(900); const w2 = await where(p);
     check("1440: keys turn pages forward and back", w0 && w1 !== w0 && w2 === w0, [w0, w1, w2]);
-    await p.locator('.n-read [aria-label="Contents"]').first().click(); await sleep(600);
+    await p.locator('.n-read [aria-label="Contents"]:visible').first().click(); await sleep(600);
     await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-toc-i").nth(2).click(); await sleep(1200);
     check("1440: Contents jumps to a chapter", /Chapter 3/.test(await where(p)), await where(p));
-    await p.locator('.n-read [aria-label="Search in the book"]').first().click(); await sleep(500);
+    await p.locator('.n-read [aria-label="Search in the book"]:visible').first().click(); await sleep(500);
     await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-q").fill("chapter 2"); await p.keyboard.press("Enter"); await sleep(2500);
     const found = await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-results > *").count();
     await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-results > *").nth(1).click().catch(() => {}); await sleep(1500);
@@ -98,7 +98,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     await p.keyboard.press("Escape"); await sleep(400);
     const frame = {};
     for (const t of ["Sepia", "Dark"]) {
-      await p.locator('.n-read [data-tip="Text and look"]').first().click(); await sleep(500);
+      await p.locator('.n-read [data-tip="Text and look"]:visible').first().click(); await sleep(500);
       await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-panel").getByRole("radio", { name: t, exact: true }).click(); await sleep(400);
       await p.keyboard.press("Escape"); await sleep(1200);
       // the stage's corner (outside the text column) is the same colour as the middle of the page between lines
@@ -122,10 +122,25 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const n1 = await p.locator(".n-list .n-item.n-book").count();
     check("1440: a book opened with Notes shows at once and isn't added yet", shown && n1 === n0 && /not in Notes yet/.test(await p.evaluate(() => document.querySelector(".obk-name")?.textContent ?? "")), { shown, n0, n1 });
     await shot(p, "books-openwith");
+    // (review) it has its own tab, marked as not in Notes yet, and the note's tab isn't the one shown; another tab hides it,
+    // its tab brings it back
+    const tabState = () => p.evaluate(() => ({ out: document.querySelectorAll(".nb-tab-out").length, outOn: !!document.querySelector(".nb-tab-out.on"), noteOn: !!document.querySelector(".nb-tab.on:not(.nb-tab-out)"), shown: !!document.querySelector(".obk") }));
+    const t1 = await tabState();
+    const noteTab = p.locator(".nb-tab:not(.nb-tab-out) .nb-tab-b:visible").first();
+    if (await noteTab.count()) { await noteTab.click(); await sleep(700); }
+    const t2 = await tabState();
+    await p.locator(".nb-tab-out .nb-tab-b").first().click({ timeout: 3000 }).catch(() => {}); await sleep(700); await ready(p);
+    const t3 = await tabState();
+    check("1440: a book opened with Notes has its own tab (not in Notes yet); another tab hides it, its tab brings it back", t1.out === 1 && t1.outOn && !t1.noteOn && t1.shown && t2.out === 1 && !t2.outOn && !t2.shown && t3.outOn && t3.shown, { t1, t2, t3 });
+    // (review) a file Notes can't open, opened with Notes: an error notice (not a success tick), with its close
+    await launch(p, sample(/\.djvu$/)); await sleep(1200);
+    const note = await p.evaluate(() => { const t = [...document.querySelectorAll(".toast")].at(-1); return t ? { error: t.classList.contains("error"), close: !!t.querySelector(".t-x"), text: t.textContent.trim().slice(0, 80) } : null; });
+    check("1440: a file Notes can't open shows an error notice with a close, not a success tick", note && note.error && note.close && /DjVu|can't open/i.test(note.text), note);
+    await p.locator(".nb-tab-out .nb-tab-b").first().click({ timeout: 3000 }).catch(() => {}); await sleep(500);
     await p.locator(".obk-save").click(); await sleep(400);
     await p.getByRole("menuitem", { name: "No folder" }).click(); await sleep(2500);
     const n2 = await p.locator(".n-list .n-item.n-book").count();
-    check("1440: Save to Notes adds it and opens it", n2 === n0 + 1 && !(await p.locator(".obk").count()) && /EPUB/.test(await p.evaluate(() => document.querySelector(".nb-bookstate")?.textContent ?? "")), { n2 });
+    check("1440: Save to Notes adds it and opens it (its outside tab gives way to the book's own)", !(await p.locator(".nb-tab-out").count()) && n2 === n0 + 1 && !(await p.locator(".obk").count()) && /EPUB/.test(await p.evaluate(() => document.querySelector(".nb-bookstate")?.textContent ?? "")), { n2 });
     await c.close();
 
     // another device: a fresh browser on the same server
@@ -155,6 +170,41 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
       blank[k] = (await fr).slice(1).filter((x) => !x).length; await sleep(500);
     }
     check("1440: going back to a book's tab shows its page at once (EPUB, PDF, CBZ)", Object.values(blank).every((n) => n === 0), blank);
+    // (review) a comic's place and contents say "Page N of M", not its files' names
+    await p.locator(`.nb-tab[data-tab="${ids.CBZ}"] .nb-tab-b`).click(); await sleep(800);
+    const cw = await where(p);
+    await p.locator('.n-read [aria-label="Contents"]:visible').first().click().catch(() => {}); await sleep(600);
+    const toc = await p.evaluate(() => [...document.querySelectorAll(".n-read .nb-bookpage:not(.asleep) .bk-toc-i")].slice(0, 3).map((x) => x.textContent.trim()));
+    await p.keyboard.press("Escape"); await sleep(300);
+    check("1440: a comic says \"Page N of M\" where it is, and its contents list pages, not file names", /^Page \d+ of \d+/.test(cw) && toc.length > 0 && toc.every((t) => /^Page \d+$/.test(t)), { cw, toc });
+    // (review) a book's menu says book
+    await p.locator(`.nb-tab[data-tab="${ids.EPUB}"] .nb-tab-b`).click(); await sleep(800);
+    await p.locator('[aria-label="More for this note"]:visible').first().click().catch(() => {}); await sleep(500);
+    const menu = await p.evaluate(() => [...document.querySelectorAll(".ctx button, .ctx [role=menuitem]")].map((x) => x.textContent.trim()));
+    await p.keyboard.press("Escape"); await sleep(300);
+    check("1440: a book's menu says Delete book, not Delete note", menu.some((x) => /^Delete book/.test(x)) && !menu.some((x) => /^Delete note/.test(x)), menu.filter((x) => /Delete|Unlink/.test(x)));
+    // (review) the search in a book is one field (no box inside its box)
+    await p.locator('.n-read .nb-bookpage:not(.asleep) .bk-tools [aria-label^="Search"]').first().click().catch(() => {}); await sleep(500);
+    const field = await p.evaluate(() => { const q = document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk-q"); if (!q) return null; const s = getComputedStyle(q); return { border: s.borderTopWidth, bg: s.backgroundColor, shadow: s.boxShadow }; });
+    await p.keyboard.press("Escape"); await sleep(300);
+    check("1440: the search in a book is one field (the words sit straight in its box)", field && field.border === "0px" && /rgba\(0, 0, 0, 0\)|transparent/.test(field.bg) && field.shadow === "none", field);
+    await c.close();
+  }
+
+  // ---- (review) a phone: opening the next book after one left with its bars gone (reading), the new book's bar is in
+  // place from the first frame (it dropped in from above: the last book's hidden bars carried over); only the page moves ----
+  for (const w of [360, 390]) {
+    const c = await b.newContext({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+    const p = await c.newPage(); watch(p, `${w} next book`);
+    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    await p.locator(".n-list .n-item.n-book", { hasText: "EPUB" }).first().tap(); await ready(p); await sleep(4200);
+    await p.goBack().catch(() => {}); await sleep(900);
+    const fo = p.evaluate(() => new Promise((res) => { const out = []; const t0 = performance.now();
+      const step = () => { const bar = document.querySelector(".nb > .n-read > .n-rbar"); if (bar?.getClientRects().length) out.push(Math.round(bar.getBoundingClientRect().top));
+        if (performance.now() - t0 < 1200) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
+    await sleep(30); await p.locator(".n-list .n-item.n-book", { hasText: "CBZ" }).first().tap();
+    const tops = [...new Set(await fo)];
+    check(`${w}: opening the next book, its bar is in place from the first frame`, tops.length === 1 && tops[0] === 0, tops);
     await c.close();
   }
 
@@ -168,6 +218,10 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const barTop = () => p.evaluate(() => Math.round(document.querySelector(".n-read .n-rbar")?.getBoundingClientRect().top ?? 0));
     await sleep(3200);
     check(`${w}: the bars go while reading`, (await barTop()) < 0, await barTop());
+    // (review) the page starts under the bar, so the first line is never under it
+    const clear = await p.evaluate(() => { const pg = document.querySelector(".nb > .n-read > .nb-bookpage"), bar = document.querySelector(".nb > .n-read > .n-rbar"); if (!pg || !bar) return null;
+      return { pageTop: Math.round(pg.getBoundingClientRect().top + parseFloat(getComputedStyle(pg).paddingTop)), barBottom: bar.offsetHeight }; });
+    check(`${w}: the book's page starts under the bar, so its first line is never under it`, clear && clear.pageTop >= clear.barBottom - 1, clear);
     const mid = 400, w0 = await where(p);
     await p.touchscreen.tap(w - 30, mid); await sleep(900); const w1 = await where(p);
     await p.touchscreen.tap(30, mid); await sleep(900); const w2 = await where(p);
@@ -189,17 +243,6 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
       await sleep(30); await p.locator(".nb-backonly").first().tap();
       const out = await fr, bars = [...new Set(out.map((f) => f[0]))], pages = out.map((f) => f[1]).filter((x) => x != null);
       check(`${w}: closing a book, its bar stays put and only the page slides away`, bars.length === 1 && bars[0] === 0 && pages.length && Math.max(...pages) - Math.min(...pages) > w / 2, { bars, moved: pages.length ? Math.max(...pages) - Math.min(...pages) : 0 });
-      // (review) opening the next book: its bar is in place from the first frame (it dropped in from above, the last
-      // book's hidden bars carried over), only the page slides in
-      await sleep(700);
-      const fo = p.evaluate(() => new Promise((res) => { const out = []; const t0 = performance.now();
-        const step = () => { const bar = document.querySelector(".nb > .n-read > .n-rbar");
-          if (bar?.getClientRects().length) out.push(Math.round(bar.getBoundingClientRect().top));
-          if (performance.now() - t0 < 900) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
-      await sleep(30); await p.locator(".n-list .n-item.n-book", { hasText: "CBZ" }).first().tap();
-      const tops = [...new Set(await fo)];
-      check(`${w}: opening the next book, its bar is in place from the first frame`, tops.length === 1 && tops[0] === 0, tops);
-      await ready(p); await p.goBack().catch(() => {}); await sleep(800);
     }
     // Open with, on a phone
     await launch(p, sample(/Document\.pdf$/));

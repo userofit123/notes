@@ -66,7 +66,14 @@
         "application/x-fictionbook+xml",
         "application/vnd.comicbook+zip",
         "application/vnd.comicbook-rar",
-        "application/x-cb7"
+        "application/x-cb7",
+        "application/x-zip-compressed-fb2",
+        "application/vnd.palm",
+        "application/x-palm-database",
+        "application/x-xtc",
+        "application/x-xtch",
+        "application/x-htmlz",
+        "application/x-txtz"
       ]
     },
     "win": {
@@ -128,7 +135,8 @@
           "mobi",
           "prc",
           "azw",
-          "azw3"
+          "azw3",
+          "pdb"
         ],
         "name": "Kindle book",
         "mimeType": "application/x-mobipocket-ebook",
