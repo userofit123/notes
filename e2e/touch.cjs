@@ -867,14 +867,14 @@ const ctx = async (opts) => {
     await go("back to All notes", () => p.evaluate(() => window.notesBack?.()));
     check(`${tag}: after every page change only the new page shows`, steps.every((x) => !x.left.length), steps.filter((x) => x.left.length));
     check(`${tag}: halfway through a page change the old page (under the bar) has mostly faded`, steps.every((x) => x.mid <= 0.2), steps.map((x) => [x.name, x.mid]));
-    // (R) swiping an open note to the right: it follows the finger with the list under it; a short swipe springs
+    // (R) swiping an open note to the right: its page follows the finger with the list under it; a short swipe springs
     // back, a long one goes back to the list
     {
       const cdp = await c.newCDPSession(p);
       const sw = async (to, n, ms) => { const tr = await p.locator(".panes > .n-read .nb-title").first().boundingBox().catch(() => null); const y = tr ? tr.y + tr.height / 2 : h * 0.3, x0 = w * 0.3;
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
         for (let i = 1; i <= n; i++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + ((to - x0) * i) / n, y }] }); await sleep(ms); }
-        const mid = await p.evaluate(() => { const r = document.querySelector(".panes > .n-read"), l = document.querySelector(".panes > .n-list"); return { read: Math.round(r.getBoundingClientRect().left), list: getComputedStyle(l).display !== "none" }; });
+        const mid = await p.evaluate(() => { const r = document.querySelector(".panes > .n-read > .nb-page") ?? document.querySelector(".panes > .n-read"), l = document.querySelector(".panes > .n-list"); return { read: Math.round(r.getBoundingClientRect().left), list: getComputedStyle(l).display !== "none" }; });
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(800);
         return { mid, note: await p.evaluate(() => getComputedStyle(document.querySelector(".panes > .n-read")).display !== "none") }; };
       await p.locator(".nb-tile:not(.fold), .n-list .n-item").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900);
@@ -1259,6 +1259,49 @@ const ctx = async (opts) => {
     await sleep(400);
     w = watch(1400); await sleep(30); await p.locator(".nb-backonly").first().tap(); const close = await w;
     check("390: opening and closing a note, the top bar stays put and only the page moves (CPU 4x)", open.bars.length === 1 && close.bars.length === 1 && open.pageMoved > 100 && close.pageMoved > 100, { open, close });
+    await c.close();
+  }
+  // ---- (R "swiping an open note closed, the top bar still swipes; only the note should") the finger from the edge, as on
+  // Android: the one top bar stays put the whole time (the note's fades as the list's comes in, in the same place), only
+  // the note's page moves, the list is full width in every frame and after, and nothing of the list shows through the
+  // note (0.1.20: the whole pane moved, bar and all; the list sat at half the screen for ~19 frames after; its tiles and
+  // + buttons showed through the note) ----
+  for (const W of [360, 390]) {
+    const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
+    const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 500 }] });
+    const frames = (ms) => p.evaluate((ms) => new Promise((res) => { const out = []; const t0 = performance.now();
+      const step = () => {
+        const bars = [...document.querySelectorAll(".nb > .n-read > .n-rbar, .nb > .n-list > .nb-pullbody > .n-lhead")].filter((e) => e.getClientRects().length && getComputedStyle(e.closest(".n-read, .n-list")).visibility !== "hidden")
+          .filter((e) => { let o = 1; for (let x = e; x && x !== document.body; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o > 0.05; }).map((e) => Math.round(e.getBoundingClientRect().left));
+        const lh = document.querySelector(".nb > .n-list > .nb-pullbody > .n-lhead"), pg = document.querySelector(".nb > .n-read > .nb-page");
+        out.push({ bars, lw: lh?.getClientRects().length ? Math.round(lh.getBoundingClientRect().width) : null, page: pg?.getClientRects().length ? Math.round(pg.getBoundingClientRect().left) : null });
+        if (performance.now() - t0 < ms) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }), ms);
+    const swipe = async (dist) => { await t("touchStart", 6); for (let k = 1; k <= 12; k++) { await sleep(25); await t("touchMove", 6 + (dist * k) / 12); } await sleep(80); await t("touchEnd", 0); };
+    const sum = (f) => { const pages = f.map((x) => x.page).filter((x) => x != null); return { places: [...new Set(f.flatMap((x) => x.bars))], narrow: f.filter((x) => x.lw != null && x.lw < W - 2).length, moved: pages.length ? Math.max(...pages) - Math.min(...pages) : 0 }; };
+    await p.locator(".n-list .n-item").first().tap(); await sleep(1200);
+    let f = frames(1700); await sleep(30); await swipe(W * 0.7); const full = sum(await f); await sleep(600);
+    const closed = await p.evaluate(() => !document.querySelector(".nb > .n-read")?.getClientRects().length);
+    await p.locator(".n-list .n-item").first().tap(); await sleep(1200);
+    f = frames(1200); await sleep(30); await swipe(W * 0.15); const back = sum(await f); await sleep(500);
+    const stillOpen = await p.evaluate(() => !!document.querySelector(".nb > .n-read")?.getClientRects().length);
+    check(`${W}: swiping a note closed (CPU 4x), the top bar stays put and only the note's page moves`, full.places.length === 1 && full.places[0] === 0 && full.moved >= W - 2 && closed, { full, closed });
+    check(`${W}: a short swipe springs the note back, the top bar staying put`, back.places.length === 1 && back.places[0] === 0 && stillOpen, { back, stillOpen });
+    check(`${W}: the list is full width in every frame of the swipe and after it`, full.narrow === 0, { narrow: full.narrow });
+    // half way, with the note's words hidden: its area shows only its own ground, nothing of the list or its buttons
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await t("touchStart", 6); for (let k = 1; k <= 10; k++) { await sleep(25); await t("touchMove", 6 + (W * 0.5 * k) / 10); } await sleep(400);
+    const g = await p.evaluate(() => { const st = document.createElement("style"); st.id = "hide-words"; st.textContent = ".nb > .n-read > :not(.n-rbar) { visibility: hidden !important; }"; document.head.append(st);
+      return { left: Math.round(document.querySelector(".nb > .n-read > .nb-page").getBoundingClientRect().left), top: Math.round(document.querySelector(".nb > .n-read > .n-rbar").getBoundingClientRect().bottom) }; });
+    await sleep(100);
+    const png = await p.screenshot({ clip: { x: g.left + 16, y: g.top + 10, width: W - 8 - g.left - 16, height: 844 - 20 - g.top } });
+    await t("touchEnd", 0); await sleep(600); await p.evaluate(() => document.getElementById("hide-words")?.remove());
+    const through = await p.evaluate(async (b64) => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u], { type: "image/png" }));
+      const cv = new OffscreenCanvas(im.width, im.height), x = cv.getContext("2d"); x.drawImage(im, 0, 0); const d = x.getImageData(0, 0, im.width, im.height).data;
+      const m = new Map(); for (let i = 0; i < d.length; i += 16) { const k = (d[i] >> 3) + "," + (d[i + 1] >> 3) + "," + (d[i + 2] >> 3); m.set(k, (m.get(k) || 0) + 1); }
+      const [r, gg, bb] = [...m.entries()].sort((a, b) => b[1] - a[1])[0][0].split(",").map((v) => v * 8 + 4);
+      let off = 0, all = 0; for (let i = 0; i < d.length; i += 4) { all++; if (Math.abs(d[i] - r) + Math.abs(d[i + 1] - gg) + Math.abs(d[i + 2] - bb) > 40) off++; } return +(off / all * 100).toFixed(2); }, png.toString("base64"));
+    check(`${W}: half way through the swipe, nothing of the list or its + buttons shows through or over the note`, through <= 0.5, { through });
     await c.close();
   }
 

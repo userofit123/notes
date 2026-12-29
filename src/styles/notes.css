@@ -1730,8 +1730,25 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
 /* (R) swiping a note back: while the finger holds it, the list lies under the note, both filling the screen */
 .nb.stack.peek > :is(.n-list, .n-read) { position: absolute; inset: 0; width: 100%; }
 .nb.stack.peek > .n-list { z-index: 1; pointer-events: none; }
-.nb.stack.peek > .n-read { z-index: 2; box-shadow: -12px 0 32px color-mix(in srgb, #000 18%, transparent); }
-:root[dir=rtl] .nb.stack.peek > .n-read { box-shadow: 12px 0 32px color-mix(in srgb, #000 18%, transparent); }
+.nb.stack.peek > .n-read { z-index: 2; }
+/* (R "only the note swipes away, not the top bar") the finger moves pages, not panes: the note's page slides with it on
+   its own ground (with a soft shadow at its edge), the list's page comes in from under it, the one top bar stays put
+   and only what it says changes (the note's fades out as the list's fades in, in the same place) */
+.nb.stack.peek > .n-read {
+  background:
+    linear-gradient(to right, transparent calc(var(--peek-edge, 0px) - 28px), color-mix(in srgb, #000 calc(var(--peek-p, 0) * -14% + 14%), transparent) var(--peek-edge, 0px), color-mix(in srgb, var(--bg) calc(min(1, var(--peek-p, 0) * 20) * 100%), transparent) var(--peek-edge, 0px)) no-repeat 0 var(--peek-top, 0px) / 100% 100%; }
+:root[dir=rtl] .nb.stack.peek > .n-read {
+  background:
+    linear-gradient(to left, transparent calc(var(--peek-edge, 0px) - 28px), color-mix(in srgb, #000 calc(var(--peek-p, 0) * -14% + 14%), transparent) var(--peek-edge, 0px), color-mix(in srgb, var(--bg) calc(min(1, var(--peek-p, 0) * 20) * 100%), transparent) var(--peek-edge, 0px)) no-repeat 0 var(--peek-top, 0px) / 100% 100%; }
+.nb.stack.peek > .n-read > :not(.n-rbar) { translate: var(--peek-x, 0px) 0; transition: none; }
+.nb.stack.peek > .n-read > .n-rbar { opacity: clamp(0, 1 - var(--peek-p, 0) * 1.8, 1); transition: none; }
+.nb.stack.peek > .n-list > :not(.nb-pullbody),
+.nb.stack.peek > .n-list > .nb-pullbody > :not(.n-lhead) { translate: calc((1 - var(--peek-p, 0)) * -25%) 0; opacity: calc(.35 + .65 * var(--peek-p, 0)); transition: none; }
+:root[dir=rtl] .nb.stack.peek > .n-list > :not(.nb-pullbody),
+:root[dir=rtl] .nb.stack.peek > .n-list > .nb-pullbody > :not(.n-lhead) { translate: calc((1 - var(--peek-p, 0)) * 25%) 0; }
+.nb.stack.peek > .n-list > .nb-pullbody > .n-lhead { opacity: clamp(0, (var(--peek-p, 0) - .3) * 1.8, 1); transition: none; }
+/* the list's own buttons are under the note while it's on the screen, and come in with the list */
+.nb.stack.peek .nb-fab, .nb.stack.peek .nb-fab2 { z-index: 1; opacity: clamp(0, (var(--peek-p, 0) - .4) * 1.7, 1); }
 /* (R) the phone sidebar lies over busy text: more blur and less see-through than the bars, so what's behind it reads
    only as colour and soft shapes, never as words. The Blur and See-through settings still move it, within that range. */
 .nb.stack .n-nav.nb-drawer, html[data-surf="glass"] .nb.stack .n-nav.nb-drawer {

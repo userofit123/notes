@@ -371,31 +371,46 @@ function peekMove(e) {
   peek.dx = Math.max(0, Math.min(W, (t.clientX - peek.x) * (rtl ? -1 : 1)));
   peekPaint(peek.dx / W, rtl);
 }
+// (R "only the note swipes away, not the top bar") the finger moves the note's page only, as the Back button does: the
+// panes stay where they are, the one top bar stays put (the note's fades as the list's comes in, in the same place), the
+// list's page comes in from under the note, and the note's page carries its own ground so nothing shows through it
 function peekPaint(p, rtl = document.documentElement.dir === "rtl") {
-  const W = root.value.clientWidth, s = rtl ? -1 : 1;
-  if (readEl.value) { readEl.value.style.transition = "none"; readEl.value.style.translate = `${s * p * W}px 0`; }
-  if (listEl.value) { listEl.value.style.transition = "none"; listEl.value.style.translate = `${s * -25 * (1 - p)}% 0`; listEl.value.style.opacity = String(0.35 + 0.65 * p); }
+  const el = root.value; if (!el) return;
+  const W = el.clientWidth, s = rtl ? -1 : 1;
+  el.style.setProperty("--peek-x", `${s * p * W}px`);
+  el.style.setProperty("--peek-edge", `${p * W}px`);
+  el.style.setProperty("--peek-p", String(p));
+  const bar = readEl.value?.querySelector(":scope > .n-rbar");
+  if (bar) el.style.setProperty("--peek-top", `${Math.round(bar.getBoundingClientRect().bottom - el.getBoundingClientRect().top)}px`);
 }
-function peekEnd() {
+const peekClear = () => { const el = root.value; if (el) for (const k of ["--peek-x", "--peek-edge", "--peek-p", "--peek-top"]) el.style.removeProperty(k); };
+// the rest of the way (or back), on the finger's own curve, frame by frame
+function peekTo(from, to, ms) {
+  const ease = (t) => 1 - Math.pow(1 - t, 3);
+  return new Promise((res) => {
+    if (!ms) { peekPaint(to); return res(); }
+    const t0 = performance.now();
+    const step = (now) => { const t = Math.min(1, (now - t0) / ms); peekPaint(from + (to - from) * ease(t)); if (t < 1) requestAnimationFrame(step); else res(); };
+    requestAnimationFrame(step);
+  });
+}
+async function peekEnd() {
   if (!peek) return;
   const { on, dx, v } = peek; peek = null;
   if (!on) return;
-  const W = root.value.clientWidth, rtl = document.documentElement.dir === "rtl", s = rtl ? -1 : 1, p = dx / W;
+  const W = root.value.clientWidth, p = dx / W;
   const go = p > 1 / 3 || v > 0.5;
-  const ms = still() ? 0 : Math.round((go ? 1 - p : p) * 300 + 80), ease = "cubic-bezier(.2, .8, .2, 1)";
-  const r = readEl.value, l = listEl.value;
-  const a1 = r?.animate([{ translate: `${s * dx}px 0` }, { translate: go ? `${s * W}px 0` : "0 0" }], { duration: ms, easing: ease, fill: "forwards" });
-  l?.animate([{ translate: `${s * -25 * (1 - p)}% 0`, opacity: 0.35 + 0.65 * p }, go ? { translate: "0 0", opacity: 1 } : { translate: `${s * -25}% 0`, opacity: 0.35 }], { duration: ms, easing: ease, fill: "forwards" });
-  const clear = () => { for (const el of [r, l]) if (el) { for (const a of el.getAnimations()) if (a.effect?.getKeyframes?.().some((k) => "translate" in k)) a.cancel(); el.style.translate = ""; el.style.opacity = ""; el.style.transition = ""; } };
-  (a1?.finished ?? Promise.resolve()).catch(() => {}).then(async () => {
-    if (go) {
-      peekQuiet.value = true; dir.value = "back";
-      win.nlevel = 1; peeking.value = false;
-      await nextTick();
-      if (l) { for (const a of l.getAnimations()) a.cancel(); l.style.translate = ""; l.style.opacity = ""; l.style.transition = ""; }
-      setTimeout(() => { if (r) { for (const a of r.getAnimations()) a.cancel(); r.style.translate = ""; r.style.transition = ""; } peekQuiet.value = false; }, pushMs().leave + 40);
-    } else { peeking.value = false; await nextTick(); clear(); }
-  });
+  const ms = still() ? 0 : Math.round((go ? 1 - p : p) * 300 + 80);
+  await peekTo(p, go ? 1 : 0, ms);
+  if (go) {
+    // the note is gone: the list takes its place with no second move, and the panes stay as they are (full width) until
+    // the note's pane has gone (it left the list at half the screen for a frame or two: the two panes side by side)
+    peekQuiet.value = true; dir.value = "back";
+    win.nlevel = 1;
+    await nextTick(); await new Promise((r) => setTimeout(r, pushMs().leave + 40));
+    peeking.value = false; peekClear();
+    await nextTick(); peekQuiet.value = false;
+  } else { peeking.value = false; peekClear(); }
 }
 const paneClass = (lv) => stack.value && lv > 0 && { "m-push-top": lvl.value === lv, "m-push-under": lvl.value === lv + 1 };
 watch(overlay, (on) => { if (!on) drawer.value = false; });
