@@ -34,6 +34,7 @@
       "preload.js",
       "local-server.js",
       "linux-install.js",
+      "files-allowed.js",
       "icon.png",
       "package.json"
     ],

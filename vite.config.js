@@ -38,7 +38,10 @@ export default defineConfig(({ mode }) => ({
           { src: "icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
         ],
       },
-      workbox: { globPatterns: ["**/*.{js,css,html,svg,png,woff2}"], navigateFallbackDenylist: [/^\/api\//], skipWaiting: true, clientsClaim: true },
+      workbox: { globPatterns: ["**/*.{js,css,html,svg,png,woff2}"], navigateFallbackDenylist: [/^\/api\//], skipWaiting: true, clientsClaim: true,
+        // the PDF reader's worker (an .mjs, 1.3 MB): kept once it has been used, so PDFs open offline too, without making
+        // every install download it (best-practice audit P-H7)
+        runtimeCaching: [{ urlPattern: ({ url }) => url.pathname.endsWith(".mjs") && url.pathname.includes("/assets/"), handler: "CacheFirst", options: { cacheName: "notes-workers", expiration: { maxEntries: 4 } } }] },
     }),
   ],
 }));

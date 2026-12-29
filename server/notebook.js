@@ -92,8 +92,21 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     if (books.has(user)) return books.get(user);
     const dir = dirOf(user), file = path.join(dir, "index.json");
     let db = { folders: {}, notes: {}, pictures: {}, settings: {}, prefs: {}, vault: null, locks: {}, trash: { notes: {}, folders: {} } };
-    // A list that can't be read is an error, not an empty one: saving over it would lose every note.
-    if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) };
+    // A list that can't be read is an error, not an empty one: saving over it would lose every note. The one before
+    // the last save is kept beside it (index.json.bak): a list cut short by a power cut is read from that instead
+    // (best-practice audit BP-5).
+    if (fs.existsSync(file)) {
+      let got;
+      try { got = JSON.parse(fs.readFileSync(file, "utf8")); }
+      catch (e) {
+        try { got = JSON.parse(fs.readFileSync(file + ".bak", "utf8")); } catch { throw e; }
+        console.warn(`Notes: ${file} couldn't be read; the copy kept before the last save (index.json.bak) is used, and the unreadable one kept as index.json.bad.`);
+        try { fs.copyFileSync(file, file + ".bad"); } catch {}
+      }
+      db = { ...db, ...got };
+    }
+    // only the server's own user may look in here (other users of the computer could list the notes' ids: L-13)
+    for (const d of [root, dir, ...["n", "t", "p", "v"].map((x) => path.join(dir, x))]) { try { if (fs.statSync(d).mode & 0o077) fs.chmodSync(d, 0o700); } catch {} }
     db.trash ??= { notes: {}, folders: {} }; db.trash.notes ??= {}; db.trash.folders ??= {};
     const b = {
       dir, db,
@@ -101,8 +114,18 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       versions: (id) => { try { const l = JSON.parse(fs.readFileSync(path.join(dir, "v", id, "list.json"), "utf8")); return Array.isArray(l) ? l : []; } catch { return []; } },
       full: (id) => (db.notes[id] ? { id, ...db.notes[id], body: b.text(id) } : null),
       // written beside, then swapped in, so a crash never leaves half a file
-      write(f, data) { const to = path.join(dir, f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to + ".tmp", data, { mode: 0o600 }); fs.renameSync(to + ".tmp", to); },
-      save: () => b.write("index.json", JSON.stringify(db)),
+      // (synced to the disk before it's swapped in, and the folder after: a power cut never leaves an empty file in its
+      // place; BP-5)
+      write(f, data, { keepOld = false } = {}) {
+        const to = path.join(dir, f);
+        fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+        const fd = fs.openSync(to + ".tmp", "w", 0o600);
+        try { fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+        if (keepOld) { try { fs.rmSync(to + ".bak", { force: true }); fs.linkSync(to, to + ".bak"); } catch { /* the first save */ } }
+        fs.renameSync(to + ".tmp", to);
+        try { const d = fs.openSync(path.dirname(to), "r"); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* not on every system */ }
+      },
+      save: () => b.write("index.json", JSON.stringify(db), { keepOld: true }),
     };
     books.set(user, b);
     return b;
@@ -252,7 +275,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       // (R) into Recently deleted for 30 days, with the name of the folder it was in (to put it back there)
       b.db.trash.notes[id] = { ...old, deleted: now(), folderName: old.folder ? b.db.folders[old.folder]?.name ?? null : null };
       delete b.db.notes[id];
-      try { fs.mkdirSync(path.join(b.dir, "t"), { recursive: true }); fs.renameSync(path.join(b.dir, "n", id + ".md"), path.join(b.dir, "t", id + ".md")); } catch { /* no text */ }
+      try { fs.mkdirSync(path.join(b.dir, "t"), { recursive: true, mode: 0o700 }); fs.renameSync(path.join(b.dir, "n", id + ".md"), path.join(b.dir, "t", id + ".md")); } catch { /* no text */ }
       tidy(b); b.save();
       told(user, { from, id });
       reply(200, { ok: true });
@@ -321,7 +344,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         if (Object.keys(b.db.notes).length >= LIMITS.notes) return reply(409, { error: "too-many" });
         const { deleted, folderName, ...rest } = n;
         b.db.notes[id] = { ...rest, folder: rest.folder && Object.hasOwn(b.db.folders, rest.folder) ? rest.folder : null, rev: (rest.rev ?? 0) + 1 };
-        try { fs.mkdirSync(path.join(b.dir, "n"), { recursive: true }); fs.renameSync(path.join(b.dir, "t", id + ".md"), path.join(b.dir, "n", id + ".md")); } catch { /* no text */ }
+        try { fs.mkdirSync(path.join(b.dir, "n"), { recursive: true, mode: 0o700 }); fs.renameSync(path.join(b.dir, "t", id + ".md"), path.join(b.dir, "n", id + ".md")); } catch { /* no text */ }
         delete b.db.trash.notes[id];
       }
       tidy(b); b.save();

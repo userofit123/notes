@@ -60,16 +60,37 @@ function relaunchCmd({ exe, args = [], pid, nnp = noNewPrivs(), look = find, env
   return (nnp && outside("/bin/sh", sh, { look, wait: false, env })) || ["/bin/sh", sh];
 }
 
-// Installs it. Resolves { ok: true } when installed; { ok: false, cancelled: true } when the person closed the
+// The installing itself, run as root by the password prompt (security audit M-3): the downloaded file waits in the
+// person's own folder, where any program of theirs could swap it before the prompt is answered. So the file is copied
+// into a folder of root's own first, and that copy's SHA-512 checked against the release's (electron-updater's
+// latest-linux.yml) before the package manager gets it: a file swapped after the download is refused, never installed.
+// $1: the downloaded file, $2: its SHA-512 (hex), then the package manager's command with @FILE@ for the copy.
+const ROOT_STEP = [
+  'src=$1; want=$2; shift 2',
+  'd=$(mktemp -d) || exit 4',
+  `trap 'rm -rf "$d"' EXIT`,
+  'f="$d/$(basename "$src")"',
+  'cp -- "$src" "$f" || exit 4',
+  'got=$(sha512sum "$f" | cut -d" " -f1)',
+  'if [ "$got" != "$want" ]; then echo "The downloaded update does not match the release. Download it again." >&2; exit 3; fi',
+  'n=$#; for a in "$@"; do if [ "$a" = "@FILE@" ]; then a="$f"; fi; set -- "$@" "$a"; done; shift "$n"',
+  '"$@"',
+].join("\n");
+const hexOf = (b64) => (typeof b64 === "string" && /^[A-Za-z0-9+/]{86}==$/.test(b64) ? Buffer.from(b64, "base64").toString("hex") : null);
+
+// Installs it. sha512: the release's SHA-512 of the file (base64, as the updater has it): nothing is installed without
+// it. Resolves { ok: true } when installed; { ok: false, cancelled: true } when the person closed the
 // password prompt (pkexec's 126); { ok: false, error, code } otherwise, with what the system said.
-function install(file, { look = find, log = () => {}, read } = {}) {
+function install(file, { sha512, look = find, log = () => {}, read } = {}) {
   return new Promise((resolve) => {
     if (!file || !fs.existsSync(file)) return resolve({ ok: false, error: "The downloaded update is gone. Download it again." });
-    const pkexec = look("pkexec");
+    const want = hexOf(sha512);
+    if (!want) return resolve({ ok: false, error: "The update can't be checked against the release. Download it again." });
+    const pkexec = look("pkexec"), sh = "/bin/sh";
     const cmd = commandFor(file, look);
     if (!pkexec) return resolve({ ok: false, error: "This system has no password prompt for installing (pkexec)." });
     if (!cmd) return resolve({ ok: false, error: "No package manager found to install it." });
-    const args = ["--disable-internal-agent", cmd[0], ...cmd[1]];
+    const args = ["--disable-internal-agent", sh, "-c", ROOT_STEP, "notes-update", file, want, cmd[0], ...cmd[1].map((a) => (a === file ? "@FILE@" : a))];
     // a copy restarted with the flag: the password prompt started through the user's service manager instead
     const nnp = noNewPrivs(read);
     const run = (nnp && outside(pkexec, args, { look })) || [pkexec, args];
@@ -87,6 +108,7 @@ function install(file, { look = find, log = () => {}, read } = {}) {
       log(`installer finished, code ${code}${out.trim() ? `: ${out.trim().split("\n").slice(-6).join(" | ")}` : ""}`);
       if (code === 0) return resolve({ ok: true });
       if (code === 126) return resolve({ ok: false, cancelled: true });
+      if (code === 3) return resolve({ ok: false, code, mismatch: true, error: "The downloaded update doesn't match the release. Download it again." });
       const last = out.trim().split("\n").filter(Boolean).pop() ?? "";
       // the flag, still: only a fresh start of the app can install (the software installer isn't needed for that)
       if (/must be setuid root/i.test(out)) return resolve({ ok: false, code, restart: true, error: "Close Notes (also from its icon by the clock), open it again, then press Install." });

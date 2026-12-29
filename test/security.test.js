@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { startServer, uuid } from "./lib-server.js";
 const hosts = () => import("../server/hosts.js");
 
@@ -62,4 +63,101 @@ test("M-1: a new server can be claimed from the owner's network, but from the in
 test("M-1: from the owner's own network a new server needs no code, as before", async (t) => {
   const s = await startServer(t, { AUTH: "on" });
   assert.equal((await s.ask("POST", "/api/auth/setup", { body: { name: "Owner", password: "a long secret" } })).status, 200);
+});
+
+// a signed-in server: { s, token }
+async function signedIn(t, env = {}) {
+  const s = await startServer(t, { AUTH: "on", ...env });
+  const r = await s.ask("POST", "/api/auth/setup", { body: { name: "Owner", password: "a long secret" } });
+  return { s, token: r.json.token };
+}
+// a live connection, read as it comes: { lines, ended }
+function listen(s, p) {
+  const out = { text: "", ended: false, status: 0 };
+  return new Promise((ok) => {
+    const r = http.get({ host: "127.0.0.1", port: s.port, path: p, headers: { host: `127.0.0.1:${s.port}` } }, (res) => {
+      out.status = res.statusCode;
+      res.on("data", (c) => (out.text += c)); res.on("end", () => (out.ended = true)); res.on("close", () => (out.ended = true));
+      ok(out);
+    });
+    r.on("error", () => { out.ended = true; ok(out); });
+    out.stop = () => r.destroy();
+  });
+}
+const until = async (test, ms = 3000) => { for (let i = 0; i < ms / 50 && !test(); i++) await new Promise((r) => setTimeout(r, 50)); return test(); };
+
+test("L-1: a live connection stops when its sign-in ends (signing out)", async (t) => {
+  const { s, token } = await signedIn(t);
+  const live = await listen(s, `/api/events?token=${encodeURIComponent(token)}`);
+  t.after(() => live.stop());
+  assert.ok(await until(() => /hello/.test(live.text)), "connected");
+  await s.ask("POST", "/api/auth/logout", { headers: { authorization: "Bearer " + token }, body: {} });
+  assert.ok(await until(() => live.ended), "the connection was closed when the sign-in ended");
+});
+
+test("L-2: the live connection opens with a one-minute ticket, good once; the sign-in key stays out of the address", async (t) => {
+  const { s, token } = await signedIn(t);
+  const r = await s.ask("POST", "/api/events/ticket", { headers: { authorization: "Bearer " + token }, body: {} });
+  assert.equal(r.status, 200);
+  assert.match(r.json.ticket ?? "", /^[\w-]{20,}$/);
+  const live = await listen(s, `/api/events?ticket=${r.json.ticket}`);
+  t.after(() => live.stop());
+  assert.equal(live.status, 200);
+  const again = await listen(s, `/api/events?ticket=${r.json.ticket}`);
+  assert.equal(again.status, 401, "a ticket works once");
+  assert.equal((await s.ask("POST", "/api/events/ticket", { body: {} })).status, 401, "only for someone signed in");
+  // the app's own code opens the connection with the ticket, and fetches wallpapers with the key in a header
+  const live_js = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "core", "live.js"), "utf8");
+  const theme_js = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "core", "theme.js"), "utf8");
+  assert.match(live_js, /events\/ticket/);
+  assert.doesNotMatch(theme_js, /apiWithKey/);
+});
+
+test("L-3: a sign-in ends a year after it was made, however often it's used", async () => {
+  const { createAuth } = await import("../server/auth.js");
+  const crypto = await import("node:crypto");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notes-life-"));
+  const tok = "an-old-token", sha = crypto.createHash("sha256").update(tok).digest("hex"), DAY = 86_400_000;
+  fs.writeFileSync(path.join(dir, "users.json"), JSON.stringify([{ id: "me", name: "Owner", salt: "00", hash: "00", admin: true }]));
+  fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({ [sha]: { user: "me", at: Date.now() - DAY, made: Date.now() - 400 * DAY } }));
+  const auth = createAuth(dir, { mode: "on", say() {}, warn() {} });
+  assert.equal(auth.who({ headers: { authorization: "Bearer " + tok } }, new URL("http://x/")), null);
+});
+
+test("L-4: server folders give out only the kinds of file Notes shows", async (t) => {
+  const docs = fs.mkdtempSync(path.join(os.tmpdir(), "notes-docs-"));
+  fs.writeFileSync(path.join(docs, "id_key.bin"), "secret key");
+  fs.writeFileSync(path.join(docs, "plan.md"), "# plan");
+  fs.symlinkSync(path.join(docs, "id_key.bin"), path.join(docs, "key.md"));
+  const s = await startServer(t, { AUTH: "off", NOTES_FILES: `Docs=${docs}:rw` });
+  assert.equal((await s.ask("GET", "/api/files/read?root=Docs&path=plan.md")).status, 200);
+  assert.equal((await s.ask("GET", "/api/files/read?root=Docs&path=id_key.bin")).status, 404, "a key");
+  assert.equal((await s.ask("GET", "/api/files/read?root=Docs&path=key.md")).status, 404, "a link with a Notes name to a key");
+  assert.equal((await s.ask("PUT", "/api/files/write?root=Docs&path=id_key.bin", { headers: { "content-type": "application/octet-stream" }, body: Buffer.from("x") })).status, 404);
+  assert.equal(fs.readFileSync(path.join(docs, "id_key.bin"), "utf8"), "secret key");
+});
+
+test("L-13: JSON answers say nosniff, and the notebook's folders are the server's own (700)", async (t) => {
+  const s = await startServer(t, { AUTH: "off" });
+  const r = await s.ask("GET", "/api/notebook");
+  assert.equal(r.headers["x-content-type-options"], "nosniff");
+  await s.ask("PUT", "/api/notebook/note", { headers: { origin: `http://127.0.0.1:${s.port}` }, body: note(3) });
+  for (const d of [path.join(s.data, "notebook"), path.join(s.data, "notebook", "me"), path.join(s.data, "notebook", "me", "n")])
+    assert.equal(fs.statSync(d).mode & 0o077, 0, `${d} can be read by others`);
+});
+
+test("BP-5: a list cut short by a power cut is read from the copy kept before the last save; nothing is written over", async () => {
+  const { createNotebook } = await import("../server/notebook.js");
+  const { Readable } = await import("node:stream");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notes-bak-"));
+  let nb = createNotebook(dir);
+  const put = (i, title) => new Promise((ok) => nb["PUT /api/notebook/note"](Object.assign(Readable.from([JSON.stringify(note(i, { title }))]), { user: { id: "me" }, headers: {} }), {}, new URL("http://x/"), (r, code) => ok(code)));
+  assert.equal(await put(1, "first"), 200);
+  assert.equal(await put(2, "second"), 200);
+  const idx = path.join(dir, "notebook", "me", "index.json");
+  fs.writeFileSync(idx, ""); // what a power cut can leave
+  nb = createNotebook(dir);
+  const list = await new Promise((ok) => nb["GET /api/notebook"]({ user: { id: "me" }, headers: {} }, {}, new URL("http://x/"), (r, code, data) => ok(data)));
+  assert.deepEqual(list.notes.map((n) => n.id), [uuid(1)], "the notes known before the last save");
+  assert.ok(fs.existsSync(idx + ".bad"), "the unreadable one is kept to look at");
 });

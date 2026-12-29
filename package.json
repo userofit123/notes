@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/precompress.mjs",
     "build:android": "vite build --mode android",
     "preview": "vite preview",
     "start": "node server/index.js",

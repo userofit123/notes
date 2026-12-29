@@ -1,7 +1,7 @@
 // The look: light or dark, colour set, background, texture, surfaces, corners, font.
 // applyTheme() puts them on <html> as CSS variables and data-* attributes.
 import { reactive, ref, shallowRef, watch } from "vue";
-import { apiWithKey } from "./server.js";
+import { api, token } from "./server.js";
 
 // Each colour set: [accent, accent container, on container, background, second accent, on accent], for Light and Dark.
 export const ATM = 
@@ -83,7 +83,20 @@ export function wallNow() {
   return t?.bg ? t : { bg: theme.bg, photo: theme.photo };
 }
 // A photo kept on the Notes server ("server:<file>"), a web address, or one kept only on this device (data:)
-export const photoUrl = (p) => (!p ? null : p.startsWith("server:") ? apiWithKey("wallpaper?f=" + encodeURIComponent(p.slice(7))) : p);
+// A server photo is fetched with the sign-in key in a header and shown from a blob: address, never with the key in its
+// address (a proxy's logs keep addresses: security audit L-2). Until it has come, there is no photo.
+const serverPhotos = reactive(new Map()); // file → blob: address ("" while it's being fetched, "!" when it couldn't be)
+function serverPhoto(f) {
+  if (serverPhotos.has(f)) return /^blob:/.test(serverPhotos.get(f)) ? serverPhotos.get(f) : null;
+  serverPhotos.set(f, "");
+  fetch(api("wallpaper?f=" + encodeURIComponent(f)), { headers: token() ? { authorization: "Bearer " + token() } : {} })
+    .then((r) => (r.ok ? r.blob() : null)).then((b) => serverPhotos.set(f, b ? URL.createObjectURL(b) : "!"))
+    .catch(() => serverPhotos.set(f, "!"));
+  return null;
+}
+// (one that couldn't be fetched is tried again once the connection is back)
+addEventListener("online", () => { for (const [f, u] of serverPhotos) if (u === "!") serverPhotos.delete(f); });
+export const photoUrl = (p) => (!p ? null : p.startsWith("server:") ? serverPhoto(p.slice(7)) : p);
 export const resetTheme = () => Object.assign(theme, DEF);
 
 const mq = matchMedia("(prefers-color-scheme: dark)");
@@ -142,7 +155,8 @@ function applyTheme() {
   for (const x of ["tex", "surf", "rad", "icons", "ishape", "isz", "wstyle"]) h.dataset[x] = theme[x];
   const wall = wallNow();
   h.dataset.bg = wall.bg === "photo" && !wall.photo ? "mesh" : wall.bg;
-  r.setProperty("--photo", wall.photo ? `url("${shortUrl(photoUrl(wall.photo))}")` : "none");
+  const photo = wall.photo ? photoUrl(wall.photo) : null;
+  r.setProperty("--photo", photo ? `url("${shortUrl(photo)}")` : "none");
   r.setProperty("--pdim", (theme.pdim / 100).toFixed(2));
   const vars = {
     "--acc": acc, "--accc": accc, "--onc": onc, "--bg": bg, "--acc2": acc2, "--on": on, "--tx": TX[k],
@@ -176,7 +190,7 @@ const timeKey = () => (theme.mode === "schedule" || theme.byTime ? `${isDark()}|
 // Only a single change fades (a new colour set, dark mode): a slider being dragged changes it many times
 // a second, and a fade for each one would lag behind the finger and flicker.
 let lastChange = 0;
-watch([theme, deviceDark, deviceCalm, timeKey], () => {
+watch([theme, deviceDark, deviceCalm, timeKey, serverPhotos], () => {
   const t = performance.now(), quick = t - lastChange < 300;
   lastChange = t;
   const sliding = document.activeElement?.matches?.('input[type="range"]');

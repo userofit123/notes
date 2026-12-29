@@ -12,6 +12,7 @@ import { localAddress, throughProxy } from "./hosts.js";
 
 const DAY = 86_400_000;
 const KEEP = 90 * DAY; // a device stays signed in this long after it was last used
+const LIFETIME = 365 * DAY; // and never longer than this after it signed in (security audit L-3), however often it's used
 const scrypt = promisify(crypto.scrypt);
 // scrypt runs in the thread pool: many sign-in attempts don't hold up everyone else.
 const hashOf = async (pw, salt) => (await scrypt(String(pw), salt, 64)).toString("hex");
@@ -60,7 +61,7 @@ export async function ensurePassword(dir, name, password) {
 
 export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
-  log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m),
+  log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m), ended = () => {},
   setupCode = process.env.NOTES_SETUP_CODE, hostOk = () => true,
 } = {}) {
   const file = (n) => path.join(dir, n);
@@ -107,7 +108,7 @@ export function createAuth(dir, {
   // Old sessions and old counts are forgotten, so neither grows forever.
   function prune() {
     let gone = 0;
-    for (const [t, s] of Object.entries(sessions)) if (Date.now() - s.at > KEEP) { delete sessions[t]; gone++; }
+    for (const [t, s] of Object.entries(sessions)) if (Date.now() - s.at > KEEP || Date.now() - (s.made ?? s.at) > LIFETIME) { delete sessions[t]; gone++; }
     if (gone) write("sessions.json", sessions);
     for (const [k, t] of tries) if (Date.now() - t.at >= t.win) tries.delete(k);
   }
@@ -128,8 +129,27 @@ export function createAuth(dir, {
   // The token goes in the Authorization header. Only the live connection and wallpaper pictures can't send
   // headers (EventSource, <img>), so only they may carry it in the address, where it can end up in logs.
   const IN_ADDRESS = ["/api/events", "/api/wallpaper"];
+  // (Apps from before 0.1.23 still send it there; this version's own page sends neither: it opens the live connection
+  // with a ticket (below) and fetches wallpapers with the header.)
   const tokenOf = (req, url) => req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
     ?? ((req.method ?? "GET") === "GET" && IN_ADDRESS.includes(url.pathname) ? url.searchParams.get("token") : null);
+  // A ticket for the live connection (security audit L-2): asked for with the key in the header, good once, for a
+  // minute, so what a log keeps of the address is worth nothing.
+  const tickets = new Map();
+  function newTicket(session) {
+    for (const [k, v] of tickets) if (v.until < Date.now()) tickets.delete(k);
+    if (tickets.size > 1000) tickets.delete(tickets.keys().next().value);
+    const t = crypto.randomBytes(24).toString("base64url");
+    tickets.set(t, { session, until: Date.now() + 60_000 });
+    return t;
+  }
+  function byTicket(req, url) {
+    if ((req.method ?? "GET") !== "GET" || url.pathname !== "/api/events") return null;
+    const t = url.searchParams.get("ticket"), v = t && tickets.get(t);
+    if (!v) return null;
+    tickets.delete(t);
+    return v.until >= Date.now() ? v.session : null;
+  }
 
   // The person named by the login service's header: only accounts it made (never a password account).
   const clashed = new Set(); // said once, not on every request
@@ -168,15 +188,15 @@ export function createAuth(dir, {
       const u = name && proxyUser(name);
       if (u) { seenThroughProxy(u, req); return { ...pub(u), via: "header" }; }
     }
-    const t = tokenOf(req, url);
-    const s = t && sessions[sha(t)];
-    if (!s || Date.now() - s.at > KEEP) return null;
+    const t = tokenOf(req, url), h = t ? sha(t) : byTicket(req, url);
+    const s = h && sessions[h];
+    if (!s || Date.now() - s.at > KEEP || Date.now() - (s.made ?? s.at) > LIFETIME) return null;
     const u = owner();
     if (!u || u.id !== s.user) return null;
     // (a sign-in from before devices had ids learns its device's id the first time that device asks for something)
     const d = devOf(req);
     if (Date.now() - s.at > DAY || (d && s.dev !== d)) { s.at = Date.now(); if (d) s.dev = d; write("sessions.json", sessions); }
-    return { ...pub(u), via: "password", session: sha(t) };
+    return { ...pub(u), via: "password", session: h };
   }
 
   const body = (req) => bodyJson(req, 20_000);
@@ -279,6 +299,7 @@ export function createAuth(dir, {
       if (b.everywhere && me) { for (const [t, s] of Object.entries(sessions)) if (s.user === me.id) delete sessions[t]; }
       else { const t = tokenOf(req, url); if (t) delete sessions[sha(t)]; }
       write("sessions.json", sessions);
+      ended();
       if (me) log({ user: me.name, what: b.everywhere ? "Signed out on every device" : "Signed out" });
       send(res, 200, { ok: true });
     },
@@ -300,20 +321,28 @@ export function createAuth(dir, {
         const mine = sha(tokenOf(req, url));
         for (const [t, s] of Object.entries(sessions)) if (s.user === me.id && t !== mine) delete sessions[t];
         write("sessions.json", sessions);
+        ended();
         log({ user: me.name, what: "Changed their password" });
         send(res, 200, { ok: true });
       } finally { give([key]); }
     },
   };
+  routes["POST /api/events/ticket"] = (req, res, url, send) => {
+    const me = who(req, url);
+    if (!me) return send(res, 401, { error: "sign-in" });
+    send(res, 200, { ticket: me.session ? newTicket(me.session) : null });
+  };
   return {
     routes, who, off, ipOf, devOf,
+    // Is this sign-in still good? (the live connections of a sign-out are closed: index.js)
+    alive: (h) => { const x = sessions[h]; return !!x && Date.now() - x.at <= KEEP && Date.now() - (x.made ?? x.at) <= LIFETIME; },
     // A person's sign-ins, for Settings > Devices: { key (the token's fingerprint, never the token), made, at, ua, dev }.
     sessionsOf: (uid) => Object.entries(sessions).filter(([, s]) => s.user === uid).map(([key, s]) => ({ key, made: s.made, at: s.at, ua: s.device, dev: s.dev ?? null })),
     // Sign out the sign-ins a test picks (a device's, or one by its key): they stop working at once.
     endSessions(uid, pick) {
       let n = 0;
       for (const [key, s] of Object.entries(sessions)) if (s.user === uid && pick({ key, dev: s.dev ?? null })) { delete sessions[key]; n++; }
-      if (n) { write("sessions.json", sessions); log({ what: `Signed out ${n === 1 ? "a device" : n + " sign-ins"} from Settings` }); }
+      if (n) { write("sessions.json", sessions); ended(); log({ what: `Signed out ${n === 1 ? "a device" : n + " sign-ins"} from Settings` }); }
       return n;
     },
     list: () => (off ? [pub(ME)] : owner() ? [pub(owner())] : []),

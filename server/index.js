@@ -18,7 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
 const WEB = path.resolve(process.env.WEB_DIR ?? path.join(here, "..", "dist"));
 const DATA = path.resolve(process.env.DATA_DIR ?? path.join(here, "..", "data"));
-fs.mkdirSync(DATA, { recursive: true });
+fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
 // (R, 2026-12-29) Claude access was removed: the key record an older version kept (claude.json, only the key's hash) goes
 try { fs.rmSync(path.join(DATA, "claude.json"), { force: true }); } catch {}
 
@@ -28,8 +28,8 @@ const authLog = (e) => (e.level === "warn" ? console.warn : console.log)(`Notes:
 // numbers, localhost, this computer's own name, and ALLOWED_HOSTS.
 const ALLOWED = hostList(process.env.ALLOWED_HOSTS), OWN = ownNames();
 const hostOk = (req) => hostAllowed(req.headers.host, { allowed: ALLOWED, own: OWN });
-const auth = createAuth(DATA, { log: authLog, hostOk });
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
+const auth = createAuth(DATA, { log: authLog, hostOk, ended: () => closeEnded() });
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
 // Live updates: every open page keeps one of these open. Each one belongs to a person; a change to someone's
@@ -39,7 +39,10 @@ function broadcast(type, data, user = null) {
   const msg = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of listeners) if (!user || res.user === user) res.write(msg);
 }
-setInterval(() => { for (const res of listeners) res.write(": still here\n\n"); }, 25_000);
+// A live connection whose sign-in has ended (signed out, signed out everywhere, a new password, Settings > Devices)
+// is closed at once, and checked again with every heartbeat (security audit L-1).
+function closeEnded() { for (const res of listeners) if (res.session && !auth.alive(res.session)) { listeners.delete(res); res.end(); } }
+setInterval(() => { closeEnded(); for (const res of listeners) res.write(": still here\n\n"); }, 25_000);
 
 // The newest release, so the apps can say there is a newer version (Settings → About).
 const VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
@@ -80,7 +83,7 @@ function pack(how, buf) {
 }
 function send(res, code, data) {
   const req = res.req, body = Buffer.from(JSON.stringify(data));
-  const head = { "content-type": "application/json", "cache-control": "no-store", vary: "accept-encoding", ...CORS };
+  const head = { "content-type": "application/json", "cache-control": "no-store", vary: "accept-encoding", "x-content-type-options": "nosniff", ...CORS };
   if (code === 200 && req?.method === "GET" && body.length > 1024) {
     const plain = data && typeof data === "object" && !Array.isArray(data) && "at" in data ? JSON.stringify({ ...data, at: 0 }) : body;
     const tag = `"${crypto.createHash("sha1").update(plain).digest("base64url").slice(0, 22)}"`;
@@ -93,20 +96,26 @@ function send(res, code, data) {
   res.writeHead(code, head);
   res.end(body);
 }
-// The app's own files, packed once each (by their name and when they last changed) and kept: they are built once and
-// sent many times (the script: 433 KB as it is, 129 KB packed).
-const PACKS = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"]);
-const filePacks = new Map();
-function packedFile(file, how) {
-  const st = fs.statSync(file), k = `${how}:${file}:${st.mtimeMs}:${st.size}`;
-  let buf = filePacks.get(k);
-  if (!buf) {
-    const raw = fs.readFileSync(file);
-    buf = how === "br" ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }) : zlib.gzipSync(raw, { level: 9 });
-    for (const old of filePacks.keys()) if (old.startsWith(`${how}:${file}:`)) filePacks.delete(old);
-    filePacks.set(k, buf);
+// The app's own files, sent packed. The build packs them once (scripts/precompress.mjs writes file.br and file.gz
+// beside each one) and those are sent as they are. A file without them (a build from before) is packed once in the
+// background and kept; until then it goes as it is. Never packed on the spot: at the best setting that held the whole
+// server for seconds after each start (best-practice audit P-H5), while saves and sign-ins waited.
+const PACKS = new Set([".html", ".js", ".mjs", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"]);
+const filePacks = new Map(), packing = new Set();
+function packedFile(file, how, st) {
+  const ext = how === "br" ? ".br" : ".gz";
+  try { const pre = fs.statSync(file + ext); if (pre.mtimeMs >= st.mtimeMs) return { file: file + ext }; } catch { /* none built */ }
+  const k = `${how}:${file}:${st.mtimeMs}:${st.size}`;
+  if (filePacks.has(k)) return { buf: filePacks.get(k) };
+  if (!packing.has(k)) {
+    packing.add(k);
+    fs.promises.readFile(file).then((raw) => new Promise((ok, no) => (how === "br"
+      ? zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, (e, b) => (e ? no(e) : ok(b)))
+      : zlib.gzip(raw, { level: 9 }, (e, b) => (e ? no(e) : ok(b))))))
+      .then((buf) => { for (const old of filePacks.keys()) if (old.startsWith(`${how}:${file}:`)) filePacks.delete(old); filePacks.set(k, buf); })
+      .catch(() => {}).finally(() => packing.delete(k));
   }
-  return buf;
+  return null;
 }
 
 const routes = {
@@ -120,7 +129,7 @@ const routes = {
     if (!kind) return send(res, 415, { error: "not-a-picture" });
     const name = crypto.createHash("sha1").update(buf).digest("hex").slice(0, 20) + "." + kind;
     const dir = path.join(DATA, "wallpapers");
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(path.join(dir, name), buf);
     send(res, 200, { photo: "server:" + name });
     try {
@@ -138,6 +147,7 @@ const routes = {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", ...CORS });
     res.write("event: hello\ndata: {}\n\n");
     res.user = req.user.id;
+    res.session = req.user.session ?? null;
     listeners.add(res);
     req.on("close", () => listeners.delete(res));
   },
@@ -181,7 +191,14 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
     req.user = auth.who(req, url);
     if (!req.user && !auth.routes[key]) return send(res, 401, { error: "sign-in" });
     try { await route(req, res, url, send); }
-    catch (e) { if (!res.headersSent) send(res, e.status === 413 ? 413 : 503, e.status === 413 ? { error: "too-big" } : { error: "failed", detail: e.message }); }
+    catch (e) {
+      // what went wrong goes to the server's log, with an id; the asker gets only the id (best-practice audit BP-10,
+      // security audit L-13: no internal detail in answers)
+      if (e.status === 413) { if (!res.headersSent) send(res, 413, { error: "too-big" }); return; }
+      const id = crypto.randomBytes(4).toString("hex");
+      console.error(`Notes: ${req.method} ${url.pathname} failed (${id}): ${e?.stack ?? e}`);
+      if (!res.headersSent) send(res, 503, { error: "failed", id });
+    }
     return;
   }
   if (url.pathname.startsWith("/api/")) return send(res, 404, { error: "not-found" });
@@ -195,14 +212,15 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
     return res.end("The app isn't built yet. Run `npm run build` (or use `npm run dev` while working on it).");
   }
   const html = file.endsWith(".html");
-  const how = PACKS.has(path.extname(file)) && fs.statSync(file).size > 1024 ? packed(req) : null;
-  res.writeHead(200, { ...(how ? { "content-encoding": how, vary: "accept-encoding" } : {}), "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "x-content-type-options": "nosniff",
+  const st = fs.statSync(file), packable = PACKS.has(path.extname(file)) && st.size > 1024;
+  const how = packable ? packed(req) : null, pack = how ? packedFile(file, how, st) : null;
+  res.writeHead(200, { ...(pack ? { "content-encoding": how } : {}), ...(packable ? { vary: "accept-encoding" } : {}), "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "x-content-type-options": "nosniff",
     ...(html ? { "content-security-policy": CSP + "; frame-ancestors 'none'", "referrer-policy": "same-origin" } : {}),
     ...(TLS ? { "strict-transport-security": "max-age=31536000" } : {}),
     // the page itself must never be cached, or a new version never arrives; built files have hashed names
     "cache-control": html || file.endsWith("sw.js") ? "no-cache" : url.pathname.includes("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600" });
-  if (how) { try { return res.end(packedFile(file, how)); } catch { return res.destroy(); } }
-  fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+  if (pack?.buf) return res.end(pack.buf);
+  fs.createReadStream(pack?.file ?? file).on("error", () => res.destroy()).pipe(res);
 });
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
 server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`));

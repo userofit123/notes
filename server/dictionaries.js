@@ -19,7 +19,7 @@ export function createDictionaries(dataDir, { fetcher = safeFetch } = {}) {
     if (!busy.has(f)) busy.set(f, (async () => {
       const r = await fetcher(CDN + pkg + "/" + file, { max: 16_000_000, publicOnly: true });
       if (r.status !== 200) throw Object.assign(new Error(`the package site answered ${r.status}`), { status: 502 });
-      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
       const tmp = f + ".part";
       fs.writeFileSync(tmp, r.body);
       fs.renameSync(tmp, f);
@@ -32,7 +32,7 @@ export function createDictionaries(dataDir, { fetcher = safeFetch } = {}) {
       const pkg = url.searchParams.get("pkg") ?? "", file = url.searchParams.get("file") ?? "";
       if (!PKG.test(pkg) || !FILES.has(file)) return send(res, 400, { error: "no-such-dictionary" });
       let f;
-      try { f = await get(pkg, file); } catch (e) { return send(res, 502, { error: "dictionary-unavailable", detail: e.message }); }
+      try { f = await get(pkg, file); } catch (e) { console.warn(`Notes: the ${pkg} dictionary couldn't be fetched: ${e.message}`); return send(res, 502, { error: "dictionary-unavailable" }); }
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff", "access-control-allow-origin": "*" });
       fs.createReadStream(f).on("error", () => res.destroy()).pipe(res);
     },

@@ -150,16 +150,10 @@ ipcMain.on("note-window", (e, id) => { if (fromApp(e) && /^[0-9a-f]{8}-[0-9a-f]{
 // ----- files on this computer, shown in Notes without moving them (src/core/linked.js) -----
 // Notes only ever reads or writes what the person picked: files they chose, and what's inside folders they chose. Those
 // are kept in settings.json (linkedFiles, linkedFolders), so a linked note still opens after a restart.
-const FILE_EXT = /\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)$/i;
+const { FILE_EXT, allowedPath } = require("./files-allowed.js");
 const FILE_MAX = 30_000_000;
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
-function allowed(p) {
-  const r = typeof p === "string" && path.isAbsolute(p) ? real(p) : null;
-  if (!r) return null;
-  const s = settings();
-  if ((s.linkedFiles ?? []).includes(r)) return r;
-  return (s.linkedFolders ?? []).some((d) => r === d || r.startsWith(d + path.sep)) ? r : null;
-}
+const allowed = (p, kind = "file") => allowedPath(p, settings(), kind);
 const statOf = (p) => { const st = fs.statSync(p); return { size: st.size, mtime: Math.round(st.mtimeMs) }; };
 const remember = (key, list) => saveSettings({ [key]: [...new Set([...(settings()[key] ?? []), ...list])].slice(-500) });
 ipcMain.handle("files-pick", async (e, { folder = false } = {}) => {
@@ -174,7 +168,7 @@ ipcMain.handle("files-pick", async (e, { folder = false } = {}) => {
 });
 ipcMain.handle("files-roots", (e) => (fromApp(e) ? (settings().linkedFolders ?? []).filter((d) => real(d)).map((d) => ({ path: d, name: path.basename(d) || d })) : []));
 ipcMain.handle("files-list", (e, dir) => {
-  const d = fromApp(e) ? allowed(dir) : null;
+  const d = fromApp(e) ? allowed(dir, "dir") : null;
   if (!d) return null;
   const items = [];
   for (const x of fs.readdirSync(d, { withFileTypes: true })) {
@@ -335,11 +329,20 @@ function updateReady(version) {
   updateNotice.show();
 }
 ipcMain.on("update-can", (e) => { e.returnValue = fromApp(e) && canUpdate; });
+// The release's own list of files and their SHA-512s, from the last look: the Linux install checks the file against
+// it as root (linux-install.js, security audit M-3).
+let lastInfo = null;
+const releaseSha512 = (file) => (lastInfo?.files ?? []).find((f) => path.basename(String(f.url ?? "")) === path.basename(file))?.sha512 ?? null;
+function sameAsRelease(file) {
+  const want = releaseSha512(file);
+  try { return !!want && require("crypto").createHash("sha512").update(fs.readFileSync(file)).digest("base64") === want; } catch { return false; }
+}
 ipcMain.handle("update-download", async (e) => {
   const u = fromApp(e) ? getUpdater() : null;
   if (!u) return null;
   try {
     const r = await u.checkForUpdates();
+    lastInfo = r?.updateInfo ?? null;
     const v = r?.updateInfo?.version ?? null;
     if (!v || !r.isUpdateAvailable) return null;
     win?.webContents.send("update-found", v); // the page says "Downloading" only now
@@ -360,7 +363,7 @@ ipcMain.handle("update-install", async (e) => {
   // hands the file to the system's software installer, saying why.
   const pkg = process.platform === "linux" ? u.downloadedUpdateHelper?.file : null;
   if (pkg && /\.(rpm|deb)$/i.test(pkg)) {
-    const r = await linuxInstall.install(pkg, { log: updateLog });
+    const r = await linuxInstall.install(pkg, { sha512: releaseSha512(pkg), log: updateLog });
     if (r.ok) {
       updateLog("installed, starting the new version");
       quitting = true;
@@ -376,6 +379,8 @@ ipcMain.handle("update-install", async (e) => {
     }
     if (r.cancelled) { updateLog("install cancelled at the password prompt"); return { ok: false, cancelled: true }; }
     if (r.restart) { updateLog(`install refused: ${r.error}`); return { ok: false, error: r.error }; }
+    // (a file that isn't the release's is never handed to the software installer either)
+    if (r.mismatch || !sameAsRelease(pkg)) { updateLog(`install refused: ${r.error}`); return { ok: false, error: r.mismatch ? r.error : "The downloaded update can't be checked. Download it again." }; }
     updateLog(`install failed: ${r.error}`);
     const opened = fs.existsSync(pkg) ? await shell.openPath(pkg).catch((err) => String(err?.message ?? err)) : "gone";
     if (!opened) { updateLog(`handed to the software installer: ${pkg}`); return { ok: false, handed: true, error: r.error }; }
