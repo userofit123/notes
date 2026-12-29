@@ -255,6 +255,33 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     await c.close();
   }
 
+  // ---- (review) a book whose file is missing on the server, on a device that doesn't keep it: a clear notice (error icon,
+  // close button) and the page says the same, with a way to close it; never a blank page (4d4cf50: a blank page) ----
+  for (const [w, h] of [[1440, 860], [390, 844]]) {
+    const phone = w < 600;
+    const c = await b.newContext(phone ? { viewport: { width: w, height: h }, isMobile: true, hasTouch: true } : { viewport: { width: w, height: h } });
+    await c.route("**/notebook/book?**", (r) => r.fulfill({ status: 404, body: "Not found" }));
+    const p = await c.newPage(); watch(p, String(w));
+    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1800);
+    const bad = {};
+    for (const kind of ["EPUB", "PDF", "CBZ", "XTC", "FB2", "HTMLZ", "TXTZ"]) {
+      const row = p.locator(".n-list :is(.n-item, .nb-tile).n-book, .n-list .nb-tile:has(.bkc-tile)").filter({ hasText: new RegExp(kind + "$") }).first();
+      await (phone ? row.tap() : row.click()).catch(() => {}); await sleep(3500);
+      const seen = await p.evaluate(() => { const on = (e) => e && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+        const cant = [...document.querySelectorAll(".bk-cant")].find(on), t = [...document.querySelectorAll(".toast")].find((e) => /missing on the server/i.test(e.textContent));
+        return { page: cant?.textContent.replace(/\s+/g, " ").trim() ?? null, icon: !!cant?.querySelector(".icon"), close: !!cant && [...cant.querySelectorAll("button")].some((b) => /^Close$/.test(b.textContent.trim())),
+          notice: t ? { error: t.classList.contains("error"), close: !!t.querySelector("button") } : null }; });
+      const closeBtn = p.locator(".bk-cant button", { hasText: /^Close$/ }).first();
+      await (phone ? closeBtn.tap() : closeBtn.click()).catch(() => {}); await sleep(1200);
+      const gone = await p.evaluate(() => ![...document.querySelectorAll(".bk-cant")].some((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden"));
+      if (!(/missing on the server/i.test(seen.page ?? "") && seen.icon && seen.close && seen.notice?.error && seen.notice?.close && gone)) bad[kind] = { ...seen, gone };
+      if (!gone || phone) { await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500); }
+      await p.evaluate(() => document.querySelectorAll(".toast button").forEach((b) => b.click())); await sleep(300);
+    }
+    check(`${w}: a book whose file is missing on the server says so (notice and page) and can be closed, every kind`, !Object.keys(bad).length, bad);
+    await c.close();
+  }
+
   await b.close();
   fs.rmSync(SAMPLES, { recursive: true, force: true });
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");

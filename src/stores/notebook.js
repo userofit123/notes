@@ -568,6 +568,11 @@ export async function bookFile(n) {
   const enc = n.enc || encOf(n), key = enc ? keyOf(n, enc) : null;
   if (enc && !key) return null;
   const f = new RangeFile({ size: b.size, name, type, key, read: urlReader(new URL(api("notebook/book?id=" + b.file), location.href).href, () => (token() ? { authorization: "Bearer " + token() } : {})) });
+  // (review) its file gone from the server: say so plainly, never a blank page (a first byte is read to know)
+  try { await f.slice(0, Math.min(1, b.size || 1)).bytes(); }
+  catch (e) {
+    throw Object.assign(new Error(e?.status === 404 ? "This book's file is missing on the server, so it can't be opened here. It may still be on the device that added it." : "The server can't be reached now, so this book can't be opened here."), { cant: true, missing: e?.status === 404 });
+  }
   // kept here once it's opened, when the note is kept on this device (never one with a password of its own, unlocked)
   if (keptHere(n) && enc !== 2) keepBook(b.file, f, b.kind);
   return f;

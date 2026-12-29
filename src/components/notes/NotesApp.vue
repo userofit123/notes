@@ -1239,6 +1239,9 @@ watch(() => tabs.value.join(), () => {
     el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" }).finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; });
   } } });
 }, { flush: "post" });
+// (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
+function bookCant(why) { toast(why, { level: "error", key: "bookcant" }); }
+function closeBook(id) { if (stack.value) { if (win.nitem === id && lvl.value === 2) win.nlevel = 1; } else closeTab(id); }
 function closeTab(id) {
   // (R) the other tabs just slide from where they are to their new place, each as one piece (nothing inside moves)
   tabsBefore = new Map(tabEls().map((el) => [el.dataset.tab, el.getBoundingClientRect().left]));
@@ -3073,8 +3076,8 @@ function onKey(e) {
         <!-- (R) a book: the reader, in the note's place -->
         <template v-else-if="note.type === 'book' && !note.sealed && desk"><!-- the book's page: in the live books below --></template>
         <div v-else-if="note.type === 'book' && !note.sealed" :key="'bk' + note.id" class="nb-bookpage">
-          <BookReader v-if="bookOf(note.body)?.kind" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)">
-            <template #cant><button class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button></template>
+          <BookReader v-if="bookOf(note.body)?.kind" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)" @cant="bookCant">
+            <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(note.id)">Close</button></template>
           </BookReader>
           <div v-else class="n-empty nb-thin"><Icon name="info" :size="28" /><p><b>This book can't be read here.</b></p></div>
         </div>
@@ -3095,8 +3098,8 @@ function onKey(e) {
              shown is in its place; the others wait off the screen at the size they had, so nothing is laid out again -->
         <div v-if="liveBooks.length" class="nb-books">
           <div v-for="b in liveBooks" :key="'bk' + b.id" class="nb-bookpage" :class="{ asleep: b.id !== note.id }" :style="b.id !== note.id && bookSize[b.id] ? { width: bookSize[b.id].w + 'px', height: bookSize[b.id].h + 'px' } : null" :aria-hidden="b.id !== note.id ? 'true' : null" :inert="b.id !== note.id || null">
-            <BookReader :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)">
-              <template #cant><button class="btn tonal sm" @click="saveBookFile(b)"><Icon name="download" :size="15" />Save the file</button></template>
+            <BookReader :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)" @cant="bookCant">
+              <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(b)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(b.id)">Close</button></template>
             </BookReader>
           </div>
         </div>

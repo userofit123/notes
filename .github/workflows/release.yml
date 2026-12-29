@@ -106,6 +106,9 @@ jobs:
       - shell: bash
         run: cd desktop && npm ci && npm run "dist:$TARGET"
         env: { TARGET: "${{ matrix.target }}" }
+      - name: The Linux packages' file types
+        if: runner.os == 'Linux'
+        run: node e2e/linux-types.cjs
       - name: Upload the installers
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }

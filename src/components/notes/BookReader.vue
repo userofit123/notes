@@ -39,6 +39,7 @@ const toc = ref([]);
 const comic = computed(() => ["cbz", "cbr", "cb7"].includes(props.kind));
 const at = reactive({ fraction: 0, label: "", left: null, page: 0, pages: 0, href: null });
 const chromeOn = ref(true);
+const gone = ref(false); // the book's file isn't anywhere it can be read from
 const panel = ref(null); // "contents" | "search" | "look"
 let view = null, book = null, pdf = null;
 const bookDir = ref("ltr");
@@ -60,7 +61,7 @@ onMounted(async () => {
     state.value = "open";
     peek();
   } catch (e) {
-    state.value = "cant";
+    state.value = "cant"; gone.value = !!e?.missing;
     why.value = e?.cant ? e.message : e?.name === "UnsupportedTypeError" ? cantSay(null) : /password/i.test(e?.message ?? "") ? "This PDF is locked with a password." : "This book couldn't be opened. The file may be damaged.";
     emit("cant", why.value);
   }
@@ -404,7 +405,7 @@ defineExpose({ openPanel, turn, chromeOn, toggleChrome });
 <template>
   <div ref="root" class="bk" :class="['bk-' + tone, { 'bk-chrome': chromeOn, 'bk-fixed': fixed, 'bk-phone': phone, 'bk-scroll': look.flow === 'scrolled' }]" :aria-label="label">
     <div v-if="state === 'opening'" class="bk-wait" role="status"><span class="bk-spin" aria-hidden="true" />Opening the book…</div>
-    <div v-else-if="state === 'cant'" class="bk-cant" role="alert"><Icon name="info" :size="28" /><p><b>{{ why }}</b></p><slot name="cant" /></div>
+    <div v-else-if="state === 'cant'" class="bk-cant" role="alert"><Icon name="alert" :size="28" class="bk-cant-ic" /><p><b>{{ why }}</b></p><div class="bk-cant-do"><slot name="cant" :missing="gone" /></div></div>
     <div ref="stage" class="bk-stage" :class="{ gone: state !== 'open' }" />
 
     <footer v-if="state === 'open'" class="bk-foot">
@@ -484,6 +485,8 @@ defineExpose({ openPanel, turn, chromeOn, toggleChrome });
 .bk-fixed .bk-stage { background: color-mix(in srgb, var(--bk-fg) 6%, var(--bk-bg)); }
 .bk-wait, .bk-cant { grid-row: 1; grid-column: 1; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; color: color-mix(in srgb, var(--bk-fg) 70%, transparent); font-size: var(--fs-body); }
 .bk-cant p { margin: 0; max-width: 34ch; }
+.bk-cant-ic { color: var(--danger, #d64545); }
+.bk-cant-do { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .bk-spin { width: 22px; height: 22px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--bk-fg) 18%, transparent); border-top-color: var(--acc); animation: bk-spin 800ms linear infinite; }
 @keyframes bk-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .bk-spin { animation-duration: 2400ms; } }

@@ -145,7 +145,7 @@ public class NotesSharePlugin extends Plugin {
     private boolean sentBook(Intent intent) {
         String type = intent.getType();
         if (isBook(type)) return true;
-        if (type == null || !(type.equals("application/octet-stream") || type.equals("application/zip") || type.equals("application/x-zip-compressed"))) return false;
+        if (type == null || !(type.equals("application/octet-stream") || type.equals("application/zip") || type.equals("application/x-zip-compressed") || type.equals("chemical/x-pdb"))) return false;
         Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
         return u != null && BOOK_NAME.matcher(nameOf(u, "")).matches();
     }

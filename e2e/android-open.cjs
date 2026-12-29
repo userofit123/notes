@@ -1,0 +1,75 @@
+// (review) "Open with Notes" and Send on a real Android system (an emulator, .github/workflows/android-open.yml): for each
+// kind, Android offers Notes for the file, Notes shows it at once without adding it, and "Save to Notes" copies it into
+// Notes (it's listed, and opens). A file that only says it's a book by its name (.pdb as chemical/x-pdb, an XTC as a
+// plain file, a zipped FB2 as a zip) is read by its first bytes; one that isn't a book is named as such, not added.
+// Needs: adb with the emulator up, the debug app installed, the samples in /sdcard/Download (Checks, the android-open job).
+const { execFileSync } = require("child_process");
+const { chromium } = require("playwright-core");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const APP = "app.notes.android", ACT = `${APP}/.MainActivity`;
+const adb = (...a) => execFileSync("adb", a, { encoding: "utf8" }).trim();
+const sh = (cmd) => adb("shell", cmd);
+const results = {};
+const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.stringify(got ?? null); };
+const BOOKS = ".n-list :is(.n-item, .nb-tile).n-book, .n-list .nb-tile:has(.bkc-tile)";
+// back to the list (a phone shows one page at a time), and how many books it lists
+const listed = async (p) => { for (let i = 0; i < 3 && (await p.locator(".n-rbar .nb-backonly").isVisible().catch(() => false)); i++) { await p.locator(".n-rbar .nb-backonly").click(); await sleep(1200); } return p.locator(BOOKS).count(); };
+const uriOf = (name) => { const out = sh(`content query --uri content://media/external/file --projection _id --where "_display_name='${name}'"`); const id = /_id=(\d+)/.exec(out)?.[1]; return id ? `content://media/external/file/${id}` : null; };
+(async () => {
+  sh(`am start -W -n ${ACT}`); await sleep(6000);
+  const pid = sh(`pidof ${APP}`);
+  adb("forward", "tcp:9333", `localabstract:webview_devtools_remote_${pid}`);
+  const b = await chromium.connectOverCDP("http://localhost:9333");
+  const page = () => b.contexts()[0].pages()[0];
+  let p = page(); p.setDefaultTimeout(15000);
+  // the first start: keep the notes on this device
+  if (await p.locator(".pick").count()) { await p.locator(".pick").nth(1).click(); await sleep(2500); }
+  await p.waitForSelector(".nb");
+  const cases = [
+    { file: "The Mill on the River.epub", type: "application/epub+zip", book: true },
+    { file: "The Sample Document.pdf", type: "application/pdf", book: true },
+    { file: "Picture Story.cbz", type: "application/vnd.comicbook+zip", book: true },
+    { file: "Page Pictures.xtc", type: "application/octet-stream", book: true },
+    { file: "Zipped Mill.fb2.zip", type: "application/zip", book: true },
+    { file: "Not a book.pdb", type: "chemical/x-pdb", book: false },
+  ];
+  let count = await listed(p);
+  for (const k of cases) {
+    const uri = uriOf(k.file);
+    if (!uri) { check(`${k.file}: on the device`, false, "not found by the media store"); continue; }
+    const offers = sh(`pm query-activities --brief -a android.intent.action.VIEW -d '${uri}' -t '${k.type}'`);
+    check(`${k.file} (${k.type}): Android offers Notes to open it`, offers.includes(APP), offers.slice(0, 300));
+    sh(`am start -W -a android.intent.action.VIEW -d '${uri}' -t '${k.type}' --grant-read-uri-permission -n ${ACT}`); await sleep(5000);
+    p = page();
+    if (!k.book) {
+      const toast = await p.evaluate(() => document.querySelector(".toasts")?.textContent ?? "");
+      const shown = await p.locator(".obk").count();
+      check(`${k.file}: not a book, so it's named as such and not shown or added`, !shown && /book/i.test(toast), { shown, toast: toast.slice(0, 200) });
+      continue;
+    }
+    const shown = await p.locator(".obk").isVisible().catch(() => false);
+    const title = shown ? (await p.locator("#obk-t").textContent()).trim() : null;
+    if (shown) { await p.locator(".obk-save").click(); await sleep(600); await p.locator(".ctx button", { hasText: "No folder" }).first().click(); await sleep(5000); }
+    const gone = !(await p.locator(".obk").isVisible().catch(() => false));
+    const after = await listed(p); k.after = after;
+    check(`${k.file}: shown at once without being added, and Save to Notes copies it into Notes`, shown && !!title && after === count + 1 && gone, { shown, title, before: count, after, gone });
+    count = after;
+  }
+  // Send (share) to Notes, from another app
+  { const k = cases[0], uri = uriOf(k.file);
+    const before = await listed(page());
+    sh(`am start -W -a android.intent.action.SEND -t '${k.type}' --eu android.intent.extra.STREAM '${uri}' --grant-read-uri-permission -n ${ACT}`); await sleep(5000);
+    p = page(); const shown = await p.locator(".obk").isVisible().catch(() => false);
+    if (shown) { await p.locator(".obk-save").click(); await sleep(600); await p.locator(".ctx button", { hasText: "No folder" }).first().click(); await sleep(5000); }
+    const after = await listed(p);
+    check(`Send an EPUB to Notes: shown, and Save to Notes copies it in`, shown && after === before + 1, { shown, before, after }); }
+  // the copied books open in Notes, with their own copy (not the file they came from)
+  { p = page(); await listed(p); const row = p.locator(BOOKS).filter({ hasText: /EPUB/ }).first();
+    await row.click(); await sleep(5000);
+    const open = await p.evaluate(() => !!document.querySelector(".bk-foot") && !document.querySelector(".bk-cant"));
+    check("a copied book opens in Notes", open, { open }); }
+  await b.close().catch(() => {});
+  const failed = Object.entries(results).filter(([, v]) => v !== "ok");
+  for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);
+  process.exit(failed.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

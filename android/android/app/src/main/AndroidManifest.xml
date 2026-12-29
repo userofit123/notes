@@ -61,6 +61,8 @@
                 <data android:mimeType="application/x-cb7" />
                 <data android:mimeType="application/vnd.palm" />
                 <data android:mimeType="application/x-palm-database" />
+                <!-- (review) Android calls a .pdb file chemical/x-pdb; the app reads its first bytes and says plainly if it isn't a book -->
+                <data android:mimeType="chemical/x-pdb" />
                 <data android:mimeType="application/x-zip-compressed-fb2" />
                 <data android:mimeType="application/x-xtc" />
                 <data android:mimeType="application/x-xtch" />
@@ -84,6 +86,8 @@
                 <data android:mimeType="application/x-cb7" />
                 <data android:mimeType="application/vnd.palm" />
                 <data android:mimeType="application/x-palm-database" />
+                <!-- (review) Android calls a .pdb file chemical/x-pdb; the app reads its first bytes and says plainly if it isn't a book -->
+                <data android:mimeType="chemical/x-pdb" />
                 <data android:mimeType="application/x-zip-compressed-fb2" />
                 <data android:mimeType="application/x-xtc" />
                 <data android:mimeType="application/x-xtch" />

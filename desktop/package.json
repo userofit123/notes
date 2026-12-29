@@ -73,7 +73,10 @@
         "application/x-xtc",
         "application/x-xtch",
         "application/x-htmlz",
-        "application/x-txtz"
+        "application/x-txtz",
+        "application/vnd.amazon.ebook",
+        "application/x-aportisdoc",
+        "chemical/x-pdb"
       ]
     },
     "win": {
@@ -132,11 +135,7 @@
       },
       {
         "ext": [
-          "mobi",
-          "prc",
-          "azw",
-          "azw3",
-          "pdb"
+          "mobi"
         ],
         "name": "Kindle book",
         "mimeType": "application/x-mobipocket-ebook",
@@ -144,8 +143,39 @@
       },
       {
         "ext": [
-          "fb2",
-          "fbz"
+          "prc"
+        ],
+        "name": "Mobipocket book",
+        "mimeType": "application/x-mobipocket-ebook",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "azw"
+        ],
+        "name": "Kindle book",
+        "mimeType": "application/vnd.amazon.ebook",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "azw3"
+        ],
+        "name": "Kindle book",
+        "mimeType": "application/vnd.amazon.mobi8-ebook",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "pdb"
+        ],
+        "name": "Palm book",
+        "mimeType": "application/vnd.palm",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "fb2"
         ],
         "name": "FictionBook",
         "mimeType": "application/x-fictionbook+xml",
@@ -153,9 +183,15 @@
       },
       {
         "ext": [
-          "cbz",
-          "cbr",
-          "cb7"
+          "fbz"
+        ],
+        "name": "FictionBook",
+        "mimeType": "application/x-zip-compressed-fb2",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "cbz"
         ],
         "name": "Comic book",
         "mimeType": "application/vnd.comicbook+zip",
@@ -163,8 +199,23 @@
       },
       {
         "ext": [
-          "xtc",
-          "xtch"
+          "cbr"
+        ],
+        "name": "Comic book",
+        "mimeType": "application/vnd.comicbook-rar",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "cb7"
+        ],
+        "name": "Comic book",
+        "mimeType": "application/x-cb7",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "xtc"
         ],
         "name": "Xteink book",
         "mimeType": "application/x-xtc",
@@ -172,11 +223,26 @@
       },
       {
         "ext": [
-          "htmlz",
-          "txtz"
+          "xtch"
+        ],
+        "name": "Xteink book",
+        "mimeType": "application/x-xtch",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "htmlz"
         ],
         "name": "Zipped book",
         "mimeType": "application/x-htmlz",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "txtz"
+        ],
+        "name": "Zipped book",
+        "mimeType": "application/x-txtz",
         "role": "Viewer"
       }
     ]
