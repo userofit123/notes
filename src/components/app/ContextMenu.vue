@@ -133,9 +133,28 @@ function clickOutside(e) {
   downOutside = false;
   closeMenu();
 }
+// (R) a submenu inside a submenu (More > Save as): it opens in the same place, with Back to the one before
+async function deeper(it) {
+  const h0 = phone() ? el.value?.offsetHeight : 0;
+  slide.value = "in";
+  sub.value = { ...sub.value, items: it.items, prev: sub.value };
+  await nextTick();
+  if (phone()) glideHeight(h0);
+  (inPlace.value ? el.value : subEl.value)?.querySelector("button")?.focus({ preventScroll: true });
+}
+async function shallower() {
+  const h0 = phone() ? el.value?.offsetHeight : 0;
+  slide.value = "out";
+  sub.value = sub.value.prev;
+  await nextTick();
+  if (phone()) glideHeight(h0);
+  (inPlace.value ? el.value : subEl.value)?.querySelector("button")?.focus({ preventScroll: true });
+}
 function run(it, e, n) {
   if (!armed && e.detail !== 0) return;
-  if (it.back) return backOut(sub.value?.n);
+  if (it.back) return sub.value?.prev ? shallower() : backOut(sub.value?.n);
+  // an item of a submenu (no place in the first menu): its own submenu opens in the submenu's place
+  if (it.items && (n === undefined || inPlace.value)) return deeper(it);
   if (it.items) return openSub(n, e.currentTarget, e.detail === 0);
   closeMenu();
   it.run?.();
@@ -229,8 +248,9 @@ useBack(() => menu.open, closeMenu);
       </div>
       <div v-if="sub && !inPlace" ref="subEl" :key="'s' + sub.n" class="ctx ctx-sub glass-pop" :style="{ left: sub.left + 'px', top: sub.top + 'px', '--menu-origin': sub.origin }"
            role="menu" aria-orientation="vertical" @pointerdown.stop="armed = true" @keydown="keys($event, true)" @pointerenter="keepSub">
-        <template v-for="(it, n) in sub.items" :key="n">
+        <template v-for="(it, n) in sub.prev ? [{ label: 'Back', back: true }, '-', ...sub.items] : sub.items" :key="(sub.prev ? 'd' : '') + n">
           <hr v-if="it === '-'" />
+          <button v-else-if="it.back" role="menuitem" tabindex="-1" class="ctx-back" @click="run(it, $event)"><Icon name="chevron" :size="17" class="flip" /><span class="ctx-l">Back</span></button>
           <component :is="it.why ? 'button' : 'div'" v-else-if="it.note" class="ctx-note" :type="it.why ? 'button' : null" :role="it.why ? 'menuitem' : 'presentation'" :tabindex="it.why ? -1 : null" :data-why="it.why || null" :data-why-open="it.why ? '' : null">{{ it.note }}</component>
           <button v-else role="menuitem" tabindex="-1" :class="{ danger: it.danger }" :aria-keyshortcuts="it.keys" @click="run(it, $event)">
             <span v-if="it.swatch" class="icon ctx-sw" :style="{ '--sw': it.swatch }" aria-hidden="true" />
@@ -238,6 +258,7 @@ useBack(() => menu.open, closeMenu);
             <span v-else-if="it.icon === null" class="icon ctx-noic" aria-hidden="true" />
             <Icon v-else :name="it.icon ?? 'app'" :size="17" /><span class="ctx-l">{{ it.label }}</span>
             <kbd v-if="it.hint" class="ctx-k" aria-hidden="true">{{ it.hint }}</kbd>
+            <Icon v-if="it.items" class="ctx-more" name="chevron" :size="15" />
           </button>
         </template>
       </div>

@@ -150,9 +150,10 @@ html.frameless .toasts { top: calc(var(--st) + 72px); -webkit-app-region: no-dra
 html.frameless .toasts * { -webkit-app-region: no-drag; }
 @media (max-width: 600px) { html.frameless .toasts { top: auto; bottom: 14px; inset-inline: 10px; width: auto; } }
 /* the notes failed to draw (App.vue: crash): a card in the middle saying so, with what failed */
-.crash { position: fixed; inset-inline: 16px; top: 50%; translate: 0 -50%; z-index: var(--z-ask); max-width: 420px; margin-inline: auto; display: grid; gap: 10px; padding: 16px; border-radius: var(--r-md); color: var(--tx); }
+.crash { position: fixed; inset-inline: 16px; top: 50%; translate: 0 -50%; z-index: calc(var(--z-ask) + 10); max-width: 420px; margin-inline: auto; display: grid; gap: 10px; padding: 16px; border-radius: var(--r-md); color: var(--tx); }
 .crash code { font-size: var(--fs-small); color: var(--tx2); overflow-wrap: anywhere; }
 .crash-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.crash-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: -6px; margin-inline-end: -6px; }
 /* F-10: Settings comes and goes: the dim fades, the window grows from 96% (a phone: slides up as a sheet); it leaves
    faster than it came. (Transition name "set", App.vue) */
 .set-enter-active { transition: opacity var(--dur-2) var(--ease-out); }

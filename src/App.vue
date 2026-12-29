@@ -13,6 +13,9 @@ import SignIn from "./components/auth/SignIn.vue";
 import ChooseWhere from "./components/auth/ChooseWhere.vue";
 import AskDialog from "./components/AskDialog.vue";
 import ContextMenu from "./components/app/ContextMenu.vue";
+import { closeMenu } from "./core/menu.js";
+import { useBack } from "./core/back.js";
+import Icon from "./components/Icon.vue";
 import NotesApp from "./components/notes/NotesApp.vue";
 import SettingsPage from "./components/app/SettingsPage.vue";
 import Toasts from "./components/app/Toasts.vue";
@@ -45,8 +48,13 @@ let crashMore = "";
 onErrorCaptured((e) => {
   console.error("Notes:", e);
   if (!crash.value) { crash.value = String(e?.message || e).slice(0, 300); crashMore = String(e?.stack || "").split("\n").slice(0, 6).join("\n"); }
+  // (R) the card comes in front of everything: a menu that was open goes first
+  closeMenu();
   return false;
 });
+// (R "why is there no close button") the card can be closed (×, Esc, Back) and leaves the page as it was
+const closeCrash = () => { crash.value = null; };
+useBack(() => !!crash.value, closeCrash);
 const copyCrash = () => navigator.clipboard?.writeText(`Notes ${import.meta.env.VITE_APP_VERSION ?? ""}: ${crash.value}\n${crashMore}`).catch(() => {});
 const restart = () => location.reload();
 function openSettings(tab = "") { settings.value = tab; }
@@ -77,17 +85,17 @@ onUnmounted(() => removeEventListener("keydown", down));
   <div v-else-if="session.status === 'unknown'" class="boot" aria-busy="true" aria-label="Loading your notes"></div>
   <div v-else class="app">
     <NotesApp :win="win" :solo="solo" @settings="openSettings" />
-    <div v-if="crash" class="crash glass-pop" role="alert">
-      <b>Notes couldn't show this page.</b>
-      <code>{{ crash }}</code>
-      <div class="crash-acts"><button type="button" class="btn ghost sm" @click="copyCrash">Copy details</button><button type="button" class="btn filled sm" @click="restart">Start again</button></div>
-    </div>
     <Transition name="set"><SettingsPage v-if="settings !== null" :tab="settings" @close="closeSettings" /></Transition>
   </div>
   <LockScreen v-if="vault.appLocked && session.status !== 'unknown' && !gated() && !choosing()" />
   <RecoveryCode />
   <ContextMenu />
   <AskDialog />
+  <div v-if="crash" class="crash glass-pop" role="alertdialog" aria-labelledby="crash-t" tabindex="-1" @keydown.esc.stop="closeCrash">
+    <div class="crash-head"><b id="crash-t">Something in Notes went wrong.</b><button type="button" class="ib sm" aria-label="Close" data-tip="Close" @click="closeCrash"><Icon name="close" :size="18" /></button></div>
+    <code>{{ crash }}</code>
+    <div class="crash-acts"><button type="button" class="btn ghost sm" @click="copyCrash">Copy details</button><button type="button" class="btn filled sm" @click="restart">Start again</button></div>
+  </div>
   <Toasts />
   <!-- the installed desktop app: no system title bar, so its window buttons, and a strip to move the window by on the
        screens that have no top bar of their own (sign-in, loading) -->
