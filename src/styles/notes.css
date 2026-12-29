@@ -1393,7 +1393,11 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb .nb-linksec { margin-top: 10px; }
 /* (R) "frosted like the top bar, not muted": the dimming stops at the sidebar's edge, so the sidebar blurs the page as
    it is (as the top bar does) instead of blurring the dimmed page, which turned it grey */
-.nb.stack .nb-scrim { inset-inline-start: min(86vw, 320px); }
+/* (R "the ghost of it in place") the dim starts at the sidebar's edge, so the frosted panel blurs the page and not
+   the dim; and its edge moves with the panel's edge, by the same translate on the same timing (NotesApp.vue), so the
+   sidebar's place is never left bright before the panel gets there. It reaches a screen's width past that edge, to
+   cover the right side while the panel is part way in. */
+.nb.stack .nb-scrim { inset-inline-start: min(86vw, 320px); inset-inline-end: calc(-1 * min(86vw, 320px)); }
 /* (R) the outline and the note sit together as one centred group, the outline just before the note's text, instead
    of the outline at the window's edge and the note far off in the middle */
 .nb.desk .n-read.has-outline .nb-page { margin-inline: max(var(--olw), (100% - 776px - var(--olw)) / 2 + var(--olw)) auto; }
@@ -1723,11 +1727,6 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
    change doesn't show). Keyframes start in the very first frame. Closing is the same, reversed. */
 /* (review) Opening and closing are animated by NotesApp.vue (drawerIn, drawerOut): opening on the drawer curve, closing
    quicker on a fast-start curve, the dim on the very same timing, from wherever it is when it's turned around. */
-.nb.stack .n-nav.nb-drawer.moving, .nb.stack .n-nav.nb-drawer.dragging, .nb.stack .n-nav.nb-drawer.frosting {
-  -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: color-mix(in srgb, var(--bg) 97%, transparent) !important; transition: none; }
-/* the blur is turned on while the ground is still near-solid (frosting: the blur's layer is drawn first), and only then
-   does the ground fade to frosted, so a blur that takes a frame to appear never shows as a flash */
-.nb.stack .n-nav.nb-drawer.frosting { -webkit-backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; }
 /* (R) swiping a note back: while the finger holds it, the list lies under the note, both filling the screen */
 .nb.stack.peek > :is(.n-list, .n-read) { position: absolute; inset: 0; width: 100%; }
 .nb.stack.peek > .n-list { z-index: 1; pointer-events: none; }
@@ -1753,8 +1752,6 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
 /* (coordinator) a tab is as wide as its title, 136 to 220px; tabs don't stretch to fill the row */
 .nb.desk .nb-top .nb-tab, .nb.desk .nb-top.many .nb-tab { flex: 0 0 auto; width: auto; min-width: 128px; max-width: 220px; }
 .nb.desk .nb-top .nb-tab.on .nb-tab-b > bdi { font-weight: inherit; }
-/* the sidebar's ground settles from near-solid (moving) to frosted (still) in a short fade, not a jump */
-.nb.stack .n-nav.nb-drawer:not(.moving):not(.frosting):not(.dragging) { transition: background-color 180ms var(--ease-out); }
 
 /* (R) the hole in the top bar's drag area over the sidebar button (only there once the sidebar is closed) */
 .nb-top-hole { display: none; }
@@ -1891,10 +1888,3 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 /* (review) while the sidebar slides, its rows don't also glide on their own: the whole pane is moving, and a row's own
    "moved" glide (the list noticing the pane's new place) cost a long frame in mid-slide */
 .nb.desk.sliding > :is(.n-nav, .n-list) :is(*, *::before, *::after) { transition: none !important; }
-/* (R "make it the same element... simplify it") The phone's sidebar is one solid panel: its ground, edge and everything
-   in it are the one element that moves, by one translate. No blur and nothing see-through, moving or still: a blurred
-   panel is drawn by Android in two parts (the blur apart from the panel), and a see-through one let the page behind
-   show through it as a faint second copy. A touch lighter (dark) or darker (light) than the page, so it reads as a panel. */
-.nb.stack .n-nav.nb-drawer, html[data-surf] .nb.stack .n-nav.nb-drawer,
-.nb.stack .n-nav.nb-drawer:is(.moving, .dragging, .frosting, .closing) {
-  background: color-mix(in srgb, var(--tx) 4%, var(--bg)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; transition: none !important; }

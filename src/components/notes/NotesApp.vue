@@ -451,6 +451,7 @@ function swipeMove(e) {
   const w = navEl.value.offsetWidth || 1;
   navEl.value.style.translate = `${(rtl ? -1 : 1) * swipe.dx}px 0`;
   navEl.value.parentElement?.style.setProperty("--nb-scrim", String(1 + swipe.dx / w));
+  const dim = root.value?.querySelector(".nb-scrim"); if (dim) dim.style.translate = `${(rtl ? -1 : 1) * swipe.dx}px 0`;
 }
 function swipeEnd(e) {
   if (!swipe || e.pointerId !== swipe.id) return;
@@ -473,14 +474,13 @@ function swipeEnd(e) {
   const ms = still ? 0 : Math.max(90, Math.round(left * (close ? 200 : 280) * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 1)));
   const end = `${close ? (rtl ? 100 : -100) : 0}% 0`;
   const a = el.animate([{ translate: el.style.translate || "0 0" }, { translate: end }], { duration: ms, easing: close ? "cubic-bezier(.23, 1, .32, 1)" : "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" });
-  scrim?.animate([{ opacity: from }, { opacity: close ? 0 : 1 }], { duration: ms, easing: close ? "cubic-bezier(.23, 1, .32, 1)" : "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" });
+  scrim?.animate([{ opacity: from, translate: scrim.style.translate || "0 0" }, { opacity: close ? 0 : 1, translate: close ? `${(rtl ? 1 : -1) * w}px 0` : "0 0" }], { duration: ms, easing: close ? "cubic-bezier(.23, 1, .32, 1)" : "cubic-bezier(.32, .72, 0, 1)", fill: "forwards" });
   a.finished.then(() => {
-    el.style.translate = ""; el.parentElement?.style.removeProperty("--nb-scrim");
+    el.style.translate = ""; el.parentElement?.style.removeProperty("--nb-scrim"); if (scrim) scrim.style.translate = "";
     if (close) { quietLeave.value = true; drawer.value = false; nextTick(() => { quietLeave.value = false; el.classList.remove("moving"); el.getAnimations().forEach((x) => x.cancel()); }); }
     else {
       el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel());
-      // back open and still: the blur is turned on under the near-solid ground, then the ground fades to frosted
-      el.classList.remove("moving"); el.classList.add("frosting"); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("frosting")));
+      el.classList.remove("moving");
     }
   }).catch(() => {});
 }
@@ -513,9 +513,11 @@ function moveDrawer(el, open, done) {
   const easing = open ? OPEN_EASE : CLOSE_EASE;
   if (off) { el.style.opacity = ""; }
   const a = el.animate(off ? [{ opacity: open ? 0 : 1 }, { opacity: open ? 1 : 0 }] : [{ translate: at(from) }, { translate: at(open ? 1 : 0) }], { duration: off ? 120 : ms, easing, fill: "forwards" });
-  scrim?.animate([{ opacity: dimFrom }, { opacity: open ? 1 : 0 }], { duration: off ? 120 : ms, easing, fill: "forwards" });
+  // (R) the dim's edge is the panel's edge: the same move, in pixels of the panel's width
+  const w = el.offsetWidth || 1, dimAt = (p) => `${(rtl ? 1 : -1) * (1 - p) * w}px 0`;
+  scrim?.animate(off ? [{ opacity: dimFrom }, { opacity: open ? 1 : 0 }] : [{ opacity: dimFrom, translate: dimAt(from) }, { opacity: open ? 1 : 0, translate: dimAt(open ? 1 : 0) }], { duration: off ? 120 : ms, easing, fill: "forwards" });
   a.finished.then(() => {
-    el.style.translate = open ? "" : el.style.translate; if (scrim && open) scrim.style.opacity = "";
+    el.style.translate = open ? "" : el.style.translate; if (scrim && open) { scrim.style.opacity = ""; scrim.style.translate = ""; }
     el.classList.remove("moving", "closing"); scrim?.classList.remove("closing");
     if (!open) drawerDim.value = false;
     el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel());
@@ -527,7 +529,7 @@ const drawerHooks = computed(() => (!stack.value ? { name: "nb-drawer", css: ove
   // (R) before the sidebar is first painted it already sits off the screen, near-solid and with no blur, and the dim is
   // clear: on a real phone the slide's first frame can come a frame late (the phone's own drawing starts it), and
   // without this that frame showed the sidebar's box, and the dim, in their open place
-  onBeforeEnter: (el) => { el.classList.add("moving"); el.style.translate = getComputedStyle(el).direction === "rtl" ? "100% 0" : "-100% 0"; if (scrimEl.value) scrimEl.value.style.opacity = "0"; drawerDim.value = true; },
+  onBeforeEnter: (el) => { el.classList.add("moving"); el.style.translate = getComputedStyle(el).direction === "rtl" ? "100% 0" : "-100% 0"; if (scrimEl.value) { scrimEl.value.style.opacity = "0"; scrimEl.value.style.translate = `${getComputedStyle(el).direction === "rtl" ? "" : "-"}${el.offsetWidth || Math.min(innerWidth * 0.86, 320)}px 0`; } drawerDim.value = true; },
   onEnter: (el, done) => moveDrawer(el, true, done),
   onLeave: (el, done) => { if (quietLeave.value) { drawerDim.value = false; done(); return; } moveDrawer(el, false, done); },
 }));

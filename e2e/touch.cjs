@@ -267,7 +267,7 @@ const ctx = async (opts) => {
       const flicked = !(await drawerShown());
       check(`${tag}: a quick short flick closes the sidebar`, flicked, { flicked });
       if (await drawerShown()) { await p.touchscreen.tap(w - 16, h / 2); await sleep(500); }
-      check(`${tag}: the sidebar closes by finger with no blur while it moves, and a slow short drag springs back open`, closedByFinger && backOpen && !blurMoving1 && !blurMoving2, { closedByFinger, backOpen, blurMoving1, blurMoving2 });
+      check(`${tag}: the sidebar closes by finger, and a slow short drag springs back open`, closedByFinger && backOpen, { closedByFinger, backOpen });
       if (await drawerShown()) { await p.touchscreen.tap(w - 16, h / 2); await sleep(500); }
     }
     await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
@@ -340,8 +340,8 @@ const ctx = async (opts) => {
       const counts = [...d.querySelectorAll(".n-count")].filter((x) => x.getClientRects().length && !x.closest(".n-box.on")).map((x) => (x.closest(".nb-fold")?.querySelector(":scope > .nb-twist") ? "arrow " : "end ") + Math.round(R.right - x.getBoundingClientRect().right));
       const twists = [...d.querySelectorAll(".nb-twist")].filter((x) => x.getClientRects().length).map((x) => Math.round(R.right - x.getBoundingClientRect().right));
       const more = [...d.querySelectorAll(".n-more")].filter((x) => x.getClientRects().length).length;
-      return { flat: s.borderTopRightRadius === "0px" && s.borderBottomRightRadius === "0px", full: Math.round(R.top) === 0 && Math.round(R.bottom) === innerHeight, solid: s.backdropFilter === "none" && /\/\s*1\)|^rgb\(|^color\(srgb [\d. ]+\)$|^oklab\([\d. -]+\)$/.test(s.backgroundColor) && !/\/ 0?\.\d/.test(s.backgroundColor), bg: s.backgroundColor, counts: [...new Set(counts)], twists: [...new Set(twists)], more }; });
-    check(`${tag}: the sidebar is flat, full height and solid (one piece: no blur, nothing see-through)`, dr.flat && dr.full && dr.solid, dr);
+      return { flat: s.borderTopRightRadius === "0px" && s.borderBottomRightRadius === "0px", full: Math.round(R.top) === 0 && Math.round(R.bottom) === innerHeight, frosted: s.backdropFilter !== "none", bg: s.backgroundColor, counts: [...new Set(counts)], twists: [...new Set(twists)], more }; });
+    check(`${tag}: the sidebar is flat, full height and frosted`, dr.flat && dr.full && dr.frosted, dr);
     // (review) a row with no arrow: its number ends as far from the row's end as the icon starts from its start
     const ends = await p.evaluate(() => [...document.querySelectorAll(".n-nav .n-src.nb-fold:not(.sub), .n-nav .n-boxes > .n-box:not(.on)")].filter((r) => r.getClientRects().length && r.querySelector(".n-count") && !r.querySelector(":scope > .nb-twist")).map((r) => {
       const b = r.getBoundingClientRect(), i = r.querySelector(".n-bi svg, .n-bi .icon, svg").getBoundingClientRect(), c = r.querySelector(".n-count"), rg = document.createRange(); rg.selectNodeContents(c); const t = rg.getBoundingClientRect();
@@ -494,37 +494,45 @@ const ctx = async (opts) => {
     await c.close();
   }
 
-  // ---- (R) the phone sidebar is one solid piece: held at 30% and 60% of opening and when open, nothing of the page
-  // behind shows through it (by pixels: the page's words shown vs hidden), and its rows keep their place in it on every
-  // frame. 0.1.18's see-through panel let the page show through as a faint second copy (2,300 pixels mid-slide).
+  // ---- (R "there is already the ghost of it in place") the phone sidebar, opening, closing and by finger: every painted
+  // frame from the tap, the CPU slowed 4x. The strip just inside the sidebar's open edge, while the panel isn't over it,
+  // must be dimmed like the page to its right, never left bright as the page was: that bright sidebar-shaped area was
+  // the ghost (0.1.18 and 0.1.19: the dim started at the sidebar's open edge, 2 to 3 frames each way). The panel is frosted.
   for (const dark of [true, false]) {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, colorScheme: dark ? "dark" : "light" });
-    const seen = [];
-    const rows = await p.evaluate(() => new Promise((res) => { const off = new Set(); const t0 = performance.now();
-      const tick = (now) => { const d = document.querySelector(".n-nav.nb-drawer"); if (d) { const q = d.getBoundingClientRect(); for (const e of [...d.querySelectorAll(".n-box, .nb-navend button")].slice(0, 12)) off.add(Math.round(e.getBoundingClientRect().left - q.left) + ":" + e.className.split(" ")[0]); }
-        if (now - t0 < 900) requestAnimationFrame(tick); else res([...off].length); };
-      requestAnimationFrame(tick); document.querySelector(".nb-side-btn[aria-label=Folders]").click(); }));
-    await p.evaluate(() => document.querySelector(".nb-scrim")?.click()); await sleep(900);
-    for (const at of [0.3, 0.6, 1]) {
-      await p.evaluate((at) => new Promise((ok) => { document.querySelector(".nb-side-btn[aria-label=Folders]").click();
-        const hold = () => { const d = document.querySelector(".n-nav.nb-drawer"); const an = d?.getAnimations().find((a) => a.effect?.getKeyframes?.().some((k) => k.translate));
-          if (d && an && at < 1) { an.pause(); an.currentTime = an.effect.getTiming().duration * at; document.querySelector(".nb-scrim")?.getAnimations().forEach((s) => { s.pause(); s.currentTime = an.currentTime; }); ok(); }
-          else if (d && !an && at === 1) setTimeout(ok, 700); else requestAnimationFrame(hold); };
-        requestAnimationFrame(hold); }), at);
-      await sleep(250);
-      const box = await p.evaluate(() => { const r = document.querySelector(".n-nav.nb-drawer").getBoundingClientRect(); return { x: Math.max(0, r.left) + 2, y: r.top + 60, width: Math.max(4, r.right - Math.max(0, r.left) - 4), height: r.height - 140 }; });
-      const a1 = (await p.screenshot({ clip: box })).toString("base64");
-      const hide = await p.addStyleTag({ content: ".nb > :not(.n-nav):not(.nb-scrim) *, .nb > :not(.n-nav):not(.nb-scrim) { color: transparent !important; border-color: transparent !important; background-image: none !important; } .nb > :not(.n-nav):not(.nb-scrim) svg, .nb > :not(.n-nav):not(.nb-scrim) img { visibility: hidden !important; }" });
-      await sleep(200);
-      const b1 = (await p.screenshot({ clip: box })).toString("base64");
-      await hide.evaluate((el) => el.remove());
-      seen.push(await p.evaluate(async ([a, b]) => { const px = async (s) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u], { type: "image/png" })); const cv = new OffscreenCanvas(im.width, im.height), g = cv.getContext("2d"); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
-        const A = await px(a), B = await px(b); let m = 0; for (let i = 0; i < A.length; i += 4) m = Math.max(m, Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); return m; }, [a1, b1]));
-      await p.evaluate(() => document.getAnimations().forEach((a) => a.finish?.())); await sleep(250);
-      await p.evaluate(() => document.querySelector(".nb-scrim")?.click()); await sleep(800);
-    }
-    const bf = await p.evaluate(async () => { document.querySelector(".nb-side-btn[aria-label=Folders]").click(); await new Promise((r) => setTimeout(r, 900)); return getComputedStyle(document.querySelector(".n-nav.nb-drawer")).backdropFilter; });
-    check(`390 ${dark ? "dark" : "light"}: the phone sidebar is one solid piece (nothing behind shows through at 30%, 60%, open; rows keep their place; no blur)`, seen.every((m) => m <= 2) && rows <= 4 && bf === "none", { seen, rows, bf });
+    await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(1200);
+    const cdp = await c.newCDPSession(p);
+    const nav = 320;
+    // decode PNGs in the page (the app's rules allow blob: pictures) and measure the strip and the right side
+    const measure = (pageB64, frames) => p.evaluate(async ([pg, fr, nav]) => {
+      const px = async (s) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u], { type: "image/png" })); const c = new OffscreenCanvas(im.width, im.height), x = c.getContext("2d"); x.drawImage(im, 0, 0); return { w: im.width, d: x.getImageData(0, 0, im.width, im.height).data }; };
+      const P = await px(pg);
+      const lum = (img, x0, x1) => { const out = []; for (let y = 120; y < 780; y += 2) for (let x = x0; x < x1; x++) { const i = (y * img.w + x) * 4; out.push(0.3 * img.d[i] + 0.59 * img.d[i + 1] + 0.11 * img.d[i + 2]); } return out; };
+      const ps = lum(P, nav - 22, nav - 4), pr = lum(P, nav + 12, P.w - 4), mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+      let ghosts = 0;
+      for (const f of fr) { const F = await px(f); if (F.w !== P.w) continue; const fs = lum(F, nav - 22, nav - 4), frr = lum(F, nav + 12, F.w - 4); const k = mean(frr) / mean(pr);
+        const asWas = mean(fs.map((v, i) => Math.abs(v - ps[i]))), dimmed = mean(fs.map((v, i) => Math.abs(v - ps[i] * k)));
+        if (k < 0.9 && asWas < 3 && asWas < dimmed) ghosts++; }
+      return ghosts;
+    }, [pageB64, frames, nav]);
+    const record = async (act, ms) => { const fr = []; const on = (f) => { fr.push(f.data); cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {}); };
+      cdp.on("Page.screencastFrame", on); await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 }); await sleep(200); fr.length = 0;
+      await act(); await sleep(ms); await cdp.send("Page.stopScreencast"); cdp.off("Page.screencastFrame", on); return fr; };
+    const pageShot = (await p.screenshot()).toString("base64");
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const openF = await record(() => p.locator(".nb-side-btn[aria-label=Folders]:visible").first().tap(), 1500);
+    const frosted = await p.evaluate(() => getComputedStyle(document.querySelector(".n-nav.nb-drawer")).backdropFilter !== "none");
+    const closeF = await record(() => p.touchscreen.tap(375, 500), 1500);
+    // by finger: open, drag it two thirds of the way shut and hold; the strip must be dimmed while the finger holds it
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await p.locator(".nb-side-btn[aria-label=Folders]:visible").first().tap(); await sleep(1200);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 280, y: 500 }] });
+    for (let i = 1; i <= 10; i++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 280 - i * 12, y: 500 }] }); await sleep(30); }
+    await sleep(200);
+    const held = (await p.screenshot()).toString("base64");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(900);
+    const g = { open: await measure(pageShot, openF), close: await measure(pageShot, closeF), finger: await measure(pageShot, [held]), frames: [openF.length, closeF.length] };
+    check(`390 ${dark ? "dark" : "light"}: the phone sidebar leaves no bright shape in its place (opening, closing, by finger; CPU 4x) and is frosted`, g.open === 0 && g.close === 0 && g.finger === 0 && openF.length >= 8 && frosted, { ...g, frosted });
     await c.close();
   }
 
