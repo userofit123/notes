@@ -138,6 +138,7 @@ const P = {
   arrowup: "M12 19V5M6.5 10.5L12 5l5.5 5.5",
   plug: "M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
+  alert: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.5h.01",
   chevronl: "M15 6l-6 6 6 6",
   logs: "M6 3h8l4 4v14H6zM14 3v4h4M9 11h6M9 14.5h6M9 18h3",
   server: "M4 4h16v6H4zM4 14h16v6H4zM7.5 7h.01M7.5 17h.01M11 7h5M11 17h5",

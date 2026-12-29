@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, toRaw, watch, TransitionGroup } from "vue";
+import { computed, defineAsyncComponent, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, toRaw, watch, TransitionGroup } from "vue";
 import Icon from "../Icon.vue";
 import WhyNote from "../WhyNote.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
@@ -1480,9 +1480,9 @@ const outsideFolders = computed(() => folderRows(false).map(({ f, lvl }) => ({ i
 async function openOutside(files) {
   for (const it of files ?? []) {
     let file;
-    try { file = await fileFromApp(it); } catch { toast(`${it?.name ?? "The file"} couldn't be opened.`); continue; }
+    try { file = await fileFromApp(it); } catch { toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); continue; }
     const got = await bookKind(file).catch(() => null);
-    if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`); continue; }
+    if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`, { level: "error" }); continue; }
     browsing.value = false;
     outside.value = { file, kind: got.kind };
     return;
@@ -1521,7 +1521,7 @@ const palCommands = computed(() => {
     { id: "pin", label: n?.pinned ? "Unpin this note" : "Pin this note", icon: "pin", off: !here, run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
     { id: "details", label: "Show or hide Details", icon: "info", keys: `${MOD}+.`, off: !here || !desk.value, run: () => setDetailsPanel(!detailsPanel.value) },
     { id: "outline", label: "Show or hide the outline", icon: "toc", keys: `${MOD}+Shift+O`, off: !here || !heads.value.length, run: () => (desk.value && outlineRoom.value ? setOutline(!outlineOn.value) : null) },
-    { id: "delete", label: n?.link ? "Unlink this note" : "Delete this note", icon: n?.link ? "unlink" : "trash", off: !here, run: () => remove(n) },
+    { id: "delete", label: `${n?.link ? "Unlink" : "Delete"} this ${noteWord(n)}`, icon: n?.link ? "unlink" : "trash", off: !here, run: () => remove(n) },
     { id: "side", label: sideHidden.value ? "Show the sidebar" : "Hide the sidebar", icon: "sidebar", keys: `${MOD}+\\`, off: !desk.value, run: () => toggleSide() },
     { id: "tree", label: "View: Tree", icon: "list", off: !desk.value, run: () => switchDesk("tree") },
     { id: "panels", label: "View: Panels", icon: "panels", off: !desk.value, run: () => switchDesk("panel") },
@@ -1757,10 +1757,11 @@ async function switchType(n) {
   editNote(n.id, { type: "rich" }, { touch: false });
 }
 // (R) where a linked file or folder stays, in words
+const noteWord = (n) => (n?.type === "book" ? "book" : "note");
 const linkWhere = (l) => (l?.where === "server" ? "on the server" : "on the device it's on");
 // (R) a linked note isn't deleted, it's unlinked: the file stays where it is, and only its place in Notes goes
 async function unlink(n, { asked = false } = {}) {
-  if (!asked && !(await ask(`Unlink “${nameOf(n)}”?`, `The file stays ${linkWhere(n.link)}, as it is. Only its place in Notes goes.`, "Unlink note"))) return;
+  if (!asked && !(await ask(`Unlink “${nameOf(n)}”?`, `The file stays ${linkWhere(n.link)}, as it is. Only its place in Notes goes.`, `Unlink ${noteWord(n)}`))) return;
   if (win.nitem === n.id) { win.nitem = null; if (win.nlevel === 2) win.nlevel = 1; }
   await unlinkNote(n.id);
   toast(`Unlinked “${nameOf(n)}”`, { message: `The file is still ${linkWhere(n.link)}.` });
@@ -1863,7 +1864,8 @@ const noteItems = (n, inBar) => groups(
     n.type === "rich" && { label: n.id === win.nitem && source.value ? "Back to the note" : "Show the Markdown", icon: "code", run: async () => { if (n.id !== win.nitem) { await open(n.id); source.value = true; } else source.value = !source.value; } },
     n.type !== "book" && { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
   ].filter(Boolean) }]],
-  [null, [n.link ? { label: "Unlink note", icon: "unlink", danger: true, run: () => remove(n) } : { label: "Delete note", icon: "trash", danger: true, run: () => remove(n) }]],
+  // (review) a book's menu says book
+  [null, [n.link ? { label: `Unlink ${noteWord(n)}`, icon: "unlink", danger: true, kill: true, run: () => remove(n) } : { label: `Delete ${noteWord(n)}`, icon: "trash", danger: true, kill: true, run: () => remove(n) }]],
 ); 
 let wanted = false; // Enter in the title before the editor was there
 // The title wraps over several lines but is one line of text: Enter goes on to the note, pasted line breaks become spaces.
@@ -1958,7 +1960,20 @@ const taFind = ref({ q: "", cs: false, list: [], at: 0 });
 const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
 const findInfo = computed(() => (findOpen.value && note.value?.type === "plain" && !preview.value ? { count: taFind.value.list.length, current: taFind.value.list.length ? taFind.value.at + 1 : 0 } : editor.value?.findInfo ?? { count: 0, current: 0 }));
 const canReplace = computed(() => !!note.value && !viewing.value && !note.value.readonly && !source.value);
-const bookEl = ref(null), bookChrome = ref(true);
+const phoneBook = ref(null), bookChrome = ref(true), bookEls = reactive({}), bookSize = reactive({});
+// (review) a computer keeps the books open in its tabs alive (six at most, the newest tabs first): switching back to one
+// shows its page at once, where it was
+const liveBooks = computed(() => (!desk.value ? [] : tabs.value.map((t) => noteById(t)).filter((n) => n?.type === "book" && !n.sealed && !shut(n) && bookOf(n.body)?.kind).slice(-6)));
+const setBookEl = (id, el) => { if (el) bookEls[id] = markRaw(el); else delete bookEls[id]; };
+const bookEl = computed(() => (desk.value ? bookEls[note.value?.id] ?? null : phoneBook.value));
+// the book that goes to sleep keeps the size it had (measured before the switch), so waking it lays nothing out again
+watch(() => note.value?.id, (_, was) => {
+  const el = was && root.value?.querySelector(`.nb-books > .nb-bookpage:not(.asleep)`);
+  if (el) { const r = el.getBoundingClientRect(); if (r.width && r.height) bookSize[was] = { w: Math.round(r.width), h: Math.round(r.height) }; }
+}, { flush: "pre" });
+// (review) a book opens with its bars shown, at rest from the first frame: the last book's "bars hidden" doesn't carry
+// over (it made the next book's bar drop in from above while its page slid in)
+watch(() => win.nitem, (id) => { if (id) bookChrome.value = true; }, { flush: "sync" });
 function openFind(replace = false) {
   if (!note.value || shut(note.value)) return;
   if (note.value.type === "book") return bookEl.value?.openPanel("search");
@@ -2543,11 +2558,11 @@ function zoneItems(el) {
     ].filter(Boolean);
     // short enough to open by the pointer: the note's everyday actions, the rest under "More for this note"
     const all = noteItems(n, true), pick = (l) => all.find((x) => x?.label === l);
-    const rest = all.filter((x) => x && x !== "-" && !x.head && !["Details", "Copy note", "Find in note", "Delete note", "Move to", "Pin to the top", "Unpin"].includes(x.label));
+    const rest = all.filter((x) => x && x !== "-" && !x.head && !x.kill && !["Details", "Copy note", "Find in note", "Move to", "Pin to the top", "Unpin"].includes(x.label));
     return groups(
       [null, top],
       [null, [pick("Find in note"), pick("Details"), pick("Copy note"), pick("Pin to the top") ?? pick("Unpin"), pick("Move to"), rest.length && { label: "More for this note", icon: "more", items: rest }]],
-      [null, [pick("Delete note")]],
+      [null, [all.find((x) => x?.kill)]],
     );
   }
   return appItems();
@@ -3028,8 +3043,9 @@ function onKey(e) {
           <p><b>{{ note.link.name }}</b></p><p>{{ linked.state[note.id] === "reading" ? "Opening it…" : linked.why[note.id] || "It opens from where it's kept." }}</p>
           <button v-if="linked.state[note.id] === 'failed'" class="btn tonal sm" @click="openLinked(note.id, { again: true })">Try again</button></div>
         <!-- (R) a book: the reader, in the note's place -->
+        <template v-else-if="note.type === 'book' && !note.sealed && desk"><!-- the book's page: in the live books below --></template>
         <div v-else-if="note.type === 'book' && !note.sealed" :key="'bk' + note.id" class="nb-bookpage">
-          <BookReader v-if="bookOf(note.body)?.kind" ref="bookEl" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)">
+          <BookReader v-if="bookOf(note.body)?.kind" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)">
             <template #cant><button class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button></template>
           </BookReader>
           <div v-else class="n-empty nb-thin"><Icon name="info" :size="28" /><p><b>This book can't be read here.</b></p></div>
@@ -3046,6 +3062,15 @@ function onKey(e) {
                     @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="save({ body: $event.target.value }); mdSoon(); mdLinkLook()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
           <textarea v-if="!(note.type === 'plain' && !preview) && source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
           <NoteEditor v-else-if="!(note.type === 'plain' && !preview)" :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
+        </div>
+        <!-- (review) a computer: each book open in a tab stays open, so going back to its tab shows the page at once. The one
+             shown is in its place; the others wait off the screen at the size they had, so nothing is laid out again -->
+        <div v-if="liveBooks.length" class="nb-books">
+          <div v-for="b in liveBooks" :key="'bk' + b.id" class="nb-bookpage" :class="{ asleep: b.id !== note.id }" :style="b.id !== note.id && bookSize[b.id] ? { width: bookSize[b.id].w + 'px', height: bookSize[b.id].h + 'px' } : null" :aria-hidden="b.id !== note.id ? 'true' : null" :inert="b.id !== note.id || null">
+            <BookReader :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)">
+              <template #cant><button class="btn tonal sm" @click="saveBookFile(b)"><Icon name="download" :size="15" />Save the file</button></template>
+            </BookReader>
+          </div>
         </div>
       </template>
       <template v-else>

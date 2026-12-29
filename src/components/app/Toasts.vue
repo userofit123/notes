@@ -10,7 +10,7 @@ function act(n) { n.action?.run?.(); dismissToast(n.id); }
   <div class="toasts" role="status" aria-live="polite">
     <TransitionGroup name="toast">
       <div v-for="n in [...notes.toasts].reverse()" :key="n.id" class="toast glass-pop" :class="n.level">
-        <Icon :name="n.level === 'warn' || n.level === 'error' ? 'info' : 'check'" :size="18" class="t-ic" />
+        <Icon :name="n.level === 'error' ? 'alert' : n.level === 'warn' ? 'info' : 'check'" :size="18" class="t-ic" />
         <div class="t-txt"><b>{{ n.title }}</b><span v-if="n.message">{{ n.message }}</span></div>
         <button v-if="n.action" class="btn sm tonal t-act" @click="act(n)">{{ n.action.label }}</button>
         <button class="ib sm t-x" aria-label="Dismiss" @click="dismissToast(n.id)"><Icon name="close" :size="16" /></button>

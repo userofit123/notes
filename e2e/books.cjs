@@ -27,8 +27,8 @@ const watch = (p, tag) => {
   p.on("pageerror", (e) => errs.push(`${tag}: ${e.message.slice(0, 200)} @ ${(e.stack || "").split("\n").slice(1, 4).map((l) => l.trim()).join(" < ").slice(0, 300)}`));
   p.on("console", (m) => { if (m.type() === "error" && /MIME type|Content Security Policy|Failed to load module/i.test(m.text())) errs.push(`${tag}: ${m.text().slice(0, 200)}`); });
 };
-const ready = (p) => p.waitForFunction(() => { const bk = document.querySelector(".n-read .bk, .obk .bk"); return bk && !bk.querySelector(".bk-wait") && (bk.querySelector("foliate-view, canvas, .bk-cant")); }, null, { timeout: 20000 }).then(() => true, () => false);
-const where = (p) => p.evaluate(() => document.querySelector(".n-read .bk-where")?.textContent.replace(/\s+/g, " ").trim() ?? "");
+const ready = (p) => p.waitForFunction(() => { const bk = document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk, .obk .bk"); return bk && !bk.querySelector(".bk-wait") && (bk.querySelector("foliate-view, canvas, .bk-cant")); }, null, { timeout: 20000 }).then(() => true, () => false);
+const where = (p) => p.evaluate(() => document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk-where")?.textContent.replace(/\s+/g, " ").trim() ?? "");
 const launchQueue = () => { let fn = null; const q = []; Object.defineProperty(window, "launchQueue", { configurable: true, value: { setConsumer(f) { fn = f; for (const x of q.splice(0)) f(x); } } }); window.__launch = (file) => { const p = { files: [{ getFile: async () => file }] }; if (fn) fn(p); else q.push(p); }; };
 const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); window.__launch(new File([u], name)); }, [fs.readFileSync(file).toString("base64"), path.basename(file)]);
 
@@ -57,15 +57,15 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     for (const k of ["EPUB", "PDF", "FB2", "CBZ", "XTC", "HTMLZ", "TXTZ"]) {
       await p.locator(".n-list .n-item.n-book", { hasText: k }).first().click();
       const ok = await ready(p);
-      opens[k] = ok && (await p.evaluate(() => !document.querySelector(".n-read .bk-cant") && !!document.querySelector(".n-read foliate-view, .n-read canvas")));
+      opens[k] = ok && (await p.evaluate(() => !document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk-cant") && !!document.querySelector(".n-read .nb-bookpage:not(.asleep) foliate-view, .n-read .nb-bookpage:not(.asleep) canvas")));
       if (k === "PDF") {
         await sleep(800);
-        const fit = await p.evaluate(() => { const s = document.querySelector(".n-read .bk-pdf")?.getBoundingClientRect(), c = document.querySelector(".n-read .bk-pdf canvas")?.getBoundingClientRect(); return s && c ? { stage: Math.round(s.height), page: Math.round(c.height) } : null; });
+        const fit = await p.evaluate(() => { const s = document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk-pdf")?.getBoundingClientRect(), c = document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk-pdf canvas")?.getBoundingClientRect(); return s && c ? { stage: Math.round(s.height), page: Math.round(c.height) } : null; });
         check("1440: a PDF page fits its pane (not small in a corner)", fit && fit.page >= fit.stage * 0.8, fit);
       }
       if (k === "XTC" || k === "CBZ") {
         await sleep(800);
-        const gap = await p.evaluate(() => { const s = document.querySelector(".n-read .bk-stage")?.getBoundingClientRect(), v = document.querySelector(".n-read foliate-view")?.getBoundingClientRect(); return s && v ? Math.round(v.left - s.left) : null; });
+        const gap = await p.evaluate(() => { const s = document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk-stage")?.getBoundingClientRect(), v = document.querySelector(".n-read .nb-bookpage:not(.asleep) foliate-view")?.getBoundingClientRect(); return s && v ? Math.round(v.left - s.left) : null; });
         check(`1440: ${k} pages keep room from the pane's edges`, gap >= 12, gap);
         if (k === "XTC") { await shot(p, "books-xtc"); }
       }
@@ -78,31 +78,31 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
 
     // EPUB: keys, contents, search, look, place
     await p.locator(".n-list .n-item.n-book", { hasText: "EPUB" }).first().click(); await ready(p); await sleep(600);
-    await p.locator(".n-read .bk-stage").click({ position: { x: 430, y: 300 } }); await sleep(200);
+    await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-stage").click({ position: { x: 430, y: 300 } }); await sleep(200);
     const w0 = await where(p);
     await p.keyboard.press("ArrowRight"); await sleep(900); const w1 = await where(p);
     await p.keyboard.press("ArrowLeft"); await sleep(900); const w2 = await where(p);
     check("1440: keys turn pages forward and back", w0 && w1 !== w0 && w2 === w0, [w0, w1, w2]);
     await p.locator('.n-read [aria-label="Contents"]').first().click(); await sleep(600);
-    await p.locator(".n-read .bk-toc-i").nth(2).click(); await sleep(1200);
+    await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-toc-i").nth(2).click(); await sleep(1200);
     check("1440: Contents jumps to a chapter", /Chapter 3/.test(await where(p)), await where(p));
     await p.locator('.n-read [aria-label="Search in the book"]').first().click(); await sleep(500);
-    await p.locator(".n-read .bk-q").fill("chapter 2"); await p.keyboard.press("Enter"); await sleep(2500);
-    const found = await p.locator(".n-read .bk-results > *").count();
-    await p.locator(".n-read .bk-results > *").nth(1).click().catch(() => {}); await sleep(1500);
+    await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-q").fill("chapter 2"); await p.keyboard.press("Enter"); await sleep(2500);
+    const found = await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-results > *").count();
+    await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-results > *").nth(1).click().catch(() => {}); await sleep(1500);
     check("1440: search finds the words in the book", found >= 10, found);
     await shot(p, "books-search");
     // the marks: no red rings anywhere in the page's picture (they used to be red outlines)
-    const reds = await p.evaluate(async (d) => { const bin = atob(d), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u])); const c = new OffscreenCanvas(im.width, im.height), x = c.getContext("2d"); x.drawImage(im, 0, 0); const px = x.getImageData(0, 0, im.width, im.height).data; let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) n++; return n; }, (await p.locator(".n-read .bk-stage").screenshot()).toString("base64"));
+    const reds = await p.evaluate(async (d) => { const bin = atob(d), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u])); const c = new OffscreenCanvas(im.width, im.height), x = c.getContext("2d"); x.drawImage(im, 0, 0); const px = x.getImageData(0, 0, im.width, im.height).data; let n = 0; for (let i = 0; i < px.length; i += 4) if (px[i] > 200 && px[i + 1] < 60 && px[i + 2] < 60) n++; return n; }, (await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-stage").screenshot()).toString("base64"));
     check("1440: found words get a soft mark, not red rings", reds < 20, reds);
     await p.keyboard.press("Escape"); await sleep(400);
     const frame = {};
     for (const t of ["Sepia", "Dark"]) {
       await p.locator('.n-read [data-tip="Text and look"]').first().click(); await sleep(500);
-      await p.locator(".n-read .bk-panel").getByRole("radio", { name: t, exact: true }).click(); await sleep(400);
+      await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-panel").getByRole("radio", { name: t, exact: true }).click(); await sleep(400);
       await p.keyboard.press("Escape"); await sleep(1200);
       // the stage's corner (outside the text column) is the same colour as the middle of the page between lines
-      frame[t] = await p.evaluate(async (d) => { const bin = atob(d), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u])); const c = new OffscreenCanvas(im.width, im.height), x = c.getContext("2d"); x.drawImage(im, 0, 0); const at = (px, py) => [...x.getImageData(px, py, 1, 1).data].slice(0, 3); return { corner: at(4, 4), edge: at(4, Math.round(im.height / 2)) }; }, (await p.locator(".n-read .bk-stage").screenshot()).toString("base64"));
+      frame[t] = await p.evaluate(async (d) => { const bin = atob(d), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u])); const c = new OffscreenCanvas(im.width, im.height), x = c.getContext("2d"); x.drawImage(im, 0, 0); const at = (px, py) => [...x.getImageData(px, py, 1, 1).data].slice(0, 3); return { corner: at(4, 4), edge: at(4, Math.round(im.height / 2)) }; }, (await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-stage").screenshot()).toString("base64"));
     }
     const same = (a, b2) => a.every((v, i) => Math.abs(v - b2[i]) <= 6);
     const SEPIA = [244, 236, 216], DARK = [20, 20, 24];
@@ -110,7 +110,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const before = await where(p);
     await p.reload(); await p.waitForSelector(".nb"); await sleep(1500);
     await p.locator(".n-list .n-item.n-book", { hasText: "EPUB" }).first().click(); await ready(p); await sleep(1000);
-    const after = await where(p), tone = await p.evaluate(() => document.querySelector(".n-read .bk")?.className ?? "");
+    const after = await where(p), tone = await p.evaluate(() => document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk")?.className ?? "");
     check("1440: the place in the book and its look stay after a reload", before && after === before && /bk-dark/.test(tone), { before, after, tone });
     await shot(p, "books-dark");
 
@@ -134,9 +134,28 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     await p2.goto(URL); await p2.waitForSelector(".nb"); await sleep(2500);
     await p2.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(500);
     const synced = {};
-    for (const k of ["EPUB", "PDF", "CBZ"]) { await p2.locator(".n-list .n-item.n-book", { hasText: k }).first().click(); synced[k] = await ready(p2) && !(await p2.locator(".n-read .bk-cant").count()); }
+    for (const k of ["EPUB", "PDF", "CBZ"]) { await p2.locator(".n-list .n-item.n-book", { hasText: k }).first().click(); synced[k] = await ready(p2) && !(await p2.locator(".n-read .nb-bookpage:not(.asleep) .bk-cant").count()); }
     check("1440: a book added on one device opens on another", Object.values(synced).every(Boolean), synced);
     await c2.close();
+  }
+
+  // ---- (review) a computer: going back to a book's tab shows its page at once (it isn't opened again) ----
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 860 } });
+    const p = await c.newPage(); watch(p, "1440 tabs");
+    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    const ids = {};
+    for (const k of ["EPUB", "PDF", "CBZ"]) { await p.locator(".n-list .n-item.n-book", { hasText: k }).first().click(); await ready(p); await sleep(1200); ids[k] = await p.evaluate(() => document.querySelector(".nb-tab.on")?.dataset.tab); }
+    const blank = {};
+    for (const k of ["EPUB", "PDF", "CBZ"]) {
+      const fr = p.evaluate(() => new Promise((res) => { const f = []; const t0 = performance.now();
+        const step = () => { const pg = [...document.querySelectorAll(".n-read .nb-bookpage")].find((x) => !x.classList.contains("asleep")); const bk = pg?.querySelector(".bk"), r = pg?.getBoundingClientRect();
+          f.push(!!bk && !bk.querySelector(".bk-wait") && !!bk.querySelector("foliate-view, canvas") && r && r.width > 100 ? 1 : 0); if (performance.now() - t0 < 1200) requestAnimationFrame(step); else res(f); }; requestAnimationFrame(step); }));
+      await sleep(30); await p.locator(`.nb-tab[data-tab="${ids[k]}"] .nb-tab-b`).click();
+      blank[k] = (await fr).slice(1).filter((x) => !x).length; await sleep(500);
+    }
+    check("1440: going back to a book's tab shows its page at once (EPUB, PDF, CBZ)", Object.values(blank).every((n) => n === 0), blank);
+    await c.close();
   }
 
   // ---- a phone ----
@@ -170,6 +189,17 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
       await sleep(30); await p.locator(".nb-backonly").first().tap();
       const out = await fr, bars = [...new Set(out.map((f) => f[0]))], pages = out.map((f) => f[1]).filter((x) => x != null);
       check(`${w}: closing a book, its bar stays put and only the page slides away`, bars.length === 1 && bars[0] === 0 && pages.length && Math.max(...pages) - Math.min(...pages) > w / 2, { bars, moved: pages.length ? Math.max(...pages) - Math.min(...pages) : 0 });
+      // (review) opening the next book: its bar is in place from the first frame (it dropped in from above, the last
+      // book's hidden bars carried over), only the page slides in
+      await sleep(700);
+      const fo = p.evaluate(() => new Promise((res) => { const out = []; const t0 = performance.now();
+        const step = () => { const bar = document.querySelector(".nb > .n-read > .n-rbar");
+          if (bar?.getClientRects().length) out.push(Math.round(bar.getBoundingClientRect().top));
+          if (performance.now() - t0 < 900) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
+      await sleep(30); await p.locator(".n-list .n-item.n-book", { hasText: "CBZ" }).first().tap();
+      const tops = [...new Set(await fo)];
+      check(`${w}: opening the next book, its bar is in place from the first frame`, tops.length === 1 && tops[0] === 0, tops);
+      await ready(p); await p.goBack().catch(() => {}); await sleep(800);
     }
     // Open with, on a phone
     await launch(p, sample(/Document\.pdf$/));

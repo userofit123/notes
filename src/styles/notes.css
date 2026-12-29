@@ -1941,15 +1941,21 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 
 /* (R) a book in the note's place: the reader fills the pane under the note bar, and the pane itself doesn't scroll */
 .nb .n-read.nb-book { overflow: hidden; }
-.nb .n-read.nb-book > .nb-bookpage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.nb .n-read.nb-book > .nb-bookpage > .bk { flex: 1; }
+.nb .n-read.nb-book > .nb-bookpage, .nb .n-read.nb-book > .nb-books > .nb-bookpage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.nb .n-read.nb-book > .nb-bookpage > .bk, .nb .n-read > .nb-books > .nb-bookpage > .bk { flex: 1; }
+/* (review) a computer's open books: the one shown is in the page's place, the others wait off the screen at their size */
+.nb .n-read > .nb-books { display: contents; }
+.nb .n-read > .nb-books > .nb-bookpage { display: flex; flex-direction: column; }
+.nb .n-read > .nb-books > .nb-bookpage.asleep { position: fixed; left: -30000px; top: 0; flex: none; visibility: hidden; pointer-events: none; }
 /* a phone: the note bar lies over the book and goes while reading (a tap in the middle of the page brings it back) */
 html.phone .nb.stack .n-read.nb-book > .n-rbar { position: absolute; inset: 0 0 auto 0; transition: transform var(--d-m) var(--ease-out), opacity var(--d-m) var(--ease-out); }
 /* (the leaving page keeps its own place on top while the list comes back: not put back in the row beside it) */
 html.phone .nb.stack .n-read.nb-book:not(.m-push-fwd-leave-active, .m-push-back-leave-active) { position: relative; }
 /* the page keeps its size when the bars come and go (they lie over it, as in any e-reader): the text never reflows
    under the finger, and a tap made as the bars go still turns the page */
-html.phone .nb.stack .n-read.nb-book > .nb-bookpage { padding-top: var(--st); }
+/* (review) the page starts under the bar, so its first line is never under it: the bar still lies over the page's
+   own margin and goes while reading, and the text keeps its place (no reflow when the bars come and go) */
+html.phone .nb.stack .n-read.nb-book > .nb-bookpage { padding-top: calc(var(--st) + 52px); }
 html.phone .nb.stack .n-read.nb-book.bk-immersive > .n-rbar { transform: translateY(-100%); opacity: 0; pointer-events: none; }
 /* (R) books in the list and in Tiles: the cover beside the name, or above it */
 .nb .n-item.n-book { grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; }

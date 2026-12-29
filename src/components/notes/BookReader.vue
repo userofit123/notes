@@ -36,6 +36,7 @@ const stage = ref(null), root = ref(null);
 const fixed = ref(false); // pages of pictures (comics, Xteink, PDF): no text settings
 const isPdf = computed(() => KINDS[props.kind]?.engine === "pdf");
 const toc = ref([]);
+const comic = computed(() => ["cbz", "cbr", "cb7"].includes(props.kind));
 const at = reactive({ fraction: 0, label: "", left: null, page: 0, pages: 0, href: null });
 const chromeOn = ref(true);
 const panel = ref(null); // "contents" | "search" | "look"
@@ -85,7 +86,8 @@ async function openFoliate(file) {
   if (props.kind === "xtc" || props.kind === "xtch") book.rendition = { ...(book.rendition ?? {}), layout: "pre-paginated", spread: "none" };
   await view.open(book);
   fixed.value = !!view.isFixedLayout;
-  toc.value = flatToc(book.toc ?? []);
+  // (review) a comic's pages are named by their files ("pages/0001.jpg"): its contents and its place are "Page N"
+  toc.value = comic.value ? flatToc(book.toc ?? []).map((t, i) => ({ ...t, label: `Page ${i + 1}`, depth: 0 })) : flatToc(book.toc ?? []);
   const { Overlayer } = await import("foliate-js/overlayer.js");
   view.addEventListener("draw-annotation", (e) => e.detail.draw(Overlayer.highlight, { color: "#f5c542" }));
   // a word found by search: foliate rings it in red; here it gets the soft yellow marker a search in a note has
@@ -231,7 +233,7 @@ function onRelocate(d) {
   const left = !fixed.value && r?.pages ? Math.max(0, r.pages - r.page - 2) : null;
   Object.assign(at, { fraction: d.fraction ?? 0, label: d.tocItem?.label?.trim() ?? "", left, href: d.tocItem?.href ?? null,
     page: (d.location?.current ?? 0) + 1, pages: d.location?.total ?? 0 });
-  if (fixed.value && d.section) Object.assign(at, { page: d.section.current + 1, pages: d.section.total, label: at.label && !/^page[-_ ]?\d+/i.test(at.label) ? at.label : `Page ${d.section.current + 1} of ${d.section.total}` });
+  if (fixed.value && d.section) Object.assign(at, { page: d.section.current + 1, pages: d.section.total, label: at.label && !comic.value && !/^page[-_ ]?\d+/i.test(at.label) ? at.label : `Page ${d.section.current + 1} of ${d.section.total}` });
   if (d.cfi) savePlace({ cfi: d.cfi, fraction: at.fraction });
 }
 const percent = computed(() => `${Math.round(at.fraction * 100)}%`);
@@ -535,7 +537,10 @@ defineExpose({ openPanel, turn, chromeOn, toggleChrome });
 @media (hover: hover) and (pointer: fine) { .bk-toc-i:hover, .bk-r:hover { background: var(--hover); } }
 .bk-find { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; gap: 8px; padding: 0 0 0; }
 .bk-qwrap { display: flex; align-items: center; gap: 8px; margin: 0 16px; padding: 0 12px; height: var(--field-h); border-radius: var(--r-md); background: var(--s1, color-mix(in srgb, var(--tx) 6%, transparent)); border: 1px solid var(--ol); color: var(--tx2); }
-.bk-qwrap:focus-within { border-color: var(--acc); }
+.bk-qwrap:focus-within { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); }
+/* (review) one field: the words go straight into the box round them (the app's own field look stays off the input) */
+.bk-qwrap .bk-q, .bk-qwrap .bk-q:focus, .bk-qwrap .bk-q:focus-visible { border: 0; border-radius: 0; background: none; box-shadow: none; padding: 0; appearance: none; -webkit-appearance: none; outline: none; }
+.bk-qwrap .bk-q::-webkit-search-decoration { -webkit-appearance: none; }
 .bk-q { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--tx); font: inherit; font-size: var(--fs-row); outline: none; }
 .bk-found-n { margin: 0 18px; font-size: var(--fs-label); color: var(--tx2); }
 .bk-step { display: flex; gap: 8px; margin: 0 16px; }
