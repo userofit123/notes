@@ -36,6 +36,11 @@ function foliateGuards() {
     ["const setStylesImportant = (el, styles) => {", "const setStylesImportant = (el, styles) => {\n    if (!el) return"],
     ["const { writingMode, direction } = defaultView.getComputedStyle(doc.body)", "const { writingMode, direction } = defaultView.getComputedStyle(doc.body ?? doc.documentElement)"],
     ["const htmlStyle = doc.defaultView.getComputedStyle(doc.documentElement)", "if (!doc.documentElement || !doc.defaultView) return\n        const htmlStyle = doc.defaultView.getComputedStyle(doc.documentElement)"],
+    // a page laid out again just as its frame goes (a book closed or turned mid-layout): nothing left to size
+    // the page's frame went (a book closed or moved on mid-layout): no place to tell, so nothing is told
+    ["    #afterScroll(reason) {\n        const range = this.#getVisibleRange()", "    #afterScroll(reason) {\n        if (!this.#view?.document?.body) return\n        const range = this.#getVisibleRange()"],
+    ["    expand() {\n        const { documentElement } = this.document", "    expand() {\n        if (!this.document?.documentElement) return\n        const { documentElement } = this.document"],
+    ["        const doc = this.document\n        for (const el of doc.body.querySelectorAll('img, svg, video')) {", "        const doc = this.document\n        if (!doc?.body || !doc.defaultView) return\n        for (const el of doc.body.querySelectorAll('img, svg, video')) {"],
   ];
   return {
     name: "foliate-guards",

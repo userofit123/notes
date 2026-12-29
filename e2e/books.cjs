@@ -160,6 +160,17 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     await p.touchscreen.tap(w / 2, mid); await sleep(700);
     check(`${w}: a tap in the middle brings the bars back`, (await barTop()) >= 0, await barTop());
     await shot(p, `books-phone-${w}`);
+    // closing the book: its bar stays put (it only fades) while the page slides away, as with a note (it jumped to the
+    // middle of the screen: the book's own place rule put the leaving page back in the row)
+    {
+      const fr = p.evaluate(() => new Promise((res) => { const out = []; const t0 = performance.now();
+        const step = () => { const bar = document.querySelector(".nb > .n-read > .n-rbar"), pg = document.querySelector(".nb > .n-read > .nb-bookpage");
+          if (bar?.getClientRects().length) out.push([Math.round(bar.getBoundingClientRect().left), pg ? Math.round(pg.getBoundingClientRect().left) : null]);
+          if (performance.now() - t0 < 900) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
+      await sleep(30); await p.locator(".nb-backonly").first().tap();
+      const out = await fr, bars = [...new Set(out.map((f) => f[0]))], pages = out.map((f) => f[1]).filter((x) => x != null);
+      check(`${w}: closing a book, its bar stays put and only the page slides away`, bars.length === 1 && bars[0] === 0 && pages.length && Math.max(...pages) - Math.min(...pages) > w / 2, { bars, moved: pages.length ? Math.max(...pages) - Math.min(...pages) : 0 });
+    }
     // Open with, on a phone
     await launch(p, sample(/Document\.pdf$/));
     await p.waitForSelector(".obk", { timeout: 8000 }).catch(() => {});
