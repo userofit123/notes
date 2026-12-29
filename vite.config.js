@@ -26,6 +26,27 @@ const OPENS = { "application/pdf": [".pdf"], "application/epub+zip": [".epub"], 
 // Installable app: manifest + service worker (opens offline with the last page it loaded).
 // The Android app's build (npm run build:android, into dist-android) is the same app without the service worker:
 // the app carries its own files, and a phone's own account keeps its notes in the app (no server).
+
+// (books) foliate-js reads a page's <body> and <html> as it lays the page out; a page with no body (a picture page
+// in SVG) or one being closed as the reader goes threw in the console. Each read is guarded here, at build time, so
+// the package itself stays as it came.
+function foliateGuards() {
+  const fixes = [
+    ["const getBackground = doc => {", "const getBackground = doc => {\n    if (!doc?.body || !doc.documentElement) return 'none'"],
+    ["const setStylesImportant = (el, styles) => {", "const setStylesImportant = (el, styles) => {\n    if (!el) return"],
+    ["const { writingMode, direction } = defaultView.getComputedStyle(doc.body)", "const { writingMode, direction } = defaultView.getComputedStyle(doc.body ?? doc.documentElement)"],
+    ["const htmlStyle = doc.defaultView.getComputedStyle(doc.documentElement)", "if (!doc.documentElement || !doc.defaultView) return\n        const htmlStyle = doc.defaultView.getComputedStyle(doc.documentElement)"],
+  ];
+  return {
+    name: "foliate-guards",
+    transform(code, id) {
+      if (!/foliate-js[\\/]paginator\.js$/.test(id)) return null;
+      let out = code;
+      for (const [from, to] of fixes) { if (!out.includes(from)) throw new Error("foliate-guards: not found: " + from); out = out.replace(from, to); }
+      return { code: out, map: null };
+    },
+  };
+}
 export default defineConfig(({ mode }) => ({
   base: "./",
   define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) },
@@ -34,9 +55,10 @@ export default defineConfig(({ mode }) => ({
   // (books) a module file kept as an asset (PDF.js's worker is .mjs) is named .js, so every server and the Android
   // app's own file server send it as a script
   build: { ...(mode === "android" ? { outDir: "dist-android" } : {}), rollupOptions: { output: { assetFileNames: (a) => (/\.mjs$/.test(a.names?.[0] ?? a.name ?? "") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") } } },
-  plugins: mode === "android" ? [vue(), libarchive()] : [
+  plugins: mode === "android" ? [vue(), libarchive(), foliateGuards()] : [
     vue(),
     libarchive(),
+    foliateGuards(),
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: false, // src/core/swUpdate.js registers it, and loads a new build as soon as it is there

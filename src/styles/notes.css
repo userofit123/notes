@@ -1953,8 +1953,9 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 /* a phone: the note bar lies over the book and goes while reading (a tap in the middle of the page brings it back) */
 html.phone .nb.stack .n-read.nb-book > .n-rbar { position: absolute; inset: 0 0 auto 0; transition: transform var(--d-m) var(--ease-out), opacity var(--d-m) var(--ease-out); }
 html.phone .nb.stack .n-read.nb-book { position: relative; }
-html.phone .nb.stack .n-read.nb-book > .nb-bookpage { padding-top: calc(var(--nb-bar) + var(--st)); transition: padding-top var(--d-m) var(--ease-out); }
-html.phone .nb.stack .n-read.nb-book.bk-immersive > .nb-bookpage { padding-top: var(--st); }
+/* the page keeps its size when the bars come and go (they lie over it, as in any e-reader): the text never reflows
+   under the finger, and a tap made as the bars go still turns the page */
+html.phone .nb.stack .n-read.nb-book > .nb-bookpage { padding-top: var(--st); }
 html.phone .nb.stack .n-read.nb-book.bk-immersive > .n-rbar { transform: translateY(-100%); opacity: 0; pointer-events: none; }
 /* (R) books in the list and in Tiles: the cover beside the name, or above it */
 .nb .n-item.n-book { grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; }

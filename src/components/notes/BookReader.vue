@@ -92,6 +92,8 @@ async function openFoliate(file) {
   Overlayer.outline = (rects) => Overlayer.highlight(rects, { color: "#f5c542", padding: 1 });
 
   view.addEventListener("relocate", (e) => onRelocate(e.detail));
+  // a tap in the page's margin, outside the book's own frame, turns or shows the bars as a tap on the text does
+  view.addEventListener("click", (e) => { if (state.value === "open" && !e.composedPath().some((n) => n?.tagName === "IFRAME")) tapAt(e.clientX); });
   view.addEventListener("load", (e) => onDoc(e.detail.doc));
   view.addEventListener("external-link", (e) => { e.preventDefault(); window.open(e.detail.a.href, "_blank", "noopener"); });
   apply();
@@ -264,7 +266,10 @@ function onDoc(doc) {
     if (e.defaultPrevented || e.target.closest?.("a, button, input, textarea, select, label, summary")) return;
     if (!doc.getSelection()?.isCollapsed) return;
     const frame = e.view?.frameElement?.getBoundingClientRect?.();
-    tapAt((frame?.left ?? 0) + e.clientX);
+    const x = (frame?.left ?? 0) + e.clientX;
+    // (gate) after a finger lifts, foliate settles the page where it is on the next frame; a turn started before that
+    // was undone by it (every other tap did nothing), so the turn waits two frames
+    requestAnimationFrame(() => requestAnimationFrame(() => tapAt(x)));
   });
   doc.addEventListener("keydown", onKey);
   // a page of pictures: turned by a swipe too (the text pages have foliate's own, which follows the finger)
