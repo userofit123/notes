@@ -92,23 +92,6 @@ it, a folder is read only).
 In Notes, choose **Browse files** (the arrow beside New note). Hidden files and anything outside these folders are never
 shown.
 
-## Claude access
-
-Claude can read the notes in folders you choose, through an MCP endpoint on your server (`/mcp`). It's off until you
-turn it on in **Settings → Notes → Claude access**, which makes a key and shows it once (the server keeps only its
-hash). It's read only: Claude can list, search and read those notes, and nothing else. A folder that is locked or set to
-encrypt can never be chosen, and neither can any folder inside one; when the whole notebook is set to encrypt, nothing
-can. **New key** or **Turn off** stops the old key at once.
-
-The key goes in the `Authorization: Bearer <key>` header, never in the address. Reach your server over **HTTPS** (see
-above) before you turn this on: on plain http the key and the notes Claude reads cross the network as plain text.
-
-In Claude Code:
-
-```sh
-claude mcp add --transport http notes https://notes.example.com/mcp --header "Authorization: Bearer <key>"
-```
-
 ## Install it on your devices
 
 - **Any browser (PWA):** open the server's address and choose *Install* (Chrome, Edge) or *Add to Home Screen* (Safari).

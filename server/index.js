@@ -9,20 +9,26 @@ import zlib from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAuth } from "./auth.js";
-import { createClaude } from "./claude.js";
 import { createNotebook } from "./notebook.js";
 import { createRelease } from "./release.js";
 import { createFiles } from "./files.js";
+import { hostAllowed, hostList, hostName, ownNames } from "./hosts.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
 const WEB = path.resolve(process.env.WEB_DIR ?? path.join(here, "..", "dist"));
 const DATA = path.resolve(process.env.DATA_DIR ?? path.join(here, "..", "data"));
 fs.mkdirSync(DATA, { recursive: true });
+// (R, 2026-12-29) Claude access was removed: the key record an older version kept (claude.json, only the key's hash) goes
+try { fs.rmSync(path.join(DATA, "claude.json"), { force: true }); } catch {}
 
 // Sign-ins, wrong passwords and account changes go to the server's log (docker compose logs notes).
 const authLog = (e) => (e.level === "warn" ? console.warn : console.log)(`Notes: ${e.what}${e.user ? ` (${e.user})` : ""}${e.ip ? ` from ${e.ip}` : ""}`);
-const auth = createAuth(DATA, { log: authLog });
+// The names this server answers to with sign-in off (server/hosts.js, security audit H-1): addresses written as
+// numbers, localhost, this computer's own name, and ALLOWED_HOSTS.
+const ALLOWED = hostList(process.env.ALLOWED_HOSTS), OWN = ownNames();
+const hostOk = (req) => hostAllowed(req.headers.host, { allowed: ALLOWED, own: OWN });
+const auth = createAuth(DATA, { log: authLog, hostOk });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
@@ -61,7 +67,6 @@ const ownPage = (req) => /^application\/json\b/i.test(req.headers["content-type"
 // The notes, folders and pictures (notebook.js). A change made on one device is told to the person's other pages.
 const notebook = createNotebook(DATA, { broadcast, ownPage, sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
 // Files already on the server, shown without moving them (files.js, NOTES_FILES)
-const claude = createClaude(DATA, { readBook: notebook.readBook, version: VERSION, ownPage });
 const files = createFiles(process.env.NOTES_FILES ?? "", { sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
 
 // Sent smaller when the asker takes it (brotli, else gzip): a list of events is a fifteenth of its size that way, which
@@ -144,6 +149,19 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inl
   "font-src 'self' data:; connect-src 'self' http: https:; frame-src 'none'; worker-src 'self'; " +
   "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
 
+// A request to a name this server doesn't answer to (sign-in off): said once in the log, with what to do about it
+const toldHosts = new Set();
+function unknownHost(req, res, url) {
+  const name = hostName(req.headers.host) ?? "(none)";
+  if (!toldHosts.has(name) && toldHosts.size < 100) {
+    toldHosts.add(name);
+    console.warn(`Notes: a request came for "${name}", a name this server doesn't answer to while sign-in is off. If that is how you reach Notes, add it to ALLOWED_HOSTS (for example ALLOWED_HOSTS=${name}).`);
+  }
+  if (url.pathname.startsWith("/api/")) return send(res, 403, { error: "unknown-host", host: name });
+  res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" });
+  res.end(`Notes doesn't answer to the name "${name}" while sign-in is off. If this is your server, add the name to ALLOWED_HOSTS (see the README).`);
+}
+
 // HTTPS of its own: TLS_CERT and TLS_KEY name a certificate and its key (PEM files), for a server that isn't behind a
 // reverse proxy doing HTTPS. Passwords and sign-in keys then never cross the network as plain text.
 const TLS = process.env.TLS_CERT && process.env.TLS_KEY ? { cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) } : null;
@@ -152,10 +170,12 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   // Requests from another origin with a key are checked first (preflight), remembered for 2 hours.
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
-  // (R, Round B) Claude access: its own key, never a sign-in (claude.js)
-  if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) return claude.mcp(req, res, url);
+  // With sign-in off, a name the server doesn't know may be another website's (DNS rebinding): nothing is answered
+  if (auth.off && !hostOk(req)) return unknownHost(req, res, url);
+  // (R, 2026-12-29) Claude access was removed: its old address answers "not found", not the app's page
+  if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) return send(res, 404, { error: "not-found" });
   if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req)) return send(res, 403, { error: "not-from-app" });
-  const route = routes[key] ?? notebook[key] ?? claude[key] ?? files[key] ?? release[key] ?? dictionaries[key] ?? auth.routes[key];
+  const route = routes[key] ?? notebook[key] ?? files[key] ?? release[key] ?? dictionaries[key] ?? auth.routes[key];
   if (route) {
     // Everything needs a signed-in person, except signing in itself.
     req.user = auth.who(req, url);

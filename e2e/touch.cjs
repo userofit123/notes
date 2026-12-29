@@ -578,7 +578,7 @@ const ctx = async (opts) => {
     await a.c.close(); await d.c.close();
   }
 
-  // ---- (Round B) links, version history, tags, diagrams, Claude access; Save to Notes on a phone ----
+  // ---- (Round B) links, version history, tags, diagrams; Save to Notes on a phone ----
   {
     const { c, p } = await ctx({ viewport: { width: 1440, height: 900 } });
     const w = "round B";
@@ -638,19 +638,9 @@ const ctx = async (opts) => {
     await p.keyboard.press("Control+e"); await sleep(300);
     check(`${w}: tags in a note are marked, and a tap opens the tag's notes`, marked === 2 && /#ideas/.test(head), { marked, head });
     await c.close();
-    // Claude access: off until a key is made; then only the chosen folders, and never from a web page
-    const api = (path, method = "GET", body) => fetch(URL + "api/" + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json());
-    const off = await api("claude");
-    const { key } = await api("claude/key", "POST", { folders: [] });
-    const folders = (await (await fetch(URL + "api/notebook")).json()).folders;
-    await api("claude/folders", "PUT", { folders: [folders.find((f) => f.name === "Work").id] });
-    const mcp = (body, headers = {}) => fetch(URL + "mcp", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}`, ...headers }, body: JSON.stringify(body) });
-    const found = JSON.parse((await (await mcp({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_notes", arguments: { query: "agenda" } } })).json()).result.content[0].text);
-    const hidden = (await (await mcp({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_notes", arguments: { query: "policy" } } })).json()).result.content[0].text;
-    const page = (await mcp({ jsonrpc: "2.0", id: 3, method: "tools/list" }, { origin: "https://example.com" })).status;
-    await api("claude/off", "POST", {});
-    const after = (await mcp({ jsonrpc: "2.0", id: 4, method: "tools/list" })).status;
-    check("Claude access: off at first; reads only the chosen folders; never from a page; the key stops when turned off", !off.on && found.length === 1 && /No note/.test(hidden) && page === 403 && after === 401, { off: off.on, found: found.length, hidden, page, after });
+    // (R, 2026-12-29) Claude access is gone: no routes for it, and the server answers nothing at /mcp
+    const gone = [(await fetch(URL + "api/claude")).status, (await fetch(URL + "mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status];
+    check("Claude access is removed: /api/claude and /mcp are not found", gone.every((s) => s === 404), { gone });
     // a phone: something shared to Notes opens Save to Notes; Save makes the note and opens it
     const ph = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const pp = await ph.newPage(); pp.setDefaultTimeout(8000); pp.on("pageerror", (e) => errs.push(`share: ${e.message}`));

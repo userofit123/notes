@@ -8,6 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { bodyJson } from "./net.js";
+import { localAddress, throughProxy } from "./hosts.js";
 
 const DAY = 86_400_000;
 const KEEP = 90 * DAY; // a device stays signed in this long after it was last used
@@ -60,6 +61,7 @@ export async function ensurePassword(dir, name, password) {
 export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
   log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m),
+  setupCode = process.env.NOTES_SETUP_CODE, hostOk = () => true,
 } = {}) {
   const file = (n) => path.join(dir, n);
   const read = (n, def) => { try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
@@ -140,6 +142,7 @@ export function createAuth(dir, {
     if (!u) {
       u = { id: "me", name, admin: true, proxy: true };
       users.push(u); write("users.json", users);
+      code = null;
       log({ user: u.name, what: "Signed in for the first time through the login service" });
     }
     return u;
@@ -190,9 +193,19 @@ export function createAuth(dir, {
   const goodPw = (p) => typeof p === "string" && p.length >= 8;
   let settingUp = false;
 
-  // On a brand-new server the first person to open Notes makes the account and becomes its owner. No setup code.
+  // On a brand-new server the first person to open Notes makes the account and becomes its owner. From the owner's own
+  // network (this computer, home or work, a private VPN) that needs nothing more. From anywhere else (the internet, or
+  // through a proxy, where the visitor could be anyone) it needs the setup code the server prints in its log, so a
+  // stranger who finds a new server first can't make it theirs (security audit M-1). NOTES_SETUP_CODE sets the code.
   try { fs.rmSync(file("setup-code.txt"), { force: true }); } catch {} // left by older versions
-  if (!off && !users.length) say("Notes: no account yet. Open Notes to make yours.");
+  const norm = (c) => Buffer.from(String(c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
+  const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // none that look alike (0 and O, 1 and I)
+  const newCode = () => Array.from({ length: 12 }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join("").replace(/(.{4})(?=.)/g, "$1-");
+  let code = !off && !users.length ? String(setupCode ?? "").trim() || newCode() : null;
+  if (!off && !users.length) say(`Notes: no account yet. Open Notes from your own network to make yours. From anywhere else it asks for this setup code: ${code}`);
+  const codeOk = (c) => { const a = norm(c), b = norm(code); return !!code && a.length === b.length && crypto.timingSafeEqual(a, b); };
+  const fromOwnNetwork = (req) => hostOk(req) && (fromProxy(req) ? localAddress(ipOf(req)) : localAddress(req.socket?.remoteAddress) && !throughProxy(req));
+  const needsCode = (req) => !fromOwnNetwork(req);
 
   // Attempts in progress, per address and per name: a flood sent all at once is turned away, not raced past the count.
   const busy = new Map();
@@ -213,7 +226,8 @@ export function createAuth(dir, {
     // What the sign-in screen needs to know. Open to everyone.
     "GET /api/auth/status": (req, res, url, send) => {
       const user = who(req, url);
-      send(res, 200, { mode: off ? "off" : "on", setup: !off && !users.length, user: user && { ...pub(user), via: user.via }, via: user?.via ?? null });
+      const setup = !off && !users.length;
+      send(res, 200, { mode: off ? "off" : "on", setup, ...(setup && needsCode(req) ? { code: true } : {}), user: user && { ...pub(user), via: user.via }, via: user?.via ?? null });
     },
     // The very first account (only while there is none). Two people trying at once: only the first one wins.
     "POST /api/auth/setup": async (req, res, url, send) => {
@@ -223,11 +237,17 @@ export function createAuth(dir, {
       settingUp = true;
       try {
         const b = await body(req);
+        if (needsCode(req) && !codeOk(b.code)) {
+          failed("ip:" + ip, 8, 60_000);
+          log({ user: shownName(b.name), what: "Wrong setup code", ip, device: deviceOf(req), level: "warn" });
+          return send(res, 403, { error: "setup-code" });
+        }
         if (!goodName(b.name) || !goodPw(b.password)) return send(res, 400, { error: "weak" });
         const salt = crypto.randomBytes(16).toString("hex");
         const u = { id: "me", name: b.name.trim(), salt, hash: await hashOf(b.password, salt), admin: true };
         if (users.length) return send(res, 409, { error: "already-set-up" }); // a login-service account came first
         users.push(u); write("users.json", users);
+        code = null;
         log({ user: u.name, what: "Created the first account" });
         send(res, 200, { token: newSession(u, req), user: pub(u) });
       } finally { settingUp = false; }
