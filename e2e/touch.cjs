@@ -838,7 +838,7 @@ const ctx = async (opts) => {
       .filter((x) => x.shows));
     // halfway through a move the page that leaves has mostly faded
     const midway = () => p.evaluate(() => new Promise((res) => { const t0 = performance.now();
-      const look = () => { const e = document.querySelector(".panes > [class*=m-push-fwd-leave]"); if (e) return setTimeout(() => res(+getComputedStyle(e).opacity), 200); if (performance.now() - t0 > 1500) return res(0); requestAnimationFrame(look); };
+      const look = () => { const e = document.querySelector(".panes > [class*=m-push-fwd-leave]"); if (e) return setTimeout(() => { const page = e.querySelector(":scope > .nb-page, :scope > .nb-pullbody > .n-items, :scope > .nb-pullbody > .nb-tiles, :scope > .nb-pullbody > :not(.n-lhead)") ?? e; res(+getComputedStyle(page).opacity * +getComputedStyle(e).opacity); }, 200); if (performance.now() - t0 > 1500) return res(0); requestAnimationFrame(look); };
       requestAnimationFrame(look); }));
     const steps = [];
     const go = async (name, act) => { const mid = midway(); await act(); const m = await mid; await sleep(700); steps.push({ name, mid: Math.round(m * 100) / 100, left: await others() }); };
@@ -849,7 +849,7 @@ const ctx = async (opts) => {
     await go("back to the folder", () => p.evaluate(() => window.notesBack?.()));
     await go("back to All notes", () => p.evaluate(() => window.notesBack?.()));
     check(`${tag}: after every page change only the new page shows`, steps.every((x) => !x.left.length), steps.filter((x) => x.left.length));
-    check(`${tag}: halfway through a page change the old page has mostly faded`, steps.every((x) => x.mid <= 0.2), steps.map((x) => [x.name, x.mid]));
+    check(`${tag}: halfway through a page change the old page (under the bar) has mostly faded`, steps.every((x) => x.mid <= 0.2), steps.map((x) => [x.name, x.mid]));
     // (R) swiping an open note to the right: it follows the finger with the list under it; a short swipe springs
     // back, a long one goes back to the list
     {
@@ -1223,6 +1223,71 @@ const ctx = async (opts) => {
       bars.push(await barDiff());
     }
     check("1440: the stuck formatting bar hides the words under it (by pixels) in glass, outline and solid looks", bars.every((d) => d != null && d <= 2), { bars });
+    await c.close();
+  }
+
+  // ---- (R) a phone going between the list and a note: the top bar never moves, only the page under it (CPU 4x) ----
+  {
+    const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const watch = (ms) => p.evaluate((ms) => new Promise((res) => { const out = new Set(); let page = []; const t0 = performance.now();
+      const step = () => { for (const e of document.querySelectorAll(".nb > .n-read > .n-rbar, .nb > .n-list > .nb-pullbody > .n-lhead")) { if (!e.getClientRects().length) continue; const r = e.getBoundingClientRect(); out.add(Math.round(r.left) + "," + Math.round(r.top)); }
+        const pg = document.querySelector(".nb > .n-read > .nb-page"); if (pg) page.push(Math.round(pg.getBoundingClientRect().left));
+        if (performance.now() - t0 < ms) requestAnimationFrame(step); else res({ bars: [...out], pageMoved: page.length ? Math.max(...page) - Math.min(...page) : 0 }); }; requestAnimationFrame(step); }), ms);
+    let w = watch(1400); await sleep(30); await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap(); const open = await w;
+    await sleep(400);
+    w = watch(1400); await sleep(30); await p.locator(".nb-backonly").first().tap(); const close = await w;
+    check("390: opening and closing a note, the top bar stays put and only the page moves (CPU 4x)", open.bars.length === 1 && close.bars.length === 1 && open.pageMoved > 100 && close.pageMoved > 100, { open, close });
+    await c.close();
+  }
+
+  // ---- (R) More > Save as, a submenu inside a submenu: it opens, on a phone and a computer, and nothing breaks ----
+  for (const phone of [true, false]) {
+    const { c, p } = await ctx(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
+    const t = (l) => (phone ? l.tap() : l.click());
+    const before = errs.length;
+    await t(p.locator(".n-list .n-item", { hasText: "Outline test" }).first()); await sleep(1200);
+    await t(p.locator('[aria-label="More for this note"]:visible').first()); await sleep(600);
+    for (const step of [/^More for this note$/, /^More$/]) { const l = p.locator(".ctx button:visible", { hasText: step }); if (await l.count()) { await t(l.first()); await sleep(600); } }
+    await t(p.locator(".ctx button:visible", { hasText: /^Save as$/ }).first()); await sleep(700);
+    const items = await p.evaluate(() => [...document.querySelectorAll(".ctx button")].filter((x) => x.getClientRects().length).map((x) => x.textContent.trim()));
+    const crash = await p.locator(".crash").count();
+    check(`${phone ? 390 : 1440}: More > Save as opens its choices (Word, Markdown, PDF) and nothing breaks`, items.some((x) => /^Word/.test(x)) && !crash && errs.length === before, { items: items.slice(0, 12), crash, errs: errs.slice(before) });
+    errs.length = before;
+    await c.close();
+  }
+
+  // ---- (R) folder tiles: a tile beside a taller one (a two-line name) keeps its name and count together ----
+  for (const phone of [true, false]) {
+    const { c, p } = await ctx(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
+    if (phone) { await p.locator('.n-lhead [aria-label^="View, sort"]').tap(); await sleep(400); await p.locator(".ctx button", { hasText: /^Tiles$/ }).first().tap(); await sleep(900); }
+    else { await p.locator(".nb-viewseg:visible [role=radio]").nth(2).click(); await sleep(1000); }
+    const gaps = await p.evaluate(() => [...document.querySelectorAll(".nb-tile.fold")].filter((t) => t.getClientRects().length).map((t) => { const n = t.querySelector(".nb-tile-n"), m = n?.nextElementSibling; return n && m ? Math.round(m.getBoundingClientRect().top - n.getBoundingClientRect().bottom) : null; }).filter((x) => x != null));
+    check(`${phone ? 390 : 1440}: every folder tile has the same gap between its name and its count`, gaps.length >= 3 && Math.max(...gaps) - Math.min(...gaps) <= 1, { gaps });
+    await c.close();
+  }
+
+  // ---- (R) a dialog's picker (a folder's Move to…): wholly in view and nothing over it; a phone: a bottom sheet ----
+  for (const phone of [true, false]) {
+    const { c, p } = await ctx(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
+    if (phone) {
+      await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await sleep(800);
+      const r = await p.locator(".n-nav .n-src.nb-fold", { hasText: "Travel" }).first().boundingBox(); const cdp = await c.newCDPSession(p);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: r.x + 60, y: r.y + r.height / 2 }] }); await sleep(750); await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(600);
+      await p.locator(".ctx button", { hasText: /^Move to/ }).first().tap(); await sleep(800);
+      await p.locator(".ask-catch .pf, .ask .pf").first().tap(); await sleep(900);
+    } else {
+      await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(400);
+      await p.locator(".n-nav .n-src.nb-fold", { hasText: "Travel" }).first().hover(); await sleep(250);
+      await p.locator('.n-nav [aria-label="More for Travel"]').first().click(); await sleep(500);
+      await p.locator(".ctx button", { hasText: /^Move to/ }).first().click(); await sleep(800);
+      await p.locator(".ask-catch .pf, .ask .pf").first().click(); await sleep(700);
+    }
+    const r = await p.evaluate(() => { const f = document.querySelector(".fp"); if (!f) return { open: false }; const q = f.getBoundingClientRect();
+      const rows = [...f.querySelectorAll(".fp-opt")].filter((o) => { const b = o.getBoundingClientRect(); return b.bottom > q.top && b.top < q.bottom; });
+      const covered = rows.filter((o) => { const b = o.getBoundingClientRect(); const y = Math.min(Math.max(b.top + b.height / 2, q.top + 2), q.bottom - 2); return !f.contains(document.elementFromPoint(b.left + b.width / 2, y)); }).length;
+      return { open: true, sheet: f.classList.contains("fp-sheet"), inView: q.top >= 0 && q.left >= 0 && q.bottom <= innerHeight + 0.5 && q.right <= innerWidth + 0.5, rows: rows.length, covered }; });
+    check(`${phone ? 390 : 1440}: a dialog's picker is wholly in view with nothing over it${phone ? ", as a bottom sheet" : ""}`, r.open && r.inView && r.rows > 2 && !r.covered && (!phone || r.sheet), r);
     await c.close();
   }
 
