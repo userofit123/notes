@@ -890,7 +890,7 @@ const ctx = async (opts) => {
       check(`${tag}: the note bar has the same buttons on every note`, bars.length === 3 && bars.every((b) => b && b === bars[0]), bars);
       // (R) Open notes: a swipe follows the finger on every row (not only the open note's), and springs back
       for (const k of [3, 4]) { await p.locator(".nb-tile:not(.fold), .n-list .n-item").nth(k).tap({ timeout: 3000 }).catch(() => {}); await sleep(700); if (k === 3) { await p.evaluate(() => window.notesBack?.() ?? history.back()); await sleep(600); } }
-      await p.locator(".nb-recent").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+      await p.locator(".nb-recent:visible").first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
       const rowsSeen = [];
       for (let r = 0; r < await p.locator(".on-row").count(); r++) {
         const bb = await p.locator(".on-row").nth(r).boundingBox(); const y = bb.y + bb.height / 2, x0 = bb.x + bb.width * 0.4;
@@ -1272,10 +1272,10 @@ const ctx = async (opts) => {
     const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 500 }] });
     const frames = (ms) => p.evaluate((ms) => new Promise((res) => { const out = []; const t0 = performance.now();
       const step = () => {
-        const bars = [...document.querySelectorAll(".nb > .n-read > .n-rbar, .nb > .n-list > .nb-pullbody > .n-lhead")].filter((e) => e.getClientRects().length && getComputedStyle(e.closest(".n-read, .n-list")).visibility !== "hidden")
+        const bars = [...document.querySelectorAll(".nb > .n-read > .n-rbar, .nb > .n-list > .nb-pullbody > .n-lhead")].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden")
           .filter((e) => { let o = 1; for (let x = e; x && x !== document.body; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o > 0.05; }).map((e) => Math.round(e.getBoundingClientRect().left));
         const lh = document.querySelector(".nb > .n-list > .nb-pullbody > .n-lhead"), pg = document.querySelector(".nb > .n-read > .nb-page"), rb = document.querySelector(".nb > .n-read > .n-rbar");
-        const op = (e) => { let o = 1; for (let x = e; x && x !== document.body; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o; };
+        const op = (e) => { if (getComputedStyle(e).visibility === "hidden") return 0; let o = 1; for (let x = e; x && x !== document.body; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o; };
         const rt = rb?.getClientRects().length && getComputedStyle(rb.closest(".n-read")).visibility !== "hidden" ? rb.querySelector("b, span") ?? rb : null, lt = lh?.getClientRects().length ? lh.querySelector("b, h1, h2, span") ?? lh : null;
         out.push({ bars, lw: lh?.getClientRects().length ? Math.round(lh.getBoundingClientRect().width) : null, page: pg?.getClientRects().length ? Math.round(pg.getBoundingClientRect().left) : null, both: !!rt && !!lt && op(rt) > 0.12 && op(lt) > 0.12 });
         // (each frame, and with late frames every 8ms too: what the page would draw then)
@@ -1374,6 +1374,122 @@ const ctx = async (opts) => {
       const covered = rows.filter((o) => { const b = o.getBoundingClientRect(); const y = Math.min(Math.max(b.top + b.height / 2, q.top + 2), q.bottom - 2); return !f.contains(document.elementFromPoint(b.left + b.width / 2, y)); }).length;
       return { open: true, sheet: f.classList.contains("fp-sheet"), inView: q.top >= 0 && q.left >= 0 && q.bottom <= innerHeight + 0.5 && q.right <= innerWidth + 0.5, rows: rows.length, covered }; });
     check(`${phone ? 390 : 1440}: a dialog's picker is wholly in view with nothing over it${phone ? ", as a bottom sheet" : ""}`, r.open && r.inView && r.rows > 2 && !r.covered && (!phone || r.sheet), r);
+    await c.close();
+  }
+
+  // ---- 0.1.22 (R "why did you choose to make the top bar fade out?"): opening a note, Back and the swipe to close, every
+  // frame (CPU 4x, and 6x with late frames): the top bar shown is solid, it and every button in it at full opacity, one
+  // bar at a time and never none (0.1.21: the bars crossfaded, ~100 to 420 faded frames in three of each) ----
+  for (const W of [360, 390]) for (const [rate, late] of [[4, false], [6, true]]) {
+    const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
+    const cdp = await c.newCDPSession(p);
+    if (late) await p.evaluate(() => { const r = window.requestAnimationFrame.bind(window); let n = 0; window.requestAnimationFrame = (cb) => (++n % 3 === 0 ? setTimeout(() => r(cb), 50) : r(cb)); });
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+    const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 500 }] });
+    const watch = () => p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
+      const op = (e) => { let o = 1; for (let x = e; x && x !== document.documentElement; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o; };
+      const bar = (e) => { if (!e || !e.getClientRects().length) return null; const r = e.getBoundingClientRect(); if (r.right <= 2 || r.left >= innerWidth - 2 || r.bottom <= 0) return null;
+        const bs = [...e.querySelectorAll("button")].filter((x) => x.getClientRects().length && getComputedStyle(x).visibility !== "hidden"); return bs.length ? Math.min(op(e), ...bs.map(op)) : null; };
+      const step = () => { out.push([bar(document.querySelector(".nb > .n-read > .n-rbar")), bar(document.querySelector(".nb > .n-list > .nb-pullbody > .n-lhead"))]);
+        if (performance.now() - t0 < 1700) setTimeout(step, 8); else res(out); }; step(); }));
+    const tally = { fade: 0, two: 0, none: 0 };
+    const judge = (f) => { for (const [a, l] of f) { if ((a != null && a < 0.98) || (l != null && l < 0.98)) tally.fade++; if (a != null && l != null && a > 0.05 && l > 0.05) tally.two++; if ((a ?? 0) < 0.05 && (l ?? 0) < 0.05) tally.none++; } };
+    const item = () => p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first();
+    for (let i = 0; i < 2; i++) {
+      let f = watch(); await sleep(20); await item().tap(); judge(await f); await sleep(500);
+      f = watch(); await sleep(20); await p.locator(".n-rbar .nb-backonly").first().tap(); judge(await f); await sleep(500);
+      await item().tap(); await sleep(1200 * rate / 2);
+      f = watch(); await sleep(30); await t("touchStart", 6); for (let k = 1; k <= 12; k++) { await sleep(20); await t("touchMove", 6 + (W * 0.7 * k) / 12); } await sleep(40); await t("touchEnd", 0);
+      judge(await f); await sleep(700);
+      if (await p.evaluate(() => !!document.querySelector(".nb > .n-read")?.getClientRects().length)) { await p.locator(".n-rbar .nb-backonly").first().tap().catch(() => {}); await sleep(900); }
+    }
+    check(`${W}: CPU ${rate}x${late ? ", late frames" : ""}: opening a note, Back and the swipe to close, the top bar is solid in every frame, one at a time`, !tally.fade && !tally.two && !tally.none, tally);
+    await c.close();
+  }
+
+  // ---- 0.1.22 (R "the open notes button should always show in the top bar"): every list page and in a note, in the same
+  // place and size; with none open it still shows, and says so (0.1.21: only in a note) ----
+  for (const W of [360, 390]) {
+    const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
+    const at = () => p.evaluate(() => [...document.querySelectorAll(".nb .nb-recent")].filter((e) => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return r.width > 0 && s.visibility !== "hidden" && r.top >= 0 && r.top < 120 && r.left < innerWidth && r.right > 0; })
+      .map((e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`; }));
+    const seen = {};
+    seen.all = await at();
+    await p.locator(".nb-recent:visible").first().tap({ timeout: 2000 }).catch(() => {}); await sleep(800);
+    const empty = await p.evaluate(() => document.querySelector(".on-notes .on-empty")?.textContent.replace(/\s+/g, " ").trim() ?? null);
+    await p.keyboard.press("Escape"); await sleep(700);
+    await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await sleep(800);
+    await p.locator(".n-nav .n-src.nb-fold").first().tap(); await sleep(900); seen.folder = await at();
+    await p.locator(".nb-listmore[aria-label='Search notes']").first().tap(); await sleep(600); await p.keyboard.type("a"); await sleep(700); seen.search = await at();
+    await p.locator(".nb-listmore[aria-label='Search notes']").first().tap(); await sleep(600);
+    await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await sleep(1200); seen.note = await at();
+    const places = new Set(Object.values(seen).map((v) => v.join("|")));
+    check(`${W}: the open-notes button is in the top bar on every list page and in a note, in one place and size`, Object.values(seen).every((v) => v.length === 1) && places.size === 1, seen);
+    check(`${W}: with no notes open, the open-notes button still shows and its list says so`, seen.all.length === 1 && /No open notes/.test(empty ?? ""), { empty });
+    await c.close();
+  }
+
+  // ---- 0.1.22 (R "during transition it has a different background colour"): a Settings page sliding in or out on a phone
+  // is solid, in the sheet's own colour, in every frame (0.1.21: the menus' see-through material over a see-through sheet) ----
+  for (const mode of ["light", "dark"]) {
+    const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: mode });
+    await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await sleep(800);
+    await p.locator(".n-nav button", { hasText: "Settings" }).first().tap(); await sleep(1100);
+    const bad = [];
+    for (const row of ["Notes", "Security", "Appearance", "Account", "Backup", "About"]) for (const back of [false, true]) {
+      const f = p.evaluate((sel) => new Promise((res) => { const seen = new Set(), t0 = performance.now(), sheet = getComputedStyle(document.querySelector(".set.set-wide")).backgroundColor;
+        const step = () => { const e = document.querySelector(".set " + sel); if (e) { const s = getComputedStyle(e); seen.add(s.backgroundColor + (s.opacity === "1" ? "" : " at " + s.opacity)); }
+          if (performance.now() - t0 < 800) setTimeout(step, 8); else res({ sheet, seen: [...seen] }); }; step(); }), back ? ".set-pop-leave-active" : ".set-push-enter-active");
+      await sleep(20); if (back) await p.locator(".set-back").first().tap(); else await p.locator(".set-row", { hasText: row }).first().tap();
+      const r = await f; if (!r.seen.length || r.seen.some((x) => x !== r.sheet) || /\/ 0\.|rgba/.test(r.sheet)) bad.push(`${back ? "back from" : "open"} ${row}: ${r.seen.join(", ")} on ${r.sheet}`);
+      await sleep(700);
+    }
+    check(`390 ${mode}: every Settings page slides in and out solid, in the sheet's own colour`, !bad.length, bad);
+    await c.close();
+  }
+
+  // ---- 0.1.22 (R "only the icon should spin"): pull down to refresh on a list and in a note, every frame: the disc and its
+  // shadow never turn, the icon inside does (0.1.21: the disc turned in every frame) ----
+  for (const rate of [1, 4]) {
+    const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const cdp = await c.newCDPSession(p); if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+    const t = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 195, y }] });
+    const res = {};
+    for (const where of ["list", "note"]) {
+      if (where === "note") { await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await sleep(1200); }
+      const f = p.evaluate((sel) => new Promise((res) => { const out = [], t0 = performance.now();
+        const ang = (s) => { const m = s.transform && s.transform !== "none" ? new DOMMatrix(s.transform) : null; return (m ? Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI) : 0) + (s.rotate && s.rotate !== "none" ? parseFloat(s.rotate) : 0); };
+        const step = () => { const d = document.querySelector(sel); if (d && +getComputedStyle(d).opacity > 0.05) out.push([ang(getComputedStyle(d)) % 360, ang(getComputedStyle(d.querySelector(".icon")))]);
+          if (performance.now() - t0 < 2400) setTimeout(step, 8); else res(out); }; step(); }), where === "list" ? ".nb .nb-pull:not(.nb-pull-note)" : ".nb .nb-pull-note");
+      await sleep(40); await t("touchStart", 160); for (let k = 1; k <= 24; k++) { await sleep(18); await t("touchMove", 160 + k * 7); } await sleep(60); await t("touchEnd", 0);
+      const fr = await f; res[where] = { frames: fr.length, discTurned: fr.filter((x) => x[0] !== 0).length, iconAngles: new Set(fr.map((x) => x[1])).size };
+      await sleep(2600);
+    }
+    check(`390 CPU ${rate}x: pulling to refresh, only the icon turns (the disc and its shadow stay still), on a list and in a note`,
+      res.list.frames > 0 && res.note.frames > 0 && !res.list.discTurned && !res.note.discTurned && res.list.iconAngles > 1 && res.note.iconAngles > 1, res);
+    await c.close();
+  }
+
+  // ---- 0.1.22 (review) a phone: Open notes lists every open note on a list page, the one you just left too, after Back
+  // and after a swipe to close; the count on the button matches the list everywhere (6e0dc74: the note just left was
+  // missing, the button said nothing and the list "No open notes") ----
+  for (const W of [360, 390]) {
+    const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
+    const cdp = await c.newCDPSession(p);
+    const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 500 }] });
+    const items = () => p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))");
+    const look = async () => { const badge = await p.evaluate(() => { const b = [...document.querySelectorAll(".nb .nb-recent")].find((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && e.getBoundingClientRect().top < 120);
+        return b ? (b.querySelector(".nb-recent-n")?.textContent.trim() ?? "0") : null; });
+      await p.locator(".nb-recent:visible").first().tap({ timeout: 2000 }).catch(() => {}); await sleep(800);
+      const rows = await p.locator(".on-notes .on-row").count(); await p.keyboard.press("Escape"); await sleep(700); return { badge, rows }; };
+    const seen = {};
+    await items().nth(0).tap(); await sleep(1200);
+    await p.locator(".n-rbar .nb-backonly").first().tap(); await sleep(1000); seen.afterBack = await look();
+    await items().nth(1).tap(); await sleep(1200); seen.inSecond = await look();
+    await t("touchStart", 6); for (let k = 1; k <= 12; k++) { await sleep(20); await t("touchMove", 6 + (W * 0.7 * k) / 12); } await sleep(40); await t("touchEnd", 0); await sleep(1200);
+    seen.afterSwipe = await look();
+    check(`${W}: Open notes lists the note you just left (after Back and after a swipe), and the button's count matches`,
+      seen.afterBack.badge === "1" && seen.afterBack.rows === 1 && seen.inSecond.badge === "2" && seen.inSecond.rows === 2 && seen.afterSwipe.badge === "2" && seen.afterSwipe.rows === 2, seen);
     await c.close();
   }
 

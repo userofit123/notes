@@ -340,6 +340,7 @@ select.fld-in:disabled { opacity: .6; }
 .nb .nb-pull { position: absolute; top: 0; left: 50%; z-index: 6; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%;
   background: color-mix(in srgb, var(--acc) 12%, var(--bg)); color: var(--acc); box-shadow: 0 0 0 1px var(--ol), 0 6px 18px -6px #0007; pointer-events: none;
   transition: opacity var(--dur-2) ease, transform var(--dur-3) var(--ease-drawer); }
+.nb .nb-pull > .icon { rotate: var(--pull-turn, 0deg); }
 .nb .nb-pull.spin .icon { animation: spin .9s linear infinite; }
 .nb.stack .n-list { position: relative; }
 
@@ -1920,10 +1921,15 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 .nb.stack > .m-push-back-leave-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-back-out var(--dur-3) var(--ease-drawer) both; }
 @keyframes m-push-back-in { from { transform: translateX(var(--push-away, -25%)); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes m-push-back-out { from { transform: none; opacity: 1; } 55% { opacity: 0; } to { transform: translateX(var(--push-in, 100%)); opacity: 0; } }
+/* (R "why did you choose to make the top bar fade out?") the top bar never fades: the one going stays solid, over the
+   page as it moves, and the one coming waits unseen in the same place; they swap in one frame when the move ends
+   (the page's enter and leave take the same time, NotesApp pushMs) */
 .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-read) > .n-rbar,
-.nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: m-bar-in calc(var(--dur-2) * .7) var(--ease-out) both; }
+.nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: none; }
+.nb.stack.bar-hold > :not(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
+.nb.stack.bar-hold > :not(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { visibility: hidden; }
 .nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
-.nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: m-bar-out calc(var(--dur-2) * .6) var(--ease-out) both; }
+.nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: none; opacity: 1; }
 @keyframes m-bar-in { from { opacity: 0; } }
 @keyframes m-bar-out { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .nb.stack > * > * { --push-in: 0; --push-away: 0; } }
@@ -1967,3 +1973,5 @@ html.phone .nb.stack .n-read.nb-book.bk-immersive > .n-rbar { transform: transla
 .nb-tab-out .nb-tab-b { display: inline-flex; align-items: center; gap: 6px; font-style: italic; }
 .nb-tab-out .nb-tab-b > .icon { flex: none; color: var(--tx2); }
 .nb-tab-out .nb-tab-b > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* (R) the open-notes button on a list page is the same button as in a note's bar: same size, same place */
+.nb .n-lhead .nb-recent { flex: none; width: 44px; height: 44px; margin-inline-end: -8px; }

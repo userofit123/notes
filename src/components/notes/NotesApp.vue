@@ -353,6 +353,12 @@ const push = computed(() => (stack.value && !peeking.value && !peekQuiet.value ?
 // Let go past a third of the way, or with a flick, and the note slides out; otherwise it springs back. Not while
 // typing (the keyboard is up), selecting text, or in something that scrolls sideways (a table, code, a diagram).
 const peeking = ref(false), peekQuiet = ref(false), peekHold = ref(false);
+// (R) while a page leaves, the bar that comes stays unseen under the one going (which stays solid): they swap in the one
+// task that takes the leaving page away, so no frame shows both bars, or neither
+const barHold = ref(0);
+// only for the Back and open slides: a swipe's end swaps the bars itself (peekEnd)
+function barGo(el) { if (push.value === "n-none") return; el.dataset.barHold = "1"; barHold.value++; }
+function barGone(el) { if (el.dataset.barHold !== "1") return; delete el.dataset.barHold; barHold.value = Math.max(0, barHold.value - 1); }
 let peek = null;
 const NOSWIPE = "pre, table, .nb-tools, input:focus, textarea:focus, select, .nb-drawn, .ctx, [data-noswipe], .tableWrapper, .nb-find";
 function peekStart(e) {
@@ -406,10 +412,9 @@ function peekPaint(p, rtl = document.documentElement.dir === "rtl") {
   const W = el.clientWidth, s = rtl ? -1 : 1, x = `${s * p * W}px 0`, lx = `${s * -25 * (1 - p)}% 0`, clamp = (v) => String(Math.max(0, Math.min(1, v)));
   for (const e of peekEls.read) e.style.translate = x;
   for (const e of peekEls.list) { e.style.translate = lx; e.style.opacity = String(0.35 + 0.65 * p); }
-  // the titles never both show: the note's goes first (by 40% of the way), then the list's comes (from 40% to 80%)
-  if (peekEls.rbar) peekEls.rbar.style.opacity = clamp(1 - p * 2.5);
-  if (peekEls.lhead) peekEls.lhead.style.opacity = clamp(p * 2.5);
-  for (const e of peekEls.lheadKids) e.style.opacity = clamp((p - 0.4) * 2.5);
+  // (R) the top bar never fades: the note's stays solid while the finger moves the page, and the list's waits unseen
+  // in the same place, to take over in one frame when the note is gone (or never, when it springs back)
+  if (peekEls.lhead) peekEls.lhead.style.visibility = "hidden";
   for (const e of peekEls.fabs) e.style.opacity = clamp((p - 0.4) * 1.7);
   const g = peekEls.ground;
   if (g) { g.style[rtl ? "right" : "left"] = `${p * W}px`; g.style.setProperty("--peek-sh", `${Math.round((1 - p) * 22)}%`); }
@@ -417,6 +422,8 @@ function peekPaint(p, rtl = document.documentElement.dir === "rtl") {
 const peekClear = () => {
   const els = peekEls; peekEls = null; if (!els) return;
   for (const e of [...els.read, ...els.list, ...els.lheadKids, ...els.fabs, els.rbar, els.lhead, els.ground].filter(Boolean)) { e.style.translate = ""; e.style.opacity = ""; }
+  if (els.lhead) els.lhead.style.visibility = "";
+  if (els.rbar) els.rbar.style.visibility = "";
   if (els.ground) for (const k of ["left", "right", "top"]) els.ground.style[k] = "";
 };
 // the rest of the way (or back), on the finger's own curve, frame by frame
@@ -438,6 +445,9 @@ async function peekEnd() {
   const ms = still() ? 0 : Math.round((go ? 1 - p : p) * 300 + 80);
   await peekTo(p, go ? 1 : 0, ms);
   if (go) {
+    // the note is off the screen: the bars swap in this one frame (the list's shows, the note's goes)
+    if (peekEls?.lhead) peekEls.lhead.style.visibility = "";
+    if (peekEls?.rbar) peekEls.rbar.style.visibility = "hidden";
     // the note is gone: the list takes its place with no second move, and the panes stay as they are (full width) until
     // the note's pane has gone (it left the list at half the screen for a frame or two: the two panes side by side)
     peekQuiet.value = true; dir.value = "back";
@@ -1129,8 +1139,9 @@ async function holdPull() {
 // (R) the bars stay where they are: only what is under them follows the finger, and the mark turns just under the bar
 const pullStyle = computed(() => {
   const p = pull.value, k = Math.min(1, p.y / (PULL_AT * 0.75)), top = { top: (p.bar ?? 0) + "px" };
-  if (p.on) return { ...top, opacity: k, transform: `translate(-50%, ${p.y / 2 - 19}px) rotate(${Math.round(p.y * 4)}deg) scale(${0.6 + 0.4 * k})`, transition: "none" };
-  return p.held ? { ...top, opacity: 1, transform: `translate(-50%, ${PULL_HOLD / 2 - 19}px) rotate(${p.turn}deg)` } : { ...top, opacity: 0, transform: `translate(-50%, -19px) rotate(${p.turn}deg) scale(.6)` };
+  // (R "only the icon should spin") the disc and its shadow never turn: the turn is the icon's alone (--pull-turn)
+  if (p.on) return { ...top, opacity: k, transform: `translate(-50%, ${p.y / 2 - 19}px) scale(${0.6 + 0.4 * k})`, transition: "none", "--pull-turn": `${Math.round(p.y * 4)}deg` };
+  return p.held ? { ...top, opacity: 1, transform: `translate(-50%, ${PULL_HOLD / 2 - 19}px)`, "--pull-turn": `${p.turn}deg` } : { ...top, opacity: 0, transform: "translate(-50%, -19px) scale(.6)", "--pull-turn": `${p.turn}deg` };
 });
 const bodyShift = computed(() => (pull.value.y && pull.value.at === "list" ? { "--pull-y": pull.value.y + "px" } : null));
 const noteShift = computed(() => (pull.value.y && pull.value.at === "note" ? { "--pull-y": pull.value.y + "px" } : null));
@@ -1291,7 +1302,8 @@ function fitBar() {
   const w = root.value?.clientWidth ?? innerWidth;
   barFold.value = !stack.value ? 0 : w >= 412 ? 0 : w >= 372 ? 1 : w >= 300 ? 2 : w >= 270 ? 3 : 4;
 }
-const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x) && (x !== win.nitem || lvl.value === 2)) : tabs.value));
+// (review) a phone: every open note, the one you just left too (going back to the list doesn't close it)
+const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x)) : tabs.value));
 const recentCount = computed(() => openIds.value.length);
 function shutNote(id) {
   if (!stack.value) return closeTab(id);
@@ -1805,7 +1817,6 @@ const noteMenu = (e, n, opts) => openMenu(e, noteItems(n, !!e?.currentTarget?.cl
 const noteItems = (n, inBar) => groups(
   [null, [
     // (review) a phone's note bar moves its least-used buttons here when the place and time wouldn't fit beside them
-    inBar && stack.value && barFold.value >= 4 && { label: `Open notes (${recentCount.value})`, icon: "opennotes", run: () => (openNotesOn.value = true) },
     inBar && stack.value && barFold.value >= 3 && !shut(n) && { label: viewing.value ? "Edit" : "View", icon: viewing.value ? "edit" : "eye", run: () => setViewing(!viewing.value) },
     inBar && stack.value && barFold.value >= 1 && !shut(n) && { label: "Outline", icon: "toc", run: () => setTimeout(() => { const bar = root.value?.querySelector(".n-rbar"), r = bar?.getBoundingClientRect(); outlineMenu({ preventDefault() {}, stopPropagation() {}, at: r, clientX: r?.right ?? 0, clientY: r?.bottom ?? 0, type: "click", detail: 1 }); }) },
     { label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
@@ -2664,7 +2675,7 @@ function onKey(e) {
 </script>
 
 <template>
-  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, peek: peeking || peekHold, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
+  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, peek: peeking || peekHold, 'bar-hold': barHold > 0, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
     <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
     <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="shows(0)" :data-tip="`Sidebar · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
@@ -2849,7 +2860,7 @@ function onKey(e) {
     </nav>
     </Transition>
 
-    <Transition :name="push" :css="stack" :duration="pushMs()">
+    <Transition :name="push" :css="stack" :duration="pushMs()" @before-leave="barGo" @after-leave="barGone" @leave-cancelled="barGone">
     <section v-show="desk || shows(1)" ref="listEl" class="n-list" :class="[paneClass(1), { dropping, gone: desk && !shows(1) }]" :inert="desk && !shows(1) ? true : undefined" :aria-label="boxName"
              @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd"
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop" @dblclick="listDbl">
@@ -2895,6 +2906,9 @@ function onKey(e) {
           <h2 v-else dir="auto">{{ boxName }}</h2>
           <button v-if="inFolder && !stack" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
           <button v-if="stack" class="ib nb-listmore" :class="{ on: searching }" aria-label="Search notes" :aria-expanded="searching" @click="toggleSearch"><Icon name="search" :size="20" /></button>
+          <!-- (R "the open notes button should always show in the top bar"): on every list page too, in the same place as
+               in a note's bar (second from the right), so going in and out of a note moves nothing -->
+          <button v-if="stack && !solo" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span v-if="recentCount" class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
           <button v-if="stack" class="ib nb-listmore" :aria-label="`View, sort and more for ${boxName}`" aria-haspopup="menu" @click="listMenu"><Icon name="more" :size="20" /></button>
           <div v-else class="n-ltools nb-new">
             <button class="btn tonal sm" data-tip="New note · N" @click="add()"><Icon name="noteplus" :size="16" />New note</button>
@@ -2987,7 +3001,7 @@ function onKey(e) {
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
-    <Transition :name="push" :css="stack" :duration="pushMs()">
+    <Transition :name="push" :css="stack" :duration="pushMs()" @before-leave="barGo" @after-leave="barGone" @leave-cancelled="barGone">
     <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note', 'nb-book': note?.type === 'book', 'bk-immersive': note?.type === 'book' && stack && !bookChrome }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
              @touchstart.passive="pullStart($event, 'note'); peekStart($event)" @touchmove="peeking || peek ? peekMove($event) : null; !peeking && pullMove($event)" @touchend="pullEnd(); peekEnd()" @touchcancel="pullEnd(); peekEnd()">
       <div v-if="stack" class="nb-peekground" aria-hidden="true" />
@@ -3035,10 +3049,10 @@ function onKey(e) {
           <button v-if="desk && !shut(note) && !note.sealed && note.type !== 'book'" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
           <button v-if="!source && !shut(note) && note.type !== 'book' && !(stack && barFold >= 3)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
           <button v-if="!source && !(stack && barFold >= 2)" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
-          <button v-if="stack && !solo && barFold < 4" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
           <button v-if="note.type === 'book' && !shut(note)" class="ib nb-olbtn" aria-label="Contents" data-tip="Contents" @click="bookEl?.openPanel('contents')"><Icon name="toc" :size="18" /></button>
           <button v-if="!shut(note) && note.type !== 'book' && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom && heads.length ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
+          <button v-if="stack && !solo" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span v-if="recentCount" class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
