@@ -36,13 +36,14 @@ import RecentlyDeleted from "./RecentlyDeleted.vue";
 import OpenNotes from "./OpenNotes.vue";
 import VersionHistory from "./VersionHistory.vue";
 import SaveShared from "./SaveShared.vue";
-import { onIncoming } from "../../core/incoming.js";
+import { onIncoming, fileFromApp } from "../../core/incoming.js";
+import OutsideBook from "./OutsideBook.vue";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
 import BookCover from "./BookCover.vue";
-import { bookOf, KINDS, sizeText, BOOK_ACCEPT, isBookName } from "../../lib/books.js";
-import { bookFile, addBook, bookHere, bookState } from "../../stores/notebook.js";
+import { bookOf, KINDS, sizeText, BOOK_ACCEPT, isBookName, cantSay } from "../../lib/books.js";
+import { bookFile, addBook, bookHere, bookState, bookKind } from "../../stores/notebook.js";
 // (R) the reader loads only when a book is opened (foliate-js, PDF.js)
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
@@ -1467,10 +1468,37 @@ onMounted(() => {
     if (item.kind === "share") shared.value = item;
     else if (item.kind === "today") openToday();
     else if (item.kind === "new") add();
+    else if (item.kind === "open") openOutside(item.files);
   });
   onUnmounted(stop);
 });
 const sharedSaved = (id) => { shared.value = null; open(id); };
+// (R) a PDF or a book opened with Notes from outside: read at once, added only by "Save to Notes" (OutsideBook.vue)
+const outside = ref(null); // { file, kind }
+const outsideSaving = ref(false);
+const outsideFolders = computed(() => folderRows(false).map(({ f, lvl }) => ({ id: f.id, name: f.name, lvl })));
+async function openOutside(files) {
+  for (const it of files ?? []) {
+    let file;
+    try { file = await fileFromApp(it); } catch { toast(`${it?.name ?? "The file"} couldn't be opened.`); continue; }
+    const got = await bookKind(file).catch(() => null);
+    if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`); continue; }
+    browsing.value = false;
+    outside.value = { file, kind: got.kind };
+    return;
+  }
+}
+async function saveOutside(folder) {
+  const o = outside.value;
+  if (!o || outsideSaving.value) return;
+  outsideSaving.value = true;
+  try {
+    const got = await addBook(o.file, { folder, kind: o.kind });
+    if (got?.error) { toast(got.error); return; }
+    outside.value = null;
+    open(got.id);
+  } finally { outsideSaving.value = false; }
+}
 // (R) Ctrl+O: go to a note or folder; Ctrl+P: every action by name (Palette.vue)
 const palette = ref(null); // "notes" | "commands" | null
 const palNotes = computed(() => visible.value.map((n) => ({ id: n.id, title: titleOf(n), where: pathName(n.folder) ?? "", locked: shut(n) })));
@@ -3073,6 +3101,7 @@ function onKey(e) {
     <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
     <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
+    <Transition name="nb-files"><OutsideBook v-if="outside" :key="outside.file.name + outside.file.size" :file="outside.file" :kind="outside.kind" :folders="outsideFolders" :saving="outsideSaving" @close="outside = null" @save="saveOutside" /></Transition>
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
     <div v-if="warmEd" class="nb-warm" aria-hidden="true" inert><NoteEditor id="warm" body="<p>Warm</p>" :readonly="true" @ready="warmDone" /></div>
   </div>

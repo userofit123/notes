@@ -57,7 +57,17 @@
       "icon": "icons",
       "executableName": "notes",
       "maintainer": "userofit123 <45289144+userofit123@users.noreply.github.com>",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "mimeTypes": [
+        "application/pdf",
+        "application/epub+zip",
+        "application/x-mobipocket-ebook",
+        "application/vnd.amazon.mobi8-ebook",
+        "application/x-fictionbook+xml",
+        "application/vnd.comicbook+zip",
+        "application/vnd.comicbook-rar",
+        "application/x-cb7"
+      ]
     },
     "win": {
       "target": [
@@ -95,6 +105,72 @@
       "fpm": [
         "linux/io.github.userofit123.notes.metainfo.xml=/usr/share/metainfo/io.github.userofit123.notes.metainfo.xml"
       ]
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF document",
+        "mimeType": "application/pdf",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "epub"
+        ],
+        "name": "EPUB book",
+        "mimeType": "application/epub+zip",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mobi",
+          "prc",
+          "azw",
+          "azw3"
+        ],
+        "name": "Kindle book",
+        "mimeType": "application/x-mobipocket-ebook",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "fb2",
+          "fbz"
+        ],
+        "name": "FictionBook",
+        "mimeType": "application/x-fictionbook+xml",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "cbz",
+          "cbr",
+          "cb7"
+        ],
+        "name": "Comic book",
+        "mimeType": "application/vnd.comicbook+zip",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "xtc",
+          "xtch"
+        ],
+        "name": "Xteink book",
+        "mimeType": "application/x-xtc",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "htmlz",
+          "txtz"
+        ],
+        "name": "Zipped book",
+        "mimeType": "application/x-htmlz",
+        "role": "Viewer"
+      }
+    ]
   }
 }

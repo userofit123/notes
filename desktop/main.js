@@ -404,7 +404,28 @@ ipcMain.handle("update-install", async (e) => {
 });
 
 // opened again while it runs (Linux, Windows): the open window comes forward
-app.on("second-instance", () => showWindow());
+// (R) "Open with" Notes: a PDF or a book from the file manager opens in the reader (src/core/incoming.js). The file
+// comes as the program's argument (at start, or to the copy already running), or as macOS's open-file. Only these
+// kinds are read, and nothing larger than a book may be (500 MB)
+const OPEN_EXT = /\.(pdf|epub|mobi|prc|azw|azw3|kf8|fb2|fbz|cbz|cbr|cb7|xtc|xtch|htmlz|txtz)$/i;
+let openReady = false;
+const openQueue = [];
+const opensIn = (argv) => argv.slice(1).filter((a) => !a.startsWith("-") && OPEN_EXT.test(a) && path.isAbsolute(a));
+function openWith(files) {
+  for (const f of files) openQueue.push(f);
+  if (!openReady || !win || win.isDestroyed()) return;
+  for (const f of openQueue.splice(0)) {
+    try {
+      const st = fs.statSync(f);
+      if (!st.isFile() || st.size > 500 * 1024 * 1024) continue;
+      win.webContents.send("open-file", { name: path.basename(f), bytes: fs.readFileSync(f) });
+    } catch { /* gone, or not readable */ }
+  }
+}
+ipcMain.on("open-file-ready", (e) => { if (!fromApp(e)) return; openReady = true; openWith([]); });
+openWith(opensIn(process.argv));
+app.on("open-file", (e, f) => { e.preventDefault(); if (OPEN_EXT.test(f)) { openWith([f]); if (app.isReady()) showWindow(); } });
+app.on("second-instance", (_e, argv) => { showWindow(); openWith(opensIn(argv)); });
 app.on("activate", () => { if (!win) createWindow(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin" && !(settings().keepRunning && tray)) app.quit(); });
 app.on("before-quit", () => local.stop());
