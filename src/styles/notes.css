@@ -1891,3 +1891,10 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 /* (review) while the sidebar slides, its rows don't also glide on their own: the whole pane is moving, and a row's own
    "moved" glide (the list noticing the pane's new place) cost a long frame in mid-slide */
 .nb.desk.sliding > :is(.n-nav, .n-list) :is(*, *::before, *::after) { transition: none !important; }
+/* (R "make it the same element... simplify it") The phone's sidebar is one solid panel: its ground, edge and everything
+   in it are the one element that moves, by one translate. No blur and nothing see-through, moving or still: a blurred
+   panel is drawn by Android in two parts (the blur apart from the panel), and a see-through one let the page behind
+   show through it as a faint second copy. A touch lighter (dark) or darker (light) than the page, so it reads as a panel. */
+.nb.stack .n-nav.nb-drawer, html[data-surf] .nb.stack .n-nav.nb-drawer,
+.nb.stack .n-nav.nb-drawer:is(.moving, .dragging, .frosting, .closing) {
+  background: color-mix(in srgb, var(--tx) 4%, var(--bg)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; transition: none !important; }

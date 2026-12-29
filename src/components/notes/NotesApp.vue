@@ -506,7 +506,6 @@ function moveDrawer(el, open, done) {
   const from = turning ? shownPart(el) : open ? 0 : 1;
   const dimFrom = turning && scrim ? Number(getComputedStyle(scrim).opacity) : from;
   el.getAnimations().forEach((a) => a.cancel()); scrim?.getAnimations().forEach((a) => a.cancel());
-  el.classList.remove("frosting");
   el.classList.add("moving"); el.classList.toggle("closing", !open); scrim?.classList.toggle("closing", !open);
   const left = open ? 1 - from : from;
   const ms = off ? 0 : Math.max(open ? 140 : 110, Math.round((open ? OPEN_MS : CLOSE_MS) * left * motion));
@@ -518,8 +517,7 @@ function moveDrawer(el, open, done) {
   a.finished.then(() => {
     el.style.translate = open ? "" : el.style.translate; if (scrim && open) scrim.style.opacity = "";
     el.classList.remove("moving", "closing"); scrim?.classList.remove("closing");
-    if (open) { el.classList.add("frosting"); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("frosting"))); }
-    else drawerDim.value = false;
+    if (!open) drawerDim.value = false;
     el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel());
     done();
   }).catch(() => { /* turned around: the next move carries on */ });

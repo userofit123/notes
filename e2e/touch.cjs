@@ -340,8 +340,8 @@ const ctx = async (opts) => {
       const counts = [...d.querySelectorAll(".n-count")].filter((x) => x.getClientRects().length && !x.closest(".n-box.on")).map((x) => (x.closest(".nb-fold")?.querySelector(":scope > .nb-twist") ? "arrow " : "end ") + Math.round(R.right - x.getBoundingClientRect().right));
       const twists = [...d.querySelectorAll(".nb-twist")].filter((x) => x.getClientRects().length).map((x) => Math.round(R.right - x.getBoundingClientRect().right));
       const more = [...d.querySelectorAll(".n-more")].filter((x) => x.getClientRects().length).length;
-      return { flat: s.borderTopRightRadius === "0px" && s.borderBottomRightRadius === "0px", full: Math.round(R.top) === 0 && Math.round(R.bottom) === innerHeight, frost: s.backdropFilter !== "none", counts: [...new Set(counts)], twists: [...new Set(twists)], more }; });
-    check(`${tag}: the sidebar is flat, full height and frosted`, dr.flat && dr.full && dr.frost, dr);
+      return { flat: s.borderTopRightRadius === "0px" && s.borderBottomRightRadius === "0px", full: Math.round(R.top) === 0 && Math.round(R.bottom) === innerHeight, solid: s.backdropFilter === "none" && /\/\s*1\)|^rgb\(|^color\(srgb [\d. ]+\)$|^oklab\([\d. -]+\)$/.test(s.backgroundColor) && !/\/ 0?\.\d/.test(s.backgroundColor), bg: s.backgroundColor, counts: [...new Set(counts)], twists: [...new Set(twists)], more }; });
+    check(`${tag}: the sidebar is flat, full height and solid (one piece: no blur, nothing see-through)`, dr.flat && dr.full && dr.solid, dr);
     // (review) a row with no arrow: its number ends as far from the row's end as the icon starts from its start
     const ends = await p.evaluate(() => [...document.querySelectorAll(".n-nav .n-src.nb-fold:not(.sub), .n-nav .n-boxes > .n-box:not(.on)")].filter((r) => r.getClientRects().length && r.querySelector(".n-count") && !r.querySelector(":scope > .nb-twist")).map((r) => {
       const b = r.getBoundingClientRect(), i = r.querySelector(".n-bi svg, .n-bi .icon, svg").getBoundingClientRect(), c = r.querySelector(".n-count"), rg = document.createRange(); rg.selectNodeContents(c); const t = rg.getBoundingClientRect();
@@ -491,6 +491,40 @@ const ctx = async (opts) => {
     await p.locator("textarea.nb-plain").tap({ timeout: 3000 }).catch(() => {}); await p.keyboard.press("Control+End"); await p.keyboard.type("\nsample wrods `codde`\n", { delay: 15 }); await sleep(1800);
     const md = await p.evaluate(() => [...document.querySelectorAll(".nb-plainmarks mark")].map((e) => e.textContent));
     check("spelling: a Markdown note gets the red lines too (not on code)", md.includes("wrods") && !md.includes("codde") && !md.includes("sample"), md);
+    await c.close();
+  }
+
+  // ---- (R) the phone sidebar is one solid piece: held at 30% and 60% of opening and when open, nothing of the page
+  // behind shows through it (by pixels: the page's words shown vs hidden), and its rows keep their place in it on every
+  // frame. 0.1.18's see-through panel let the page show through as a faint second copy (2,300 pixels mid-slide).
+  for (const dark of [true, false]) {
+    const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, colorScheme: dark ? "dark" : "light" });
+    const seen = [];
+    const rows = await p.evaluate(() => new Promise((res) => { const off = new Set(); const t0 = performance.now();
+      const tick = (now) => { const d = document.querySelector(".n-nav.nb-drawer"); if (d) { const q = d.getBoundingClientRect(); for (const e of [...d.querySelectorAll(".n-box, .nb-navend button")].slice(0, 12)) off.add(Math.round(e.getBoundingClientRect().left - q.left) + ":" + e.className.split(" ")[0]); }
+        if (now - t0 < 900) requestAnimationFrame(tick); else res([...off].length); };
+      requestAnimationFrame(tick); document.querySelector(".nb-side-btn[aria-label=Folders]").click(); }));
+    await p.evaluate(() => document.querySelector(".nb-scrim")?.click()); await sleep(900);
+    for (const at of [0.3, 0.6, 1]) {
+      await p.evaluate((at) => new Promise((ok) => { document.querySelector(".nb-side-btn[aria-label=Folders]").click();
+        const hold = () => { const d = document.querySelector(".n-nav.nb-drawer"); const an = d?.getAnimations().find((a) => a.effect?.getKeyframes?.().some((k) => k.translate));
+          if (d && an && at < 1) { an.pause(); an.currentTime = an.effect.getTiming().duration * at; document.querySelector(".nb-scrim")?.getAnimations().forEach((s) => { s.pause(); s.currentTime = an.currentTime; }); ok(); }
+          else if (d && !an && at === 1) setTimeout(ok, 700); else requestAnimationFrame(hold); };
+        requestAnimationFrame(hold); }), at);
+      await sleep(250);
+      const box = await p.evaluate(() => { const r = document.querySelector(".n-nav.nb-drawer").getBoundingClientRect(); return { x: Math.max(0, r.left) + 2, y: r.top + 60, width: Math.max(4, r.right - Math.max(0, r.left) - 4), height: r.height - 140 }; });
+      const a1 = (await p.screenshot({ clip: box })).toString("base64");
+      const hide = await p.addStyleTag({ content: ".nb > :not(.n-nav):not(.nb-scrim) *, .nb > :not(.n-nav):not(.nb-scrim) { color: transparent !important; border-color: transparent !important; background-image: none !important; } .nb > :not(.n-nav):not(.nb-scrim) svg, .nb > :not(.n-nav):not(.nb-scrim) img { visibility: hidden !important; }" });
+      await sleep(200);
+      const b1 = (await p.screenshot({ clip: box })).toString("base64");
+      await hide.evaluate((el) => el.remove());
+      seen.push(await p.evaluate(async ([a, b]) => { const px = async (s) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const im = await createImageBitmap(new Blob([u], { type: "image/png" })); const cv = new OffscreenCanvas(im.width, im.height), g = cv.getContext("2d"); g.drawImage(im, 0, 0); return g.getImageData(0, 0, im.width, im.height).data; };
+        const A = await px(a), B = await px(b); let m = 0; for (let i = 0; i < A.length; i += 4) m = Math.max(m, Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); return m; }, [a1, b1]));
+      await p.evaluate(() => document.getAnimations().forEach((a) => a.finish?.())); await sleep(250);
+      await p.evaluate(() => document.querySelector(".nb-scrim")?.click()); await sleep(800);
+    }
+    const bf = await p.evaluate(async () => { document.querySelector(".nb-side-btn[aria-label=Folders]").click(); await new Promise((r) => setTimeout(r, 900)); return getComputedStyle(document.querySelector(".n-nav.nb-drawer")).backdropFilter; });
+    check(`390 ${dark ? "dark" : "light"}: the phone sidebar is one solid piece (nothing behind shows through at 30%, 60%, open; rows keep their place; no blur)`, seen.every((m) => m <= 2) && rows <= 4 && bf === "none", { seen, rows, bf });
     await c.close();
   }
 
