@@ -95,7 +95,7 @@ function serverPhoto(f) {
   return null;
 }
 // (one that couldn't be fetched is tried again once the connection is back)
-addEventListener("online", () => { for (const [f, u] of serverPhotos) if (u === "!") serverPhotos.delete(f); });
+globalThis.addEventListener?.("online", () => { for (const [f, u] of serverPhotos) if (u === "!") serverPhotos.delete(f); });
 export const photoUrl = (p) => (!p ? null : p.startsWith("server:") ? serverPhoto(p.slice(7)) : p);
 export const resetTheme = () => Object.assign(theme, DEF);
 
