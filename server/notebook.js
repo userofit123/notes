@@ -56,7 +56,9 @@ export function cleanBy(by, old) {
 export function cleanLink(l) {
   if (!l || typeof l !== "object" || !["server", "device"].includes(l.where)) return null;
   const s = (v, max) => (typeof v === "string" && v.length <= max ? v : "");
-  return { where: l.where, root: s(l.root, 200), path: s(l.path, 2000), device: s(l.device, 64), name: s(l.name, 200), mtime: Number.isFinite(l.mtime) ? l.mtime : 0 };
+  // hide: the files and folders inside a linked folder that were unlinked (left out when it is read again, on every device)
+  const hide = Array.isArray(l.hide) ? [...new Set(l.hide.filter((h) => typeof h === "string" && h && h.length <= 2000))].slice(0, 5000) : [];
+  return { where: l.where, root: s(l.root, 200), path: s(l.path, 2000), device: s(l.device, 64), name: s(l.name, 200), mtime: Number.isFinite(l.mtime) ? l.mtime : 0, ...(hide.length ? { hide } : {}) };
 }
 export function cleanVault(v) {
   if (!v || typeof v !== "object") return null;

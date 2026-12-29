@@ -266,8 +266,13 @@ const ctx = async (opts) => {
       await fingerDrag(60, 45, 3); await sleep(600);
       const flicked = !(await drawerShown());
       check(`${tag}: a quick short flick closes the sidebar`, flicked, { flicked });
+      // (review) a flick that catches the sidebar while it's still sliding open closes it too (the finger takes it from there)
+      let caught = 0;
+      for (const at of [120, 200]) { await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(at);
+        await fingerDrag(60, 45, 3); await sleep(700); if (!(await drawerShown())) caught++; else { await p.touchscreen.tap(w - 16, h / 2); await sleep(700); } }
+      check(`${tag}: a quick flick closes the sidebar even while it's still sliding open`, caught === 2, { caught });
       if (await drawerShown()) { await p.touchscreen.tap(w - 16, h / 2); await sleep(500); }
-      check(`${tag}: the sidebar closes by finger, and a slow short drag springs back open`, closedByFinger && backOpen, { closedByFinger, backOpen });
+      check(`${tag}: the sidebar closes by finger with no blur while it moves, and a slow short drag springs back open`, closedByFinger && backOpen && !blurMoving1 && !blurMoving2, { closedByFinger, backOpen, blurMoving1, blurMoving2 });
       if (await drawerShown()) { await p.touchscreen.tap(w - 16, h / 2); await sleep(500); }
     }
     await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
@@ -532,6 +537,18 @@ const ctx = async (opts) => {
     const held = (await p.screenshot()).toString("base64");
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(900);
     const g = { open: await measure(pageShot, openF), close: await measure(pageShot, closeF), finger: await measure(pageShot, [held]), frames: [openF.length, closeF.length] };
+    // no blur while it slides, opening or closing (the frost comes once it has stopped)
+    const slideBlur = async (act) => { const fr = p.evaluate(() => new Promise((res) => { let n = 0, moving = 0; const t0 = performance.now();
+      const step = () => { const d = document.querySelector(".n-nav.nb-drawer"); if (d && getComputedStyle(d).display !== "none") { const r = d.getBoundingClientRect(); if (r.left < -1 && r.right > 1) { moving++; if (getComputedStyle(d).backdropFilter !== "none") n++; } }
+        if (performance.now() - t0 < 1200) requestAnimationFrame(step); else res({ blurred: n, moving }); }; requestAnimationFrame(step); })); await sleep(30); await act(); return fr; };
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    if (await p.locator(".n-nav.nb-drawer").count()) { await p.touchscreen.tap(375, 500); await sleep(900); }
+    const sOpen = await slideBlur(() => p.locator(".nb-side-btn[aria-label=Folders]:visible").first().tap());
+    await sleep(600);
+    const restFrost = await p.evaluate(() => getComputedStyle(document.querySelector(".n-nav.nb-drawer")).backdropFilter !== "none");
+    const sClose = await slideBlur(() => p.touchscreen.tap(375, 500));
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    check(`390 ${dark ? "dark" : "light"}: the phone sidebar has no blur while it slides (opening and closing; CPU 4x) and is frosted once open`, sOpen.moving >= 3 && sClose.moving >= 2 && !sOpen.blurred && !sClose.blurred && restFrost, { sOpen, sClose, restFrost });
     check(`390 ${dark ? "dark" : "light"}: the phone sidebar leaves no bright shape in its place (opening, closing, by finger; CPU 4x) and is frosted`, g.open === 0 && g.close === 0 && g.finger === 0 && openF.length >= 8 && frosted, { ...g, frosted });
     await c.close();
   }
@@ -1024,7 +1041,7 @@ const ctx = async (opts) => {
     check("1440: a row with no arrow: its count ends as far from the edge as its icon starts", ends.length > 0 && ends.every(([l, r]) => Math.abs(l - r) <= 3), ends);
     // linked folders: after your own, under their heading, in Panels, the Tree and Explorer
     const order = async () => p.evaluate(() => [...document.querySelectorAll(".n-nav .nb-navsec, .n-nav .n-src.nb-fold:not(.sub), .nb-tree > li > .nb-trow, .nb-tree > li > .nb-linksec, .nb-tree > li > .nb-tnote.top, .nb-tiles > .nb-tsec, .nb-tiles > .nb-tile-w")].filter((e) => e.getClientRects().length)
-      .map((e) => (e.matches(".nb-linksec") ? "LINKED" : e.matches(".nb-tsec") ? "#" + e.textContent.trim() : e.matches(".nb-navsec") ? "#" + e.textContent.trim() : e.matches(".nb-tnote") ? "note" : e.textContent.trim().replace(/\d+$/, "").replace(/\s.*$/, ""))));
+      .map((e) => (e.matches(".nb-linksec") || /^linked folders/i.test(e.textContent.trim()) ? "LINKED" : e.matches(".nb-tsec") ? "#" + e.textContent.trim() : e.matches(".nb-navsec") ? "#" + e.textContent.trim() : e.matches(".nb-tnote") ? "note" : e.textContent.trim().replace(/\d+$/, "").replace(/\s.*$/, ""))));
     const linkedOk = (o) => { const h = o.indexOf("LINKED"); return h > 0 && o.slice(h + 1).includes("Recipes") && o.slice(0, h).includes("Recipes") && !o.slice(h + 1).some((x) => x === "note"); };
     const panelsOrder = await order();
     await view(0); const treeOrder = await order();
@@ -1167,8 +1184,11 @@ const ctx = async (opts) => {
     // first move to the last moves it, in at least 8 steps, with no gap over 50ms between them (f114f7a's fixed timers
     // stalled it mid-slide on a real screen: 300ms at 4x CPU)
     const shows = [];
+    // (review) hide it first and wait until it's really hidden (a click while the view switch is still settling can be
+    // missed), then measure the show
+    const sideOff = () => p.evaluate(() => document.querySelector(".nb.desk")?.classList.contains("side-off"));
     for (const v of [0, 1, 2]) { await view(v); await sleep(400);
-      await p.evaluate(() => document.querySelector(".nb-top-side").click()); await sleep(900);
+      for (let i = 0; i < 3 && !(await sideOff()); i++) { await p.evaluate(() => document.querySelector(".nb-top-side").click()); await sleep(900); }
       shows.push(await p.evaluate(() => new Promise((res) => { const fr = []; const t0 = performance.now();
         const pos = () => [...document.querySelectorAll(".nb.desk > .n-nav, .nb.desk > .n-list")].filter((x) => x.getClientRects().length).map((x) => Math.round(x.getBoundingClientRect().right)).join(",") + "|" + Math.round(document.querySelector(".nb-top .nb-tab")?.getBoundingClientRect().left ?? 0);
         const tick = (now) => { fr.push([now - t0, pos()]); if (now - t0 < 1500) requestAnimationFrame(tick); else {
@@ -1177,6 +1197,7 @@ const ctx = async (opts) => {
           res({ steps: mv.length, gap: Math.round(gap), still }); } };
         document.querySelector(".nb-top-side").click(); requestAnimationFrame(tick); }))); }
     check("1440: showing the sidebar moves every frame (8+ steps, no gap over 50ms, never standing still) in Tree, Panels and Explorer", shows.every((x) => x.steps >= 8 && x.gap <= 50 && x.still === 0), shows);
+    await sleep(600); for (let i = 0; i < 3 && (await sideOff()); i++) { await p.evaluate(() => document.querySelector(".nb-top-side").click()); await sleep(900); }
     await view(1);
     // (review) after the sidebar has slid in, nothing in the list header, the note bar or the tabs changes any more:
     // they take their final layout before it moves (00597ab: with a wide list, the header went from two lines to one

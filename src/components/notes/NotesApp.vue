@@ -431,7 +431,7 @@ watch(drawer, async (on) => {
   else if (overlay.value && navEl.value?.contains(document.activeElement)) (stack.value ? sideBtn : topSideBtn).value?.focus({ preventScroll: true });
 });
 // A flick or a drag toward its own edge closes the sidebar; it follows the finger meanwhile.
-let swipe = null;
+let swipe = null, drawerDone = null;
 function swipeStart(e) {
   if (!drawer.value || swipe || (e.pointerType === "mouse" && e.button !== 0)) return;
   swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, on: false, trail: [] };
@@ -443,8 +443,20 @@ function swipeMove(e) {
   if (!swipe.on) {
     if (Math.abs(dx) < 8 || Math.abs(dy) > Math.abs(dx)) { if (Math.abs(dy) > 10) swipe = null; return; }
     swipe.on = true; navEl.value.setPointerCapture?.(e.pointerId); navEl.value.classList.add("dragging");
+    // (review) the speed counts from where the finger came down too: a quick flick whose moves arrive together (a busy
+    // frame) still reads as fast
+    swipe.trail.push([swipe.t, 0]);
+    // (review) a finger that catches the sidebar while it's still sliding takes it from where it is: the slide stops there
+    // (and counts as done), so letting go then closes it or springs it back like any other drag
+    const nav = navEl.value;
+    if (nav.getAnimations().length) {
+      const w0 = nav.offsetWidth || 1; swipe.base = -(1 - shownPart(nav)) * w0;
+      nav.getAnimations().forEach((a) => a.cancel()); scrimEl.value?.getAnimations().forEach((a) => a.cancel());
+      nav.classList.remove("closing"); scrimEl.value?.classList.remove("closing"); if (scrimEl.value) scrimEl.value.style.opacity = "";
+      const d = drawerDone; drawerDone = null; d?.();
+    }
   }
-  swipe.dx = Math.min(0, dx);
+  swipe.dx = Math.min(0, dx + (swipe.base || 0));
   // (review) the finger's last moves, for how fast it was going when let go (not its speed over the whole drag)
   const now = performance.now();
   swipe.trail.push([now, swipe.dx]); while (swipe.trail.length > 2 && now - swipe.trail[0][0] > 90) swipe.trail.shift();
@@ -480,7 +492,7 @@ function swipeEnd(e) {
     if (close) { quietLeave.value = true; drawer.value = false; nextTick(() => { quietLeave.value = false; el.classList.remove("moving"); el.getAnimations().forEach((x) => x.cancel()); }); }
     else {
       el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel());
-      el.classList.remove("moving");
+      el.classList.remove("moving"); el.classList.add("frosting"); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("frosting")));
     }
   }).catch(() => {});
 }
@@ -506,6 +518,7 @@ function moveDrawer(el, open, done) {
   const from = turning ? shownPart(el) : open ? 0 : 1;
   const dimFrom = turning && scrim ? Number(getComputedStyle(scrim).opacity) : from;
   el.getAnimations().forEach((a) => a.cancel()); scrim?.getAnimations().forEach((a) => a.cancel());
+  el.classList.remove("frosting");
   el.classList.add("moving"); el.classList.toggle("closing", !open); scrim?.classList.toggle("closing", !open);
   const left = open ? 1 - from : from;
   const ms = off ? 0 : Math.max(open ? 140 : 110, Math.round((open ? OPEN_MS : CLOSE_MS) * left * motion));
@@ -516,10 +529,14 @@ function moveDrawer(el, open, done) {
   // (R) the dim's edge is the panel's edge: the same move, in pixels of the panel's width
   const w = el.offsetWidth || 1, dimAt = (p) => `${(rtl ? 1 : -1) * (1 - p) * w}px 0`;
   scrim?.animate(off ? [{ opacity: dimFrom }, { opacity: open ? 1 : 0 }] : [{ opacity: dimFrom, translate: dimAt(from) }, { opacity: open ? 1 : 0, translate: dimAt(open ? 1 : 0) }], { duration: off ? 120 : ms, easing, fill: "forwards" });
+  drawerDone = open ? done : null;
   a.finished.then(() => {
+    drawerDone = null;
     el.style.translate = open ? "" : el.style.translate; if (scrim && open) { scrim.style.opacity = ""; scrim.style.translate = ""; }
     el.classList.remove("moving", "closing"); scrim?.classList.remove("closing");
-    if (!open) drawerDim.value = false;
+    // come to rest open: the blur goes on under the near-solid ground, then the ground fades to frosted
+    if (open) { el.classList.add("frosting"); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("frosting"))); }
+    else drawerDim.value = false;
     el.getAnimations().forEach((x) => x.cancel()); scrim?.getAnimations().forEach((x) => x.cancel());
     done();
   }).catch(() => { /* turned around: the next move carries on */ });
@@ -1166,6 +1183,9 @@ function selMove(e) {
   openMenu(e, [{ label: "No folder", icon: "blank", run: () => { for (const n of ns) move(n, null); selDone(); } },
     ...folderRows(false).map(({ f, lvl }) => ({ label: "   ".repeat(lvl) + f.name, icon: "folder", run: () => { for (const n of ns) move(n, f.id); selDone(); } }))]);
 }
+// (review) the bar says what its button will do: linked notes are unlinked (their files stay), Notes' own are deleted
+const selKill = computed(() => { const ns = selNotes(), links = ns.filter((n) => n.link).length;
+  return links && links === ns.length ? { label: "Unlink", icon: "unlink" } : links ? { label: "Delete and unlink", icon: "trash" } : { label: "Delete", icon: "trash" }; });
 async function selDelete() {
   const ns = selNotes(); if (!ns.length) return;
   const links = ns.filter((n) => n.link).length, own = ns.length - links;
@@ -2813,7 +2833,7 @@ function onKey(e) {
         <button class="ib" aria-label="Done" @click="selDone"><Icon name="close" :size="20" /></button><b>{{ sel.size }} chosen</b>
         <button class="ib" aria-label="Pin or unpin" @click="selPin"><Icon name="pin" :size="20" /></button>
         <button class="ib" aria-label="Move to a folder" @click="selMove"><Icon name="folder" :size="20" /></button>
-        <button class="ib" aria-label="Delete" @click="selDelete"><Icon name="trash" :size="20" /></button>
+        <button class="ib" :aria-label="selKill.label" :title="selKill.label" @click="selDelete"><Icon :name="selKill.icon" :size="20" /></button>
       </div></Transition>
       <!-- (R) a phone, in a folder or all your notes: New folder beside New note, smaller, so New note stays the main one -->
       <button v-if="stack && !solo && !pinnedBox && !tagBox && !selecting && !q.trim() && (inFolder ? canHold(inFolder) : true)" class="nb-fab2" :class="{ away: fabAway }" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="21" /></button>

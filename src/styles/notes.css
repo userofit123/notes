@@ -1917,3 +1917,11 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 /* (R) a folder tile next to a taller one (a two-line name) keeps its name and count together, in the middle of the
    tile, with the same gap as every other tile; the tile grows, its lines don't spread apart */
 .nb-tile.fold { align-content: center; }
+
+/* (review) the phone sidebar has no blur while it moves (a blurred panel that moves can have its blur drawn apart from
+   it on Android): a near-solid ground while it slides or the finger holds it, then the blur is turned on under that
+   ground (frosting) and the ground fades to frosted once it has stopped; closing, it goes near-solid at once */
+.nb.stack .n-nav.nb-drawer.moving, .nb.stack .n-nav.nb-drawer.dragging, .nb.stack .n-nav.nb-drawer.frosting {
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: color-mix(in srgb, var(--bg) 97%, transparent) !important; transition: none; }
+.nb.stack .n-nav.nb-drawer.frosting { -webkit-backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; backdrop-filter: blur(max(32px, var(--gbl, 12px) + 20px)) saturate(1.5) !important; }
+.nb.stack .n-nav.nb-drawer:not(.moving):not(.frosting):not(.dragging) { transition: background-color 180ms var(--ease-out); }

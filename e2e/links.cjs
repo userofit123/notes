@@ -52,6 +52,14 @@ const hashAll = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => fs.s
     // a linked note: its menu from the row and from the note
     const row = p.locator(".n-list .n-item", { hasText: phone ? "Soup" : "Stew" }).first();
     await row.waitFor({ timeout: 8000 }).catch(() => {});
+    // (review) a phone: choosing linked notes, the bar's button says Unlink (not Delete)
+    if (phone) {
+      await hold(row); await sleep(600);
+      await p.locator(".ctx button:visible, .ctx [role=menuitem]:visible", { hasText: /^Select$/ }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(600);
+      const barBtn = await p.evaluate(() => [...document.querySelectorAll(".nb-selbar button")].at(-1)?.getAttribute("aria-label") ?? null);
+      check(`${tag}: choosing linked notes, the bar's button says Unlink, not Delete`, barBtn === "Unlink", barBtn);
+      await p.locator(".nb-selbar button").first().dispatchEvent("click").catch(() => {}); await sleep(700);
+    }
     await t(row); await sleep(1500);
     const nmenu = [];
     await t(p.locator('[aria-label="More for this note"]:visible').first()); await sleep(500);
@@ -65,6 +73,22 @@ const hashAll = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => fs.s
     await t(p.locator(".ask-catch button, .ask button", { hasText: /^Unlink note$/ }).first()); await sleep(2000);
     const gone = !(await p.locator(".n-list .n-item", { hasText: phone ? "Soup" : "Stew" }).count());
     check(`${tag}: unlinking a note asks first, says the file stays, and takes it out of Notes`, /stays/.test(askText) && gone, { askText: askText.slice(0, 200), gone });
+    // (review) it stays out: after a reload, on another device (a fresh browser), when the folder is read again
+    {
+      const c2 = await b.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
+      const p2 = await c2.newPage(); p2.on("pageerror", (e) => errs.push(`${tag} (other device): ${e.message}`));
+      const t2 = (l) => (phone ? l.tap() : l.click());
+      await p2.goto(URL + "?e2e"); await p2.waitForSelector(".nb"); await sleep(1500);
+      if (!phone) { await p2.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(400); } else { await p2.locator(".nb-side-btn:visible").first().tap(); await sleep(800); }
+      await t2(p2.locator(".n-nav :is(button, .n-src)", { hasText: `Linked ${k}` }).first()); await sleep(3000);
+      const backOther = await p2.locator(".n-list .n-item", { hasText: phone ? "Soup" : "Stew" }).count();
+      await c2.close();
+      await p.reload(); await p.waitForSelector(".nb"); await sleep(1500);
+      if (!phone) { await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(400); } else { await p.locator(".nb-side-btn:visible").first().tap(); await sleep(800); }
+      await t(p.locator(".n-nav :is(button, .n-src)", { hasText: `Linked ${k}` }).first()); await sleep(3000);
+      const backHere = await p.locator(".n-list .n-item", { hasText: phone ? "Soup" : "Stew" }).count();
+      check(`${tag}: an unlinked note stays out after a reload and on another device`, !backHere && !backOther, { backHere, backOther });
+    }
     // unlink the folder
     if (phone) { await p.locator(".nb-side-btn:visible").first().tap(); await sleep(800); }
     await folderMenu(); await sleep(600);
