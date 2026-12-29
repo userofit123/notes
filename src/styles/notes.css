@@ -1888,3 +1888,29 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 /* (review) while the sidebar slides, its rows don't also glide on their own: the whole pane is moving, and a row's own
    "moved" glide (the list noticing the pane's new place) cost a long frame in mid-slide */
 .nb.desk.sliding > :is(.n-nav, .n-list) :is(*, *::before, *::after) { transition: none !important; }
+/* (R "only the note should do this, not the top bar") a phone going between the list and a note: the top bar stays where
+   it is the whole time and only what it says changes (the two bars cross-fade in place, quickly); the page under it is
+   what slides and fades. The panes themselves don't move, their pages do. */
+.nb.stack > :is(.m-push-fwd-enter-active, .m-push-fwd-leave-active, .m-push-back-enter-active, .m-push-back-leave-active) {
+  animation: none !important; transform: none !important; opacity: 1 !important; transition: none !important; visibility: visible !important; }
+.nb.stack > .m-push-fwd-enter-active:is(.n-read) > :not(.n-rbar),
+.nb.stack > .m-push-fwd-enter-active:is(.n-list) > :not(.nb-pullbody),
+.nb.stack > .m-push-fwd-enter-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-in var(--dur-3) var(--ease-drawer) both; }
+.nb.stack > .m-push-fwd-leave-active:is(.n-read) > :not(.n-rbar),
+.nb.stack > .m-push-fwd-leave-active:is(.n-list) > :not(.nb-pullbody),
+.nb.stack > .m-push-fwd-leave-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-away var(--dur-3) var(--ease-drawer) both; }
+.nb.stack > .m-push-back-enter-active:is(.n-read) > :not(.n-rbar),
+.nb.stack > .m-push-back-enter-active:is(.n-list) > :not(.nb-pullbody),
+.nb.stack > .m-push-back-enter-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-back-in calc(var(--dur-3) * .8) var(--ease-drawer) both; }
+.nb.stack > .m-push-back-leave-active:is(.n-read) > :not(.n-rbar),
+.nb.stack > .m-push-back-leave-active:is(.n-list) > :not(.nb-pullbody),
+.nb.stack > .m-push-back-leave-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-back-out var(--dur-3) var(--ease-drawer) both; }
+@keyframes m-push-back-in { from { transform: translateX(var(--push-away, -25%)); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes m-push-back-out { from { transform: none; opacity: 1; } 55% { opacity: 0; } to { transform: translateX(var(--push-in, 100%)); opacity: 0; } }
+.nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-read) > .n-rbar,
+.nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: m-bar-in calc(var(--dur-2) * .7) var(--ease-out) both; }
+.nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
+.nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: m-bar-out calc(var(--dur-2) * .6) var(--ease-out) both; }
+@keyframes m-bar-in { from { opacity: 0; } }
+@keyframes m-bar-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .nb.stack > * > * { --push-in: 0; --push-away: 0; } }
