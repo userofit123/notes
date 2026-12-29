@@ -1,0 +1,85 @@
+// The Notes app's store (src/stores/notebook.js) without a browser: a stand-in page (localStorage, window, document),
+// IndexedDB in memory (fake-indexeddb), and the real server code (server/notebook.js) answering its requests in place
+// of the network. Each test file runs in a process of its own, so each gets a fresh store.
+import "fake-indexeddb/auto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { registerHooks } from "node:module";
+import { Readable } from "node:stream";
+import { createNotebook } from "../server/notebook.js";
+
+// Vite fills in import.meta.env in the app; here there is none
+registerHooks({ load: (url, ctx, next) => { const r = next(url, ctx); return url.includes("/src/") && r.source ? { ...r, source: String(r.source).replaceAll("import.meta.env", "({})") } : r; } });
+
+// localStorage, which can be made full (every write throws, as a browser's does at its quota)
+export const kept = new Map();
+export const storage = { full: false };
+globalThis.localStorage = {
+  getItem: (k) => kept.get(k) ?? null,
+  setItem: (k, v) => { if (storage.full) throw Object.assign(new Error("The quota has been exceeded."), { name: "QuotaExceededError", code: 22 }); kept.set(k, String(v)); },
+  removeItem: (k) => kept.delete(k),
+};
+await import("vue"); // before the page below is made up: Vue looks for a real one
+globalThis.window = globalThis;
+const listeners = new Map();
+globalThis.addEventListener = (type, fn) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); };
+globalThis.removeEventListener = () => {};
+globalThis.dispatchEvent = (e) => { for (const fn of listeners.get(e.type) ?? []) fn(e); return true; };
+globalThis.CustomEvent ??= class extends Event { constructor(t, o) { super(t); this.detail = o?.detail; } };
+const docListeners = new Map();
+globalThis.document = { visibilityState: "visible", addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); }, removeEventListener() {},
+  documentElement: { classList: { toggle() {}, add() {}, remove() {} }, style: { setProperty() {} }, dataset: {} }, querySelector: () => null };
+// the page going out of sight (a phone's app switcher, a closed tab)
+export function hidePage() { document.visibilityState = "hidden"; for (const fn of docListeners.get("visibilitychange") ?? []) fn(); for (const fn of listeners.get("pagehide") ?? []) fn(); document.visibilityState = "visible"; }
+globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {} });
+globalThis.navigator ??= { userAgent: "node" };
+globalThis.innerWidth ??= 1280; globalThis.innerHeight ??= 800;
+globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
+
+// the server: its data folder, and every request the store made ("GET /api/notebook")
+export const data = fs.mkdtempSync(path.join(os.tmpdir(), "notes-store-"));
+export let server = createNotebook(data);
+export const restartServer = () => (server = createNotebook(data));
+export const asked = [];
+export const net = { down: false };
+globalThis.fetch = async (url, { method = "GET", body } = {}) => {
+  if (net.down) throw new TypeError("Failed to fetch");
+  const u = new URL(url, "http://x/"), buf = body instanceof Blob ? Buffer.from(await body.arrayBuffer()) : Buffer.from(body ?? "");
+  asked.push(`${method} ${u.pathname}`);
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { user: { id: "me" }, headers: { "content-type": "application/json" } });
+  const route = server[`${method} ${u.pathname}`];
+  if (!route) return { ok: false, status: 404, json: async () => ({ error: "not-found" }), headers: new Map() };
+  let out;
+  await route(req, { writeHead() {}, end() {} }, u, (r, status, d) => { out = { status, data: d }; });
+  return { ok: out.status < 400, status: out.status, json: async () => out.data, headers: new Map() };
+};
+export const onServer = async () => (await (await fetch("api/notebook")).json());
+export async function serverNote(id) {
+  const r = await fetch("api/notebook/read", { method: "POST", body: JSON.stringify({ ids: [id] }) });
+  return (await r.json()).notes[0] ?? null;
+}
+
+// the store, from this repository or another copy of the app (root: its folder)
+export async function loadStore(root = path.resolve(import.meta.dirname, "..")) {
+  const src = (p) => new URL(`file://${path.join(root, "src", p)}`).href;
+  const { session } = await import(src("core/server.js"));
+  session.status = "in";
+  const store = await import(src("stores/notebook.js"));
+  const notes = await import(src("stores/notes.js"));
+  return { ...store, toasts: notes.notes.toasts, session };
+}
+
+// everything the store keeps in IndexedDB, by store name
+export async function idbDump() {
+  const out = {};
+  for (const { name } of await indexedDB.databases()) {
+    if (!name.startsWith("notes-notebook:")) continue;
+    const db = await new Promise((ok, no) => { const r = indexedDB.open(name); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+    out[name] = {};
+    for (const s of db.objectStoreNames) out[name][s] = await new Promise((ok) => { const r = db.transaction(s).objectStore(s).getAll(); r.onsuccess = () => ok(r.result); });
+    db.close();
+  }
+  return out;
+}
+export const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));

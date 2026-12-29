@@ -1,5 +1,5 @@
 import { deviceName } from "../core/device.js";
-import { computed, reactive } from "vue";
+import { computed, reactive, toRaw } from "vue";
 import { dev, deviceOnly, withoutDevice, takeOver, tookOver, setDevice } from "../core/deviceSets.js";
 import { canNest, levelOf } from "../lib/folders.js";
 import { api, call, noServer, session, token } from "../core/server.js";
@@ -8,6 +8,7 @@ import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
 import { ACCOUNT, DEVICE_KEYS, cleanAccount, effective, chainOf } from "../lib/settings.js";
 import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck } from "../core/vault.js";
 import { toast } from "./notes.js";
+import { logError } from "../core/errorLog.js";
 
 // The notes (stores/notes.js is the pop-ups). Every change is kept on this device first, then
 // sent to the server a moment later. Without a connection it waits here and goes out by itself when the server is back;
@@ -21,7 +22,7 @@ import { toast } from "./notes.js";
 // All notes' settings as this device uses them: its own (core/deviceSets.js) over encryption and the lock, which
 // come with the notes from the server.
 export const accountNow = computed(() => ({ ...ACCOUNT, ...withoutDevice(notebook.settings), ...dev.account }));
-export const notebook = reactive({ loaded: false, firstPull: false, notes: [], folders: [], state: "saved", away: 0, settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
+export const notebook = reactive({ loaded: false, firstPull: false, notes: [], folders: [], state: "saved", away: 0, syncError: null, settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
 const UNSENT = "notes:notebook-unsent";
 const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock", "link"];
 const plain = (n) => JSON.parse(JSON.stringify(n));
@@ -31,11 +32,14 @@ const differs = (n, sent) => FIELDS.some((k) => !sameVal(n[k], sent[k]));
 // ---- locked notes ----
 // A note's lock: the nearest of its own, its subfolder's and its folder's ("none" when none sets one; the account's own
 // lock is Notes itself, core/vault.js). { value: "none" | "app" | "own", owner (whose password, for "own"), rec }
-export function lockOf(n) {
+export function lockOf(n, folders = notebook.folders) {
   if (n?.set && Object.hasOwn(n.set, "lock")) return { value: n.set.lock, owner: n.id, rec: n.lock ?? null };
-  for (const f of chainOf(n?.folder ?? null, notebook.folders)) if (f.set && Object.hasOwn(f.set, "lock")) return { value: f.set.lock, owner: f.id, rec: f.lock ?? null, folder: f };
+  for (const f of chainOf(n?.folder ?? null, folders)) if (f.set && Object.hasOwn(f.set, "lock")) return { value: f.set.lock, owner: f.id, rec: f.lock ?? null, folder: f };
   return { value: "none" };
 }
+// A note whose words are locked with a password of its own (its folder's or its own): never written readable anywhere
+// on this device, localStorage included (security audit M-2)
+const ownLocked = (n, folders = notebook.folders) => n?.enc === 2 || (lockOf(n, folders).value === "own" && !!lockOf(n, folders).rec);
 // How the server gets a note: 0 as it is, 1 locked with the notes' key (encryption), 2 locked with a password of its own.
 export function encOf(n) {
   const l = lockOf(n);
@@ -62,6 +66,10 @@ export async function unsealAll() {
     if (!got) continue;
     Object.assign(n, got, { sealed: false });
     if (!n.base) n.base = copyOf(n);
+    // (words typed just before the page closed, kept by an older version in localStorage: now that its key is here, they
+    // go back into the note, locked again, and leave localStorage)
+    const last = db && readLast();
+    if (last?.id === n.id && last.at >= (n.at ?? 0)) { Object.assign(n, { title: last.title ?? "", body: last.body ?? "", at: last.at, dirty: true }); changed(n); keep(n).then(() => dropLast(n.id)); continue; }
     keep(n);
   }
 }
@@ -87,9 +95,15 @@ export function ensureNotebook() {
     db = await openNotebookDb();
     let read = true;
     const [notes, folders] = await Promise.all([db.all("notes"), db.all("folders")]).catch(() => { read = false; return [[], []]; });
+    for (const n of notes) { fromDb(n); keptAs.set(n.id, n.thin ? "thin" : "full"); }
     // typed in the last moment before the page closed, when the database had no time left (see leave())
-    const last = JSON.parse(localStorage.getItem(LAST()) ?? "null");
-    if (last) { const i = notes.findIndex((n) => n.id === last.id); if (i < 0) notes.push(last); else if (last.at >= notes[i].at) notes[i] = last; await db.put("notes", last).then(() => localStorage.removeItem(LAST())).catch(() => {}); }
+    // (one with a password of its own isn't put in readable: it waits for its key, unsealAll; only older versions kept those here)
+    const last = readLast();
+    if (last && !ownLocked(last, folders)) {
+      const i = notes.findIndex((n) => n.id === last.id);
+      if (i < 0 || last.at >= notes[i].at) { if (i < 0) notes.push(last); else notes[i] = last; await db.put("notes", last).then(() => dropLast(last.id)).catch(() => {}); }
+      else dropLast(last.id);
+    }
     const kept = JSON.parse(localStorage.getItem(SETTINGS()) ?? "null");
     if (kept) Object.assign(notebook, { settings: cleanAccount(kept.settings), settingsDirty: !!kept.dirty, vault: kept.vault ?? null });
     // the notes' key, if this device keeps it (core/vault.js); Notes starts locked when it's set to
@@ -109,19 +123,42 @@ export function ensureNotebook() {
 
 // ---- keeping on this device ----
 const LAST = () => "notes:notebook-last:" + db.name;
+const readLast = () => { try { return JSON.parse(localStorage.getItem(LAST()) ?? "null"); } catch { return null; } };
+const dropLast = (id) => { try { if (readLast()?.id === id) localStorage.removeItem(LAST()); } catch {} };
+// localStorage can be full (it's small, and Safari's smaller still): a mark that doesn't fit must never stop the note
+// itself from being kept (best-practice audit BP-1). Says whether it was written.
+function mark(key, value) {
+  try { localStorage.setItem(key, value); if (localStorage.getItem(key) !== value) throw Object.assign(new Error(`"${key}" didn't fit`), { name: "QuotaExceededError" }); return true; }
+  catch (e) { logError("localStorage is full", e); return false; }
+}
 const SETTINGS = () => "notes:notebook-settings:" + db.name;
-const keepSettings = () => { try { localStorage.setItem(SETTINGS(), JSON.stringify({ settings: notebook.settings, dirty: notebook.settingsDirty, vault: notebook.vault })); } catch {} };
+const keepSettings = () => mark(SETTINGS(), JSON.stringify({ settings: notebook.settings, dirty: notebook.settingsDirty, vault: notebook.vault }));
 const waiting = new Map(); // note id → timer
 let writes = Promise.resolve();
 // a note's own setting on this device (Keep offline): kept here, never sent (core/deviceSets.js)
 export function setNoteHere(n, key, v) { setDevice("note", n.id, key, v); keep(n); }
+// What this device keeps of a note: its words ("full") or only what the list needs ("thin")
+const keptAs = new Map(); // note id → "full" | "thin", as last written here
+// A note as written to the database: its base (the server's copy it started from) without its words when they are
+// the note's own, which they usually are; read back by fromDb (best-practice audit P-H6: every note was kept twice)
+const thinHere = (n) => !!n.link || !(keptHere(n) || n.thin) || !!n.thin;
+export function toDb(n) {
+  const v = n.link ? { ...plain(n), body: "", thin: true } : keptHere(n) || n.thin ? plain(n) : { ...plain(n), body: "", thin: true };
+  if (v.thin) { v.body = ""; if (v.base) v.base = { ...v.base, body: "" }; }
+  else if (v.base && v.base.body === v.body) v.base = { ...v.base, body: null, sameBody: true };
+  return v;
+}
+export function fromDb(v) {
+  if (v?.base?.sameBody) { v.base = { ...v.base, body: v.body }; delete v.base.sameBody; }
+  return v;
+}
 function keep(n) {
   clearTimeout(waiting.get(n.id));
   waiting.delete(n.id);
   // a note this device doesn't keep: only what the list needs (its name stays, its text goes)
   // (a linked note: its file is the copy; this device keeps only where it is)
-  const v = n.link ? { ...plain(n), body: "", thin: true } : keptHere(n) || n.thin ? plain(n) : { ...plain(n), body: "", thin: true };
-  if (v.thin) { v.body = ""; if (v.base) v.base = { ...v.base, body: "" }; }
+  const v = toDb(n);
+  keptAs.set(n.id, v.thin ? "thin" : "full");
   writes = writes.then(async () => {
     // one with a password of its own is kept locked here too (its words only ever on the page, while it's unlocked)
     if (encOf(n) === 2 && !n.sealed) {
@@ -133,14 +170,30 @@ function keep(n) {
   }).then(() => {
     if (!db.kept) notebook.state = noServer() ? "failed" : notebook.state;
     else if (noServer()) notebook.state = "saved";
-  }).catch(() => { notebook.state = "failed"; });
+  }).catch((e) => { notebook.state = "failed"; logError("A note couldn't be kept on this device", e); });
+  return writes;
+}
+// Many notes kept at once (from the server): one write to the database for all of them. One with a password of its
+// own is locked first, as keep() does.
+function keepAll(list) {
+  const plainOnes = [];
+  for (const n of list) {
+    if (encOf(n) === 2 && !n.sealed) { keep(n); continue; }
+    clearTimeout(waiting.get(n.id)); waiting.delete(n.id);
+    const v = toDb(n);
+    keptAs.set(n.id, v.thin ? "thin" : "full");
+    plainOnes.push(v);
+  }
+  if (!plainOnes.length) return writes;
+  writes = writes.then(() => db.putMany("notes", plainOnes)).catch((e) => { notebook.state = "failed"; logError("Notes from the server couldn't be kept on this device", e); });
   return writes;
 }
 function changed(n) {
   notebook.state = "saving";
-  if (!noServer()) localStorage.setItem(UNSENT, "1");
+  // the note is kept first: nothing after this may stop that (BP-1)
   if (!waiting.has(n.id)) waiting.set(n.id, setTimeout(() => keep(n), 250)); // not started over by each key: at most 250 ms behind
   later(900);
+  if (!noServer()) mark(UNSENT, "1");
 }
 // The page is going away: what isn't in the database yet goes in localStorage too, which is written at once.
 function leave() {
@@ -148,8 +201,9 @@ function leave() {
   for (const id of [...waiting.keys()]) {
     const n = notebook.notes.find((x) => x.id === id);
     if (!n) continue;
-    try { localStorage.setItem(LAST(), JSON.stringify(n)); } catch { /* too long for it: the database write below is usually in time */ }
-    keep(n).then(() => localStorage.removeItem(LAST()));
+    // (never one with a password of its own: its words are only ever kept locked, M-2; the database write is usually in time)
+    if (!ownLocked(n)) mark(LAST(), JSON.stringify(n)); // (too long for it: the database write below is usually in time)
+    keep(n).then(() => dropLast(n.id));
   }
   if (!noServer()) syncNotebook();
 }
@@ -246,13 +300,14 @@ export function saveFolder(name, id = crypto.randomUUID(), more = {}) {
   if (f) Object.assign(f, { name: name ?? f.name, ...more, dirty: true });
   else { notebook.folders.push({ id, name, parent: null, set: {}, ...more, dirty: true }); f = notebook.folders.at(-1); }
   keepFolder(f);
-  if (!noServer()) localStorage.setItem(UNSENT, "1");
+  if (!noServer()) mark(UNSENT, "1");
   later(100);
   if ("set" in more || "parent" in more) rekeep();
   return id;
 }
 // A folder's or the account's "Keep offline" changed: each note is kept here, or let go of, again.
-function rekeep() { for (const n of notebook.notes) if (!n.gone) keep(n); }
+// (only the notes whose kept form changes: a folder renamed on another device rewrote every note here, P-M5)
+function rekeep() { for (const n of notebook.notes) if (!n.gone && keptAs.get(n.id) !== (thinHere(n) ? "thin" : "full")) keep(n); }
 export function saveSettings(patch) {
   for (const k of DEVICE_KEYS) if (k in patch) { setDevice("account", null, k, patch[k]); delete patch[k]; if (k === "offline") rekeep(); }
   if (!Object.keys(patch).length) return;
@@ -284,7 +339,7 @@ export function deleteFolder(id) {
   if (noServer()) {
     const was = localTrash(); was.unshift({ id, name: f.name, parent: up, set: f.set ?? {}, deleted: Date.now(), folders: notebook.folders.filter((c) => c.parent === up && movedUp.folders.includes(c.id)).map((c) => c.id), notes: movedUp.notes });
     localStorage.setItem(TRASH_FOLDERS, JSON.stringify(was.filter((x) => Date.now() - x.deleted <= KEEP_DELETED).slice(0, 200))); notebook.folders = notebook.folders.filter((x) => x !== f); writes = writes.then(() => db.remove("folders", id)).catch(() => {}); return; }
-  localStorage.setItem(UNSENT, "1");
+  mark(UNSENT, "1");
   keepFolder(f);
   later(100);
 }
@@ -514,7 +569,7 @@ export async function syncNotebook() {
     try {
       await push();
       await pull();
-      wait = 0; notebook.away = 0;
+      wait = 0; notebook.away = 0; notebook.syncError = null;
       if (!notebook.notes.some((n) => n.dirty && !n.stuck) && !notebook.folders.some((f) => f.dirty && !f.stuck) && !notebook.settingsDirty) {
         const stuck = [...notebook.notes, ...notebook.folders].some((x) => x.stuck);
         notebook.state = stuck ? "here" : "saved";
@@ -523,8 +578,15 @@ export async function syncNotebook() {
     } catch (e) {
       if (notebook.state !== "failed") notebook.state = notebook.notes.some((n) => n.dirty) || notebook.folders.some((f) => f.dirty) ? "here" : "saved";
       if (e.status === 401) return;
+      // not the server being away (no answer, or it's down) but something else: a mistake here or an answer that
+      // wasn't expected. Said in the device's error log (Settings > About), not passed off as "waiting" (BP-7).
+      const unreachable = e?.name === "AbortError" || e?.name === "TimeoutError" || (e instanceof TypeError && /fetch|network|load/i.test(e.message));
+      const waitingForKey = e?.message === "locked" && e.status === 0;
+      const away = unreachable || waitingForKey || e.status >= 500 || e.status === 429;
+      notebook.syncError = away ? null : e.status ? `The server answered ${e.status}${e.data?.error ? ` (${e.data.error})` : ""}.` : String(e?.message ?? e);
+      if (!away) logError("Sync failed", e);
       // the server can't be reached (no answer, or it's down): since when, for the line that says so
-      if (!e.status || e.status >= 500) notebook.away ||= Date.now();
+      if (unreachable || e.status >= 500) notebook.away ||= Date.now();
       // (tried again soon: it's back within seconds of a restart, and the notes kept here go as soon as it is)
       wait = Math.min((wait || 2500) * 2, 15_000);
       later(wait);
@@ -640,31 +702,42 @@ async function pull() {
   if (!notebook.settingsDirty && settings && JSON.stringify(cleanAccount(settings)) !== JSON.stringify(notebook.settings)) { notebook.settings = cleanAccount(settings); rekeep(); }
   notebook.vault = vault ?? null;
   keepSettings();
+  // (looked up by id, on the plain array, not through Vue's watching: with 1,500 notes a find for each note was a second's
+  // freeze on a phone after every save, best-practice audit P-C1)
   const there = new Map(notes.map((n) => [n.id, n.rev]));
   const ids = new Set(folders.map((f) => f.id));
+  const folderAt = new Map(toRaw(notebook.folders).map((f, i) => [f.id, i]));
   let moved = false;
   for (const f of folders) {
-    const have = notebook.folders.find((x) => x.id === f.id);
+    const have = folderAt.has(f.id) ? notebook.folders[folderAt.get(f.id)] : null;
     const next = { name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null };
     if (have?.dirty || (have && JSON.stringify([have.name, have.parent ?? null, have.set ?? {}, have.lock ?? null, have.link ?? null, have.order ?? null]) === JSON.stringify(Object.values(next)))) continue;
     moved = true;
     if (have) Object.assign(have, next); else notebook.folders.push({ id: f.id, ...next });
-    keepFolder(notebook.folders.find((x) => x.id === f.id));
+    keepFolder(have ?? notebook.folders.at(-1));
   }
   if (moved) rekeep();
-  for (const f of notebook.folders.filter((x) => !x.dirty && !ids.has(x.id))) {
-    notebook.folders = notebook.folders.filter((x) => x.id !== f.id);
-    db.remove("folders", f.id).catch(() => {});
+  const goneFolders = toRaw(notebook.folders).filter((x) => !x.dirty && !ids.has(x.id));
+  if (goneFolders.length) {
+    const gone = new Set(goneFolders.map((f) => f.id));
+    notebook.folders = notebook.folders.filter((x) => !gone.has(x.id));
+    for (const id of gone) db.remove("folders", id).catch(() => {});
   }
-  for (const n of notebook.notes.filter((x) => x.rev && !x.dirty && !there.has(x.id))) {
-    notebook.notes = notebook.notes.filter((x) => x.id !== n.id);
-    db.remove("notes", n.id).catch(() => {});
+  const goneNotes = toRaw(notebook.notes).filter((x) => x.rev && !x.dirty && !there.has(x.id));
+  if (goneNotes.length) {
+    const gone = new Set(goneNotes.map((n) => n.id));
+    notebook.notes = notebook.notes.filter((x) => !gone.has(x.id));
+    for (const id of gone) { keptAs.delete(id); db.remove("notes", id).catch(() => {}); }
   }
   // a note changed here meanwhile is left alone: sending it settles the two. One not kept here is read for this visit.
-  let want = notes.filter((n) => { const have = notebook.notes.find((x) => x.id === n.id); return !have || (!have.dirty && (have.rev !== n.rev || (have.thin && !have.link))); }).map((n) => n.id);
+  let at = new Map(toRaw(notebook.notes).map((n, i) => [n.id, i]));
+  const noteAt = (id) => (at.has(id) ? toRaw(notebook.notes)[at.get(id)] : null);
+  let want = notes.filter((n) => { const have = noteAt(n.id); return !have || (!have.dirty && (have.rev !== n.rev || (have.thin && !have.link))); }).map((n) => n.id);
   while (want.length) {
     const got = (await call("notebook/read", { method: "POST", body: { ids: want.slice(0, 200) } })).notes;
     if (!got.length) break;
+    at = new Map(toRaw(notebook.notes).map((n, i) => [n.id, i])); // (the list may have changed while it was asked)
+    const batch = [];
     for (const { pictures, ...raw } of got) {
       let n = raw;
       // locked on the server: read with its key, or kept shut until the key is given here
@@ -673,12 +746,14 @@ async function pull() {
         n = opened ? { ...raw, ...opened, cipher: raw.enc === 2 ? raw.body : undefined, sealed: false } : { ...raw, title: "", body: "", cipher: raw.body, sealed: true };
       }
       const next = { set: {}, ...n, base: n.sealed ? null : copyOf(n), dirty: false, thin: !!n.link };
-      const have = notebook.notes.find((x) => x.id === n.id);
+      const have = at.has(n.id) ? notebook.notes[at.get(n.id)] : null;
       if (have?.dirty) continue;
       if (have?.link && next.link) { next.body = have.body; next.thin = have.thin; } // its words are its file's, read here
-      if (have) Object.assign(have, next); else notebook.notes.push(next);
-      keep(next);
+      if (have) Object.assign(have, next); else { notebook.notes.push(next); at.set(next.id, notebook.notes.length - 1); }
+      batch.push(next);
     }
+    // (kept on this device all together, in one go: one write for each note took 10 s on a phone the first time, P-H6)
+    await keepAll(batch);
     const done = new Set(got.map((n) => n.id));
     want = want.filter((id) => !done.has(id));
   }

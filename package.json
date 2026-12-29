@@ -31,6 +31,7 @@
     "@tiptap/starter-kit": "^3.35.2",
     "@tiptap/vue-3": "^3.35.2",
     "@vitejs/plugin-vue": "^5.2.0",
+    "fake-indexeddb": "^6.2.9",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
     "pdfjs-dist": "^6.5.438",
