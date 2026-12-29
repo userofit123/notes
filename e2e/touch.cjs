@@ -1470,6 +1470,29 @@ const ctx = async (opts) => {
     await c.close();
   }
 
+  // ---- 0.1.22 (review) a phone: Open notes lists every open note on a list page, the one you just left too, after Back
+  // and after a swipe to close; the count on the button matches the list everywhere (6e0dc74: the note just left was
+  // missing, the button said nothing and the list "No open notes") ----
+  for (const W of [360, 390]) {
+    const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
+    const cdp = await c.newCDPSession(p);
+    const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 500 }] });
+    const items = () => p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))");
+    const look = async () => { const badge = await p.evaluate(() => { const b = [...document.querySelectorAll(".nb .nb-recent")].find((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && e.getBoundingClientRect().top < 120);
+        return b ? (b.querySelector(".nb-recent-n")?.textContent.trim() ?? "0") : null; });
+      await p.locator(".nb-recent:visible").first().tap({ timeout: 2000 }).catch(() => {}); await sleep(800);
+      const rows = await p.locator(".on-notes .on-row").count(); await p.keyboard.press("Escape"); await sleep(700); return { badge, rows }; };
+    const seen = {};
+    await items().nth(0).tap(); await sleep(1200);
+    await p.locator(".n-rbar .nb-backonly").first().tap(); await sleep(1000); seen.afterBack = await look();
+    await items().nth(1).tap(); await sleep(1200); seen.inSecond = await look();
+    await t("touchStart", 6); for (let k = 1; k <= 12; k++) { await sleep(20); await t("touchMove", 6 + (W * 0.7 * k) / 12); } await sleep(40); await t("touchEnd", 0); await sleep(1200);
+    seen.afterSwipe = await look();
+    check(`${W}: Open notes lists the note you just left (after Back and after a swipe), and the button's count matches`,
+      seen.afterBack.badge === "1" && seen.afterBack.rows === 1 && seen.inSecond.badge === "2" && seen.inSecond.rows === 2 && seen.afterSwipe.badge === "2" && seen.afterSwipe.rows === 2, seen);
+    await c.close();
+  }
+
   await b.close();
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");
   for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);

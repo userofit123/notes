@@ -1294,7 +1294,8 @@ function fitBar() {
   const w = root.value?.clientWidth ?? innerWidth;
   barFold.value = !stack.value ? 0 : w >= 412 ? 0 : w >= 372 ? 1 : w >= 300 ? 2 : w >= 270 ? 3 : 4;
 }
-const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x) && (x !== win.nitem || lvl.value === 2)) : tabs.value));
+// (review) a phone: every open note, the one you just left too (going back to the list doesn't close it)
+const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x)) : tabs.value));
 const recentCount = computed(() => openIds.value.length);
 function shutNote(id) {
   if (!stack.value) return closeTab(id);
