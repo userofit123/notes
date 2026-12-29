@@ -14,7 +14,7 @@ watch(() => props.cover, async (id) => { src.value = null; failed.value = false;
   <span class="bkc" :class="['bkc-' + size, { pic: src && !failed }]" aria-hidden="true">
     <img v-if="src && !failed" :src="src" alt="" loading="lazy" decoding="async" draggable="false" @error="failed = true" />
     <Icon v-else name="book" :size="size === 'row' ? 16 : size === 'tile' ? 22 : 30" />
-    <span v-if="kind && size !== 'row'" class="bkc-kind">{{ KINDS[kind]?.badge ?? kind.toUpperCase() }}</span>
+    <span v-if="kind && size !== 'row' && size !== 'tile'" class="bkc-kind">{{ KINDS[kind]?.badge ?? kind.toUpperCase() }}</span>
   </span>
 </template>
 

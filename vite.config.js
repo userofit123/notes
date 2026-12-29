@@ -31,7 +31,9 @@ export default defineConfig(({ mode }) => ({
   define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) },
   // In development, /api goes to the server (npm start)
   server: { proxy: { "/api": "http://localhost:8080" } },
-  ...(mode === "android" ? { build: { outDir: "dist-android" } } : {}),
+  // (books) a module file kept as an asset (PDF.js's worker is .mjs) is named .js, so every server and the Android
+  // app's own file server send it as a script
+  build: { ...(mode === "android" ? { outDir: "dist-android" } : {}), rollupOptions: { output: { assetFileNames: (a) => (/\.mjs$/.test(a.names?.[0] ?? a.name ?? "") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") } } },
   plugins: mode === "android" ? [vue(), libarchive()] : [
     vue(),
     libarchive(),

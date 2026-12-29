@@ -2021,6 +2021,8 @@ function onDrop(e) { if (hasPictures(e.dataTransfer)) { e.preventDefault(); inse
 // It starts with the server's nickname (Settings › Account), which goes to the top; then the folders. With a note open
 // it's where that note lives, and when it was last edited; otherwise the folder (or Pinned) being looked at.
 const folderPath = (id) => chainUp(id).map((x) => ({ id: x, name: folderName(x) }));
+// a book's line in its bar: its kind and size ("EPUB · 240 KB")
+const bookLine = (n) => { const b = bookOf(n?.body); return b?.kind ? `${KINDS[b.kind].badge} · ${sizeText(b.size)}` : ""; };
 const hereEdited = computed(() => (note.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value).replace(/^Just/, "just")}` : ""));
 const here = computed(() => {
   const top = { id: null, name: whereName.value, top: true };
@@ -2942,7 +2944,7 @@ function onKey(e) {
           <!-- a phone: where the note is and when it changed, in its own bar (the title stays clean) -->
           <div v-if="!desk" class="nb-nwhere">
             <span class="nb-nwhere-f"><Icon v-if="lockOf(note).value !== 'none'" name="lock" :size="12" aria-label="Locked" /><Icon v-else-if="note.enc" name="shield" :size="12" aria-label="Encrypted" /><Icon v-if="!note.link && !noServer() && !offlineOf(note).value" name="cloud" :size="12" aria-label="Online only" /><bdi dir="auto">{{ pathName(note.folder) ?? "No folder" }}</bdi></span>
-            <span class="nb-nwhere-s" :class="noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
+            <span class="nb-nwhere-s" :class="noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="note.type === 'book'">{{ bookLine(note) }}</template><template v-else-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
           </div>
           <!-- (R) a computer: the open note's place in the note bar, under the tabs -->
           <!-- where you are: the server's nickname (a click goes to the top), then the folders; with a note open, its own place and when it changed -->
@@ -2958,10 +2960,12 @@ function onKey(e) {
             
           </nav>
           <span v-if="note.link" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
+          <!-- (R) a book isn't written in: its bar says what it is, not when it was saved -->
+          <span v-else-if="desk && note.type === 'book'" class="nb-state nb-bookstate"><span class="nb-state-t">{{ bookLine(note) }}</span></span>
           <span v-else-if="noteStateKey === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else-if="desk && !blankNote(note)" class="nb-state" :class="noteStateKey" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
           <!-- a computer: when the note changed, in its own bar beside its saved state (R: not in the app's top bar) -->
-          <span v-if="desk && hereEdited && !hereNoEdit && noteStateKey === 'saved'" class="nb-edited">{{ hereEdited }}</span>
+          <span v-if="desk && hereEdited && !hereNoEdit && noteStateKey === 'saved' && note.type !== 'book'" class="nb-edited">{{ hereEdited }}</span>
           <template v-if="desk">
             <span v-if="lockOf(note).value !== 'none'" class="nb-chip"><Icon name="lock" :size="12" />Locked</span>
             <span v-else-if="note.enc" class="nb-chip"><Icon name="shield" :size="12" />Encrypted</span>

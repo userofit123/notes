@@ -65,7 +65,7 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => {
-  themeObs.disconnect();
+  themeObs.disconnect(); fitObs?.disconnect();
   removeEventListener("keydown", onKey);
   clearTimeout(hideT);
   try { view?.close(); view?.remove(); book?.destroy?.(); } catch {}
@@ -81,11 +81,16 @@ async function openFoliate(file) {
   view = document.createElement("foliate-view");
   view.className = "bk-view";
   stage.value.append(view);
+  // an Xteink file is an e-reader's own pages, one at a time: never two side by side
+  if (props.kind === "xtc" || props.kind === "xtch") book.rendition = { ...(book.rendition ?? {}), layout: "pre-paginated", spread: "none" };
   await view.open(book);
   fixed.value = !!view.isFixedLayout;
   toc.value = flatToc(book.toc ?? []);
   const { Overlayer } = await import("foliate-js/overlayer.js");
-  view.addEventListener("draw-annotation", (e) => e.detail.draw(Overlayer.highlight, { color: "var(--bk-hit)" }));
+  view.addEventListener("draw-annotation", (e) => e.detail.draw(Overlayer.highlight, { color: "#f5c542" }));
+  // a word found by search: foliate rings it in red; here it gets the soft yellow marker a search in a note has
+  Overlayer.outline = (rects) => Overlayer.highlight(rects, { color: "#f5c542", padding: 1 });
+
   view.addEventListener("relocate", (e) => onRelocate(e.detail));
   view.addEventListener("load", (e) => onDoc(e.detail.doc));
   view.addEventListener("external-link", (e) => { e.preventDefault(); window.open(e.detail.a.href, "_blank", "noopener"); });
@@ -101,6 +106,7 @@ function flatToc(list, depth = 0, out = []) {
 }
 
 // ---- PDF ----
+let fitObs = null;
 async function openPdf(file) {
   const { pdfDocument, pdfLib } = await import("../../lib/bookOpen.js");
   const lib = await pdfLib();
@@ -129,6 +135,16 @@ async function openPdf(file) {
   links.setViewer(viewer);
   viewer.setDocument(doc); links.setDocument(doc);
   pdf = { doc, viewer, bus, find, links, ui, box };
+  // the page fits the pane it's in, also when the pane changes size (a window resized, the sidebar shown or hidden):
+  // a fit made while the pane was still being laid out left a small page in the corner
+  let fitW = 0, fitH = 0;
+  fitObs = new ResizeObserver(([en]) => {
+    const { width, height } = en.contentRect;
+    if (Math.abs(width - fitW) < 2 && Math.abs(height - fitH) < 2) return;
+    fitW = width; fitH = height;
+    if (viewer.pagesCount && /^page-/.test(String(viewer.currentScaleValue))) viewer.currentScaleValue = viewer.currentScaleValue;
+  });
+  fitObs.observe(box);
   bus.on("pagesinit", () => {
     pdfFlow();
     const was = lastPlace();
@@ -292,7 +308,7 @@ const cssFor = () => {
   const [bg, fg, link] = COLORS[tone.value];
   const family = look.font === "serif" ? "'Literata', 'Iowan Old Style', Georgia, 'Noto Serif', serif" : look.font === "sans" ? "'Inter Variable', system-ui, sans-serif" : null;
   return `
-    html { color-scheme: ${tone.value === "dark" ? "dark" : "light"}; background: ${bg} !important; color: ${fg} !important; font-size: ${look.size}% !important; }
+    html { color-scheme: ${tone.value === "dark" ? "dark" : "light"}; background: transparent !important; color: ${fg} !important; font-size: ${look.size}% !important; }
     body { background: transparent !important; color: inherit !important; }
     a:link, a:visited { color: ${link} !important; }
     ${family ? `body, p, li, div, span, blockquote, dd, dt, td, th, h1, h2, h3, h4, h5, h6 { font-family: ${family} !important; }` : ""}
@@ -309,6 +325,10 @@ const MARGIN = { narrow: ["4%", 900, 24], normal: ["7%", 720, 40], wide: ["12%",
 function apply() {
   root.value?.style.setProperty("--bk-bg", COLORS[tone.value][0]);
   root.value?.style.setProperty("--bk-fg", COLORS[tone.value][1]);
+  // the page is see-through and the reader's own ground shows behind it, so a new look fills the whole pane at once
+  // (foliate keeps the book's first ground beside the text, which left a light frame round a sepia or dark page);
+  // the frame takes the page's scheme, or the browser paints a light page white under a dark app
+  root.value?.style.setProperty("color-scheme", tone.value === "dark" ? "dark" : "light");
   if (pdf) { pdfFlow(); return; }
   const r = view?.renderer;
   if (!r) return;
@@ -451,6 +471,9 @@ defineExpose({ openPanel, turn, chromeOn, toggleChrome });
 .bk-stage { position: relative; min-height: 0; grid-row: 1; contain: strict; }
 .bk-stage.gone { visibility: hidden; }
 .bk-view { position: absolute; inset: 0; display: block; }
+/* pages of pictures keep a little room from the pane's edges, as a page on a desk does */
+.bk-fixed .bk-view { inset: 16px; }
+.bk-fixed.bk-phone .bk-view { inset: 8px 0; }
 .bk-fixed .bk-stage { background: color-mix(in srgb, var(--bk-fg) 6%, var(--bk-bg)); }
 .bk-wait, .bk-cant { grid-row: 1; grid-column: 1; z-index: 1; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; color: color-mix(in srgb, var(--bk-fg) 70%, transparent); font-size: var(--fs-body); }
 .bk-cant p { margin: 0; max-width: 34ch; }

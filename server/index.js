@@ -23,7 +23,7 @@ fs.mkdirSync(DATA, { recursive: true });
 // Sign-ins, wrong passwords and account changes go to the server's log (docker compose logs notes).
 const authLog = (e) => (e.level === "warn" ? console.warn : console.log)(`Notes: ${e.what}${e.user ? ` (${e.user})` : ""}${e.ip ? ` from ${e.ip}` : ""}`);
 const auth = createAuth(DATA, { log: authLog });
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
 // Live updates: every open page keeps one of these open. Each one belongs to a person; a change to someone's
@@ -90,7 +90,7 @@ function send(res, code, data) {
 }
 // The app's own files, packed once each (by their name and when they last changed) and kept: they are built once and
 // sent many times (the script: 433 KB as it is, 129 KB packed).
-const PACKS = new Set([".html", ".js", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"]);
+const PACKS = new Set([".html", ".js", ".mjs", ".css", ".svg", ".json", ".webmanifest", ".txt", ".map"]);
 const filePacks = new Map();
 function packedFile(file, how) {
   const st = fs.statSync(file), k = `${how}:${file}:${st.mtimeMs}:${st.size}`;
@@ -142,7 +142,7 @@ const routes = {
 // another one (the desktop app, the Android app). index.html carries the same list.
 // (R) books: the reader shows each part of a book in a frame of its own (blob:), with the book's own fonts (blob:); the
 // comic and PDF readers run WebAssembly ('wasm-unsafe-eval', never eval). A book's own scripts never run (script-src).
-const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; " +
+const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: http: https:; " +
   "font-src 'self' data: blob:; connect-src 'self' http: https:; frame-src blob:; worker-src 'self' blob:; " +
   "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
 

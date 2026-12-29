@@ -7,7 +7,8 @@
 //
 // copyTree(entries, { name, parent }): entries are [{ rel: "Folder/Sub/Note.md", file: () => Promise<File> }] (the
 // path inside the copied folder). Gives { folder, notes, skipped }.
-import { addNote, addPicture, saveFolder, editNote, notebook } from "../stores/notebook.js";
+import { addNote, addPicture, addBook, saveFolder, editNote, notebook } from "../stores/notebook.js";
+import { isBookName } from "../lib/books.js";
 import { MAX_DEPTH, levelOf } from "../lib/folders.js";
 import { list, readFile } from "./linked.js";
 
@@ -48,7 +49,9 @@ export async function copyTree(entries, { name, parent = null, onProgress = null
   };
   // first the notes, each where its file was
   const made = [], byName = new Map(), skipped = [];
-  const docs = entries.filter((e) => !PICTURES.test(e.rel) && canOpen(base(e.rel)));
+  const docs = entries.filter((e) => !PICTURES.test(e.rel) && !isBookName(base(e.rel)) && canOpen(base(e.rel)));
+  // (R) books in the folder come along too, each in its own place
+  const books = entries.filter((e) => isBookName(base(e.rel)));
   for (const [i, e] of docs.entries()) {
     onProgress?.(i, docs.length);
     try {
@@ -84,6 +87,12 @@ export async function copyTree(entries, { name, parent = null, onProgress = null
       return id ? `[${text}](#note=${id})` : text;
     });
     if (body !== n.body) editNote(m.id, { body }, { touch: false });
+  }
+  for (const e of books) {
+    try {
+      const got = await addBook(await e.file(), { folder: folderFor(e.rel.split("/").slice(0, -1).join("/")) });
+      if (got?.error) skipped.push(`${base(e.rel)} (${got.error})`); else made.push({ id: got.id, rel: e.rel, type: "book" });
+    } catch (err) { skipped.push(`${base(e.rel)} (${err?.message ?? "couldn't be read"})`); }
   }
   onProgress?.(docs.length, docs.length);
   return { folder: top, notes: made.length, skipped };
