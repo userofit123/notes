@@ -44,7 +44,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       await ph.goto(URL); await ph.waitForSelector(".nb"); await ph.waitForFunction(() => document.querySelectorAll(".n-list .n-item").length > 2, null, { timeout: 10000 }); await sleep(800);
       const phoneBanner = async () => { const t = await ph.locator(".nb-sealed").textContent().catch(() => ""); return Number(/(\d+) notes are/.exec(t)?.[1] ?? (/A note is/.test(t) ? 1 : 0)); };
       const before = await phoneBanner();
-      await ph.locator("button[aria-label='Search notes']").tap(); await sleep(400); await ph.locator(".n-search input").fill("note"); await sleep(600);
+      await ph.locator("button[aria-label^='Search notes']").tap(); await sleep(400); await ph.locator(".n-search input").fill("note"); await sleep(600);
       const during = await phoneBanner();
       check("while searching, the banner still counts the encrypted notes the search can't look into", before > 0 && during === before, { before, during });
       await ph.context().close(); }

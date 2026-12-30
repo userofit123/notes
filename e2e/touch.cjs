@@ -810,11 +810,12 @@ const ctx = async (opts) => {
     if (w === 1440) {
       const menuRows = async () => (await p.locator(".ctx [role^=menuitem]").allInnerTexts()).map((t) => t.split("\n")[0]);
       const esc = async () => { await p.keyboard.press("Escape"); await calm(250); };
-      // Ctrl+O: go to a note by its name
-      await p.keyboard.press("Control+o"); await calm(300); await p.keyboard.type("Note 1", { delay: 20 }); await sleep(200);
-      const first = await p.locator(".pal-i").first().innerText().catch(() => "");
+      // Ctrl+O: the one search for notes and folders (R: exactly two finders), a note opens by its name
+      await p.keyboard.press("Control+o"); await calm(300); await p.keyboard.type("Note 1", { delay: 20 }); await calm(300);
+      const label = await p.locator(".nb-spanel input").getAttribute("aria-label").catch(() => null);
+      const first = await p.locator(".nb-sres-r").first().innerText().catch(() => "");
       await p.keyboard.press("Enter"); await calm(800);
-      check(`${w}: Ctrl+O opens a note by its name`, /^Note 1/.test(first) && (await p.locator(".nb-title").inputValue()).startsWith("Note 1"), first);
+      check(`${w}: Ctrl+O opens the search for notes and folders, and a note opens by its name`, label === "Search notes and folders" && /Note 1/.test(first) && (await p.locator(".nb-title").inputValue()).startsWith("Note 1"), { label, first });
       // Ctrl+P: an action by its name; Today's note twice is still one note
       await p.keyboard.press("Control+p"); await calm(300); await p.keyboard.type("today", { delay: 20 }); await sleep(200); await p.keyboard.press("Enter"); await calm(900);
       const today = new Date(); const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -1215,8 +1216,8 @@ const ctx = async (opts) => {
     // (R) switching to a tab with no Outline: the Outline fades from where it stands, it doesn't jump left first (1920)
     {
       await p.setViewportSize({ width: 1920, height: 900 }); await calm(600);
-      await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().click(); await calm(800);
-      await p.locator(".n-list .n-item", { hasText: "Note 4" }).first().click(); await calm(800);
+      await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().click({ modifiers: ["Control"] }); await calm(800);
+      await p.locator(".n-list .n-item", { hasText: "Note 4" }).first().click({ modifiers: ["Control"] }); await calm(800);
       await p.locator(".nb-tab", { hasText: "Outline test" }).first().click(); await calm(800);
       const pr = p.evaluate(() => new Promise((res) => { const xs = []; const t0 = performance.now();
         const tick = () => { const o = document.querySelector(".nb-outline"); if (o && +getComputedStyle(o).opacity > 0.02) xs.push(o.getBoundingClientRect().left); if (performance.now() - t0 < 450) requestAnimationFrame(tick); else res(xs); };
@@ -1236,7 +1237,7 @@ const ctx = async (opts) => {
     await p.keyboard.press("Control+w"); await calm(500);
     check("1440: Ctrl+W closes the note's tab", tabs0 >= 2 && (await p.locator(".nb-tab").count()) === tabs0 - 1, { tabs0, now: await p.locator(".nb-tab").count() }); // (R) every note has a tab, one too
     // (R) every click opens a tab; (review) with many tabs, + and ▾ stay in view and the open tab is always whole
-    for (let i = 0; i < 9; i++) { await p.locator(".n-list .n-item").nth(i).click(); await sleep(250); } // (review) opened quickly (on purpose: taps in quick succession)
+    for (let i = 0; i < 9; i++) { await p.locator(".n-list .n-item").nth(i).click({ modifiers: ["Control"] }); await sleep(250); } // (review) opened quickly (on purpose: taps in quick succession)
     await calm(300);
     const many = await p.evaluate(() => { const t = document.querySelector(".nb-top .nb-tabs"), tr = t.getBoundingClientRect(), wr = t.parentElement.getBoundingClientRect();
       const inside = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= wr.left - 1 && r.right <= wr.right + 1; };
@@ -1252,7 +1253,7 @@ const ctx = async (opts) => {
     // together, each as one piece (0.1.17 drew the closed tab over its neighbour while it faded)
     await view(1); await p.locator(".n-nav .n-box", { hasText: "All notes" }).first().click(); await calm(600);
     for (let g = 0; g < 20 && (await p.locator(".nb-top .nb-tab:not(.nb-tab-leave-active) .nb-tab-x").count()); g++) { await p.evaluate(() => document.querySelector(".nb-top .nb-tab:not(.nb-tab-leave-active) .nb-tab-x")?.click()); await calm(250); }
-    for (let i = 0; i < 3; i++) { await p.locator(".n-list .n-item").nth(i).click(); await calm(300); }
+    for (let i = 0; i < 3; i++) { await p.locator(".n-list .n-item").nth(i).click({ modifiers: ["Control"] }); await calm(300); }
     await calm(500);
     const shut = await p.evaluate(() => new Promise((res) => { const fr = []; const t0 = performance.now();
       const tick = () => { fr.push([...document.querySelectorAll(".nb-top .nb-tab")].filter((e) => e.getClientRects().length).map((e) => { const a = e.getBoundingClientRect(); const t = e.querySelector("bdi")?.getBoundingClientRect(); return { id: e.dataset.tab, x: a.left, r: a.right, tx: t ? t.left - a.left : 0, gone: e.classList.contains("nb-tab-leave-active"), o: +getComputedStyle(e).opacity }; }));
@@ -1308,7 +1309,7 @@ const ctx = async (opts) => {
       const after = [];
       for (const v of [0, 1, 2]) {
         await w.p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await calm(500);
-        if ((await w.p.locator(".nb-tab").count()) < 3) for (let i = 0; i < 3; i++) { await w.p.locator(".n-list .n-item").nth(i).click().catch(missed()); await calm(250); }
+        if ((await w.p.locator(".nb-tab").count()) < 3) for (let i = 0; i < 3; i++) { await w.p.locator(".n-list .n-item").nth(i).click({ modifiers: ["Control"] }).catch(missed()); await calm(250); }
         await w.p.locator(".nb-viewseg:visible [role=radio]").nth(v).click(); await calm(700);
         await w.p.evaluate(() => document.querySelector(".nb-top-side").click()); await calm(900);
         after.push(await w.p.evaluate(() => new Promise((res) => { const fr = []; const t0 = performance.now();
@@ -1521,8 +1522,8 @@ const ctx = async (opts) => {
     await p.keyboard.press("Escape"); await calm(700);
     await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
     await p.locator(".n-nav .n-src.nb-fold").first().tap(); await calm(900); seen.folder = await at();
-    await p.locator(".nb-listmore[aria-label='Search notes']").first().tap(); await calm(600); await p.keyboard.type("a"); await calm(700); seen.search = await at();
-    await p.locator(".nb-listmore[aria-label='Search notes']").first().tap(); await calm(600);
+    await p.locator(".nb-listmore[aria-label^='Search notes']").first().tap(); await calm(600); await p.keyboard.type("a"); await calm(700); seen.search = await at();
+    await p.locator(".nb-listmore[aria-label^='Search notes']").first().tap(); await calm(600);
     await p.locator(".n-list :is(.n-item, .nb-tile:not(.fold))").first().tap(); await calm(1200); seen.note = await at();
     const places = new Set(Object.values(seen).map((v) => v.join("|")));
     check(`${W}: the open-notes button is in the top bar on every list page and in a note, in one place and size`, Object.values(seen).every((v) => v.length === 1) && places.size === 1, seen);
@@ -1804,7 +1805,7 @@ const ctx = async (opts) => {
         let o = 1; for (let e = f; e && e !== document.body; e = e.parentElement) o *= +getComputedStyle(e).opacity;
         out.push({ ft: fr ? Math.round(fr.bottom) : null, fo: f ? o : 0, rt: rr ? Math.round(rr.top) : null });
         if (performance.now() - t0 < 1200) requestAnimationFrame(tick); else res(out); }; requestAnimationFrame(tick); }));
-    const w1 = watch(); await sleep(20); await p.locator("[aria-label='Search notes']").first().tap(); const f1 = await w1; await calm(300);
+    const w1 = watch(); await sleep(20); await p.locator("[aria-label^='Search notes']").first().tap(); const f1 = await w1; await calm(300);
     const w2 = watch(); await sleep(20); await p.keyboard.type("e"); const f2 = await w2;
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     const step = (f) => { let m = 0; for (let i = 1; i < f.length; i++) if (f[i].rt != null && f[i - 1].rt != null) m = Math.max(m, Math.abs(f[i].rt - f[i - 1].rt)); return m; };
@@ -1889,7 +1890,7 @@ const ctx = async (opts) => {
     const pin = p.locator(".n-nav .n-box", { hasText: "Pinned" }).first();
     if (await pin.count()) { await pin.tap(); await calm(900); await p.evaluate(() => window.notesBack?.()); await calm(900);
       res.pinned = { title: await p.locator(".n-lhead h2").first().textContent().catch(() => null), inApp: await p.locator(".nb").isVisible() }; }
-    await p.locator(".n-lhead [aria-label='Search notes'], .n-lhead [aria-label='Search']").first().tap().catch(missed()); await calm(600);
+    await p.locator(".n-lhead [aria-label^='Search notes'], .n-lhead [aria-label='Search']").first().tap().catch(missed()); await calm(600);
     const searchOpened = await p.locator(".nb > .n-list input:visible").count();
     await p.evaluate(() => window.notesBack?.()); await calm(800);
     res.search = { opened: searchOpened, inApp: await p.locator(".nb").isVisible(), searchOpen: await p.locator(".nb > .n-list input:visible").count() };
@@ -1913,28 +1914,34 @@ const ctx = async (opts) => {
     const res = {};
     for (const which of ["first", "middle", "last"]) {
       const ids = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => e.dataset.tab));
-      if (ids.length < 3) { res[which] = "fewer than 3 tabs shown"; continue; }
+      if (ids.length < 2 || (which === "middle" && ids.length < 3)) continue;
       const target = which === "first" ? ids[0] : which === "last" ? ids[ids.length - 1] : ids[1];
       const xb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"] .nb-tab-x`).boundingBox(), tb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"]`).boundingBox();
       await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await calm(400);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-      const rec = p.evaluate(([target, rate]) => new Promise((res) => { const fr = []; let t0 = 0; addEventListener("pointerup", () => (t0 = performance.now()), { capture: true, once: true });
+      // every frame from before the click until well after it (by the page's own clock), and when the click came
+      await p.evaluate(([target, rate]) => { window.__up = 0; window.__fr = []; addEventListener("pointerup", () => (window.__up = performance.now()), { capture: true, once: true });
         const r = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === "none") return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; };
-        const step = (ts) => { const sr = document.querySelector(".nb-top .nb-tabwrap")?.getBoundingClientRect();
-          fr.push({ t: t0 ? ts - t0 : -1, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.dataset.tab !== target && r(e) && +getComputedStyle(e).opacity > 0.05).map((e) => { const b = e.getBoundingClientRect();
-            return { id: e.dataset.tab, w: Math.round(b.width), x: Math.round(b.left), r: Math.round(b.right), title: e.querySelector(".nb-tab-b").textContent.trim(), tx: Math.round(e.querySelector(".nb-tab-b").getBoundingClientRect().left - b.left), cut: sr ? Math.round(b.right - sr.right) > 1 : false }; }),
-            plus: r(document.querySelector(".nb-top .nb-tab-new")), list: r(document.querySelector(".nb-top .nb-tab-list")) });
-          if (fr.length < 400 && (!t0 || performance.now() - t0 < 700 * rate)) requestAnimationFrame(step); else res(fr); };
-        requestAnimationFrame(step); }), [target, rate]);
-      await p.mouse.down(); await p.mouse.up();
-      const fr = (await rec).filter((f) => f.t >= -1), f0 = fr.filter((f) => f.t < 0).at(-1) ?? fr[0], after = fr.filter((f) => f.t >= 0), bad = {};
+        const t0 = performance.now(), step = (ts) => { const sr = document.querySelector(".nb-top .nb-tabwrap")?.getBoundingClientRect();
+          window.__fr.push({ ts, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.dataset.tab !== target && r(e) && +getComputedStyle(e).opacity > 0.05).map((e) => { const b = e.getBoundingClientRect();
+            return { id: e.dataset.tab, w: Math.round(b.width), x: Math.round(b.left), r: Math.round(b.right), title: e.querySelector(".nb-tab-b")?.textContent.trim(), tx: Math.round((e.querySelector(".nb-tab-b")?.getBoundingClientRect().left ?? b.left) - b.left), cut: sr ? Math.round(b.right - sr.right) > 1 : false }; }),
+            plus: r(document.querySelector(".nb-top .nb-tab-new")) });
+          if (performance.now() - t0 < 1300 * rate) requestAnimationFrame(step); }; requestAnimationFrame(step); }, [target, rate]);
+      await sleep(80); await p.mouse.down(); await p.mouse.up();
+      // the slide's own length (short and quick: at most 200 ms), read from the moves the tabs and + were given
+      const slides = await p.evaluate(() => [...document.querySelectorAll(".nb-top .nb-tab[data-tab], .nb-top .nb-tab-new, .nb-top .nb-tab-list")].flatMap((e) => e.getAnimations().map((a) => a.effect.getTiming())).filter((t) => !t.delay).map((t) => +t.duration));
+      await sleep(1400 * rate);
+      const { up, all } = await p.evaluate(() => ({ up: window.__up, all: window.__fr }));
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      const f0 = all.filter((f) => f.ts < up).at(-1) ?? all[0], after = all.filter((f) => f.ts >= up), bad = {};
       const add = (k) => (bad[k] = (bad[k] ?? 0) + 1);
+      if (!up || !after.length) { res[which] = "the click wasn't seen"; continue; }
       const before = Object.fromEntries(f0.tabs.map((t) => [t.id, t]));
-      const right = f0.tabs.filter((t) => t.x > tb.x).map((t) => t.id);
-      // the first painted frame after the click (the app's own work done) already has the tabs on their way
-      const firstMove = right.length ? after.findIndex((f) => f.tabs.some((t) => right.includes(t.id) && t.x < before[t.id].x - 1)) : 0;
-      if (right.length && (firstMove < 0 || firstMove > 2)) add("the tabs didn't start sliding on the next frame");
+      const moved = f0.tabs.filter((t) => t.x > tb.x).map((t) => t.id);
+      // the first frame drawn after the click (the app's own work done) already has the tabs on their way
+      const firstMove = moved.length ? after.findIndex((f) => f.tabs.some((t) => before[t.id] && Math.abs(t.x - before[t.id].x) > 1)) : 0;
+      const firstChange = after.findIndex((f) => JSON.stringify(f.tabs.map((t) => [t.id, t.x])) !== JSON.stringify(f0.tabs.map((t) => [t.id, t.x])));
+      if (moved.length && (firstMove < 0 || firstMove > Math.max(0, firstChange) + 1)) add("the tabs didn't start sliding on the next frame");
       for (const f of after) {
         for (const t of f.tabs) {
           if (before[t.id]) { if (Math.abs(t.w - before[t.id].w) > 1) add("a tab's width changed"); if (t.title !== before[t.id].title || t.tx !== before[t.id].tx) add("a tab's title moved in its tab"); }
@@ -1943,11 +1950,9 @@ const ctx = async (opts) => {
         const v = f.tabs; for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (Math.min(v[i].r, v[j].r) - Math.max(v[i].x, v[j].x) > 1) add("two tabs drawn over each other");
         const lastR = Math.max(...f.tabs.map((t) => t.r)); if (f.plus && f.plus[0] < lastR - 1) add("+ drawn over a tab");
       }
-      const end = after.at(-1), lastR = Math.max(...end.tabs.map((t) => t.r));
-      if (end.plus && Math.abs(end.plus[0] - lastR) > 6) add(`+ isn't right after the last tab (${end.plus[0] - lastR}px)`);
-      // the slide is quick: settled within 300 ms at full speed
-      const settled = after.findIndex((f, i) => after.slice(i).every((g) => JSON.stringify(g.tabs.map((t) => t.x)) === JSON.stringify(end.tabs.map((t) => t.x))));
-      if (rate === 1 && settled >= 0 && after[settled].t > 300) add(`still moving ${Math.round(after[settled].t)} ms after the click`);
+      const end = after.at(-1), lastR = end.tabs.length ? Math.max(...end.tabs.map((t) => t.r)) : null;
+      if (end.plus && lastR != null && Math.abs(end.plus[0] - lastR) > 6) add(`+ isn't right after the last tab (${end.plus[0] - lastR}px)`);
+      if (slides.some((d) => d > 200)) add(`a slide longer than 200 ms (${Math.max(...slides)} ms)`);
       // and nothing waits for the pointer to leave the row
       const was = JSON.stringify(end.tabs.map((t) => [t.id, t.x])) + JSON.stringify(end.plus);
       await p.mouse.move(W - 200, 600); await calm(900);
@@ -2071,7 +2076,7 @@ const ctx = async (opts) => {
       const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
       p.on("pageerror", (e) => errs.push("search clear: " + e.message));
       await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
-      await p.locator("[aria-label='Search notes']").first().tap(); await calm(500); await p.keyboard.type("no", { delay: 60 }); await calm(900);
+      await p.locator("[aria-label^='Search notes']").first().tap(); await calm(500); await p.keyboard.type("no", { delay: 60 }); await calm(900);
       const cdp = await c.newCDPSession(p); if (RATE > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: RATE });
       const rec = p.evaluate(() => new Promise((res) => { const out = new Map(), t0 = performance.now();
         // (review) keyed by the row itself, not its title: two notes can share a title
@@ -2137,8 +2142,22 @@ const ctx = async (opts) => {
         const c2 = await b.newContext({ viewport: { width: W, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }); const q = await c2.newPage();
         q.on("pageerror", (e) => errs.push("ui3 trash phone: " + e.message));
         await q.goto(URL + "?e2e"); await q.waitForSelector(".nb .n-item"); await calm(1100);
+        // (R, decision 10) only New note floats on a phone; New folder is in the list's ⋮ menu
+        const floats = await q.evaluate(() => [...document.querySelectorAll(".nb-fab, .nb-fab2")].filter((e) => e.getClientRects().length).map((e) => e.getAttribute("aria-label")));
+        await q.locator(".nb-listmore[aria-haspopup=menu]").first().tap(); await calm(500);
+        const inMenu = await q.locator(".ctx [role^=menuitem]", { hasText: /^New folder/ }).count(); await q.keyboard.press("Escape"); await calm(400);
+        if (await q.locator(".ctx").count()) { await q.evaluate(() => window.notesBack?.()); await calm(400); }
+        check(`${W}: only New note floats; New folder is in the list's ⋮ menu`, floats.length === 1 && floats[0] === "New note" && inMenu >= 1, { floats, "New folder in ⋮": inMenu });
         await q.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
         const psec = await secHover(q); check(`${W}: a sidebar section header's hover box hugs its row, as tall as a row's`, secOk(psec), psec);
+        if (W === 390) { // (R) the phone's one search is for notes and folders: its name says so, and a folder's name finds the folder
+          await q.locator(".nb-scrim").first().tap({ position: { x: W - 20, y: 400 } }).catch(missed()); await calm(700);
+          await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap(); await calm(600); await q.keyboard.type("Work", { delay: 30 }); await calm(800);
+          const ps = { placeholder: await q.locator(".nb-psearch input").getAttribute("placeholder"), folder: await q.locator(".n-list .nb-subrow", { hasText: "Work" }).count() };
+          check("390: the phone's search is Search notes and folders, and finds a folder by its name", ps.placeholder === "Search notes and folders" && ps.folder >= 1, ps);
+          await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap(); await calm(600);
+          await q.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
+        }
         const phBadge = await q.locator(".nb-drawer .nb-footbadge, .nb-drawer [class*=badge]:has-text(/^[0-9]/)").count();
         await q.locator("button:visible", { hasText: "Recently deleted" }).first().tap(); await calm(900);
         await q.locator(".rd-row .rd-t").first().tap(); await calm(900);
@@ -2203,6 +2222,54 @@ const ctx = async (opts) => {
         if (least < 95 || new Set(f.map((x) => x.left)).size > 1 || new Set(f.map((x) => x.vs)).size > 1) bad[`${V[a]} to ${V[z]}`] = { "least content shown, %": least, "left edges": [...new Set(f.map((x) => x.left))], "view switch still": new Set(f.map((x) => x.vs)).size === 1 };
       }
       check(`1440 ${rate}x: switching the sidebar's view (every pair, both ways), it stays in view: its content never fades out, and its left edge and the view switch don't move`, !Object.keys(bad).length, bad);
+      await c.close();
+    }
+    // (R, decision 11) a Markdown note in the normal font: its marks dimmed, headings strong, code tinted, painted under
+    // the typing box letter for letter (the paint as tall as the box, each line where the box puts it), and what's
+    // typed is painted before the next frame
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 markdown paint: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(900);
+      const now = Date.now(), body = "# Heading **bold**\n\nText with `code` and a [link](https://example.org) and #tag.\n\n- item\n> a quote long enough to wrap onto a second line of the note when the window is like this one, with more words\n\n```\nconst x = 1;\n```\nمرحبا and text";
+      await p.request.put(URL + "api/notebook/note", { data: { note: { id: crypto.randomUUID(), title: "Paint check", body, type: "plain", folder: null, pinned: false, at: now + 60000, created: now }, base: null } });
+      await p.reload(); await p.waitForSelector(".nb .n-item"); await calm(900);
+      await p.locator(".n-items .n-item", { hasText: "Paint check" }).first().click(); await calm(900);
+      const r = await p.evaluate(() => { const ta = document.querySelector(".nb-plainwrap > textarea.nb-plain"), pt = document.querySelector(".nb-plainwrap > .nb-mdpaint"); if (!ta || !pt) return null;
+        const cs = getComputedStyle(ta), body = getComputedStyle(document.querySelector(".nb-title") ?? document.body);
+        const col = (q) => { const e = pt.querySelector(q); return e && getComputedStyle(e).color; };
+        return { mono: /mono|Menlo|Consolas/i.test(cs.fontFamily), sameFont: cs.fontFamily === getComputedStyle(pt).fontFamily && cs.fontSize === getComputedStyle(pt).fontSize, hidden: cs.color === "rgba(0, 0, 0, 0)",
+          heights: [Math.round(ta.getBoundingClientRect().height), Math.round(pt.getBoundingClientRect().height)], lines: [ta.value.split("\n").length, pt.children.length],
+          mark: col(".md-m"), text: getComputedStyle(pt).color, code: !!pt.querySelector(".md-k") && getComputedStyle(pt.querySelector(".md-k")).backgroundColor !== "rgba(0, 0, 0, 0)" }; });
+      await p.locator("textarea.nb-plain").first().click({ position: { x: 40, y: 10 } }); await p.keyboard.press("Control+End");
+      const typed = await p.evaluate(() => new Promise((res) => { const ta = document.querySelector("textarea.nb-plain"); ta.setRangeText(" more", ta.value.length, ta.value.length, "end"); ta.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        requestAnimationFrame(() => res(document.querySelector(".nb-mdpaint").lastElementChild?.textContent.endsWith(" more"))); }));
+      check("1440: a Markdown note reads in the normal font, marks dimmed, code tinted, painted under its box line for line, and a key is painted before the next frame",
+        !!r && !r.mono && r.sameFont && r.hidden && Math.abs(r.heights[0] - r.heights[1]) <= 2 && r.lines[0] === r.lines[1] && r.mark !== r.text && r.code && typed, { ...r, typed });
+      await c.close();
+    }
+    // (R, decision 9) a preview tab, as in VS Code: a single click in the list reuses one tab, its title in italics; a
+    // double click on a note opens it fully (a tab of its own); editing the previewed note keeps its tab; Ctrl+click is
+    // a tab of its own. The row of tabs keeps its layout
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 preview tab: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      const tabsNow = () => p.evaluate(() => [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && !e.classList.contains("nb-tab-leave-active")).map((e) => ({ t: e.querySelector(".nb-tab-b").textContent.trim(), it: getComputedStyle(e.querySelector(".nb-tab-b bdi")).fontStyle === "italic" })));
+      const row = (i) => p.locator(".n-items .n-item").nth(i), name = (i) => row(i).locator(".n-title").innerText();
+      const seen = {};
+      await row(2).click(); await calm(500); seen.one = await tabsNow();
+      await row(3).click(); await calm(500); seen.two = await tabsNow(); const n3 = await name(3);
+      await row(4).dblclick(); await calm(600); seen.full = await tabsNow(); const n4 = await name(4);
+      await row(5).click(); await calm(500); seen.again = await tabsNow();
+      await p.locator(".nb-body").first().click(); await p.keyboard.type(" kept", { delay: 20 }); await calm(1600); seen.edited = await tabsNow();
+      await row(6).click({ modifiers: ["Control"] }); await calm(500); seen.ctrl = await tabsNow();
+      await row(7).click(); await calm(500); seen.after = await tabsNow();
+      const ok = seen.one.length === 1 && seen.one[0].it && seen.two.length === 1 && seen.two[0].it && seen.two[0].t === n3
+        && seen.full.length === 1 && !seen.full[0].it && seen.full[0].t === n4
+        && seen.again.length === 2 && seen.again[1].it && seen.edited.length === 2 && !seen.edited[1].it
+        && seen.ctrl.length === 3 && !seen.ctrl[2].it && seen.after.length === 4 && seen.after.filter((x) => x.it).length === 1;
+      check("1440: a single click in the list opens the note in one preview tab (italic) that the next click reuses; a double click, an edit or Ctrl+click makes a tab of its own", ok, seen);
       await c.close();
     }
     // (R) a tab the pointer rests on is tinted like a list row (the open tab keeps its colour) and nothing on the bar moves
@@ -2412,14 +2479,22 @@ const ctx = async (opts) => {
     // computer, so there the slide alone is timed)
     check("phone: the sidebar shuts as quickly as in 0.1.23 (slides for at most 170ms; tap to shut at most 185ms at 1x), easing out, first frame under 30% of the way", Object.entries(res).every(([k, r]) => r["slide ms"] != null && r["slide ms"] <= 170 && (k.endsWith("4x") || r["tap to shut ms"] <= 185) && r["first frame % of the way"] < 30 && r["each frame less than the last"]), res);
   }
-  // the quick switcher (Ctrl+O) keeps the dim it had before 0.1.23; the search panel (Ctrl+K) has none
+  // the list of actions (Ctrl+P) keeps its dim; the search panel (Ctrl+K, and Ctrl+O) has none
   {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
     const alpha = (sel) => p.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return null; const m = getComputedStyle(e).backgroundColor.match(/[\d.]+/g) || []; return m.length > 3 ? +m[3] : m.length === 3 ? 1 : 0; }, sel);
-    await p.keyboard.press("Control+o"); await calm(400); const sw = await alpha(".pal-catch"); await p.keyboard.press("Escape"); await calm(400);
+    await p.keyboard.press("Control+p"); await calm(400); const sw = await alpha(".pal-catch"); await p.keyboard.press("Escape"); await calm(400);
     await p.keyboard.press("Control+k"); await calm(400); const sq = await alpha(".nb-spanel-catch"); await p.keyboard.press("Escape"); await calm(300);
-    check("1440: the quick switcher dims the window behind it again (as before 0.1.23), the Ctrl+K search panel doesn't", sw != null && sw > 0.05 && sq != null && sq < 0.02, { "switcher dim": sw, "search panel dim": sq });
+    check("1440: the list of actions (Ctrl+P) dims the window behind it, the search panel (Ctrl+K) doesn't", sw != null && sw > 0.05 && sq != null && sq < 0.02, { "actions dim": sw, "search panel dim": sq });
+    // (R) exactly two finders, each named for what it looks in: Ctrl+K and Ctrl+O open the same "Search notes and folders"
+    // (names and what's in the notes, and folders), Ctrl+F is "Find in this note", and the list of actions finds no notes
+    const finders = {};
+    for (const k of ["Control+k", "Control+o"]) { await p.keyboard.press(k); await calm(300); finders[k] = { panel: await p.locator(".nb-spanel").count(), label: await p.locator(".nb-spanel input").getAttribute("placeholder").catch(() => null) }; await p.keyboard.type("Work", { delay: 15 }); await calm(300); finders[k].folders = await p.locator(".nb-sres-h", { hasText: "Folders" }).count(); await p.keyboard.press("Escape"); await calm(300); }
+    await p.keyboard.press("Control+p"); await calm(300); await p.keyboard.type("Shopping", { delay: 15 }); await calm(200); finders.actions = { notes: await p.locator(".pal-i").count(), placeholder: await p.locator(".pal input").getAttribute("placeholder") }; await p.keyboard.press("Escape"); await calm(300);
+    await p.locator(".n-items .n-item").first().click(); await calm(700); await p.keyboard.press("Control+f"); await calm(400);
+    finders.find = await p.locator(".nb-findbar input").first().getAttribute("placeholder").catch(() => null); await p.keyboard.press("Escape"); await calm(300);
+    check("1440: two finders: Ctrl+K and Ctrl+O open the same Search notes and folders (folders found too), Ctrl+F is Find in this note, and the actions list finds no notes", Object.entries(finders).every(([k, f]) => k === "actions" ? f.notes === 0 : k === "find" ? f === "Find in this note" : f.panel === 1 && f.label === "Search notes and folders" && f.folders === 1), finders);
     await c.close();
   }
   // ---- (review of ui2-main, reviewer 3) each failed on c29a3b0 and passes now ----

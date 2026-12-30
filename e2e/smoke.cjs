@@ -152,7 +152,7 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   check("nothing runs off the phone's screen", wide);
   await shot(ph, "phone-folders");
   await ph.locator(".n-nav.nb-drawer .n-box", { hasText: "All notes" }).tap(); await ph.waitForTimeout(600);
-  await ph.locator("button[aria-label='Search notes']").tap(); await ph.waitForTimeout(400);
+  await ph.locator("button[aria-label^='Search notes']").tap(); await ph.waitForTimeout(400);
   const pf = rowMotion(ph); await ph.locator(".n-search input").fill("Shopping"); const pOut1 = await pf;
   const pc = rowMotion(ph); await ph.locator(".n-search input").fill(""); const pOut2 = await pc;
   check("rows move when a search filters and clears the list (phone)", pOut1.includes("leave") && pOut2.includes("enter"), { filter: pOut1, clear: pOut2 });

@@ -38,6 +38,18 @@ textarea.nb-title.nb-title { flex: none; display: block; width: 100%; padding: 0
 :is(.nb-title, .nb-body)::placeholder { color: var(--tx2); opacity: 1; }
 textarea.nb-plain.nb-plain { flex: 1 0 auto; width: 100%; min-height: 320px; margin-top: 16px; padding: 0 0 48px; border: 0; border-radius: 0; background: none; box-shadow: none; resize: none; outline: none; color: var(--tx);
   font: var(--fs-row)/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; field-sizing: content; overflow-wrap: anywhere; }
+/* (R, decision 11) a Markdown note in the normal font, as a note reads (the box and its paint the same, letter for letter) */
+.nb-plainwrap > textarea.nb-plain.nb-plain, .nb-plainwrap > .nb-mdpaint { font-family: inherit; font-size: var(--read-fs, var(--fs-row)); line-height: 1.65; letter-spacing: normal; tab-size: 4; }
+.nb-plainwrap > textarea.nb-plain.nb-plain { color: transparent; caret-color: var(--tx); }
+.nb-plainwrap > textarea.nb-plain::selection { background: color-mix(in srgb, var(--acc) 28%, transparent); color: transparent; }
+.nb-plainwrap > textarea.nb-plain::placeholder { color: var(--tx2); }
+.nb-plainmarks.nb-mdpaint { color: var(--tx); unicode-bidi: normal; }
+.nb-mdpaint > div { unicode-bidi: plaintext; text-align: start; } /* each line reads its own way, as the box's lines do */
+.nb-mdpaint .md-m, .nb-mdpaint .md-f { color: color-mix(in srgb, var(--tx2) 70%, transparent); }
+.nb-mdpaint .md-u { color: color-mix(in srgb, var(--acc) 75%, var(--tx2)); }
+.nb-mdpaint :is(.md-h, .md-b, .md-s) { -webkit-text-stroke: .45px currentColor; } /* strong, without a wider letter */
+.nb-mdpaint .md-h { color: var(--tx); }
+.nb-mdpaint :is(.md-c, .md-k) { color: color-mix(in srgb, var(--tx) 82%, var(--acc)); background: color-mix(in srgb, var(--tx) 7%, transparent); border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .nb-none { margin: auto; }
 
 /* the tools stay in reach while a long note scrolls under them; on a narrow pane they scroll sideways */
@@ -1315,9 +1327,9 @@ html.phone .nb.stack .nb-findbar { top: calc(var(--nb-bar) + var(--st, 0px)); }
 /* a Markdown note's red lines: a copy of its text, laid out exactly like the box, under it, with only the lines showing */
 .nb-plainwrap { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; min-width: 0; }
 .nb-plainwrap > textarea.nb-plain { position: relative; z-index: 1; }
-.nb-plainmarks { position: absolute; inset: 0; margin-top: 16px; padding: 0 0 48px; pointer-events: none; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere;
+.nb-plainmarks { position: absolute; inset: 0; margin-top: 16px; padding: 0 0 48px; pointer-events: none; color: transparent; white-space: pre-wrap; overflow-wrap: anywhere; margin-inline: 0;
   font: var(--fs-row)/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; unicode-bidi: plaintext; text-align: start; overflow: hidden; }
-.nb-plainmarks .nb-miss { background: none; color: transparent; text-decoration: underline wavy color-mix(in srgb, var(--down) 85%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.nb-plainmarks .nb-miss { background: none; color: inherit; text-decoration: underline wavy color-mix(in srgb, var(--down) 85%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
 /* (review) the page under a pull settles to its waiting place and back up with the spinner, together */
 .nb .n-read.nb-pull-ease > :not(.n-rbar, .nb-pull), .nb .nb-pullbody.nb-pull-ease > :not(.n-lhead) { transition: transform var(--dur-3) var(--ease-drawer); }
 /* a phone: a notice (like Undo) steps back while a sheet is up, so it never lies over the sheet's rows */
@@ -2082,3 +2094,5 @@ html.phone :is(.set, .fb, .rd, .vh, .nb-qscope) :is(.ib, .btn.sm, .seg > button,
    changes, so nothing on the tab bar moves or changes size */
 .nb.desk .nb-top .nb-tab { transition: background-color var(--d-hover, 120ms) ease, color var(--d-hover, 120ms) ease; }
 @media (hover: hover) and (pointer: fine) { .nb.desk .nb-top .nb-tab:not(.on):not(.dragging):hover { background: var(--hover); color: var(--tx); } }
+/* (R) the preview tab (the one a single click in the list reuses): its title in italics, nothing else about it changes */
+.nb.desk .nb-top .nb-tab.preview .nb-tab-b bdi { font-style: italic; }

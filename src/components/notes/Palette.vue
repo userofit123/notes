@@ -1,35 +1,22 @@
 <script setup>
-// (R) The quick switcher and the command list, one box: Ctrl+O lists the notes and folders (newest first, by title as
-// you type), Ctrl+P lists every action by name, with its shortcut. Typing ">" in the switcher turns it into the command
-// list, and deleting it turns it back. Up and Down move, Enter runs, Esc closes. It opens at the top of the window,
-// under the search box, and nothing behind it moves.
+// (R) Ctrl+P: every action by name, with its shortcut. Up and Down move, Enter runs, Esc closes. It opens at the top
+// of the window, under the search box, and nothing behind it moves. (Finding a note or folder is the search's job, Ctrl+K
+// or Ctrl+O: R wants exactly two finders, the search for notes and folders and the find in this note.)
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 
-const props = defineProps({ mode: { type: String, default: "notes" }, notes: Array, folders: Array, commands: Array });
-const emit = defineEmits(["close", "note", "folder", "run"]);
+const props = defineProps({ commands: Array });
+const emit = defineEmits(["close", "run"]);
 useBack(() => true, () => emit("close"));
-const q = ref(props.mode === "commands" ? ">" : ""), at = ref(0), input = ref(null), list = ref(null);
+const q = ref(""), at = ref(0), input = ref(null), list = ref(null);
 onMounted(() => nextTick(() => input.value?.focus()));
-const commanding = computed(() => q.value.startsWith(">"));
 const words = computed(() => q.value.replace(/^>/, "").trim().toLowerCase().split(/\s+/).filter(Boolean));
 const hit = (text) => { const t = String(text ?? "").toLowerCase(); return words.value.every((w) => t.includes(w)); };
-// a title that starts with what's typed comes first, then one that has it as a word, then the rest
-const rank = (text) => { const t = String(text ?? "").toLowerCase(), w = words.value[0] ?? ""; return !w ? 0 : t.startsWith(w) ? 0 : t.includes(" " + w) ? 1 : 2; };
-const rows = computed(() => {
-  if (commanding.value) return props.commands.filter((c) => !c.off && hit(c.label + " " + (c.also ?? ""))).map((c) => ({ ...c, kind: "command", key: "c:" + c.id }));
-  const notes = props.notes.filter((n) => hit(n.title + " " + (n.where ?? ""))).map((n) => ({ ...n, kind: "note", key: "n:" + n.id }));
-  const folders = words.value.length ? props.folders.filter((f) => hit(f.name)).map((f) => ({ ...f, kind: "folder", key: "f:" + f.id })) : [];
-  return [...folders.sort((a, z) => rank(a.name) - rank(z.name)), ...notes.sort((a, z) => rank(a.title) - rank(z.title))].slice(0, 60);
-});
+const rows = computed(() => props.commands.filter((c) => !c.off && hit(c.label + " " + (c.also ?? ""))).map((c) => ({ ...c, key: "c:" + c.id })));
 watch(q, () => (at.value = 0));
 watch(at, () => nextTick(() => list.value?.querySelector(".pal-i.on")?.scrollIntoView({ block: "nearest" })));
-function go(r) {
-  if (!r) return;
-  emit("close");
-  if (r.kind === "note") emit("note", r.id); else if (r.kind === "folder") emit("folder", r.id); else emit("run", r.id);
-}
+function go(r) { if (!r) return; emit("close"); emit("run", r.id); }
 function key(e) {
   if (e.key === "ArrowDown") { e.preventDefault(); at.value = Math.min(rows.value.length - 1, at.value + 1); }
   else if (e.key === "ArrowUp") { e.preventDefault(); at.value = Math.max(0, at.value - 1); }
@@ -40,21 +27,19 @@ function key(e) {
 
 <template>
   <div class="pal-catch" @pointerdown.self="emit('close')">
-    <section v-trap class="pal glass-pop" role="dialog" aria-modal="true" :aria-label="commanding ? 'Commands' : 'Go to a note'">
-      <label class="pal-in"><Icon :name="commanding ? 'command' : 'search'" :size="17" />
+    <section v-trap class="pal glass-pop" role="dialog" aria-modal="true" aria-label="All actions">
+      <label class="pal-in"><Icon name="command" :size="17" />
         <input ref="input" v-model="q" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="pal-list" :aria-activedescendant="rows[at] ? 'pal-' + rows[at].key : undefined"
-               :placeholder="commanding ? 'Type a command' : 'Go to a note or folder. Type > for commands'" spellcheck="false" autocomplete="off" @keydown="key" /></label>
+               placeholder="Type an action" aria-label="Type an action" spellcheck="false" autocomplete="off" @keydown="key" /></label>
       <ul id="pal-list" ref="list" class="pal-list" role="listbox">
         <li v-for="(r, i) in rows" :id="'pal-' + r.key" :key="r.key" class="pal-i" :class="{ on: i === at }" role="option" :aria-selected="i === at" @pointermove="at = i" @click="go(r)">
-          <Icon :name="r.kind === 'folder' ? 'folder' : r.kind === 'command' ? r.icon ?? 'command' : r.locked ? 'lock' : 'file'" :size="16" class="pal-ic" />
-          <span class="pal-t" dir="auto">{{ r.kind === "folder" ? r.name : r.kind === "command" ? r.label : r.title || "Untitled" }}</span>
-          <span v-if="r.kind === 'note' && r.where" class="pal-w" dir="auto">{{ r.where }}</span>
-          <span v-else-if="r.kind === 'folder' && r.where" class="pal-w" dir="auto">{{ r.where }}</span>
+          <Icon :name="r.icon ?? 'command'" :size="16" class="pal-ic" />
+          <span class="pal-t" dir="auto">{{ r.label }}</span>
           <kbd v-if="r.keys" class="pal-k">{{ r.keys }}</kbd>
         </li>
-        <li v-if="!rows.length" class="pal-none" role="presentation">{{ commanding ? "No command by that name" : "No note or folder by that name" }}</li>
+        <li v-if="!rows.length" class="pal-none" role="presentation">No action by that name</li>
       </ul>
-      <p class="pal-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></p>
+      <p class="pal-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span></p>
     </section>
   </div>
 </template>

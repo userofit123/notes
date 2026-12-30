@@ -49,6 +49,7 @@ import { bookFile, addBook, bookHere, bookState, bookKind } from "../../stores/n
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
 import { isShut, lockOf } from "../../stores/notebook.js";
+import { mdPaintLines, paintInto } from "../../lib/mdPaint.js";
 import { theme } from "../../core/theme.js";
 import { vault } from "../../core/vault.js";
 import { openLock, setLock, needKey } from "../../core/locks.js";
@@ -1147,7 +1148,9 @@ const listMenu = (e) => openMenu(e, [
 // The folders inside the open one, shown above its notes where the side doesn't list them (the browser, a narrow window)
 // A folder's own folders, above its notes: in every view (R: "I should see all subfolders in it, and all the notes in it,
 // both in their own section"), except the tree, which shows them in the sidebar.
-const subList = computed(() => (q.value.trim() || pinnedBox.value || everyBox.value || tagBox.value ? [] : browse.value ? (inFolder.value ? subsOf(inFolder.value) : tops.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
+// (R) the phone's search looks in folders too: the folders whose names match come first, above the notes
+const qFolders = computed(() => { const t = q.value.trim().toLowerCase(); return t ? folders.value.filter((f) => !f.gone && !folderShut(f.id) && f.name.toLowerCase().includes(t)).slice(0, 8) : []; });
+const subList = computed(() => (q.value.trim() ? qFolders.value : pinnedBox.value || everyBox.value || tagBox.value ? [] : browse.value ? (inFolder.value ? subsOf(inFolder.value) : tops.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
 // Kept on this device or not: the note's own choice, else its folder's, else the account's (Settings, Notes)
 const offlineOf = (n) => effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings });
@@ -1159,17 +1162,26 @@ async function open(id, opts = {}) {
   if (n && isShut(n) && !(await openLock(lockOf(n), "this note"))) return;
   openNow(id, opts);
 }
-function openNow(id, { tab = false } = {}) {
-  if (nextInTab) { tab = true; nextInTab = false; }
-  // (R) on a computer every note opens in its own tab; a note that's already open goes to its tab
-  if (desk.value) tab = true;
+// (R) a computer's preview tab, as in VS Code: a single click on a note in the list (the tree, the tiles) opens it in
+// one tab that the next single click reuses, its title in italics; editing the note, a double click on it in the list
+// or on its tab makes it a tab of its own. Every other way of opening (a double click, Ctrl+click, a search result, a
+// link, a new note) gives the note its own tab
+const previewTab = ref(null);
+function openNow(id, { tab = false, preview = false } = {}) {
+  if (nextInTab) { tab = true; nextInTab = false; preview = false; }
   if (noteById(id)?.link) openLinked(id);
   if (win.nitem && win.nitem !== id && !win.tabs.includes(win.nitem)) dropEmpty(win.nitem);
   if (!stack.value && !props.solo) {
     const tabs = win.tabs.filter((t) => noteById(t));
-    if (!tabs.includes(id)) {
+    if (previewTab.value && !tabs.includes(previewTab.value)) previewTab.value = null;
+    if (tabs.includes(id)) { if (tab && previewTab.value === id) previewTab.value = null; }
+    else if (preview && desk.value && previewTab.value) {
+      // the preview tab shows this note instead: same place in the row, same key (its label changes in the same frame)
+      const at = tabs.indexOf(previewTab.value); dropEmpty(previewTab.value); tabSlot.set(id, slotOf(previewTab.value)); tabs.splice(at, 1, id); previewTab.value = id;
+    } else {
       const at = tabs.indexOf(win.nitem);
-      if (tab || at < 0) tabs.splice(at < 0 ? tabs.length : at + 1, 0, id); else { dropEmpty(win.nitem); tabSlot.set(id, slotOf(win.nitem)); tabs.splice(at, 1, id); }
+      tabs.splice(at < 0 ? tabs.length : at + 1, 0, id);
+      if (preview && desk.value) previewTab.value = id;
     }
     win.tabs = tabs;
   }
@@ -1237,8 +1249,15 @@ function closeTab(id) {
   const i = tabs.value.indexOf(id);
   win.tabs = tabs.value.filter((t) => t !== id);
   dropEmpty(id);
-  if (win.nitem === id) { win.nitem = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; }
+  if (win.nitem === id) {
+    // (R "it takes half a second for the tabs row to update") the next note opens once the tabs are on their way: opening
+    // it can hold the page for a moment, and the slide (drawn by the screen itself) carries on through that
+    const next = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null;
+    const go = () => { tabNext.value = null; if (win.nitem !== id) return; win.nitem = next; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; };
+    if (still() || !desk.value) go(); else { tabNext.value = next; requestAnimationFrame(() => requestAnimationFrame(go)); }
+  }
 }
+const tabNext = ref(null); // the note a closed tab hands over to, while it waits to open (the row is laid out for it already)
 // (audit P-M2) choose several notes (from a note's menu: Select), then pin, move or delete them together
 const selecting = ref(false), sel = ref(new Set());
 function selToggle(id) { const s = new Set(sel.value); if (s.has(id)) s.delete(id); else s.add(id); sel.value = s; if (!s.size) selecting.value = false; }
@@ -1266,9 +1285,14 @@ async function selDelete() {
   if (gone.length > 1) toast(`Deleted ${gone.length} notes`, { message: "They wait in Recently deleted for 30 days.", action: { label: "Undo", run: () => { for (const w of gone) undelete(w); } } });
 }
 useBack(() => selecting.value, selDone); // Android Back ends choosing first
-const itemClick = (e, id) => (selecting.value ? selToggle(id) : open(id, { tab: e.ctrlKey || e.metaKey || e.button === 1 }));
+const itemClick = (e, id) => { if (selecting.value) return selToggle(id); const own = e.ctrlKey || e.metaKey || e.button === 1; return open(id, { tab: own, preview: !own && desk.value }); };
+// (R) a double click on a note in the list opens it fully, in a tab of its own
+const itemFull = (id) => { if (!selecting.value && desk.value) open(id, { tab: true }); };
+function keepTab(id) { if (previewTab.value === id) previewTab.value = null; }
+// editing the note in the preview tab makes it a tab of its own
+watch(() => [previewTab.value, previewTab.value && noteById(previewTab.value)?.at], ([id, at], [was, wasAt] = []) => { if (id && id === was && wasAt && at !== wasAt) previewTab.value = null; });
 // what a row of the list asks of the page (one object, so a row's props stay the same between draws: NoteRow.vue)
-const rowFx = { click: (e, id) => itemClick(e, id), tab: (id) => open(id, { tab: true }), menu: (e, n) => noteMenu(e, noteById(n.id) ?? n), drag: (e, n) => noteDrag(e, n),
+const rowFx = { click: (e, id) => itemClick(e, id), full: (id) => itemFull(id), tab: (id) => open(id, { tab: true }), menu: (e, n) => noteMenu(e, noteById(n.id) ?? n), drag: (e, n) => noteDrag(e, n),
   title: (n) => titleOf(n), shut: (n) => shut(n), path: (id) => pathName(id), marks: (n) => marks(n),
   // (audit P-M1) a phone: swipe a row right to pin or unpin it, left to delete it (with Undo)
   pin: (n) => editNote(n.id, { pinned: !n.pinned }, { touch: false }), del: (n) => remove(noteById(n.id) ?? n),
@@ -1562,10 +1586,8 @@ async function saveOutside(folder) {
     open(got.id);
   } finally { outsideSaving.value = false; }
 }
-// (R) Ctrl+O: go to a note or folder; Ctrl+P: every action by name (Palette.vue)
-const palette = ref(null); // "notes" | "commands" | null
-const palNotes = computed(() => visible.value.map((n) => ({ id: n.id, title: titleOf(n), where: pathName(n.folder) ?? "", locked: shut(n) })));
-const palFolders = computed(() => folders.value.filter((f) => !f.gone).map((f) => ({ id: f.id, name: f.name, where: f.parent ? pathName(f.parent) : "" })));
+// (R) Ctrl+P: every action by name (Palette.vue). Ctrl+O and Ctrl+K open the one search for notes and folders
+const palette = ref(null); // "commands" | null
 const palCommands = computed(() => {
   const n = note.value, here = !!n && !shut(n);
   return [
@@ -1576,8 +1598,9 @@ const palCommands = computed(() => {
     ...(kindIn(null) === "plain" ? [{ id: "new-rich", label: "New rich note", icon: "bold", run: () => add("rich") }] : []),
     { id: "today", label: "Today's note", icon: "calendar", also: "daily journal log", keys: `${MOD}+Shift+D`, run: () => openToday() },
     { id: "template", label: "New note from a template", icon: "template", also: "templates", run: () => fromTemplate() },
-    { id: "go", label: "Go to a note", icon: "search", keys: `${MOD}+O`, also: "switch open find", run: () => nextTick(() => (palette.value = "notes")) },
-    { id: "search", label: "Search notes", icon: "search", keys: `${MOD}+K`, run: () => openDq() },
+    // (R) two finders, each named for what it looks in: the notes and folders, or this note
+    { id: "search", label: "Search notes and folders", icon: "search", keys: `${MOD}+K`, also: "go to switch open find", run: () => openDq() },
+    { id: "findhere", label: "Find in this note", icon: "find", keys: `${MOD}+F`, off: !here, run: () => openFind(false) },
     { id: "find", label: "Find and replace in this note", icon: "find", keys: `${MOD}+H`, off: !here, run: () => openFind(true) },
     { id: "view", label: viewing.value ? "Edit this note" : "View this note", icon: viewing.value ? "edit" : "eye", keys: `${MOD}+E`, off: !here, run: () => setViewing(!viewing.value) },
     { id: "copy", label: "Copy note", icon: "copy", keys: `${MOD}+Shift+C`, off: !here, run: () => copyNote(n) },
@@ -1685,6 +1708,13 @@ const preview = computed({ get: () => viewing.value, set: setViewing }); // a Ma
 // ---- (R) spelling in a Markdown note: the words with the red line, as pieces of the note's text (code, inline code and
 // web addresses left out), and a tap on one opens its corrections, as in a rich note ----
 const mdSegs = ref([]);
+// (R, decision 11) what the box holds, painted under it on every key (src/lib/mdPaint.js); the red lines only where the
+// spelling check read this same text (until it reads the new text, none show rather than ones in the wrong place)
+const mdText = ref("");
+watch(() => [note.value?.id, note.value?.body, preview.value], () => nextTick(() => { if (area.value) mdText.value = area.value.value; }), { immediate: true, flush: "post" });
+const mdBox = ref(null);
+watch([mdText, mdSegs, mdBox], () => { const box = mdBox.value; if (!box) return; const t = mdText.value, segs = mdSegs.value, same = segs.length && segs.map((g) => g.t).join("") === t;
+  paintInto(box, mdPaintLines(t, same ? segs.filter((g) => g.bad).map((g) => ({ at: g.at, len: g.t.length })) : [])); });
 const mdPop = ref(null);
 let mdT = 0, mdRun = 0, mdTyped = false;
 const mdSoon = () => { mdTyped = true; clearTimeout(mdT); mdT = setTimeout(mdCheck, 450); };
@@ -2084,6 +2114,9 @@ function headTops() {
   const body = box.querySelector(".nb-page .nb-body");
   if (body && !box.querySelector(".nb-page textarea.nb-plain")) return [...body.querySelectorAll("h1, h2, h3")].map((h) => h.getBoundingClientRect().top - base);
   const ta = box.querySelector(".nb-page textarea.nb-plain"); if (!ta) return [];
+  // (a Markdown note's paint has a block per line: a heading's place is its line's, read at once)
+  const paint = ta.parentElement?.querySelector(".nb-mdpaint");
+  if (paint && paint.children.length === ta.value.split("\n").length) return heads.value.map((h) => (paint.children[h.line]?.getBoundingClientRect().top ?? 0) - base);
   const cs = getComputedStyle(ta), copy = document.createElement("div");
   for (const k of ["font", "letterSpacing", "lineHeight", "paddingTop", "paddingLeft", "paddingRight", "borderTopWidth", "boxSizing", "whiteSpace", "overflowWrap", "wordBreak", "tabSize", "direction"]) copy.style[k] = cs[k];
   Object.assign(copy.style, { position: "absolute", visibility: "hidden", width: `${ta.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", top: "0", left: "-9999px" });
@@ -2273,7 +2306,7 @@ function tabWinOf() {
   const n = tabs.value.length, room = tabRoom.value, gap = tabGap.value, w = tabWidths.value;
   const span = (a, b) => { let t = 0; for (let j = a; j <= b; j++) t += w[j] + (j > a ? gap : 0); return t; };
   if (n < 2 || span(0, n - 1) <= room) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
-  const fit = room - 32, i = Math.max(0, tabs.value.indexOf(win.nitem));
+  const fit = room - 32, i = Math.max(0, tabs.value.indexOf(tabNext.value ?? win.nitem));
   // keep the tabs that were showing where possible: start where the row started, slide only to bring the open tab in
   let st = Math.min(lastStart, i), en = st;
   while (en + 1 < n && span(st, en + 1) <= fit) en++;
@@ -2304,16 +2337,17 @@ function tabsFit() {
   nextTick(() => { for (const b of t.querySelectorAll(".nb-tab-b")) { const c = b.firstElementChild ?? b; if (c.scrollWidth > c.clientWidth + 1) b.dataset.tip = b.textContent.trim(); else delete b.dataset.tip; } });
 }
 const tabShown = (i) => i >= tabWin.value.s && i < tabWin.value.s + tabWin.value.k;
-let tabsFitT = 0;
 // ▾ coming or going changes the strip's width: keep the open tab in view
-watch(tabsOver, () => nextTick(() => document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" })));
+// (the row shows whole tabs and never scrolls: a scroll left over would move every tab later, after the row had settled)
+const unscroll = () => { const t = document.querySelector(".nb-top .nb-tabs"); if (t && t.scrollLeft) t.scrollLeft = 0; };
+watch(tabsOver, () => nextTick(unscroll));
 function tabList(e) { openMenu(e, tabs.value.map((t) => ({ label: titleOf(noteById(t)), icon: t === win.nitem ? "check" : "opennotes", run: () => open(t) }))); }
 watch(() => [tabs.value.length, win.nitem, desk.value], () => nextTick(() => {
-  tabsFit(); clearTimeout(tabsFitT); tabsFitT = setTimeout(() => { tabsFit(); document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }); }, 320);
+  // (R "it should adjust right away") the row is fitted now, in this frame, not a moment later
+  tabsFit(); unscroll();
   const t = document.querySelector(".nb-top .nb-tabs"); if (!t) return;
   if (!tabsRo) { tabsRo = new ResizeObserver(() => tabsFit()); }
   tabsRo.disconnect(); tabsRo.observe(t.parentElement ?? t);
-  t.querySelector(".nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }), { immediate: true });
 onUnmounted(() => tabsRo?.disconnect());
 const hereEl = ref(null), hereW = ref(0), hereFold = ref(0), hereTopIcon = ref(false), hereNoEdit = ref(false), hereOnly = ref(false);
@@ -2718,8 +2752,7 @@ const appItems = () => {
       { label: here ? `New note in “${here.name}”` : "New note", icon: "noteplus", run: () => add() },
       { label: here ? `${otherKind(inFolder.value).label} in “${here.name}”` : otherKind(inFolder.value).label, icon: otherKind(inFolder.value).icon, run: () => add(otherKind(inFolder.value).type) },
       { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() }]],
-    [null, [{ label: "Search", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? openDq() : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
-      desk.value && { label: "Go to a note…", icon: "command", hint: `${MOD}+O`, run: () => (palette.value = "notes") },
+    [null, [{ label: "Search notes and folders", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? openDq() : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
       desk.value && { label: "All actions…", icon: "command", hint: `${MOD}+P`, run: () => (palette.value = "commands") }]],
     [null, desk.value && [{ label: "View", icon: "panels", items: [["tree", "Tree"], ["panel", "Panels"], ["browse", "Explorer"]].map(([v, l]) => ({ label: l, icon: view.value === v ? "check" : "blank", run: () => switchDesk(v) })) },
       !overlay.value && { label: sideHidden.value ? "Show the sidebar" : "Hide the sidebar", icon: "sidebar", hint: `${MOD}+\\`, run: () => toggleSide() }]],
@@ -2838,7 +2871,7 @@ function deskKeys(e) {
   else if ((e.key === "e" || e.key === "E") && note.value && !source.value) { e.preventDefault(); e.stopPropagation(); setViewing(!viewing.value); }
   else if ((e.key === "C" || e.key === "c") && e.shiftKey && note.value && !window.getSelection()?.toString()) { e.preventDefault(); copyNote(note.value); }
   else if ((e.key === "O" || e.key === "o") && e.shiftKey && note.value && heads.value.length) { e.preventDefault(); setOutline(!outlineOn.value); }
-  else if ((e.key === "o" || e.key === "O") && !e.shiftKey) { e.preventDefault(); palette.value = "notes"; }
+  else if ((e.key === "o" || e.key === "O") && !e.shiftKey) { e.preventDefault(); openDq(); } // (R) one search for notes and folders
   else if ((e.key === "f" || e.key === "F") && !e.shiftKey && note.value) { e.preventDefault(); openFind(false); }
   else if ((e.key === "h" || e.key === "H") && !e.shiftKey && note.value) { e.preventDefault(); openFind(true); }
   else if ((e.key === "p" || e.key === "P") && !e.shiftKey) { e.preventDefault(); palette.value = "commands"; }
@@ -2879,10 +2912,10 @@ function onKey(e) {
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
       <div class="nb-tabwrap">
       <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
-        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
+        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), preview: t === previewTab, on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
-          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem && !outside" @click="outside = null; open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
+          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem && !outside" :aria-description="t === previewTab ? 'Preview: the next note you click shows here. Double click to keep it' : undefined" @click="outside = null; open(t)" @dblclick="keepTab(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
           <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
         </div>
         <!-- (review) books opened from outside: their own tabs, marked as not in Notes yet -->
@@ -2896,11 +2929,11 @@ function onKey(e) {
         <button v-if="tabsOver" class="ib nb-tab-list" :aria-label="`All open notes (${tabs.length})`" data-tip="All open notes" aria-haspopup="menu" @click="tabList"><Icon name="chevron" :size="15" class="nb-down" /></button>
       </div>
       <div class="nb-topfind">
-        <button ref="dqBtn" class="ib nb-top-searchbtn" :class="{ on: dqShow }" aria-label="Search" aria-haspopup="dialog" :aria-expanded="dqShow" :data-tip="`Search · ${MOD}+K`" @click="openDq"><Icon name="search" :size="18" /></button>
+        <button ref="dqBtn" class="ib nb-top-searchbtn" :class="{ on: dqShow }" aria-label="Search notes and folders" aria-haspopup="dialog" :aria-expanded="dqShow" :data-tip="`Search notes and folders · ${MOD}+K`" @click="openDq"><Icon name="search" :size="18" /></button>
         <Teleport to="body"><Transition name="nb-spanel" :css="false" @enter="spanelIn" @leave="spanelOut">
           <div v-if="dqShow" class="nb-spanel-catch" @mousedown.self="closeDq()">
-            <div v-trap class="nb-spanel glass-pop" role="dialog" aria-label="Search" :style="{ transformOrigin: dqFrom }" @mousedown.stop>
-              <label class="n-search nb-spanel-in"><Icon name="search" :size="18" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes, folders and tags" aria-label="Search notes, folders and tags" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" /><kbd aria-hidden="true">Esc</kbd></label>
+            <div v-trap class="nb-spanel glass-pop" role="dialog" aria-label="Search notes and folders" :style="{ transformOrigin: dqFrom }" @mousedown.stop>
+              <label class="n-search nb-spanel-in"><Icon name="search" :size="18" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes and folders" aria-label="Search notes and folders" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" /><kbd aria-hidden="true">Esc</kbd></label>
               <div v-if="dq.trim()" id="nb-sres" class="nb-sres" role="listbox" aria-label="Found" @mousedown.prevent>
             <template v-if="dqRows.length">
               <template v-for="(r, i) in dqRows" :key="r.k + r.id">
@@ -2986,7 +3019,7 @@ function onKey(e) {
             </button>
             <span class="nb-tacts"><button class="ib nb-tadd" :aria-label="`New note in ${r.f.name}`" data-tip="New note here" @click="add(null, r.f.id)"><Icon name="noteplus" :size="15" /></button><button class="ib n-more" :aria-label="`More for ${r.f.name}`" aria-haspopup="menu" @click="folderMenu($event, r.f, below($event))"><Icon name="more" :size="15" /></button></span>
           </div>
-          <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @contextmenu="noteMenu($event, r.n)">
+          <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @dblclick="itemFull(r.n.id)" @contextmenu="noteMenu($event, r.n)">
             <Icon :name="shut(r.n) ? 'lock' : 'file'" :size="15" /><bdi dir="auto">{{ titleOf(r.n) }}</bdi><Icon v-if="r.n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="r.n.type === 'plain'" class="nb-mark-t">MD</span></button>
         </li>
         <li v-if="treeRows.length > treeShown" key="tree-more" ref="treeMore" class="n-more-row" role="none" aria-hidden="true"></li>
@@ -3019,7 +3052,7 @@ function onKey(e) {
               <button class="ib n-more" :aria-label="`More for #${t.path}`" aria-haspopup="menu" data-tip="More" @click="tagMenu($event, t, below($event))"><Icon name="more" :size="16" /></button>
             </div>
             <template v-if="tree && t.open">
-              <button v-for="n in tagNotes(t.path)" :key="'tn-' + t.path + n.id" :data-k="'tn:' + t.path + '/' + n.id" class="nb-tnote nb-tagnote" :style="{ '--lvl': t.depth + 1 }" :class="{ on: n.id === win.nitem }" @click="itemClick($event, n.id)" @contextmenu="noteMenu($event, n)"><Icon name="file" :size="15" /><bdi dir="auto">{{ titleOf(n) }}</bdi></button>
+              <button v-for="n in tagNotes(t.path)" :key="'tn-' + t.path + n.id" :data-k="'tn:' + t.path + '/' + n.id" class="nb-tnote nb-tagnote" :style="{ '--lvl': t.depth + 1 }" :class="{ on: n.id === win.nitem }" @click="itemClick($event, n.id)" @dblclick="itemFull(n.id)" @contextmenu="noteMenu($event, n)"><Icon name="file" :size="15" /><bdi dir="auto">{{ titleOf(n) }}</bdi></button>
             </template>
           </template>
         </template>
@@ -3100,7 +3133,7 @@ function onKey(e) {
           <button v-if="slim && !browse" class="nb-pick" aria-haspopup="menu" @click="pickMenu"><h2 dir="auto">{{ boxName }}</h2><Icon name="chevron" :size="16" class="nb-down" /></button>
           <h2 v-else dir="auto">{{ boxName }}</h2>
           <button v-if="inFolder && !stack" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
-          <button v-if="stack" class="ib nb-listmore" :class="{ on: searching }" aria-label="Search notes" :aria-expanded="searching" @click="toggleSearch"><Icon name="search" :size="20" /></button>
+          <button v-if="stack" class="ib nb-listmore" :class="{ on: searching }" aria-label="Search notes and folders" data-tip="Search notes and folders" :aria-expanded="searching" @click="toggleSearch"><Icon name="search" :size="20" /></button>
           <!-- (R "the open notes button should always show in the top bar"): on every list page too, in the same place as
                in a note's bar (second from the right), so going in and out of a note moves nothing -->
           <button v-if="stack && !solo" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span v-if="recentCount" class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
@@ -3113,7 +3146,7 @@ function onKey(e) {
           </div>
         </div>
         <!-- (audit L-5) the field and the places to search come in together, and the rows below move to make room -->
-        <Transition :css="false" @enter="psIn" @leave="psOut"><div v-if="stack && searching" class="nb-psearch"><label class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes" aria-label="Search notes" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
+        <Transition :css="false" @enter="psIn" @leave="psOut"><div v-if="stack && searching" class="nb-psearch"><label class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes and folders" aria-label="Search notes and folders" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
         <div class="nb-qscope" role="radiogroup" aria-label="Search in">
           <button role="radio" :aria-checked="qScope === 'all'" :class="{ on: qScope === 'all' }" @click="qScope = 'all'">Everywhere</button>
           <button v-if="qHere" role="radio" :aria-checked="qScope === 'here'" :class="{ on: qScope === 'here' }" @click="qScope = 'here'"><bdi dir="auto">{{ qHere }}</bdi></button>
@@ -3140,7 +3173,7 @@ function onKey(e) {
         </div>
         <h3 v-if="list.length && (tileFolders.length || xTop)" class="nb-tsec"><Icon name="file" :size="13" />{{ xTop ? "Notes not in a folder" : "Notes" }}</h3>
         <div v-for="n in list.slice(0, tilesShown)" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
-          <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :dir="textDir(titleOf(n))" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
+          <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :dir="textDir(titleOf(n))" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @dblclick="itemFull(n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
             <BookCover v-if="n.type === 'book' && !shut(n)" :cover="bookOf(n.body)?.cover" :kind="bookOf(n.body)?.kind" size="tile" />
             <span class="nb-tile-n"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span class="nb-tile-b" dir="auto">{{ n.thin || shut(n) ? "" : snippet(n) }}</span>
@@ -3192,7 +3225,7 @@ function onKey(e) {
         <button class="ib" :aria-label="selKill.label" :title="selKill.label" @click="selDelete"><Icon :name="selKill.icon" :size="20" /></button>
       </div></Transition>
       <!-- (R) a phone, in a folder or all your notes: New folder beside New note, smaller, so New note stays the main one -->
-      <button v-if="stack && !solo && !pinnedBox && !tagBox && !selecting && !q.trim() && (inFolder ? canHold(inFolder) : true)" class="nb-fab2" :class="{ away: fabAway }" :aria-label="inFolder ? `New folder in ${boxName}` : 'New folder'" @click="newFolder(inFolder || null)"><Icon name="folderplus" :size="21" /></button>
+      <!-- (R) on a phone only New note floats; New folder is in the list's ⋮ menu -->
       <button v-if="stack && !solo && !pinnedBox && !tagBox && !selecting" class="nb-fab" :class="{ away: fabAway }" aria-label="New note" @click="add()" @contextmenu.prevent="kinds($event)" v-bind="longPress((e) => kinds(e))"><Icon name="noteplus" :size="24" /></button>
     </section>
     </Transition>
@@ -3283,9 +3316,10 @@ function onKey(e) {
 
           <!-- (R) spelling in a Markdown note: the red lines are drawn on a copy of the text laid under the (see-through) box -->
           <div v-if="note.type === 'plain' && !preview" class="nb-plainwrap">
-          <div v-if="mdSegs.length" class="nb-plainmarks" aria-hidden="true" dir="auto"><template v-for="(g, i) in mdSegs" :key="i"><mark v-if="g.bad" class="nb-miss" :data-at="g.at">{{ g.t }}</mark><template v-else>{{ g.t }}</template></template>{{ "\n" }}</div>
+          <!-- (R) the note painted under its box: the normal font, its marks dimmed, code tinted, misspelt words underlined -->
+          <div ref="mdBox" class="nb-plainmarks nb-mdpaint" aria-hidden="true" />
           <textarea ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" :spellcheck="ownChecker() ? 'false' : 'true'"
-                    @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="save({ body: $event.target.value }); mdSoon(); mdLinkLook()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
+                    @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="mdText = $event.target.value; save({ body: $event.target.value }); mdSoon(); mdLinkLook()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
           <textarea v-if="!(note.type === 'plain' && !preview) && source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
           <NoteEditor v-else-if="!(note.type === 'plain' && !preview)" :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :tickable="!note.readonly && !shut(note)" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @tick="mdTick" @ready="nextTick(onReady)" />
         </div>
@@ -3352,7 +3386,7 @@ function onKey(e) {
       @close="openNotesOn = false" @open="(id) => { openNotesOn = false; open(id); }" @shut="shutNote" @shut-all="shutAll" @menu="openRowMenu" /></Transition>
     <Transition name="nb-files"><VersionHistory v-if="versionsOf && pageReady.versions" :id="versionsOf" @close="versionsOf = null" /></Transition>
     <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
-    <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="(id) => (tree ? goTo(id) : pick(id))" @run="palRun" />
+    <Palette v-if="palette" :commands="palCommands" @close="palette = null" @run="palRun" />
     <Transition name="nb-files"><OutsideBook v-if="outside" :key="outside.id" :file="outside.file" :kind="outside.kind" :folders="outsideFolders" :saving="outsideSaving" :tabbed="desk" @close="closeOut()" @save="saveOutside" /></Transition>
     <Transition name="nb-files"><FileBrowser v-if="browsing && pageReady.files" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
     <div v-if="warmEd" class="nb-warm" aria-hidden="true" inert><NoteEditor id="warm" body="<p>Warm</p>" :readonly="true" @ready="warmDone" /></div>
