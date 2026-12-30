@@ -1708,7 +1708,7 @@ const ctx = async (opts) => {
     check("phone Back: the list's bar shows in the frame the note starts to slide (360 and 390, 1x/4x/6x), always one bar", res.every((r) => r["frames the list's bar came early"] <= 0 && !r["frames with no bar"]), res);
   }
 
-  // (review 0.1.23, 3b) the "/" list moves with its line when the note scrolls, and closes once its line is out of sight;
+  // (review 0.1.23, 3b; R: every popup the same) the "/" list closes when the note scrolls, and stays while typing;
   // Escape closes the spelling popup on a computer
   {
     const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain", body: /index\.aff/.test(r.request().url()) ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" });
@@ -1727,9 +1727,10 @@ const ctx = async (opts) => {
       const scroll = (dy) => p.evaluate((dy) => { let e = document.querySelector(".nb-body"); while (e && !(e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; (e ?? document.scrollingElement).scrollBy(0, dy); }, dy);
       for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowUp"); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(500);
       const a0 = await at(); await scroll(-60); await sleep(400); const a1 = await at();
-      out[`${name} small scroll`] = !a0 ? "didn't open" : !a1 ? "closed" : Math.abs(a1.gap - a0.gap) <= 8 ? "on its line" : `${Math.abs(a1.gap - a0.gap)}px off its line`;
-      await scroll(-900); await sleep(400);
-      out[`${name} line out of sight`] = (await at()) ? "still open" : "closed";
+      out[`${name} scroll`] = !a0 ? "didn't open" : !a1 ? "closed" : `still open, ${Math.abs(a1.gap - a0.gap)}px off its line`;
+      await p.keyboard.press("Escape"); await sleep(200); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/", { delay: 30 }); await sleep(500);
+      await p.keyboard.type("he", { delay: 60 }); await sleep(400);
+      out[`${name} typing`] = (await at()) ? "stays open" : "closed";
       if (name === "1440") {
         await p.keyboard.press("Escape"); await sleep(200);
         await p.keyboard.press("Control+End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample"); await sleep(200);
@@ -1740,8 +1741,8 @@ const ctx = async (opts) => {
       }
       await c.close();
     }
-    check("the \"/\" list follows its line when the note scrolls and closes once the line is gone; Escape closes the spelling popup (computer)",
-      out["1440 small scroll"] === "on its line" && out["390 small scroll"] === "on its line" && out["1440 line out of sight"] === "closed" && out["390 line out of sight"] === "closed" && out["1440 spelling, Escape"] === "closes", out);
+    check("the \"/\" list closes when the note scrolls, as every small popup does, and stays while typing; Escape closes the spelling popup (computer)",
+      out["1440 scroll"] === "closed" && out["390 scroll"] === "closed" && out["1440 typing"] === "stays open" && out["390 typing"] === "stays open" && out["1440 spelling, Escape"] === "closes", out);
   }
 
   await b.close();

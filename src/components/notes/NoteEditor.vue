@@ -168,22 +168,19 @@ function listRender(target) {
     const left = Math.max(8, Math.min(r.left, innerWidth - (target === linkPick ? 288 : 248)));
     return up ? { top: null, bottom: innerHeight - r.top + 6, left, max } : { top: r.bottom + 6, bottom: null, left, max };
   };
-  // (review 3b) when the note scrolls, the list moves with its line; once the line is out of sight, the list closes
-  let last = null, raf = 0;
+  // (R: every popup behaves the same) when the note scrolls, the list closes, as the spelling popup does. A scroll that
+  // typing makes (the line kept in view as it grows) keeps it open, on its line: typing is how this list is used
+  let last = null, raf = 0, typedAt = 0;
+  const typed = () => { typedAt = performance.now(); };
   const follow = (e) => {
     if (!target.value || !last || e.target?.closest?.(".nb-slash")) return;
+    if (performance.now() - typedAt > 400) { target.value = null; return; }
     cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => {
-      if (!target.value || !last) return;
-      const r = last.clientRect?.(), vv = window.visualViewport, bottom = vv ? vv.height + vv.offsetTop : innerHeight;
-      const top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--st")) || 0) + 56;
-      if (!r || r.bottom < top || r.top > bottom) { target.value = null; return; }
-      target.value = { ...target.value, ...place(last) };
-    });
+    raf = requestAnimationFrame(() => { if (target.value && last) target.value = { ...target.value, ...place(last) }; });
   };
-  const stop = () => { removeEventListener("scroll", follow, { capture: true }); cancelAnimationFrame(raf); last = null; };
+  const stop = () => { removeEventListener("scroll", follow, { capture: true }); removeEventListener("keydown", typed, { capture: true }); cancelAnimationFrame(raf); last = null; };
   return {
-    onStart: (p) => { last = p; addEventListener("scroll", follow, { capture: true, passive: true }); target.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
+    onStart: (p) => { last = p; typedAt = performance.now(); addEventListener("scroll", follow, { capture: true, passive: true }); addEventListener("keydown", typed, { capture: true, passive: true }); target.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
     onUpdate: (p) => { last = p; if (!target.value) return; target.value = { ...target.value, items: p.items, at: Math.min(target.value.at, Math.max(0, p.items.length - 1)), ...place(p), pick: (x) => p.command(x) }; },
     onKeyDown: ({ event }) => {
       const s = target.value; if (!s) return false;
