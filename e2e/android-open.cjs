@@ -51,7 +51,7 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
       check(`${k.file}: not a book, so it's named as such and not shown or added`, !shown && /book/i.test(toast), { shown, toast: toast.slice(0, 200) });
       continue;
     }
-    const shown = await p.locator(".obk").isVisible().catch(() => false);
+    const shown = await p.locator(".obk").waitFor({ state: "visible", timeout: 25000 }).then(() => true, () => false);
     const title = shown ? (await p.locator("#obk-t").textContent()).trim() : null;
     if (shown) { await press(p.locator(".obk-save")); await sleep(600); await press(p.locator(".ctx button", { hasText: "No folder" }).first()); await sleep(5000); }
     const gone = !(await p.locator(".obk").isVisible().catch(() => false));
@@ -63,13 +63,14 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
   { const k = cases[0], uri = uriOf(k.file);
     const before = await listed(await page());
     sh(`am start -W -a android.intent.action.SEND -t '${k.type}' --eu android.intent.extra.STREAM '${uri}' --grant-read-uri-permission -n ${ACT}`); await sleep(5000);
-    p = await page(); const shown = await p.locator(".obk").isVisible().catch(() => false);
+    p = await page(); const shown = await p.locator(".obk").waitFor({ state: "visible", timeout: 25000 }).then(() => true, () => false);
     if (shown) { await press(p.locator(".obk-save")); await sleep(600); await press(p.locator(".ctx button", { hasText: "No folder" }).first()); await sleep(5000); }
     const after = await listed(p);
     check(`Send an EPUB to Notes: shown, and Save to Notes copies it in`, shown && after === before + 1, { shown, before, after }); }
   // the copied books open in Notes, with their own copy (not the file they came from)
   { p = await page(); await listed(p); const row = p.locator(BOOKS).filter({ hasText: /EPUB/ }).first();
-    await press(row); await sleep(5000);
+    await press(row);
+    await p.waitForSelector(".bk-foot, .bk-cant", { timeout: 25000 }).catch(() => {});
     const open = await p.evaluate(() => !!document.querySelector(".bk-foot") && !document.querySelector(".bk-cant"));
     check("a copied book opens in Notes", open, { open }); }
   await dev.close().catch(() => {});
