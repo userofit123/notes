@@ -1,0 +1,87 @@
+// One device of test/rekey.test.js, in a process of its own: node test/rekey-device.mjs <step> <state folder>.
+// The device's own copy is read from and kept in <state>/<device>.json, so a device can stop (crash) and start again.
+import fs from "node:fs";
+import path from "node:path";
+const [step, dir] = process.argv.slice(2);
+process.env.NOTES_TEST_DATA = path.join(dir, "server");
+const L = await import("./lib-store.js");
+const root = path.resolve(import.meta.dirname, "..");
+const src = (p) => import(new URL(`file://${path.join(root, "src", p)}`).href);
+const device = step.startsWith("B") ? "B" : step.startsWith("C") ? "C" : "A";
+const file = path.join(dir, device + ".json");
+if (fs.existsSync(file)) await L.restoreDevice(JSON.parse(fs.readFileSync(file, "utf8")));
+const S = await L.loadStore();
+const Lk = await src("core/locks.js"), A = await src("core/ask.js"), V = await src("core/vault.js");
+async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await L.settle(10); if (!A.asking.open) throw new Error("no question"); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
+const sync = async (n = 3) => { for (let i = 0; i < n; i++) { await S.syncNotebook(); await L.settle(200); } };
+const save = async () => fs.writeFileSync(file, JSON.stringify(await L.dumpDevice()));
+// a crash: the device's copy as it is at that moment, then the process ends, nothing else written
+let crashAt = null;
+const real = globalThis.fetch;
+globalThis.fetch = async (u, o = {}) => {
+  const what = `${o.method ?? "GET"} ${new URL(u, "http://x/").pathname}`;
+  if (crashAt && crashAt(what)) { await save(); process.exit(0); }
+  const r = await real(u, o);
+  if (crashAt?.after && crashAt.after(what)) { await save(); process.exit(0); }
+  return r;
+};
+const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a3bc0000000049454e44ae426082", "hex");
+await S.ensureNotebook();
+
+if (step === "A-setup") {
+  await sync(1);
+  const work = S.saveFolder("Work"), thinF = S.saveFolder("Not kept here", undefined, { set: { offline: false } });
+  const ids = [];
+  for (let i = 1; i <= 6; i++) { const id = S.newNote({ folder: work }); S.editNote(id, { title: `Note ${i}`, body: `Words of note ${i}.` }); ids.push(id); }
+  const thin = S.newNote({ folder: thinF }); S.editNote(thin, { title: "Not kept here", body: "Only on the server." });
+  const pic = await S.addPicture(new File([PNG], "dot.png", { type: "image/png" }));
+  const withPic = S.newNote({ folder: work }); S.editNote(withPic, { title: "With a picture", body: `![dot](${pic})` });
+  const gone = S.newNote({ folder: work }); S.editNote(gone, { title: "Deleted", body: "In Recently deleted." });
+  await sync();
+  const made = Lk.setUpPassword(); await type("first password one"); for (let i = 0; i < 200 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await made;
+  await sync(); S.deleteNote(gone); await sync();
+  fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify({ notes: S.liveNotes().map((n) => ({ id: n.id, title: n.title, body: n.body })), thin, gone, picture: /note-image:([0-9a-f-]{36})/.exec(pic)?.[1] ?? pic }));
+  await save();
+} else if (step === "B-setup") {
+  // the second device: unlocks, doesn't remember the key, then goes offline and edits a note
+  await sync(1);
+  const u = Lk.needKey(); await type("first password one"); await u;
+  await V.setRemember(false);
+  await sync();
+  L.net.down = true;
+  const e = JSON.parse(fs.readFileSync(path.join(dir, "expected.json"), "utf8"));
+  S.editNote(e.notes.find((n) => n.title === "Note 2").id, { body: "Words of note 2, changed offline on the second device." });
+  await L.settle(500); L.hidePage(); await L.settle(500);
+  await save();
+} else if (step === "A-change") {
+  // the password changed; the app stops just after the new record reached the server, before anything else
+  await sync(1);
+  const u = Lk.needKey(); await type("first password one"); await u;
+  crashAt = Object.assign(() => false, { after: (w) => w === "PUT /api/notebook/vault" });
+  const c = Lk.changePassword();
+  await type("first password one");
+  await type("second password two");
+  for (let i = 0; i < 300 && !Lk.shown.code; i++) await L.settle(10);
+  (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await c;
+  throw new Error("didn't stop");
+} else if (step === "A-resume1") {
+  // opened again: the new password; it stops again while sending the notes, on the third
+  await sync(1);
+  const u = Lk.needKey(); await type("second password two"); await u;
+  let puts = 0;
+  crashAt = (w) => w === "PUT /api/notebook/note" && ++puts === 3;
+  await sync(4);
+  throw new Error("didn't stop");
+} else if (step === "A-resume2") {
+  await sync(1);
+  const u = Lk.needKey(); await type("second password two"); await u;
+  await sync(5);
+  await save();
+} else if (step === "B-back") {
+  // the second device comes back: its edit was locked on it with the old key
+  await sync(1);
+  const u = Lk.needKey(); await type("second password two"); await u;
+  await sync(4);
+  await save();
+}
+process.exit(0);

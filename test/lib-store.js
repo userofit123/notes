@@ -93,3 +93,22 @@ export async function idbDump() {
   return out;
 }
 export const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+
+// A device's own copy (localStorage, and its notes database with pictures as base64), to stop and start it again in
+// another process, as an app that was closed (or stopped by a crash) and opened again.
+export async function dumpDevice() {
+  const blobs = async (v) => { if (v instanceof Blob) return { __blob: Buffer.from(await v.arrayBuffer()).toString("base64"), type: v.type }; if (Array.isArray(v)) return Promise.all(v.map(blobs)); if (v && typeof v === "object") { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = await blobs(x); return o; } return v; };
+  return { idb: await blobs(await idbDump()), localStorage: Object.fromEntries(kept) };
+}
+export async function restoreDevice(device) {
+  for (const [k, v] of Object.entries(device.localStorage)) kept.set(k, v);
+  const unblob = (v) => (v && typeof v === "object" ? ("__blob" in v ? new Blob([Buffer.from(v.__blob, "base64")], { type: v.type }) : Array.isArray(v) ? v.map(unblob) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unblob(x)]))) : v);
+  for (const [name, stores] of Object.entries(device.idb)) {
+    await new Promise((ok, no) => {
+      const r = indexedDB.open(name, 2);
+      r.onupgradeneeded = () => { for (const s of ["notes", "folders", "pictures", "versions"]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: "id" }); };
+      r.onsuccess = () => { const t = r.result.transaction(Object.keys(stores), "readwrite"); for (const [s, list] of Object.entries(stores)) for (const x of list) t.objectStore(s).put(unblob(x)); t.oncomplete = () => { r.result.close(); ok(); }; t.onerror = () => no(t.error); };
+      r.onerror = () => no(r.error);
+    });
+  }
+}

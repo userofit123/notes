@@ -13,7 +13,9 @@ import { canNest } from "./folders.js";
 
 // What this server can do that older ones can't (a device only does these when its server says so):
 // folder-names: a folder's name kept encrypted (enc: 1); trash-seal: a deleted note encrypted where it waits.
-export const CAPS = ["folder-names", "trash-seal"];
+// key-chain: the vault keeps the notes' earlier keys (old), locked with the current one, so a device may give the notes
+// a new key when the password changes (security audit M-6). A server without it would drop them.
+export const CAPS = ["folder-names", "trash-seal", "key-chain"];
 export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000 };
 // The settings' shapes, as src/lib/settings.js has them (test/settings.test.js keeps the two alike). Anything else is dropped.
 // prefs (PUT /api/notebook/prefs): only these, plain values, a few KB at most; anything else is dropped
@@ -66,8 +68,11 @@ export function cleanLink(l) {
 export function cleanVault(v) {
   if (!v || typeof v !== "object") return null;
   const ok = b64(v.salt, 64) && Number.isInteger(v.iter) && v.iter >= 100_000 && v.iter <= 10_000_000 && b64(v.key, 400) && b64(v.recovery, 400) && b64(v.check, 400);
-  // gen: the key's generation (src/core/vault.js checkGen): raised by a new password, so other devices forget the key
-  return ok ? { salt: v.salt, iter: v.iter, key: v.key, recovery: v.recovery, check: v.check, at: Number(v.at) || 0, gen: Number.isInteger(v.gen) && v.gen >= 0 ? v.gen : 0 } : null;
+  // gen: the key's generation (src/core/vault.js checkGen): raised by a new password, so other devices forget the key.
+  // old: the notes' earlier keys, each locked with the current one (src/core/vault.js newKey), so nothing written
+  // with them is ever unreadable; never more than the last 100.
+  const old = Array.isArray(v.old) ? v.old.filter((o) => o && Number.isInteger(o.gen) && o.gen >= 0 && b64(o.k, 200)).slice(0, 100).map((o) => ({ gen: o.gen, k: o.k })) : [];
+  return ok ? { salt: v.salt, iter: v.iter, key: v.key, recovery: v.recovery, check: v.check, at: Number(v.at) || 0, gen: Number.isInteger(v.gen) && v.gen >= 0 ? v.gen : 0, ...(old.length ? { old } : {}) } : null;
 }
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DAY = 86_400_000;
@@ -388,7 +393,8 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     }),
     // (security audit M-7) A deleted note that was there as it was when encryption was turned on: encrypted where it
     // waits, by the device that has the key (body: its cipher, as a note's). Its readable versions go.
-    "POST /api/notebook/trash/seal": change((b, { id, body, pictures, folderName, from }, reply, user) => {
+    // rekey: an encrypted one, locked again with the notes' new key (M-6): its text is replaced, nothing else changes
+    "POST /api/notebook/trash/seal": change((b, { id, body, pictures, folderName, rekey, from }, reply, user) => {
       const n = ID.test(id ?? "") ? b.db.trash.notes[id] : null;
       if (!n) return reply(404, { error: "gone" });
       if (typeof body !== "string" || !body || body.length > LIMITS.text * 2) return reply(400, { error: "bad-request" });
@@ -401,6 +407,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         if (keep.length !== list.length) b.write(`v/${id}/list.json`, JSON.stringify(keep));
         b.saveSealed();
         told(user, { from });
+      } else if (rekey === true && n.enc === 1) {
+        b.write(`t/${id}.md`, body);
+        if (b64(folderName, 1000) && folderName && n.folderNameEnc) b.db.trash.notes[id] = { ...n, folderName };
+        b.save();
       }
       reply(200, { ok: true });
     }),
@@ -449,8 +459,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const enc = url.searchParams.get("enc") === "1";
       const buf = Buffer.concat(parts), type = enc ? "application/octet-stream" : pictureType(buf), b = book(req.user.id);
       if (!type) return send(res, 415, { error: "not-a-picture" });
-      // sent twice: a picture never changes, except that a locked copy may take the place of one sent before it was locked
-      if (Object.hasOwn(b.db.pictures, id) && !(enc && b.db.pictures[id].type !== "application/octet-stream")) return send(res, 200, { ok: true });
+      // sent twice: a picture never changes, except that a locked copy may take the place of one sent before it was locked,
+      // or of one locked with the notes' earlier key (rekey=1, M-6)
+      const rekey = enc && url.searchParams.get("rekey") === "1";
+      if (Object.hasOwn(b.db.pictures, id) && !(enc && (rekey || b.db.pictures[id].type !== "application/octet-stream"))) return send(res, 200, { ok: true });
       if (Object.values(b.db.pictures).reduce((s, p) => s + p.size, 0) + n > LIMITS.pictures) return send(res, 413, { error: "pictures-full" });
       b.write("p/" + id, buf);
       b.db.pictures[id] = { type, size: n };
