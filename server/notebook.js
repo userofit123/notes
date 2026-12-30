@@ -234,7 +234,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const enc = n.enc === 1 || n.enc === 2 ? n.enc : 0;
       const next = { title: enc ? "" : String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: ["plain", "rich"].includes(n.type) ? n.type : "rich", folder: folderIn(b, n.folder),
         pinned: !!n.pinned, at: time(n.at), created: old?.created ?? time(n.created), set: pickFrom(SETTINGS.note, n.set), enc,
-        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by) };
+        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by),
+        // (CS-2) a copy made when the same note was changed on two devices: which note it's the copy of
+        ...(ID.test(n.copyOf ?? "") ? { copyOf: n.copyOf } : old?.copyOf ? { copyOf: old.copyOf } : {}) };
       const missing = () => (enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)) : []) : pictureIds(n.body)).filter((p) => !Object.hasOwn(b.db.pictures, p));
       if ((old?.rev ?? 0) !== (Number(base) || 0)) {
         // the very same change again (its answer got lost on the way): nothing to settle

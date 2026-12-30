@@ -11,8 +11,11 @@ export const pictureId = (src) => pictureIds(src)[0] ?? null;
 const clean = (s) => String(s ?? "").replace(/[\p{C}\p{Z}\s]/gu, "");
 // (#note=<id>: a link to another note, as [[links]] from Obsidian become: src/core/importFolder.js)
 export const NOTE_LINK = /^#note=[0-9a-f-]{36}$/i;
-export const safeLink = (href) => (/^(https?:\/\/|mailto:|tel:)/i.test(clean(href)) || NOTE_LINK.test(clean(href)) ? String(href).trim() : null);
-export const safePicture = (src) => (new RegExp(`^${PICTURE}[0-9a-f-]{36}$`).test(clean(src)) || /^https?:\/\//i.test(clean(src)) ? String(src).trim() : null);
+// (never Capacitor's own pass-through address on the Android app's origin, https://localhost/_capacitor_…: it loads
+// whatever page it names as the app itself, GHSA-rvm3-566m-v7fv, security audit H-2)
+const appTrap = (s) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/+_capacitor/i.test(s);
+export const safeLink = (href) => ((/^(https?:\/\/|mailto:|tel:)/i.test(clean(href)) && !appTrap(clean(href))) || NOTE_LINK.test(clean(href)) ? String(href).trim() : null);
+export const safePicture = (src) => (new RegExp(`^${PICTURE}[0-9a-f-]{36}$`).test(clean(src)) || (/^https?:\/\//i.test(clean(src)) && !appTrap(clean(src))) ? String(src).trim() : null);
 // What someone types in the link box: "example.com" means https://example.com, "a@b.com" an email address.
 export function typedLink(v) {
   const s = String(v ?? "").trim();
@@ -88,7 +91,7 @@ export function losesWords(before, after) {
 
 // The same note changed here and on another device. base: the copy both started from. One side only: that side wins.
 // Both changed the text: both are kept, the other device's as a note of its own ({ mine, copy }).
-export function settle(base, mine, theirs) {
+export function settle(base, mine, theirs, { label = "" } = {}) {
   const pick = (k) => ((mine[k] ?? null) !== (base?.[k] ?? null) ? mine[k] : theirs[k]);
   const meta = { folder: pick("folder") ?? null, pinned: !!pick("pinned"), type: pick("type") };
   const same = mine.body === theirs.body && (mine.title ?? "") === (theirs.title ?? "");
@@ -99,5 +102,10 @@ export function settle(base, mine, theirs) {
   // only one of the two changed the name, the other the text: both fit in one note
   if (base && mine.body === base.body) return { note: { ...mine, ...meta, body: theirs.body }, copy: null };
   if (base && theirs.body === base.body && (mine.title ?? "") === (base.title ?? "")) return { note: { ...mine, ...meta, title: theirs.title }, copy: null };
-  return { note: { ...mine, ...meta }, copy: { title: `${nameOf(theirs)} (from another device)`, body: theirs.body, folder: theirs.folder ?? null, type: theirs.type, pinned: false } };
+  // (CS-2) both changed the words: the version that reached the server first keeps the note's name and place (on the
+  // device that wrote it nothing changes under the person's eyes); the late one, written here, becomes a copy beside
+  // it, named for where and when it was written ("Bread (conflict copy, Android phone, 23:04)")
+  return { note: { ...mine, ...meta, title: theirs.title, body: theirs.body }, copy: { title: conflictName(nameOf(mine), label), body: mine.body, folder: meta.folder ?? null, type: mine.type ?? theirs.type, pinned: false } };
 }
+// label: the device and time the late words were written on: "Android phone, 23:04"
+export const conflictName = (name, label) => `${name} (conflict copy${label ? `, ${label}` : ""})`.slice(0, 200);

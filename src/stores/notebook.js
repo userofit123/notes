@@ -651,7 +651,7 @@ async function sendNote(n) {
       const enc = n.link ? 0 : encOf(n), key = keyOf(n, enc), pics = n.link ? [] : pictureIds(n.body);
       for (const id of pics) await sendPicture(id, false, key);
       // locked: the title and text go as one locked piece (a note with a password of its own: as kept here)
-      let out = { ...sent, id: n.id, at, created: n.created, enc, by: n.by ?? null };
+      let out = { ...sent, id: n.id, at, created: n.created, enc, by: n.by ?? null, ...(n.copyOf ? { copyOf: n.copyOf } : {}) };
       // a linked note's words are its file's (src/core/linked.js): the server only keeps where the file is
       if (n.link) out = { ...out, body: "", enc: 0 };
       if (enc) {
@@ -677,15 +677,17 @@ async function sendNote(n) {
       if (!theirs) { Object.assign(n, { rev: 0, base: null }); continue; } // deleted there, written in here: it stays
       if (theirs.enc) { const got = await unsealed({ ...theirs, cipher: theirs.body }); if (!got) throw Object.assign(new Error("locked"), { status: 0 }); theirs = { ...theirs, ...got }; }
       if (n.gone) { Object.assign(n, copyOf(theirs), { gone: false, dirty: false, rev: theirs.rev, base: copyOf(theirs), at: theirs.at }); break; } // the other way round
-      const { note, copy } = settle(n.base, copyOf(n), copyOf(theirs));
+      const mineAt = n.at, label = `${n.by?.edited ?? deviceName}, ${new Date(mineAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      const { note, copy } = settle(n.base, copyOf(n), copyOf(theirs), { label });
       const { at: _, ...fields } = note;
-      Object.assign(n, fields, { rev: theirs.rev, base: copyOf(theirs), at: Math.max(n.at, theirs.at) });
+      Object.assign(n, fields, { rev: theirs.rev, base: copyOf(theirs), at: copy ? theirs.at : Math.max(n.at, theirs.at) }, copy && theirs.by ? { by: theirs.by } : {});
       n.dirty = differs(n, n.base);
       if (copy) {
+        // what was written here goes beside it, as a note of its own (CS-2), and the other devices are told (copyOf)
         const id = newNote(copy), c = noteById(id);
-        Object.assign(c, copy, { dirty: true, at: theirs.at });
+        Object.assign(c, copy, { dirty: true, at: mineAt, copyOf: n.id });
         keep(c);
-        toast("This note was also changed on another device", { message: "Both are kept: the other one is next to it in the list.", level: "warn" });
+        toast("This note was also changed on another device", { message: `That version keeps the name. What you wrote here is next to it, as “${copy.title}”.`, level: "warn", key: "conflict:" + n.id });
         again = true;
       }
     }
@@ -749,6 +751,11 @@ async function pull() {
       const have = at.has(n.id) ? notebook.notes[at.get(n.id)] : null;
       if (have?.dirty) continue;
       if (have?.link && next.link) { next.body = have.body; next.thin = have.thin; } // its words are its file's, read here
+      // (CS-2) a conflict copy another device just made of a note here: said on this device too
+      if (!have && next.copyOf && at.has(next.copyOf) && notebook.loaded && !notebook.firstPull) {
+        const of = notebook.notes[at.get(next.copyOf)];
+        toast("A note was also changed on another device", { message: `“${of.title || "Untitled"}” keeps the words that reached the server first. The other device's are next to it, as “${next.title || "a copy"}”.`, level: "warn", key: "conflict:" + next.copyOf });
+      }
       if (have) Object.assign(have, next); else { notebook.notes.push(next); at.set(next.id, notebook.notes.length - 1); }
       batch.push(next);
     }

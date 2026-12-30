@@ -67,7 +67,7 @@ export async function loadStore(root = path.resolve(import.meta.dirname, "..")) 
   session.status = "in";
   const store = await import(src("stores/notebook.js"));
   const notes = await import(src("stores/notes.js"));
-  return { ...store, toasts: notes.notes.toasts, session };
+  return Object.defineProperty({ ...store, session }, "toasts", { get: () => notes.notes.toasts });
 }
 
 // everything the store keeps in IndexedDB, by store name

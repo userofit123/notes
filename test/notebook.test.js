@@ -148,8 +148,10 @@ test("the same note changed on two devices loses nothing", () => {
   assert.deepEqual([a.note.body, a.note.pinned, a.copy], ["mine", true, null]);
   const b = settle(base, { ...base, folder: "f" }, { ...base, body: "theirs" });
   assert.deepEqual([b.note.body, b.note.folder, b.copy], ["theirs", "f", null]);
-  const c = settle(base, { ...base, body: "mine" }, { ...base, body: "theirs" });
-  assert.equal(c.note.body, "mine"); assert.equal(c.copy.body, "theirs"); assert.match(c.copy.title, /^T \(from another device\)$/);
+  // (CS-2) both changed the words: the one that reached the server first keeps the name; the late one is the copy,
+  // named for where and when it was written
+  const c = settle(base, { ...base, body: "mine" }, { ...base, body: "theirs" }, { label: "Android phone, 23:04" });
+  assert.equal(c.note.body, "theirs"); assert.equal(c.copy.body, "mine"); assert.equal(c.copy.title, "T (conflict copy, Android phone, 23:04)");
   const d = settle(base, { ...base, title: "New" }, { ...base, body: "theirs" });
   assert.deepEqual([d.note.title, d.note.body, d.copy], ["New", "theirs", null]);
 });
