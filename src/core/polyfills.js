@@ -11,3 +11,12 @@ if (!Object.groupBy) Object.groupBy = (items, key) => { const out = Object.creat
 if (!Map.groupBy) Map.groupBy = (items, key) => { const out = new Map(); let i = 0; for (const x of items) { const k = key(x, i++); if (!out.has(k)) out.set(k, []); out.get(k).push(x); } return out; };
 // (the same) the comic reader for RAR and 7z (libarchive.js) waits with Promise.withResolvers
 if (!Promise.withResolvers) Promise.withResolvers = function () { let resolve, reject; const promise = new this((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+// localStorage holds a few MB (Safari less). When it's full, a write that doesn't fit is skipped instead of throwing:
+// the places that keep where the app was left, the open tabs or a setting have nothing better to do with the error,
+// and a throw there stopped whatever called them (best-practice audit BP-1: typing wasn't saved). What must not be
+// lost (the notes) is kept in the database, and the notes' own marks check their writes (stores/notebook.js).
+{
+  const S = globalThis.Storage?.prototype, set = S?.setItem;
+  const full = (e) => e?.name === "QuotaExceededError" || e?.name === "NS_ERROR_DOM_QUOTA_REACHED" || e?.code === 22 || e?.code === 1014;
+  if (set) S.setItem = function setItem(k, v) { try { return set.call(this, k, v); } catch (e) { if (!full(e)) throw e; console.warn(`Notes: localStorage is full; "${k}" wasn't kept.`); } };
+}

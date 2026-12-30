@@ -22,6 +22,12 @@ if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIn
   if (vp && !/maximum-scale/.test(vp.content)) vp.content += ", maximum-scale=1";
 }
 
+// Errors nothing else catches (a timer, a promise, an event handler) go to this device's error log, Settings > About
+// (best-practice audit BP-9). Vue's own are caught by App.vue.
+import { logError } from "./core/errorLog.js";
+addEventListener("error", (e) => { if (e.error || e.message) logError("Unexpected error", e.error ?? e.message); });
+addEventListener("unhandledrejection", (e) => logError("Unexpected error", e.reason));
+
 createApp(App).mount("#app");
 // (R8) a pane that's scrolling shows its scrollbar (src/styles/shared.css), for a moment after it stops
 { const t = new WeakMap(); addEventListener("scroll", (e) => { const el = e.target; if (!(el instanceof Element)) return; el.dataset.scrolling = ""; clearTimeout(t.get(el)); t.set(el, setTimeout(() => delete el.dataset.scrolling, 900)); }, { capture: true, passive: true }); }

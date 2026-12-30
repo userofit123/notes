@@ -20,6 +20,9 @@ a web app you can install from the browser, desktop apps for Linux, Windows and 
   note) can choose whether it's kept on the device.
 - **Encryption:** with a Notes password, notes are encrypted on the device before they reach the server, which only keeps
   scrambled copies. On by default once the password is made; a folder can turn it off. A recovery code is shown once.
+  Changing the password (or using the recovery code) gives the notes a new key, and every device asks for the new
+  password. Update Notes on every device first: a device on 0.1.23 or older can't take the new key, and keeps what was
+  written on it until it is updated.
 - **Locks:** lock Notes itself, or any folder or note, with the Notes password, a password of its own, or a fingerprint
   on Android. Locked again when Notes has been away a while.
 - **Every kind of note file:** open Markdown, text, HTML, Word (.docx), OpenDocument (.odt), RTF and PDF files, and
@@ -45,6 +48,12 @@ docker compose up -d --build
 Open `http://<server>:8080` and choose a name and password: the first account is the owner's. Your notes are kept in
 `./data`.
 
+A brand-new server also asks for its setup code, so a stranger who finds it first can't make it theirs. The server
+prints the code when it starts: `docker compose logs notes | grep "setup code"`. To choose it yourself, set
+`NOTES_SETUP_CODE`. In Docker or Podman it's always asked: there every visitor reaches Notes from the container's own
+network, so it can't tell who is at home. Run without a container, Notes asks only visitors from outside your own
+network (this computer, your home or office network, a private VPN) and through a proxy.
+
 Options are in [`docker-compose.yml`](docker-compose.yml), like sign-in through a login proxy (`AUTH_HEADER` with
 `TRUSTED_PROXIES`).
 
@@ -60,6 +69,15 @@ should reach it over HTTPS. Two ways:
 
 Browsers only install the web app on an https address (or `localhost`). The app warns on the sign-in screen and in
 Settings when the connection is plain http.
+
+### Sign-in off
+
+With `AUTH: "off"` (only when something else already protects Notes), Notes answers only to the names it knows: an IP
+address, `localhost`, this computer's own name, and names only your own network can give (one word like `nas`, or names
+ending in `.local`, `.lan`, `.home.arpa`, `.internal`). Reached by another name, like `notes.example.com`, list it in
+`ALLOWED_HOSTS` in `docker-compose.yml` (`ALLOWED_HOSTS: "notes.example.com, *.example.org"`) and restart. This stops
+other websites from reaching your notes through your browser (DNS rebinding). Until then, that address shows a page
+with the exact line to add, the apps say the same, and the log names the address.
 
 ### One person
 
@@ -92,23 +110,6 @@ it, a folder is read only).
 In Notes, choose **Browse files** (the arrow beside New note). Hidden files and anything outside these folders are never
 shown.
 
-## Claude access
-
-Claude can read the notes in folders you choose, through an MCP endpoint on your server (`/mcp`). It's off until you
-turn it on in **Settings → Notes → Claude access**, which makes a key and shows it once (the server keeps only its
-hash). It's read only: Claude can list, search and read those notes, and nothing else. A folder that is locked or set to
-encrypt can never be chosen, and neither can any folder inside one; when the whole notebook is set to encrypt, nothing
-can. **New key** or **Turn off** stops the old key at once.
-
-The key goes in the `Authorization: Bearer <key>` header, never in the address. Reach your server over **HTTPS** (see
-above) before you turn this on: on plain http the key and the notes Claude reads cross the network as plain text.
-
-In Claude Code:
-
-```sh
-claude mcp add --transport http notes https://notes.example.com/mcp --header "Authorization: Bearer <key>"
-```
-
 ## Install it on your devices
 
 - **Any browser (PWA):** open the server's address and choose *Install* (Chrome, Edge) or *Add to Home Screen* (Safari).
@@ -133,17 +134,20 @@ npm install
 npm start        # the server on :8080 (data in ./data)
 npm run dev      # the web app with live reload, in another terminal
 npm test
+npm run lint      # ESLint
+npm run typecheck # the server's code, type-checked
 npm run build    # the web app into dist/
 ```
 
-Screen checks (needs Playwright: `npm i --no-save playwright && npx playwright install chromium`):
+Screen checks (Playwright comes with `npm install`; its browser: `npx playwright install chromium`):
 
 ```sh
 npm run build && AUTH=off DATA_DIR=$(mktemp -d) PORT=8099 node server/index.js &
 NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
 ```
 
-GitHub can run the tests, the build, the screen checks and an Android compile: Actions › Checks › Run workflow.
+GitHub runs the code checks, the tests, the build, the screen checks and an Android compile on every push to main and
+every pull request (Actions › Checks), and when asked (Run workflow).
 
 To change the icon, edit `public/icon.svg` and run `node scripts/icons.mjs`: it makes every size for the web, desktop
 and Android apps.

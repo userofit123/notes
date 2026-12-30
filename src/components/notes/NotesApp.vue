@@ -1034,7 +1034,11 @@ const SORTS = {
 // what a locked note shows while it's shut: no name, no words
 const shut = (n) => isShut(n);
 const titleOf = (n) => (shut(n) ? "Locked note" : nameOf(n));
-const sealedCount = computed(() => notebook.notes.filter((n) => n.sealed && n.enc === 1 && !n.gone).length);
+// (CS-17) the encrypted notes in what's shown (this folder's, or every note in All notes), not every one in Notes;
+// while searching, the ones the search can't look into (in the open folder, if it searches there);
+// rest: kept locked on this device, which doesn't remember the key (stores/notebook.js)
+const sealedCount = computed(() => (!q.value.trim() ? list.value : qScope.value === "here" && inFolder.value ? visible.value.filter((n) => inTree(n.folder, inFolder.value)) : visible.value)
+  .filter((n) => n.sealed && (n.enc === 1 || n.rest) && !n.gone).length);
 const visible = computed(() => all.value.filter((n) => !(n.folder && folderShut(n.folder))));
 // (audit P-M3) a search can stay in the open folder (and its folders) or tag, or look at titles only
 const qScope = ref("all"); // "all" | "here" | "titles"

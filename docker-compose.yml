@@ -8,11 +8,15 @@ services:
       - "8080:8080"
     environment:
       DATA_DIR: /data
-      # Behind a login proxy, take the person's name from its header, but only from the proxy's own address:
+      # Behind a login proxy, take the person's name from its header, but only from the proxy's own address
+      # (its address or network range on your network, as the proxy's settings show it):
       # AUTH_HEADER: Remote-User
-      # TRUSTED_PROXIES: 172.30.0.10
-      # Or turn sign-in off (only if something else already protects Notes):
+      # TRUSTED_PROXIES: "<your login proxy's address>"
+      # Or turn sign-in off (only if something else already protects Notes), and list the names it's reached by:
       # AUTH: "off"
+      # ALLOWED_HOSTS: "notes.example.com"
+      # A brand-new server asks for a setup code (printed in the log: docker compose logs notes); or choose it:
+      # NOTES_SETUP_CODE: "your-own-code"
       # HTTPS (see the README): behind a reverse proxy that does HTTPS, say so:
       # BEHIND_HTTPS_PROXY: "1"
       # or serve HTTPS here with your own certificate (mount it under ./certs):

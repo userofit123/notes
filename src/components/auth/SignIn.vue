@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, nextTick } from "vue";
-import { session, serverBase, plainHttp } from "../../core/server.js";
+import { session, serverBase, plainHttp, setup } from "../../core/server.js";
 import { signIn } from "../../core/session.js";
 import { inApp, accounts, activeAccount, switchTo } from "../../core/accounts.js";
 import { clock } from "../../core/theme.js";
@@ -30,12 +30,13 @@ async function fail(msg, at = "") {
 }
 async function go() {
   error.value = ""; field.value = "";
+  if (first.value && setup.needed && !setup.code.trim()) return fail("Type the setup code. It's in the server's log, printed when it started.", "code");
   if (first.value && password.value.length < 8) return fail("The password needs at least 8 characters.", "password");
   if (first.value && password.value !== again.value) return fail("The two passwords are not the same.", "again");
   busy.value = true;
   try { await signIn(name.value.trim(), password.value, { first: first.value, server: needsServer ? server.value : undefined }); }
   catch (e) {
-    fail(e.message, /match/.test(e.message) ? "password" : "");
+    fail(e.message, e.code ? "code" : /match/.test(e.message) ? "password" : "");
   }
   finally { busy.value = false; }
 }
@@ -54,6 +55,10 @@ const date = computed(() => clock.value.toLocaleDateString([], { weekday: "long"
         <p class="muted">{{ first ? "Make your account on this server." : acc?.kind === "server" ? `Your notes at ${acc.name}.` : "Your notes, on your own server." }}</p>
       </header>
       <label v-if="needsServer" class="fld">Server address<input v-model="server" placeholder="https://notes.example" inputmode="url" autocomplete="url" /></label>
+      <label v-if="first && setup.needed" class="fld">Setup code
+        <input v-model="setup.code" data-f="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required aria-describedby="code-hint" :aria-invalid="bad('code')" />
+        <small id="code-hint">This new server asks for the code it printed in its log when it started, so nobody else can make it theirs.</small>
+      </label>
       <label class="fld">Name<input v-model="name" autocomplete="username" autocapitalize="none" required /></label>
       <label class="fld">Password<input v-model="password" data-f="password" type="password" :autocomplete="first ? 'new-password' : 'current-password'" required
         :aria-describedby="first ? 'pw-rule' : null" :aria-invalid="bad('password')" />

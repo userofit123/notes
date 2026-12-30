@@ -116,8 +116,9 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
     if (docker && port === docker.port && (await dockerIps()).includes(ip)) throw blocked();
   }
   // For http.request: resolve, then refuse if any answer is off limits; the connection goes to the address checked.
+  /** @returns {(host: string, opts: any, cb: Function) => void} */
   const safeLookup = (port, pub) => (host, opts, cb) => {
-    lookup(host, { ...opts, all: true }, async (err, addrs) => {
+    lookup(host, { ...opts, all: true }, async (err, /** @type {any} */ addrs) => {
       if (err) return cb(err);
       if (!addrs?.length) return cb(new Error("no address"));
       try { for (const a of addrs) await checkIp(a.address, port, pub); } catch (e) { return cb(e); }
@@ -195,6 +196,7 @@ export function guard({ dockerHost = process.env.DOCKER_HOST, lookup = dns.looku
 // ca (a certificate to trust as the root, checked as usual otherwise), peer (the answer says which certificate it had),
   // noBody (only the status and headers are wanted), body (what is sent, for PROPFIND and REPORT), signal (an
 // AbortSignal: the request stops when it fires).
+  /** @param {string|URL} url @param {any} [options] */
   async function request(url, { method = "GET", headers = {}, keys = {}, max = LIMIT, cut = false, hops = HOPS, publicOnly = false, allowHosts = [],
     insecure = false, ca = null, anyName = false, peer = false, noBody = false, time = timeout, body: sent, signal } = {}) {
     const deadline = Date.now() + time;

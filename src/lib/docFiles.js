@@ -5,8 +5,8 @@
 // format (.doc) are read only: their words come in, but they can't be written back.
 // The big readers (Word, PDF) load only when such a file is opened.
 import JSZip from "jszip";
-import { cleanHtml, htmlToMarkdown, markdownToHtml, isHtml } from "./noteFormat.js";
-import { plainText } from "./notebook.js";
+import { cleanHtml, htmlToMarkdown, markdownToHtml, isHtml, noHandlers } from "./noteFormat.js";
+import { plainText, pictureIds } from "./notebook.js";
 
 export const FORMATS = {
   md: { label: "Markdown", ext: "md", mime: "text/markdown", type: "plain", write: true },
@@ -47,7 +47,7 @@ export async function read(file, { name = file?.name, picture = null } = {}) {
   if (format === "md") return out("plain", decode(b).replace(/\r\n?/g, "\n"));
   if (format === "txt") return out("plain", decode(b).replace(/\r\n?/g, "\n"));
   if (format === "html") {
-    const doc = new DOMParser().parseFromString(decode(b), "text/html");
+    const doc = new DOMParser().parseFromString(noHandlers(decode(b)), "text/html");
     doc.querySelectorAll("script, style, noscript, iframe, object, embed").forEach((e) => e.remove());
     const t = doc.querySelector("title")?.textContent?.trim();
     return { ...out("rich", cleanHtml(doc.body?.innerHTML ?? "")), title: t || title };
@@ -126,39 +126,82 @@ async function readOdt(b, picture) {
   return cleanHtml(body ? await block(body) : "");
 }
 
-// RTF: its words, paragraphs, bold, italic, underline and strike. Everything else (fonts, colours, pictures) is left.
+// RTF: its words, paragraphs, headings, lists, tables, bold, italic, underline and strike. Everything else (fonts,
+// colours, pictures) is left. (Headings and lists as Word and LibreOffice write them: heading styles or outline
+// levels, and \ls list paragraphs with their bullet in a \listtext group, functionality audit S-17.)
 export function readRtf(rtf) {
-  let out = "", para = "", i = 0;
-  const stack = [], st = { b: false, i: false, u: false, s: false, skip: 0 };
+  let out = "", para = "", i = 0, skipChars = 0;
+  const stack = [], st = { b: false, i: false, u: false, s: false, skip: 0, uc: 1 };
+  // the paragraph's own settings, from \pard to the end of the paragraph
+  let pp = { list: null, level: 0, heading: 0, cell: false };
+  const headings = new Map();
+  for (const m of rtf.matchAll(/\{[^{}]*?\\s(\d+)\b[^{}]*?\b(?:heading|titre|überschrift|kop|rubrik|otsikko|encabezado|titolo)\s*(\d)\s*;\s*\}/gi)) headings.set(Number(m[1]), Number(m[2]));
   const open = () => [st.b && "strong", st.i && "em", st.u && "u", st.s && "s"].filter(Boolean);
   let shown = [];
   const sync = () => { const want = open(); if (want.join() === shown.join()) return; para += shown.slice().reverse().map((t) => `</${t}>`).join("") + want.map((t) => `<${t}>`).join(""); shown = want; };
-  const text = (t) => { if (st.skip) return; sync(); para += esc(t); };
-  const endPara = () => { para += shown.slice().reverse().map((t) => `</${t}>`).join(""); shown = []; out += `<p>${para}</p>`; para = ""; };
-  const SKIP = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator", "themedata", "datastore", "latentstyles", "xmlnstbl"]);
+  const text = (t) => { if (st.skip) return; if (skipChars) { skipChars--; return; } sync(); para += esc(t); };
+  const close = () => { para += shown.slice().reverse().map((t) => `</${t}>`).join(""); shown = []; const p = para; para = ""; return p; };
+  // lists, and a table's rows, are gathered until a paragraph of another kind comes
+  let list = null, rows = null, row = null, cellParas = [];
+  const flushList = () => {
+    if (!list) return;
+    let html = "", depth = -1;
+    for (const it of list) {
+      const lvl = Math.min(it.level, depth + 1);
+      html += lvl > depth ? "<ul><li>" : "</li>" + "</ul></li>".repeat(depth - lvl) + "<li>";
+      depth = lvl; html += it.p;
+    }
+    out += html + "</li>" + "</ul></li>".repeat(depth) + "</ul>"; list = null;
+  };
+  const flushTable = () => { if (!rows) return; if (row?.length) rows.push(row); out += `<table>${rows.map((r) => `<tr>${r.map((c) => `<td>${c || "<p></p>"}</td>`).join("")}</tr>`).join("")}</table>`; rows = null; row = null; };
+  const endPara = () => {
+    const p = close();
+    if (pp.cell) { flushList(); cellParas.push(`<p>${p}</p>`); return; }
+    flushTable();
+    if (pp.list !== null) { (list ??= []).push({ level: Math.min(pp.level, 8), p: `<p>${p}</p>` }); return; }
+    flushList();
+    // (a heading's own boldness comes with its style: not kept as bold words)
+    out += pp.heading ? `<h${pp.heading}>${p.replace(/<\/?strong>/g, "")}</h${pp.heading}>` : `<p>${p}</p>`;
+  };
+  const endCell = () => { flushList(); const p = close(); if (p || !cellParas.length) cellParas.push(`<p>${p}</p>`); rows ??= []; row ??= []; row.push(cellParas.join("")); cellParas = []; };
+  const endRow = () => { if (row) { rows ??= []; rows.push(row); } row = null; };
+  const SKIP = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator", "themedata", "datastore", "latentstyles", "xmlnstbl", "listtext", "pntext", "pn", "headerl", "headerr", "headerf", "footerl", "footerr", "footerf", "fldinst", "object", "shp", "nonshppict"]);
   while (i < rtf.length) {
     const c = rtf[i];
     if (c === "{") { stack.push({ ...st }); i++; if (rtf.startsWith("\\*", i)) { st.skip++; } continue; }
     if (c === "}") { Object.assign(st, stack.pop() ?? st); i++; continue; }
     if (c === "\\") {
-      const m = /^\\([a-z]+)(-?\d+)? ?|^\\'([0-9a-f]{2})|^\\(.)/i.exec(rtf.slice(i, i + 40));
+      const m = /^\\([a-z]+)(-?\d+)? ?|^\\'([0-9a-f]{2})|^\\(.)/is.exec(rtf.slice(i, i + 40));
       if (!m) { i++; continue; }
       i += m[0].length;
       if (m[3]) { text(new TextDecoder("windows-1252").decode(new Uint8Array([parseInt(m[3], 16)]))); continue; }
-      if (m[4]) { if (m[4] === "\n" || m[4] === "\r") endPara(); else if ("\\{}".includes(m[4])) text(m[4]); else if (m[4] === "~") text("\u00a0"); continue; }
+      if (m[4]) { if (m[4] === "\n" || m[4] === "\r") { if (!st.skip) endPara(); } else if ("\\{}".includes(m[4])) text(m[4]); else if (m[4] === "~") text("\u00a0"); continue; }
       const w = m[1], n = m[2] === undefined ? null : Number(m[2]);
       if (SKIP.has(w)) { st.skip++; continue; }
-      if (w === "par" || w === "line") { if (!st.skip) w === "par" ? endPara() : (para += "<br>"); }
+      if (st.skip) continue;
+      if (w === "par") endPara();
+      else if (w === "line") para += "<br>";
+      else if (w === "cell") endCell();
+      else if (w === "row") endRow();
+      else if (w === "pard") pp = { list: null, level: 0, heading: 0, cell: false };
+      else if (w === "intbl") pp.cell = true;
+      else if (w === "ls") pp.list = n;
+      else if (w === "ilvl") pp.level = n ?? 0;
+      else if (w === "outlinelevel" && n !== null && n < 6) pp.heading = n + 1;
+      else if (w === "s" && n !== null && headings.has(n)) pp.heading = Math.min(6, headings.get(n));
       else if (w === "tab") text(" ");
       else if (w === "b") st.b = n !== 0; else if (w === "i") st.i = n !== 0; else if (w === "ul") st.u = n !== 0; else if (w === "ulnone") st.u = false; else if (w === "strike") st.s = n !== 0;
       else if (w === "plain") Object.assign(st, { b: false, i: false, u: false, s: false });
-      else if (w === "u" && n !== null) text(String.fromCharCode(n < 0 ? n + 65536 : n)), (rtf[i] === "?" && i++);
+      else if (w === "uc" && n !== null) st.uc = n;
+      // (\uN, then the plain stand-in for older readers, which is skipped: "?" or an escaped one, \'3f)
+      else if (w === "u" && n !== null) { text(String.fromCharCode(n < 0 ? n + 65536 : n)); skipChars = st.uc; }
       continue;
     }
     if (c === "\r" || c === "\n") { i++; continue; }
     text(c); i++;
   }
   if (para) endPara();
+  flushList(); flushTable();
   return cleanHtml(out.replace(/<p><\/p>(?=<p><\/p>)/g, ""));
 }
 
@@ -197,18 +240,78 @@ export function readDoc(b) {
 // A note's text as HTML (a rich note's own, or a Markdown note's, made into HTML)
 const htmlOf = (n) => (n.type === "rich" ? (isHtml(n.body) ? n.body : markdownToHtml(n.body)) : markdownToHtml(n.body));
 const mdOf = (n) => (n.type === "rich" ? htmlToMarkdown(n.body) : n.body);
-export async function write(n, format) {
+// picture(id) → the picture's Blob, or null. Save as puts a note's pictures in the file (functionality audit S-13); a
+// linked file is written back without them: its picture addresses are left as they are.
+export async function write(n, format, { picture = n.link ? null : storePicture } = {}) {
   const f = FORMATS[format];
   if (!f?.write) throw new Error("Notes can't save this kind of file.");
   const mime = { type: f.mime };
-  if (format === "md") return new Blob([(n.title && !n.link ? `# ${n.title}\n\n` : "") + mdOf(n)], mime);
-  if (format === "txt") return new Blob([(n.title && !n.link ? `${n.title}\n\n` : "") + plainText(mdOf(n))], mime);
-  if (format === "html") return new Blob([`<!doctype html>\n<html><head><meta charset="utf-8"><title>${esc(n.title || "Note")}</title></head><body>\n${n.title && !n.link ? `<h1>${esc(n.title)}</h1>\n` : ""}${htmlOf(n)}\n</body></html>\n`], mime);
+  const pics = picture && format !== "txt" ? await picturesOf(n.body, picture, { rtf: ["image/png", "image/jpeg"], docx: KINDS, odt: KINDS }[format]) : new Map();
+  if (format === "md") return new Blob([(n.title && !n.link ? `# ${n.title}\n\n` : "") + withData(mdOf(n), pics)], mime);
+  // (a linked text file, .txt .csv .yaml .json…: its words are the file's own, written back exactly as they are, never
+  // made into "plain words" from Markdown: that took comment marks, dashes and indents out of people's files, S-3)
+  if (format === "txt") return new Blob([n.link && n.type === "plain" ? n.body : (n.title && !n.link ? `${n.title}\n\n` : "") + plainText(mdOf(n))], mime);
+  // (through the same cleaning as anything shown in a note: a body that came another way than the editor can't carry
+  // a script into the saved page, security audit L-6)
+  if (format === "html") return new Blob([`<!doctype html>\n<html><head><meta charset="utf-8"><title>${esc(n.title || "Note")}</title></head><body>\n${n.title && !n.link ? `<h1>${esc(n.title)}</h1>\n` : ""}${withData(cleanHtml(htmlOf(n)), pics)}\n</body></html>\n`], mime);
   const blocks = toBlocks(htmlOf(n), n.link ? "" : n.title);
-  if (format === "rtf") return new Blob([toRtf(blocks)], mime);
-  if (format === "docx") return toDocx(blocks);
-  if (format === "odt") return toOdt(blocks);
+  if (format === "rtf") return new Blob([toRtf(blocks, pics)], mime);
+  if (format === "docx") return toDocx(blocks, pics);
+  if (format === "odt") return toOdt(blocks, pics);
 }
+const storePicture = async (id) => (await import("../stores/notebook.js")).pictureBlob(id);
+
+// ---- pictures in saved files ----
+// id → { bytes, type, ext, w, h }. Word, OpenDocument and RTF take PNG, JPEG (and GIF): a picture kept another way
+// (WebP) is made into a PNG first, where the page can. One that can't be read is left out.
+const KINDS = ["image/png", "image/jpeg", "image/gif"];
+async function picturesOf(text, picture, kinds) {
+  const out = new Map();
+  for (const id of pictureIds(text)) {
+    try {
+      let blob = await picture(id);
+      if (!blob) continue;
+      let bytes = new Uint8Array(await blob.arrayBuffer()), type = sniff(bytes);
+      if (kinds && !kinds.includes(type)) {
+        blob = await asPng(blob);
+        if (!blob) continue;
+        bytes = new Uint8Array(await blob.arrayBuffer()); type = "image/png";
+      }
+      if (!type) continue;
+      const [w, h] = sizeOf(bytes, type) ?? [400, 300];
+      out.set(id, { bytes, type, ext: { "image/png": "png", "image/jpeg": "jpeg", "image/gif": "gif", "image/webp": "webp" }[type], w, h });
+    } catch { /* left out */ }
+  }
+  return out;
+}
+const sniff = (b) => (b[0] === 0x89 && b[1] === 0x50 ? "image/png" : b[0] === 0xff && b[1] === 0xd8 ? "image/jpeg" : b[0] === 0x47 && b[1] === 0x49 ? "image/gif"
+  : b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50 ? "image/webp" : null);
+function sizeOf(b, type) {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (type === "image/png" && b.length > 24) return [dv.getUint32(16), dv.getUint32(20)];
+  if (type === "image/gif" && b.length > 10) return [dv.getUint16(6, true), dv.getUint16(8, true)];
+  if (type === "image/jpeg") {
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const m = b[i + 1], len = dv.getUint16(i + 2);
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return [dv.getUint16(i + 7), dv.getUint16(i + 5)];
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+async function asPng(blob) {
+  if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") return null;
+  const bm = await createImageBitmap(blob), c = new OffscreenCanvas(bm.width, bm.height);
+  c.getContext("2d").drawImage(bm, 0, 0);
+  return c.convertToBlob({ type: "image/png" });
+}
+const base64 = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
+const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
+// a picture's place in a Markdown or HTML file: the picture itself, as a data: address
+const withData = (text, pics) => (pics.size ? text.replace(/note-image:([0-9a-f-]{36})/g, (m, id) => (pics.has(id) ? `data:${pics.get(id).type};base64,${base64(pics.get(id).bytes)}` : m)) : text);
+// the size it's shown at in a document: as it is, at most the page's width (6.5 inches at 96 per inch)
+const fit = (p) => { const k = Math.min(1, 624 / p.w); return [Math.round(p.w * k), Math.round(p.h * k)]; };
 
 // A rich note's HTML as simple blocks: { kind: "p" | "h1".."h3" | "li" | "quote" | "pre" | "table", runs: [{ text, b, i, u, s }], rows }
 function toBlocks(html, title) {
@@ -221,7 +324,7 @@ function toBlocks(html, title) {
       if (c.nodeType !== 1) continue;
       const t = c.localName;
       if (t === "br") { r.push({ text: "\n", ...st }); continue; }
-      if (t === "img") continue;
+      if (t === "img") { const id = /note-image:([0-9a-f-]{36})/.exec(c.getAttribute("src") ?? "")?.[1]; if (id) r.push({ text: "", pic: id }); continue; }
       r.push(...runsOf(c, { ...st, b: st.b || t === "strong" || t === "b", i: st.i || t === "em" || t === "i", u: st.u || t === "u", s: st.s || t === "s" || t === "del", code: st.code || t === "code" }));
     }
     return r;
@@ -249,9 +352,10 @@ function toBlocks(html, title) {
   return out;
 }
 
+// eslint-disable-next-line no-control-regex -- (every character outside plain ASCII, from the first one)
 const rtfText = (s) => String(s).replace(/[\\{}]/g, (m) => "\\" + m).replace(/\n/g, "\\line ").replace(/[^\x00-\x7f]/g, (ch) => `\\u${ch.charCodeAt(0) > 32767 ? ch.charCodeAt(0) - 65536 : ch.charCodeAt(0)}?`);
-function toRtf(blocks) {
-  const run = (r) => `{${r.b ? "\\b" : ""}${r.i ? "\\i" : ""}${r.u ? "\\ul" : ""}${r.s ? "\\strike" : ""}${r.code ? "\\f1" : ""} ${rtfText(r.text)}}`;
+function toRtf(blocks, pics = new Map()) {
+  const run = (r) => r.pic ? picRtf(pics.get(r.pic)) : `{${r.b ? "\\b" : ""}${r.i ? "\\i" : ""}${r.u ? "\\ul" : ""}${r.s ? "\\strike" : ""}${r.code ? "\\f1" : ""} ${rtfText(r.text)}}`;
   const size = { h1: 40, h2: 32, h3: 28 };
   const body = blocks.map((bl) => {
     if (bl.kind === "table") return bl.rows.map((row) => `\\trowd${row.map((_, k) => `\\cellx${(k + 1) * 2400}`).join("")} ${row.map((c) => `\\intbl ${c.runs.map(run).join("")}\\cell`).join(" ")}\\row`).join("\n") + "\\pard";
@@ -260,29 +364,40 @@ function toRtf(blocks) {
   }).join("\n");
   return `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}{\\f1 Courier New;}}\\fs22\n${body}\n}`;
 }
+// (RTF holds PNG and JPEG; sizes in twentieths of a point: 15 to a pixel)
+const picRtf = (p) => { if (!p) return ""; const [w, h] = fit(p);
+  return `{\\pict\\${p.type === "image/png" ? "pngblip" : "jpegblip"}\\picw${p.w}\\pich${p.h}\\picwgoal${w * 15}\\pichgoal${h * 15} ${hex(p.bytes)}}`; };
 
 const xml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-async function toDocx(blocks) {
-  const run = (r) => r.text.split("\n").map((t, k) => `${k ? "<w:r><w:br/></w:r>" : ""}<w:r><w:rPr>${r.b ? "<w:b/>" : ""}${r.i ? "<w:i/>" : ""}${r.u ? '<w:u w:val="single"/>' : ""}${r.s ? "<w:strike/>" : ""}${r.code ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>' : ""}</w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`).join("");
+async function toDocx(blocks, pics = new Map()) {
+  const used = [...pics.keys()], rid = (id) => `rIdP${used.indexOf(id) + 1}`;
+  // (a picture in its line, at its size: EMU, 9525 to a pixel)
+  const drawing = (id) => { const p = pics.get(id); if (!p) return ""; const [w, h] = fit(p), k = used.indexOf(id) + 1;
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${w * 9525}" cy="${h * 9525}"/><wp:docPr id="${k}" name="Picture ${k}"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${k}" name="Picture ${k}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid(id)}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w * 9525}" cy="${h * 9525}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`; };
+  const run = (r) => r.pic ? drawing(r.pic) : r.text.split("\n").map((t, k) => `${k ? "<w:r><w:br/></w:r>" : ""}<w:r><w:rPr>${r.b ? "<w:b/>" : ""}${r.i ? "<w:i/>" : ""}${r.u ? '<w:u w:val="single"/>' : ""}${r.s ? "<w:strike/>" : ""}${r.code ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>' : ""}</w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`).join("");
   const STY = { h1: "Heading1", h2: "Heading2", h3: "Heading3", quote: "Quote" };
   const para = (bl) => `<w:p><w:pPr>${STY[bl.kind] ? `<w:pStyle w:val="${STY[bl.kind]}"/>` : ""}${bl.kind === "li" ? `<w:ind w:left="${360 * (1 + (bl.depth ?? 0))}"/>` : ""}${bl.align ? `<w:jc w:val="${bl.align === "justify" ? "both" : bl.align}"/>` : ""}</w:pPr>${bl.runs.map(run).join("")}</w:p>`;
   const body = blocks.map((bl) => (bl.kind === "table"
     ? `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/><w:tblBorders>${["top", "left", "bottom", "right", "insideH", "insideV"].map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="999999"/>`).join("")}</w:tblBorders></w:tblPr>${bl.rows.map((row) => `<w:tr>${row.map((c) => `<w:tc><w:p>${c.runs.map((r) => run({ ...r, b: r.b || c.head })).join("")}</w:p></w:tc>`).join("")}</w:tr>`).join("")}</w:tbl><w:p/>`
     : para(bl))).join("");
   const zip = new JSZip();
-  zip.file("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>');
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${[...new Set([...pics.values()].map((p) => p.ext))].map((e) => `<Default Extension="${e}" ContentType="image/${e}"/>`).join("")}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`);
   zip.file("_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  zip.file("word/_rels/document.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  zip.file("word/_rels/document.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${used.map((id) => `<Relationship Id="${rid(id)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${id}.${pics.get(id).ext}"/>`).join("")}</Relationships>`);
+  for (const id of used) zip.file(`word/media/${id}.${pics.get(id).ext}`, pics.get(id).bytes);
   const h = (id, name, sz) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="${id.slice(-1) - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${sz}"/></w:rPr></w:style>`;
   zip.file("word/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${h("Heading1", "heading 1", 36)}${h("Heading2", "heading 2", 30)}${h("Heading3", "heading 3", 26)}<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:i/></w:rPr></w:style><w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/></w:style></w:styles>`);
-  zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`);
+  zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`);
   return zip.generateAsync({ type: "blob", mimeType: FORMATS.docx.mime });
 }
 
-async function toOdt(blocks) {
-  const span = (r) => { const st = [r.b && "B", r.i && "I", r.u && "U", r.s && "S", r.code && "C"].filter(Boolean).join(""); const t = xml(r.text).replace(/\n/g, "<text:line-break/>"); return st ? `<text:span text:style-name="T${st}">${t}</text:span>` : t; };
+async function toOdt(blocks, pics = new Map()) {
+  // (a picture in its line, at its size: 96 to an inch)
+  const frame = (id) => { const p = pics.get(id); if (!p) return ""; const [w, h] = fit(p);
+    return `<draw:frame text:anchor-type="as-char" svg:width="${(w / 96).toFixed(3)}in" svg:height="${(h / 96).toFixed(3)}in"><draw:image xlink:href="Pictures/${id}.${p.ext}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`; };
+  const span = (r) => { if (r.pic) return frame(r.pic); const st = [r.b && "B", r.i && "I", r.u && "U", r.s && "S", r.code && "C"].filter(Boolean).join(""); const t = xml(r.text).replace(/\n/g, "<text:line-break/>"); return st ? `<text:span text:style-name="T${st}">${t}</text:span>` : t; };
   const styles = new Set();
-  const note = (r) => { const st = [r.b && "B", r.i && "I", r.u && "U", r.s && "S", r.code && "C"].filter(Boolean).join(""); if (st) styles.add(st); return span(r); };
+  const note = (r) => { if (r.pic) return frame(r.pic); const st = [r.b && "B", r.i && "I", r.u && "U", r.s && "S", r.code && "C"].filter(Boolean).join(""); if (st) styles.add(st); return span(r); };
   const body = blocks.map((bl) => {
     if (bl.kind === "table") return `<table:table><table:table-column table:number-columns-repeated="${Math.max(1, ...bl.rows.map((r) => r.length))}"/>${bl.rows.map((row) => `<table:table-row>${row.map((c) => `<table:table-cell office:value-type="string"><text:p>${c.runs.map((r) => note({ ...r, b: r.b || c.head })).join("")}</text:p></table:table-cell>`).join("")}</table:table-row>`).join("")}</table:table>`;
     if (/^h\d$/.test(bl.kind)) return `<text:h text:outline-level="${bl.kind[1]}">${bl.runs.map(note).join("")}</text:h>`;
@@ -290,10 +405,11 @@ async function toOdt(blocks) {
   }).join("");
   const auto = [...styles].map((st) => `<style:style style:name="T${st}" style:family="text"><style:text-properties${st.includes("B") ? ' fo:font-weight="bold"' : ""}${st.includes("I") ? ' fo:font-style="italic"' : ""}${st.includes("U") ? ' style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"' : ""}${st.includes("S") ? ' style:text-line-through-style="solid"' : ""}${st.includes("C") ? ' style:font-name="Liberation Mono"' : ""}/></style:style>`).join("")
     + '<style:style style:name="Quote" style:family="paragraph"><style:paragraph-properties fo:margin-left="1cm"/><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="List" style:family="paragraph"><style:paragraph-properties fo:margin-left="0.6cm"/></style:style><style:style style:name="Center" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/></style:style><style:style style:name="Right" style:family="paragraph"><style:paragraph-properties fo:text-align="end"/></style:style>';
-  const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"';
+  const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3"';
   const zip = new JSZip();
   zip.file("mimetype", FORMATS.odt.mime, { compression: "STORE" });
-  zip.file("META-INF/manifest.xml", '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>');
+  zip.file("META-INF/manifest.xml", `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>${[...pics].map(([id, p]) => `<manifest:file-entry manifest:full-path="Pictures/${id}.${p.ext}" manifest:media-type="${p.type}"/>`).join("")}</manifest:manifest>`);
+  for (const [id, p] of pics) zip.file(`Pictures/${id}.${p.ext}`, p.bytes);
   zip.file("content.xml", `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:automatic-styles>${auto}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`);
   return zip.generateAsync({ type: "blob", mimeType: FORMATS.odt.mime });
 }

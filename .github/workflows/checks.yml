@@ -1,12 +1,14 @@
 name: Checks
-# The tests, the web app build, a first look at the app in a
-# browser (e2e/smoke.cjs), the Android app compiled, the Linux packages' file types, and Open with on an Android
-# emulator (e2e/android-open.cjs). About 30 minutes of Linux runner time.
+# The code checks (npm run lint: ESLint; npm run typecheck: the server type-checked), the tests, the web app build, a first look at the app in a
+# browser (e2e/smoke.cjs, backup.cjs, files.cjs, second-device.cjs, conflict-restart.cjs), the setup code in a container (e2e/container.cjs),
+# the Linux packages' file types, and the Android app compiled. About 15 minutes of Linux runner time.
+# Open with on an Android emulator (e2e/android-open.cjs, about 30 minutes more) runs when asked for only.
 # The desktop installers are built by CI and Release.
-# Runs when asked for (Actions › Checks › Run workflow). To run it on every push, add under "on:":
-#   push: { branches: [main] }
-#   pull_request:
+# Runs on every push to main, on every pull request, and when asked for (Actions › Checks › Run workflow).
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,16 +24,28 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
-      - run: npm ci && npm test
+      - run: npm ci
+      - name: Code checks
+        run: npm run lint && npm run typecheck
+      - run: npm test
       - run: npm run build
       - name: Install a browser for the screen checks
-        run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
       - name: Screen checks
         run: |
           D="$(mktemp -d)"
           DATA_DIR="$D" AUTH=off PORT=8099 node server/index.js > server.log 2>&1 &
           for i in $(seq 30); do curl -fs http://localhost:8099/ >/dev/null && break; sleep 1; done
           NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
+          NOTES_URL=http://localhost:8099/ node e2e/backup.cjs
+          node e2e/files.cjs
+          node e2e/second-device.cjs
+          node e2e/conflict-restart.cjs
+      # (M-1) the setup code, asked in a real container: with this folder in the Node image, and in the image itself
+      - name: Setup code in a container
+        run: |
+          node e2e/container.cjs
+          docker build -t notes-test . && NOTES_TEST_IMAGE=notes-test node e2e/container.cjs
       - if: failure()
         run: cat server.log || true
   desktop-types:
@@ -80,6 +94,7 @@ jobs:
   # (review) "Open with Notes" and Send on a real Android system: an emulator on GitHub's machine, the debug app, the sample
   # books in Downloads; e2e/android-open.cjs opens each with Notes, saves it to Notes and checks it's there and opens
   android-open:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

@@ -28,11 +28,11 @@ const note = (over = {}) => ({ id: id(1), title: "One", body: "Hello", type: "ri
 
 test("a note is kept as a Markdown file and read back; a second person never sees it", async () => {
   const { ask, dir, said } = make();
-  assert.deepEqual((await ask("me", "PUT /api/notebook/note", { note: note(), base: 0, from: "p" })).data, { rev: 1, missing: [], missingBooks: [] });
+  assert.deepEqual((await ask("me", "PUT /api/notebook/note", { note: note(), base: 0, from: "p" })).data, { rev: 1, missing: [], missingBooks: [], folder: null });
   assert.equal(fs.readFileSync(path.join(dir, "notebook/me/n", id(1) + ".md"), "utf8"), "Hello");
   assert.equal((await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0].body, "Hello");
   assert.deepEqual(said[0], ["notebook", { from: "p", id: id(1) }, "me"]);
-  assert.deepEqual((await ask("eve", "GET /api/notebook")).data, { folders: [], notes: [], prefs: {}, settings: {}, vault: null });
+  assert.deepEqual((await ask("eve", "GET /api/notebook")).data, { folders: [], notes: [], prefs: {}, settings: {}, vault: null, caps: ["folder-names", "trash-seal", "key-chain", "version-seal"] });
   assert.deepEqual((await ask("eve", "POST /api/notebook/read", { ids: [id(1)] })).data.notes, []);
   await ask("eve", "POST /api/notebook/delete", { id: id(1), base: 1 });
   assert.equal((await ask("me", "GET /api/notebook")).data.notes.length, 1);
@@ -148,8 +148,10 @@ test("the same note changed on two devices loses nothing", () => {
   assert.deepEqual([a.note.body, a.note.pinned, a.copy], ["mine", true, null]);
   const b = settle(base, { ...base, folder: "f" }, { ...base, body: "theirs" });
   assert.deepEqual([b.note.body, b.note.folder, b.copy], ["theirs", "f", null]);
-  const c = settle(base, { ...base, body: "mine" }, { ...base, body: "theirs" });
-  assert.equal(c.note.body, "mine"); assert.equal(c.copy.body, "theirs"); assert.match(c.copy.title, /^T \(from another device\)$/);
+  // (CS-2) both changed the words: the one that reached the server first keeps the name; the late one is the copy,
+  // named for where and when it was written
+  const c = settle(base, { ...base, body: "mine" }, { ...base, body: "theirs" }, { label: "Android phone, 23:04" });
+  assert.equal(c.note.body, "theirs"); assert.equal(c.copy.body, "mine"); assert.equal(c.copy.title, "T (conflict copy, Android phone, 23:04)");
   const d = settle(base, { ...base, title: "New" }, { ...base, body: "theirs" });
   assert.deepEqual([d.note.title, d.note.body, d.copy], ["New", "theirs", null]);
 });

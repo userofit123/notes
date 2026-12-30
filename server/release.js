@@ -29,6 +29,7 @@ export function parseRelease(rel) {
   return { latest, url };
 }
 
+/** @param {string} dir @param {any} [options] */
 export function createRelease(dir, { current, fetcher = safeFetch, isAdmin = () => false } = {}) {
   const file = path.join(dir, "release.json");
   let saved = {};

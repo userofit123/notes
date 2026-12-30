@@ -4,13 +4,18 @@ name: Release
 # Run it from Actions › Release › Run workflow: type a version (0.2.0) to release main under the tag v0.2.0, made for
 # you, or leave it empty and choose an existing version tag under "Use workflow from".
 # The Android APK is signed when the repository has the NOTES_KEYSTORE_B64 and NOTES_KEYSTORE_PASSWORD secrets
-# (optionally NOTES_KEY_ALIAS and NOTES_KEY_PASSWORD); without them the release gets a debug APK instead.
+# (optionally NOTES_KEY_ALIAS and NOTES_KEY_PASSWORD). Without them the release stops, unless "Publish a debug Android
+# app" is ticked: a debug APK can't install over the signed one people already have.
 on:
   workflow_dispatch:
     inputs:
       version:
         description: "Version to release, like 0.2.0 (empty: use the tag chosen above)"
         required: false
+      debug_apk:
+        description: "Publish a debug Android app if the signing secrets are missing (it can't update a signed one)"
+        type: boolean
+        default: false
 env:
   TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 permissions:
@@ -38,13 +43,16 @@ jobs:
       # The screen checks, phone and computer, before anything is released, so a fix doesn't break something else.
       # They fail the release, which then publishes nothing (the other jobs wait for this one).
       - name: Install a browser for the screen checks
-        run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
       - name: Screen checks
         run: |
           D="$(mktemp -d)"
           DATA_DIR="$D" AUTH=off PORT=8099 node server/index.js > server.log 2>&1 &
           for i in $(seq 30); do curl -fs http://localhost:8099/ >/dev/null && break; sleep 1; done
           NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
+          NOTES_URL=http://localhost:8099/ node e2e/backup.cjs
+          node e2e/files.cjs
+          node e2e/second-device.cjs
       # The touch gate: with a real finger on phones (360, 390, sideways) and a mouse on computers, on a server of its
       # own. Every screen scrolls, every button can be tapped, the formatting bar and the settings behave. It fails
       # the release.
@@ -142,6 +150,7 @@ jobs:
           NOTES_KEYSTORE_PASSWORD: ${{ secrets.NOTES_KEYSTORE_PASSWORD }}
           NOTES_KEY_ALIAS: ${{ secrets.NOTES_KEY_ALIAS }}
           NOTES_KEY_PASSWORD: ${{ secrets.NOTES_KEY_PASSWORD }}
+          DEBUG_APK: ${{ inputs.debug_apk }}
         run: |
           chmod +x gradlew
           V="${TAG#v}"
@@ -151,8 +160,11 @@ jobs:
             ./gradlew assembleRelease -PappVersion="$V"
             cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/notes-$V.apk"
             SIGNED=true
+          elif [ "$DEBUG_APK" != "true" ]; then
+            echo "::error::No signing secrets (NOTES_KEYSTORE_B64, NOTES_KEYSTORE_PASSWORD): the Android app isn't published. Add them, or run again with \"Publish a debug Android app\" ticked."
+            exit 1
           else
-            echo "::warning::No signing secrets: publishing a debug APK"
+            echo "::warning::No signing secrets: publishing a debug APK, as asked"
             ./gradlew assembleDebug -PappVersion="$V"
             cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/notes-$V-debug.apk"
             SIGNED=false

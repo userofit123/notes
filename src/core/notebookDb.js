@@ -30,6 +30,8 @@ export async function openNotebookDb() {
     all: (s) => (db ? run(s, "readonly", (o) => o.getAll()) : Promise.resolve([...mem[s].values()])),
     get: (s, id) => (db ? run(s, "readonly", (o) => o.get(id)) : Promise.resolve(mem[s].get(id))),
     put: (s, v) => (db ? run(s, "readwrite", (o) => void o.put(v)) : Promise.resolve(void mem[s].set(v.id, v))),
+    // many at once, in one transaction (all of them or none)
+    putMany: (s, list) => (db ? run(s, "readwrite", (o) => { for (const v of list) o.put(v); }) : Promise.resolve(void list.forEach((v) => mem[s].set(v.id, v)))),
     remove: (s, id) => (db ? run(s, "readwrite", (o) => void o.delete(id)) : Promise.resolve(void mem[s].delete(id))),
   };
 }

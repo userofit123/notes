@@ -14,7 +14,8 @@ import { b64, unb64, fromPassword, keyFrom, newKeyBytes, seal, open, sealText, o
 // whose key locks the folder's or note's text everywhere, this device included; it's never kept, only asked.
 //
 // The vault's record (notebook.vault, on the server): { salt, iter, key (the notes' key, locked with the password),
-// recovery (the same, locked with the recovery code), check (a known text locked with the notes' key) }.
+// recovery (the same, locked with the recovery code), check (a known text locked with the notes' key), gen (raised at
+// each new password), old (the notes' earlier keys, each locked with the current one: [{ gen, k }]) }.
 export const vault = reactive({
   key: null,          // the notes' key, unlocked (a CryptoKey that can't be read back out)
   appLocked: false,   // Notes is locked: the lock screen shows over it
@@ -34,31 +35,54 @@ async function keyStore(mode, fn) {
 let slot = "here"; // which account's key (core/notebookDb.js names the database: one per account and person)
 export const REMEMBER = "notes:remember-key";
 export const remembers = () => localStorage.getItem(REMEMBER) !== "0";
+// The key's generation (the vault record's gen, raised when the password is changed or the recovery code used): a
+// device that remembered the key of an older generation forgets it and asks for the password again (security audit
+// M-6: a new password didn't sign the key out anywhere). Kept beside the key.
+let keyGen = 0;
 export async function loadKey(name) {
   slot = name;
-  vault.key = null;
-  try { vault.key = (await keyStore("readonly", (s) => s.get(slot))) ?? null; } catch { /* no database here */ }
+  vault.key = null; keyGen = 0;
+  try { vault.key = (await keyStore("readonly", (s) => s.get(slot))) ?? null; keyGen = (await keyStore("readonly", (s) => s.get(slot + ":gen"))) ?? 0; } catch { /* no database here */ }
   return vault.key;
 }
-const keepKey = (key) => (remembers() ? keyStore("readwrite", (s) => s.put(key, slot)).catch(() => {}) : Promise.resolve());
-export const forgetKey = () => keyStore("readwrite", (s) => s.delete(slot)).catch(() => {});
+const keepKey = (key, gen = keyGen) => { keyGen = gen; return remembers() ? keyStore("readwrite", (s) => { s.put(key, slot); s.put(gen, slot + ":gen"); }).catch(() => {}) : Promise.resolve(); };
+export const forgetKey = () => keyStore("readwrite", (s) => { s.delete(slot); s.delete(slot + ":gen"); }).catch(() => {});
+// The vault's record as the server has it now: the key this device remembers is of an older generation (the password
+// was changed, or the recovery code used, on another device): it's forgotten here, and the password asked for again.
+export async function checkGen(record) {
+  if (!record || !vault.key || (record.gen ?? 0) <= keyGen) return false;
+  vault.key = null; lastRaw = null;
+  await forgetKey();
+  relockAll();
+  return true;
+}
 export async function setRemember(on) {
   localStorage.setItem(REMEMBER, on ? "1" : "0");
   if (on && vault.key) await keepKey(vault.key); else if (!on) await forgetKey();
+  // (encrypted notes are kept locked on this device while it doesn't remember the key: stores/notebook.js atRest)
+  dispatchEvent(new CustomEvent("notes:remember"));
 }
 
 // ---- making, unlocking and changing it ----
 async function wrap(raw, password, salt, iter) { return b64(await seal(await fromPassword(password, salt, iter), raw)); }
 async function unwrap(wrapped, password, salt, iter) { return open(await fromPassword(password, salt, iter), unb64(wrapped)); }
 // A new Notes password: a new key for the notes. Gives the vault's record (for the server) and the recovery code (shown once).
+// Nothing is kept yet: the record goes to the server, and the key is kept here, only once the person has saved the
+// recovery code (useVault; common-sense audit CS-1: closing Notes before that lost the code for good).
 export async function createVault(password) {
   const raw = newKeyBytes(), salt = b64(random(16)), code = recoveryCode();
   const key = await keyFrom(raw);
-  const record = { salt, iter: ITER, key: await wrap(raw, password, salt, ITER), recovery: await wrap(raw, tidyCode(code), salt, 200_000), check: await sealText(key, CHECK), at: Date.now() };
-  vault.key = key; await keepKey(key);
-  lastRaw = raw;
-  return { record, code };
+  const record = { salt, iter: ITER, key: await wrap(raw, password, salt, ITER), recovery: await wrap(raw, tidyCode(code), salt, 200_000), check: await sealText(key, CHECK), at: Date.now(), gen: 0 };
+  return { record, code, key, raw };
 }
+// The new vault is in use (its record saved on the server): its key unlocks the notes here from now on.
+export async function useVault({ key, raw }, gen = 0) { vault.key = key; lastRaw = raw; await keepKey(key, gen); }
+// A new recovery code for the same key (the old one stops working), after the password was just given.
+export async function newRecovery(record, code) {
+  if (!lastRaw) throw new Error("Unlock first");
+  return { ...record, recovery: await wrap(lastRaw, tidyCode(code), record.salt, 200_000), at: Date.now() };
+}
+export { recoveryCode };
 let lastRaw = null; // the key's bytes, just after it was unlocked with the password: to set up a fingerprint then, or change the password
 // The Notes password (or the recovery code, recovery: true) against the vault's record: true when it opens it.
 export async function unlockVault(record, secret, { recovery = false } = {}) {
@@ -66,7 +90,8 @@ export async function unlockVault(record, secret, { recovery = false } = {}) {
     const raw = recovery ? await unwrap(record.recovery, tidyCode(secret), record.salt, 200_000) : await unwrap(record.key, secret, record.salt, record.iter);
     const key = await keyFrom(raw);
     if ((await openText(key, record.check)) !== CHECK) return false;
-    vault.key = key; lastRaw = raw; await keepKey(key);
+    // (kept at the record's generation: kept at the one it had, the next look at the server would forget it again)
+    vault.key = key; lastRaw = raw; await keepKey(key, record.gen ?? 0);
     return true;
   } catch { return false; }
 }
@@ -75,16 +100,57 @@ export async function checkPassword(record, password) {
   try { const raw = await unwrap(record.key, password, record.salt, record.iter); lastRaw = raw; return (await openText(await keyFrom(raw), record.check)) === CHECK; } catch { return false; }
 }
 // A new password for the same key (after the old one, or the recovery code, was just given): a new record, same notes.
+// The key's generation goes up: every other device that remembered it forgets it (checkGen).
 export async function rewrap(record, password) {
   if (!lastRaw) throw new Error("Unlock first");
-  return { ...record, key: await wrap(lastRaw, password, record.salt, record.iter), at: Date.now() };
+  return { ...record, key: await wrap(lastRaw, password, record.salt, record.iter), at: Date.now(), gen: (record.gen ?? 0) + 1 };
 }
+// A new password with a new key for the notes (security audit M-6: someone who knew the old password, or kept a copy
+// of the old record, gets nothing written from now on). The earlier keys stay in the record, locked with the new one,
+// so whatever was written with them (on a device that's offline now, in a version, a picture) still opens; the notes
+// are written again with the new key (stores/notebook.js rekeyNotes). The recovery code changes too: the old one opened
+// the old key. Needs the key's bytes: the password (or the recovery code) was just given.
+export async function newKey(record, password, code) {
+  if (!lastRaw) throw new Error("Unlock first");
+  const raw = newKeyBytes(), key = await keyFrom(raw), was = await keyFrom(lastRaw);
+  const old = [{ gen: record.gen ?? 0, k: b64(await seal(key, lastRaw)) }];
+  for (const o of record.old ?? []) { try { old.push({ gen: o.gen, k: b64(await seal(key, await open(was, unb64(o.k)))) }); } catch { /* one that can't be opened stays out */ } }
+  const next = { ...record, key: await wrap(raw, password, record.salt, record.iter), recovery: await wrap(raw, tidyCode(code), record.salt, 200_000),
+    check: await sealText(key, CHECK), old: old.slice(0, 100), at: Date.now(), gen: (record.gen ?? 0) + 1 };
+  return { record: next, key, raw };
+}
+// The notes' earlier keys (record.old), opened with the current one: [CryptoKey], newest first
+let olds = { tag: null, keys: [] };
+export async function oldKeys(record) {
+  if (!vault.key || !record?.old?.length) return [];
+  const tag = `${record.check}:${record.old.length}`;
+  if (olds.tag === tag && olds.key === vault.key) return olds.keys;
+  const keys = [];
+  for (const o of record.old) { try { keys.push(await keyFrom(await open(vault.key, unb64(o.k)))); } catch { /* not this key's */ } }
+  olds = { tag, key: vault.key, keys };
+  return keys;
+}
+// Text or a file locked with the notes' key: opened with the current key, or else an earlier one (old: true, so it's
+// locked again with the current key). Throws when no key here opens it.
+export async function openNotesText(record, s, ad = null) {
+  const keys = vault.key ? [vault.key, ...(await oldKeys(record))] : [];
+  for (let i = 0; i < keys.length; i++) { try { return { text: await openText(keys[i], s, ad), old: i > 0 }; } catch { /* the next */ } }
+  throw new Error("locked");
+}
+export async function openNotesFile(record, blob, type = "image/webp") {
+  const keys = vault.key ? [vault.key, ...(await oldKeys(record))] : [];
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  for (let i = 0; i < keys.length; i++) { try { return { blob: new Blob([await open(keys[i], bytes)], { type }), old: i > 0 }; } catch { /* the next */ } }
+  throw new Error("locked");
+}
+// This device keeps the key at the record's new generation (after its own change of password)
+export const keepGen = (gen) => (vault.key ? keepKey(vault.key, gen) : Promise.resolve());
 export const keyBytes = () => lastRaw;
 export function lockKeyAway() { lastRaw = null; }
 
 // ---- text and files, with the notes' key or a lock's own ----
-export const sealWith = (key, text) => sealText(key, text);
-export const openWith = (key, s) => openText(key, s);
+export const sealWith = (key, text, ad = null) => sealText(key, text, ad);
+export const openWith = (key, s, ad = null) => openText(key, s, ad);
 export async function sealFile(key, blob) { return new Blob([await seal(key, new Uint8Array(await blob.arrayBuffer()))], { type: "application/octet-stream" }); }
 export async function openFile(key, blob, type = "image/webp") { return new Blob([await open(key, new Uint8Array(await blob.arrayBuffer()))], { type }); }
 
@@ -142,7 +208,7 @@ export async function bioUnlock(record) {
     const { secret } = await p.unlock({ title: "Unlock Notes", subtitle: "Use your fingerprint" });
     const raw = unb64(secret), key = await keyFrom(raw);
     if ((await openText(key, record.check)) !== CHECK) return false;
-    vault.key = key; lastRaw = raw; await keepKey(key);
+    vault.key = key; lastRaw = raw; await keepKey(key, record.gen ?? 0);
     return true;
   } catch { return false; }
 }

@@ -13,6 +13,17 @@ if (cap?.getPlatform?.() === "android" && !window.notesApp) {
     // links to other sites open in the phone's browser, over the app
     openLink: (url) => P("Browser")?.open({ url }),
   };
+  // Every link tapped in the app opens in the phone's browser, never in the app's own window: a page loaded there would
+  // run as the app itself (Capacitor's GHSA-rvm3-566m-v7fv, security audit H-2). The editor already does this; this
+  // catches every other link (a preview, Recently deleted, Settings).
+  addEventListener("click", (e) => {
+    const a = e.target?.closest?.("a[href]");
+    if (!a || e.defaultPrevented) return;
+    let u; try { u = new URL(a.getAttribute("href"), location.href); } catch { return; }
+    if (u.origin === location.origin && !u.pathname.startsWith("/_capacitor")) return; // the app's own (#note=…)
+    e.preventDefault();
+    if (/^(https?|mailto|tel):$/.test(u.protocol) && !(u.hostname === "localhost" && u.pathname.startsWith("/_capacitor"))) window.notesApp.openLink(u.href);
+  }, true);
 
   // The page runs behind clear status and navigation bars (NotesBarsPlugin), so its own background shows under the
   // clock and the navigation buttons. It pads itself by the bars' sizes: --nst / --nsb / --nsl / --nsr (tokens.css).

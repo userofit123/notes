@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { ACCOUNT_KEYS } from "./session.js";
+import { ACCOUNT_KEYS, refusedText } from "./session.js";
 import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, cleanName, ownName } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
 
@@ -99,7 +99,7 @@ export function addLocal() {
   switchTo(acc.id);
 }
 
-// "192.0.2.10:8080", "home.example" or "https://home.example/dash/" → a full address (core/serverList.js).
+// An address and port, "home.example" or "https://home.example/dash/" → a full address (core/serverList.js).
 export { serverAddress };
 
 // Checks that a Notes server answers there, then opens it (its sign-in screen comes up). Throws a plain reason.
@@ -112,7 +112,9 @@ export async function addServer(input) {
   try {
     const r = await fetch(url + "/api/auth/status", { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(8000) });
     s = await r.json();
+    if (r.status === 403 && s?.error === "unknown-host") s = { refused: s.host ?? "" };
   } catch { throw new Error(`Nothing answered at ${url}. Check the address, and that ${thisDevice.toLowerCase()} can reach it.`); }
+  if (s?.refused !== undefined) throw new Error(`Notes answered at ${url}, but sign-in is off on it and it doesn't answer to this name yet. ${refusedText(s.refused)}`);
   if (!s || typeof s.mode !== "string") throw new Error(`Something answered at ${url}, but it isn't a Notes server.`);
   accounts.list = list;
   accounts.chosen = true;

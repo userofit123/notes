@@ -1,5 +1,6 @@
-import { api, call, token, setToken, session, setServerBase, serverBase, noServer } from "./server.js";
+import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup } from "./server.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
+import { toast } from "../stores/notes.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
 // the previous person's setup is cleared from this device first.
@@ -41,6 +42,7 @@ export async function checkSession() {
   if (noServer()) return (session.status = "away");
   try {
     const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(10_000) } /* (a server that never answers counts as away: never a blank window) */);
+    if (res.status === 403) await refusedName(res);
     if (!res.ok) throw new Error();
     const s = await res.json();
     session.mode = s.mode;
@@ -53,7 +55,7 @@ export async function checkSession() {
       localStorage.setItem(LAST, s.user.id);
       Object.assign(session, { status: "in", user: s.user });
     } else if (!s.setup && (await healLocal())) return checkSession();
-    else { session.status = s.setup ? "setup" : "out"; }
+    else { session.status = s.setup ? "setup" : "out"; setup.needed = !!s.code; }
   } catch {
     // No server answers (offline, or the preview): work with what this device already has,
     // and keep asking, so everything comes back by itself when the server does.
@@ -64,19 +66,32 @@ export async function checkSession() {
 }
 addEventListener("online", () => { if (session.status === "away") checkSession(); });
 
+// A server with sign-in off answers only to the names it knows (ALLOWED_HOSTS, security audit H-1). One reached by
+// another name says so: said here in plain words, with what to change on the server, instead of "waiting".
+export const refusedText = (host) => `On the server, add ${host ? `“${host}”` : "this name"} to ALLOWED_HOSTS and restart it (docker-compose.yml has the line). Your notes are safe and unchanged.`;
+async function refusedName(res) {
+  const b = await res.clone().json().catch(() => null);
+  if (b?.error !== "unknown-host") return;
+  toast("This server doesn't answer to this address yet", { message: refusedText(b.host), level: "warn", life: 60_000, key: "unknown-host" });
+}
+
 // first: making the very first account. Throws with a plain reason.
 export async function signIn(name, password, { first = false, server } = {}) {
   if (server !== undefined) setServerBase(server);
   try {
     // A server with no account yet: this name and password make it, instead of a sign-in that can't work.
-    if (!first && server !== undefined) first = !!(await call("auth/status").catch(() => null))?.setup;
-    const r = await call(first ? "auth/setup" : "auth/login", { method: "POST", body: { name, password } });
+    if (!first && server !== undefined) { const s = await call("auth/status").catch(() => null); first = !!s?.setup; setup.needed = !!s?.code; }
+    const r = await call(first ? "auth/setup" : "auth/login", { method: "POST", body: { name, password, ...(first && setup.needed ? { code: setup.code } : {}) } });
     setToken(r.token);
     const last = localStorage.getItem(LAST);
     localStorage.setItem(LAST, r.user.id);
     if (last && last !== r.user.id) return startOver();
     Object.assign(session, { status: "in", user: r.user });
   } catch (e) {
+    if (e.status === 403 && e.data?.error === "setup-code") {
+      const asked = setup.needed; setup.needed = true;
+      throw Object.assign(new Error(asked ? "That setup code isn't right. It's in the server's log, printed when it started." : "This server asks for its setup code. It's in the server's log, printed when it started."), { code: true });
+    }
     throw new Error(e.status === 401 ? "That name and password don't match."
       : e.status === 429 ? "Too many tries. Wait a minute, then try again."
       : e.status === 400 ? "Use a name, and a password of at least 8 characters."

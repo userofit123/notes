@@ -5,13 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { createAuth } from "../server/auth.js";
+import { ip } from "./lib-server.js";
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "hd-auth-"));
 function caller(auth) {
   return (key, { body, token, query = "" } = {}) => new Promise((resolve) => {
     const req = Readable.from(body ? [JSON.stringify(body)] : []);
     req.headers = token ? { authorization: "Bearer " + token } : {};
-    req.socket = { remoteAddress: "10.0.0.9" };
+    req.socket = { remoteAddress: ip(10, 0, 0, 9) }; // (on the owner's own network)
     auth.routes[key](req, {}, new URL("http://x/" + query), (_, code, data) => resolve({ code, data }));
   });
 }
@@ -48,8 +49,8 @@ test("too many wrong passwords: wait", async () => {
 
 test("sign-in off, and the name from a login service", () => {
   assert.equal(createAuth(dir(), { mode: "off" }).who({ headers: {} }, new URL("http://x/")).id, "me");
-  const auth = createAuth(dir(), { mode: "on", header: "Remote-User", trustedProxies: "10.0.0.1" });
-  const viaProxy = (name) => auth.who({ headers: { "remote-user": name }, socket: { remoteAddress: "10.0.0.1" } }, new URL("http://x/"));
+  const auth = createAuth(dir(), { mode: "on", header: "Remote-User", trustedProxies: "192.0.2.1" });
+  const viaProxy = (name) => auth.who({ headers: { "remote-user": name }, socket: { remoteAddress: "192.0.2.1" } }, new URL("http://x/"));
   assert.equal(viaProxy("kim").admin, true, "the first one is the owner");
   assert.equal(viaProxy("kim").id, "me");
   assert.equal(viaProxy("lee"), null, "nobody else, even through the login service");

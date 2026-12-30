@@ -11,6 +11,11 @@ import crypto from "node:crypto";
 import { bodyJson } from "./net.js";
 import { canNest } from "./folders.js";
 
+// What this server can do that older ones can't (a device only does these when its server says so):
+// folder-names: a folder's name kept encrypted (enc: 1); trash-seal: a deleted note encrypted where it waits.
+// key-chain: the vault keeps the notes' earlier keys (old), locked with the current one, so a device may give the notes
+// a new key when the password changes (security audit M-6). A server without it would drop them.
+export const CAPS = ["folder-names", "trash-seal", "key-chain", "version-seal"];
 export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000,
   // (R) books: up to 500 MB each (a locked one is a little bigger: core/rangeFile.js), all of them together up to
   // NOTES_BOOKS_GB (20 GB unless set)
@@ -68,7 +73,11 @@ export function cleanLink(l) {
 export function cleanVault(v) {
   if (!v || typeof v !== "object") return null;
   const ok = b64(v.salt, 64) && Number.isInteger(v.iter) && v.iter >= 100_000 && v.iter <= 10_000_000 && b64(v.key, 400) && b64(v.recovery, 400) && b64(v.check, 400);
-  return ok ? { salt: v.salt, iter: v.iter, key: v.key, recovery: v.recovery, check: v.check, at: Number(v.at) || 0 } : null;
+  // gen: the key's generation (src/core/vault.js checkGen): raised by a new password, so other devices forget the key.
+  // old: the notes' earlier keys, each locked with the current one (src/core/vault.js newKey), so nothing written
+  // with them is ever unreadable; never more than the last 100.
+  const old = Array.isArray(v.old) ? v.old.filter((o) => o && Number.isInteger(o.gen) && o.gen >= 0 && b64(o.k, 200)).slice(0, 100).map((o) => ({ gen: o.gen, k: o.k })) : [];
+  return ok ? { salt: v.salt, iter: v.iter, key: v.key, recovery: v.recovery, check: v.check, at: Number(v.at) || 0, gen: Number.isInteger(v.gen) && v.gen >= 0 ? v.gen : 0, ...(old.length ? { old } : {}) } : null;
 }
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DAY = 86_400_000;
@@ -99,6 +108,7 @@ export function pictureType(b) {
   return null;
 }
 
+/** @param {string} dataDir @param {any} [options] */
 export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => true, sameOrigin = () => true, now = Date.now } = {}) {
   const root = path.join(dataDir, "notebook");
   const dirOf = (user) => path.join(root, /^[\w-]{1,64}$/.test(user) ? user : crypto.createHash("sha1").update(String(user)).digest("hex"));
@@ -107,8 +117,21 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     if (books.has(user)) return books.get(user);
     const dir = dirOf(user), file = path.join(dir, "index.json");
     let db = { folders: {}, notes: {}, pictures: {}, books: {}, settings: {}, prefs: {}, vault: null, locks: {}, trash: { notes: {}, folders: {} } };
-    // A list that can't be read is an error, not an empty one: saving over it would lose every note.
-    if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) };
+    // A list that can't be read is an error, not an empty one: saving over it would lose every note. The one before
+    // the last save is kept beside it (index.json.bak): a list cut short by a power cut is read from that instead
+    // (best-practice audit BP-5).
+    if (fs.existsSync(file)) {
+      let got;
+      try { got = JSON.parse(fs.readFileSync(file, "utf8")); }
+      catch (e) {
+        try { got = JSON.parse(fs.readFileSync(file + ".bak", "utf8")); } catch { throw e; }
+        console.warn(`Notes: ${file} couldn't be read; the copy kept before the last save (index.json.bak) is used, and the unreadable one kept as index.json.bad.`);
+        try { fs.copyFileSync(file, file + ".bad"); } catch {}
+      }
+      db = { ...db, ...got };
+    }
+    // only the server's own user may look in here (other users of the computer could list the notes' ids: L-13)
+    for (const d of [root, dir, ...["n", "t", "p", "v", "b"].map((x) => path.join(dir, x))]) { try { if (fs.statSync(d).mode & 0o077) fs.chmodSync(d, 0o700); } catch {} }
     db.books ??= {}; db.trash ??= { notes: {}, folders: {} }; db.trash.notes ??= {}; db.trash.folders ??= {};
     const b = {
       dir, db,
@@ -116,8 +139,21 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       versions: (id) => { try { const l = JSON.parse(fs.readFileSync(path.join(dir, "v", id, "list.json"), "utf8")); return Array.isArray(l) ? l : []; } catch { return []; } },
       full: (id) => (db.notes[id] ? { id, ...db.notes[id], body: b.text(id) } : null),
       // written beside, then swapped in, so a crash never leaves half a file
-      write(f, data) { const to = path.join(dir, f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to + ".tmp", data, { mode: 0o600 }); fs.renameSync(to + ".tmp", to); },
-      save: () => b.write("index.json", JSON.stringify(db)),
+      // (synced to the disk before it's swapped in, and the folder after: a power cut never leaves an empty file in its
+      // place; BP-5)
+      write(f, data, { keepOld = false } = {}) {
+        const to = path.join(dir, f);
+        fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+        const fd = fs.openSync(to + ".tmp", "w", 0o600);
+        try { fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+        if (keepOld) { try { fs.rmSync(to + ".bak", { force: true }); fs.linkSync(to, to + ".bak"); } catch { /* the first save */ } }
+        fs.renameSync(to + ".tmp", to);
+        try { const d = fs.openSync(path.dirname(to), "r"); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* not on every system */ }
+      },
+      save: () => b.write("index.json", JSON.stringify(db), { keepOld: true }),
+      // after something was encrypted: the copy kept from before (index.json.bak) would still have it readable, so it's
+      // replaced too
+      saveSealed: () => { b.save(); b.save(); },
     };
     books.set(user, b);
     return b;
@@ -209,8 +245,8 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   const routes = {
     "GET /api/notebook": (req, res, url, send) => {
       const { db } = book(req.user.id);
-      send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: Number.isFinite(f.order) ? f.order : null })),
-        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null });
+      send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: Number.isFinite(f.order) ? f.order : null, ...(f.enc ? { enc: 1 } : {}) })),
+        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null, caps: CAPS });
     },
     // Several notes with their text: as many of those asked for as fit in one answer (the device asks again for the rest).
     "POST /api/notebook/read": change((b, { ids }, reply) => {
@@ -224,16 +260,19 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       }
       reply(200, { notes });
     }),
-    "PUT /api/notebook/note": change((b, { note: n, base, from, keep }, reply, user) => {
+    "PUT /api/notebook/note": change((b, { note: n, base, from, keep, sealsVersions, sameWords }, reply, user) => {
       if (!n || !ID.test(n.id) || typeof n.body !== "string") return reply(400, { error: "bad-request" });
       if (n.body.length > LIMITS.text) return reply(413, { error: "too-big" });
       const old = Object.hasOwn(b.db.notes, n.id) ? b.db.notes[n.id] : null;
       if (!old && Object.keys(b.db.notes).length >= LIMITS.notes) return reply(409, { error: "too-many" });
       // enc: the title and text are locked on the device (src/core/vault.js): the server keeps what it's given and can't read it
       const enc = n.enc === 1 || n.enc === 2 ? n.enc : 0;
+      /** @type {any} */
       const next = { title: enc ? "" : String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: ["plain", "rich", "book"].includes(n.type) ? n.type : "rich", folder: folderIn(b, n.folder),
         pinned: !!n.pinned, at: time(n.at), created: old?.created ?? time(n.created), set: pickFrom(SETTINGS.note, n.set), enc,
-        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by) };
+        lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by),
+        // (CS-2) a copy made when the same note was changed on two devices: which note it's the copy of
+        ...(ID.test(n.copyOf ?? "") ? { copyOf: n.copyOf } : old?.copyOf ? { copyOf: old.copyOf } : {}) };
       const missing = () => (enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)) : []) : pictureIds(n.body)).filter((p) => !Object.hasOwn(b.db.pictures, p));
       // (R) the book files it names (a locked note's are named beside it), and those not here yet
       const books = enc ? (Array.isArray(n.books) ? n.books.filter((p) => ID.test(p)).slice(0, 4) : []) : bookIds(n.body);
@@ -243,17 +282,23 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         if (old && ["title", "type", "folder", "pinned", "enc"].every((k) => (old[k] ?? 0) === (next[k] ?? 0)) && JSON.stringify(old.set ?? {}) === JSON.stringify(next.set) && b.text(n.id) === n.body) return reply(200, { rev: old.rev, missing: missing(), missingBooks: missingBooks() });
         return reply(409, { error: "changed", note: b.full(n.id) });
       }
+      // (encrypted from now on: an app that can encrypt the note's readable versions first is asked to, so its history is
+      // kept; with an older one they go, as before, so no readable copy stays: review of hard1)
+      if (old && enc && !old.enc && sealsVersions === true && b.versions(n.id).some((v) => !v.enc)) return reply(409, { error: "versions-readable" });
       // (a locked note's pictures are named beside it: its text can't be read here)
       next.pictures = enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)).slice(0, 500) : []) : pictureIds(n.body);
       next.books = books;
       next.rev = (old?.rev ?? 0) + 1;
-      if (old) keepVersion(b, n.id, old, next, n.body, keep === true);
+      // (sameWords: an encrypted note sent again with its words as they were, only locked again (a new key, M-6) or moved:
+      // its encrypted text always looks new, but it's no new version; review of hard1)
+      if (old && !(sameWords === true && keep !== true && enc && old.enc === enc)) keepVersion(b, n.id, old, next, n.body, keep === true);
       b.write(`n/${n.id}.md`, n.body);
       b.db.notes[n.id] = next;
       if (b.db.trash.notes[n.id]) { delete b.db.trash.notes[n.id]; fs.rmSync(path.join(b.dir, "t", n.id + ".md"), { force: true }); }
-      tidy(b); b.save();
+      tidy(b); if (enc && !old?.enc && old) b.saveSealed(); else b.save();
       told(user, { from, id: n.id });
-      reply(200, { rev: next.rev, missing: missing(), missingBooks: missingBooks() });
+      // folder: where it is now (a folder deleted meanwhile on another device puts it in none: the device learns so, S-16)
+      reply(200, { rev: next.rev, missing: missing(), missingBooks: missingBooks(), folder: next.folder });
     }),
     // (R, Round B) a note's earlier versions, newest first (without their words), and one version with its words
     "GET /api/notebook/versions": (req, res, url, send) => {
@@ -270,26 +315,48 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const { pictures, ...meta } = v;
       send(res, 200, { ...meta, body });
     },
+    // A version encrypted where it's kept, by the device that has the key (body: its cipher, as a note's): a readable one,
+    // before its note goes encrypted (turning encryption on keeps the history: review of hard1), or one locked with the
+    // notes' earlier key, locked again with the new one (M-6). One with a password of its own is left as it is.
+    "POST /api/notebook/version/seal": change((b, { id, at, body }, reply) => {
+      if (!ID.test(id ?? "") || !(Object.hasOwn(b.db.notes, id) || Object.hasOwn(b.db.trash.notes, id))) return reply(404, { error: "gone" });
+      if (typeof body !== "string" || !body || body.length > LIMITS.text * 2) return reply(400, { error: "bad-request" });
+      const list = b.versions(id), v = Number.isFinite(at) ? list.find((x) => x.at === at) : null;
+      if (!v) return reply(404, { error: "gone" });
+      if (v.enc === 2) return reply(409, { error: "own-lock" });
+      b.write(`v/${id}/${v.at}.md`, body);
+      Object.assign(v, { enc: 1, title: "", size: body.length });
+      b.write(`v/${id}/list.json`, JSON.stringify(list));
+      reply(200, { ok: true });
+    }),
     "POST /api/notebook/delete": change((b, { id, base, from }, reply, user) => {
       const old = typeof id === "string" && Object.hasOwn(b.db.notes, id) ? b.db.notes[id] : null;
       if (!old) return reply(200, { ok: true });
       // written in on another device since: it stays
       if (old.rev !== base) return reply(409, { error: "changed", note: b.full(id) });
       // (R) into Recently deleted for 30 days, with the name of the folder it was in (to put it back there)
-      b.db.trash.notes[id] = { ...old, deleted: now(), folderName: old.folder ? b.db.folders[old.folder]?.name ?? null : null };
+      b.db.trash.notes[id] = { ...old, deleted: now(), folderName: old.folder ? b.db.folders[old.folder]?.name ?? null : null, ...(old.folder && b.db.folders[old.folder]?.enc ? { folderNameEnc: 1 } : {}) };
       delete b.db.notes[id];
-      try { fs.mkdirSync(path.join(b.dir, "t"), { recursive: true }); fs.renameSync(path.join(b.dir, "n", id + ".md"), path.join(b.dir, "t", id + ".md")); } catch { /* no text */ }
+      try { fs.mkdirSync(path.join(b.dir, "t"), { recursive: true, mode: 0o700 }); fs.renameSync(path.join(b.dir, "n", id + ".md"), path.join(b.dir, "t", id + ".md")); } catch { /* no text */ }
       tidy(b); b.save();
       told(user, { from, id });
       reply(200, { ok: true });
     }),
     // A folder: its name, the folder it's in (a subfolder) and its own settings (src/lib/settings.js). lock: a folder
     // with a password of its own keeps that password's check here, locked (src/core/vault.js), never the password.
-    "PUT /api/notebook/folder": change((b, { id, name, parent, set, lock, link, order, from }, reply, user) => {
-      name = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+    "PUT /api/notebook/folder": change((b, { id, name, enc, parent, set, lock, link, order, from }, reply, user) => {
+      const old = Object.hasOwn(b.db.folders, id) ? b.db.folders[id] : null;
+      // enc: the name is encrypted on the device (an encrypted or locked folder, security audit M-7): kept as given.
+      // A device from before 0.1.23 sends an encrypted name back as it got it, without saying so: it stays encrypted.
+      if (!enc && old?.enc && typeof name === "string" && name.slice(0, 80) === old.name.slice(0, 80)) { name = old.name; enc = 1; }
+      name = enc === 1 ? (b64(name, 1000) && name ? name : "") : String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!ID.test(id) || !name) return reply(400, { error: "bad-request" });
-      if (!Object.hasOwn(b.db.folders, id) && Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
-      b.db.folders[id] = { name, parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, 400) ? lock : null, link: cleanLink(link), order: Number.isFinite(order) ? Math.max(-1e9, Math.min(1e9, order)) : null }; b.save();
+      // deleted meanwhile on another device (it's in Recently deleted): it stays deleted, and the device is told,
+      // instead of the folder coming back empty while it also waits there (functionality audit S-15)
+      if (!old && Object.hasOwn(b.db.trash.folders, id)) return reply(410, { error: "deleted" });
+      if (!old && Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
+      b.db.folders[id] = { name, ...(enc === 1 ? { enc: 1 } : {}), parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, 400) ? lock : null, link: cleanLink(link), order: Number.isFinite(order) ? Math.max(-1e9, Math.min(1e9, order)) : null };
+      if (enc === 1 && old && !old.enc) b.saveSealed(); else b.save();
       told(user, { from });
       reply(200, { ok: true });
     }),
@@ -314,18 +381,23 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     "GET /api/notebook/trash": (req, res, url, send) => {
       const b = book(req.user.id);
       const start = (id) => { try { return fs.readFileSync(path.join(b.dir, "t", id + ".md"), "utf8").slice(0, 400); } catch { return ""; } };
+      const cipherOf = (id) => { try { const f = path.join(b.dir, "t", id + ".md"); return fs.statSync(f).size <= 64_000 ? fs.readFileSync(f, "utf8") : null; } catch { return null; } };
       send(res, 200, {
         keep: KEEP_DELETED,
-        notes: Object.entries(b.db.trash.notes).map(([id, n]) => ({ id, title: n.title, type: n.type, enc: n.enc, folder: n.folder, folderName: n.folderName, deleted: n.deleted, at: n.at, start: n.enc ? "" : start(id) })).sort((a, z) => z.deleted - a.deleted),
-        folders: Object.entries(b.db.trash.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, deleted: f.deleted, notes: f.notes?.length ?? 0, folders: f.folders?.length ?? 0, noteIds: f.notes ?? [], folderIds: f.folders ?? [] })).sort((a, z) => z.deleted - a.deleted),
+        // (an encrypted note's start can't be read here: a small one comes whole, still encrypted, so a device with the key
+        // can show its name and first line, common-sense audit CS-3; set and lock say which key)
+        notes: Object.entries(b.db.trash.notes).map(([id, n]) => ({ id, title: n.title, type: n.type, enc: n.enc, folder: n.folder, folderName: n.folderName, ...(n.folderNameEnc ? { folderNameEnc: 1 } : {}), deleted: n.deleted, at: n.at, start: n.enc ? "" : start(id),
+          ...(n.enc ? { set: n.set ?? {}, lock: n.lock ?? null, cipher: cipherOf(id) } : {}) })).sort((a, z) => z.deleted - a.deleted),
+        folders: Object.entries(b.db.trash.folders).map(([id, f]) => ({ id, name: f.name, ...(f.enc ? { enc: 1 } : {}), parent: f.parent ?? null, deleted: f.deleted, notes: f.notes?.length ?? 0, folders: f.folders?.length ?? 0, noteIds: f.notes ?? [], folderIds: f.folders ?? [] })).sort((a, z) => z.deleted - a.deleted),
       });
     },
     // (R) a deleted note's words, to look at before putting it back (a locked note's stay locked: not sent)
     "GET /api/notebook/trash/note": (req, res, url, send) => {
       const b = book(req.user.id), id = url.searchParams.get("id"), n = ID.test(id ?? "") ? b.db.trash.notes[id] : null;
       if (!n) return send(res, 404, { error: "not-found" });
-      if (n.enc) return send(res, 200, { id, title: n.title, type: n.type, enc: n.enc, body: "" });
       let body = ""; try { body = fs.readFileSync(path.join(b.dir, "t", id + ".md"), "utf8"); } catch { /* gone */ }
+      // (a locked one goes still locked, as cipher: the device opens it with its key, if it has it: CS-3)
+      if (n.enc) return send(res, 200, { id, title: n.title, type: n.type, enc: n.enc, body: "", cipher: body, folder: n.folder, set: n.set ?? {}, lock: n.lock ?? null });
       send(res, 200, { id, title: n.title, type: n.type, enc: 0, body });
     },
     // Put back: a note (to its folder, if that folder is there) or a folder (with the folders and notes that were in it
@@ -335,23 +407,58 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         const f = b.db.trash.folders[id];
         if (!f) return reply(404, { error: "gone" });
         if (Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
-        const { deleted, folders: kids = [], notes: inside = [], ...rest } = f;
-        const parent = rest.parent && Object.hasOwn(b.db.folders, rest.parent) ? rest.parent : null;
-        b.db.folders[id] = { ...rest, parent };
-        for (const k of kids) if (b.db.folders[k] && (b.db.folders[k].parent ?? null) === parent) b.db.folders[k].parent = id;
-        for (const k of inside) if (b.db.notes[k] && (b.db.notes[k].folder ?? null) === parent) { b.db.notes[k].folder = id; b.db.notes[k].rev++; }
-        delete b.db.trash.folders[id];
+        // (functionality audit S-12) the folders that were in it and were deleted with it (within a minute) come back
+        // inside it; live ones move back in, as before. Notes deleted with it wait in Recently deleted, and go back
+        // into it when they're put back.
+        const when = f.deleted;
+        const back = (fid, parentNow) => {
+          const t = b.db.trash.folders[fid];
+          const { deleted, folders: kids = [], notes: inside = [], ...rest } = t;
+          b.db.folders[fid] = { ...rest, parent: parentNow };
+          delete b.db.trash.folders[fid];
+          // (where its folders and notes were moved up to when it was deleted)
+          const up = fid === id ? parentNow : rest.parent ?? null;
+          for (const k of kids) {
+            if (b.db.folders[k] && (b.db.folders[k].parent ?? null) === up) b.db.folders[k].parent = fid;
+            else if (b.db.trash.folders[k] && Math.abs(b.db.trash.folders[k].deleted - when) <= 60_000 && Object.keys(b.db.folders).length < LIMITS.folders) back(k, fid);
+          }
+          for (const k of inside) if (b.db.notes[k] && (b.db.notes[k].folder ?? null) === up) { b.db.notes[k].folder = fid; b.db.notes[k].rev++; }
+        };
+        back(id, f.parent && Object.hasOwn(b.db.folders, f.parent) ? f.parent : null);
       } else {
         const n = b.db.trash.notes[id];
         if (!n) return reply(404, { error: "gone" });
         if (Object.keys(b.db.notes).length >= LIMITS.notes) return reply(409, { error: "too-many" });
-        const { deleted, folderName, ...rest } = n;
+        const { deleted, folderName, folderNameEnc, ...rest } = n;
         b.db.notes[id] = { ...rest, folder: rest.folder && Object.hasOwn(b.db.folders, rest.folder) ? rest.folder : null, rev: (rest.rev ?? 0) + 1 };
-        try { fs.mkdirSync(path.join(b.dir, "n"), { recursive: true }); fs.renameSync(path.join(b.dir, "t", id + ".md"), path.join(b.dir, "n", id + ".md")); } catch { /* no text */ }
+        try { fs.mkdirSync(path.join(b.dir, "n"), { recursive: true, mode: 0o700 }); fs.renameSync(path.join(b.dir, "t", id + ".md"), path.join(b.dir, "n", id + ".md")); } catch { /* no text */ }
         delete b.db.trash.notes[id];
       }
       tidy(b); b.save();
       told(user, { from, id });
+      reply(200, { ok: true });
+    }),
+    // (security audit M-7) A deleted note that was there as it was when encryption was turned on: encrypted where it
+    // waits, by the device that has the key (body: its cipher, as a note's). Its readable versions go.
+    // rekey: an encrypted one, locked again with the notes' new key (M-6): its text is replaced, nothing else changes
+    "POST /api/notebook/trash/seal": change((b, { id, body, pictures, folderName, rekey, from }, reply, user) => {
+      const n = ID.test(id ?? "") ? b.db.trash.notes[id] : null;
+      if (!n) return reply(404, { error: "gone" });
+      if (typeof body !== "string" || !body || body.length > LIMITS.text * 2) return reply(400, { error: "bad-request" });
+      if (!n.enc) {
+        b.write(`t/${id}.md`, body);
+        b.db.trash.notes[id] = { ...n, enc: 1, title: "", pictures: Array.isArray(pictures) ? pictures.filter((p) => ID.test(p)).slice(0, 500) : n.pictures ?? [],
+          ...(b64(folderName, 1000) && folderName ? { folderName, folderNameEnc: 1 } : {}) };
+        const list = b.versions(id), keep = list.filter((v) => v.enc);
+        for (const v of list.filter((x) => !x.enc)) fs.rmSync(path.join(b.dir, "v", id, `${v.at}.md`), { force: true });
+        if (keep.length !== list.length) b.write(`v/${id}/list.json`, JSON.stringify(keep));
+        b.saveSealed();
+        told(user, { from });
+      } else if (rekey === true && n.enc === 1) {
+        b.write(`t/${id}.md`, body);
+        if (b64(folderName, 1000) && folderName && n.folderNameEnc) b.db.trash.notes[id] = { ...n, folderName };
+        b.save();
+      }
       reply(200, { ok: true });
     }),
     // Gone for good now: one note or folder, or everything (all)
@@ -399,8 +506,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const enc = url.searchParams.get("enc") === "1";
       const buf = Buffer.concat(parts), type = enc ? "application/octet-stream" : pictureType(buf), b = book(req.user.id);
       if (!type) return send(res, 415, { error: "not-a-picture" });
-      // sent twice: a picture never changes, except that a locked copy may take the place of one sent before it was locked
-      if (Object.hasOwn(b.db.pictures, id) && !(enc && b.db.pictures[id].type !== "application/octet-stream")) return send(res, 200, { ok: true });
+      // sent twice: a picture never changes, except that a locked copy may take the place of one sent before it was locked,
+      // or of one locked with the notes' earlier key (rekey=1, M-6)
+      const rekey = enc && url.searchParams.get("rekey") === "1";
+      if (Object.hasOwn(b.db.pictures, id) && !(enc && (rekey || b.db.pictures[id].type !== "application/octet-stream"))) return send(res, 200, { ok: true });
       if (Object.values(b.db.pictures).reduce((s, p) => s + p.size, 0) + n > LIMITS.pictures) return send(res, 413, { error: "pictures-full" });
       b.write("p/" + id, buf);
       b.db.pictures[id] = { type, size: n };
@@ -457,8 +566,6 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   };
   Object.defineProperty(routes, "removeUser", { value: (id) => { books.delete(id); fs.rmSync(dirOf(id), { recursive: true, force: true }); } });
   Object.defineProperty(routes, "tidy", { value: tidyAll });
-  // (R, Round B) for Claude access (claude.js): a person's notebook, to read only
-  Object.defineProperty(routes, "readBook", { value: (user) => { const b = book(user); return { db: b.db, text: b.text }; } });
   return routes;
 }
 

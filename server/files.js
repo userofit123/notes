@@ -26,6 +26,7 @@ export function parseRoots(spec = "") {
   return roots;
 }
 
+/** @param {string} spec @param {any} [options] */
 export function createFiles(spec, { ownPage = () => true, sameOrigin = () => true } = {}) {
   const roots = parseRoots(spec);
   // The real place of a path under a root, or null: nothing outside the root, through a link or "..", and no hidden files.
@@ -41,6 +42,9 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
     return { r, full, real };
   }
   const info = (st) => ({ size: st.size, mtime: Math.round(st.mtimeMs) });
+  // Only the kinds of file Notes lists may be read or written, under their name and where a link really points
+  // (security audit L-4: a key or a database beside the notes stays out of reach).
+  const shown = (p) => SHOW.test(p.full) && SHOW.test(p.real ?? "");
   const routes = {
     // the folders there are, and whether Notes may save in them
     "GET /api/files": (req, res, url, send) => send(res, 200, { roots: Object.entries(roots).map(([name, r]) => ({ name, rw: r.rw })) }),
@@ -59,13 +63,13 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
         if (st.isDirectory()) items.push({ name: d.name, dir: true });
         else if (st.isFile() && (SHOW.test(d.name) || BOOKS.test(d.name))) items.push({ name: d.name, dir: false, ...info(st) });
       }
-      items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+      items.sort((a, b) => (Number(b.dir) - Number(a.dir)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
       send(res, 200, { items: items.slice(0, 2000), rw: p.r.rw });
     },
     // a file's bytes (and when it last changed, in x-mtime)
     "GET /api/files/read": (req, res, url, send) => {
       const p = place(url.searchParams.get("root"), url.searchParams.get("path") ?? "");
-      if (!p?.real) return send(res, 404, { error: "not-found" });
+      if (!p?.real || !shown(p)) return send(res, 404, { error: "not-found" });
       let st; try { st = fs.statSync(p.real); } catch { return send(res, 404, { error: "not-found" }); }
       if (!st.isFile()) return send(res, 404, { error: "not-found" });
       const isBook = BOOKS.test(p.real);
@@ -80,7 +84,8 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
     "PUT /api/files/write": async (req, res, url, send) => {
       if (!sameOrigin(req)) return send(res, 403, { error: "not-from-app" });
       const p = place(url.searchParams.get("root"), url.searchParams.get("path") ?? "");
-      if (!p?.real || !p.r.rw) return send(res, p?.real ? 403 : 404, { error: p?.real ? "read-only" : "not-found" });
+      if (!p?.real || !shown(p)) return send(res, 404, { error: "not-found" });
+      if (!p.r.rw) return send(res, 403, { error: "read-only" });
       let st; try { st = fs.statSync(p.real); } catch { return send(res, 404, { error: "not-found" }); }
       if (!st.isFile()) return send(res, 404, { error: "not-found" });
       const was = Number(url.searchParams.get("mtime"));

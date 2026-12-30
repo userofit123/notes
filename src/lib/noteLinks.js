@@ -53,6 +53,6 @@ export function linksTo(notes, id, isShut) {
 // In a Markdown note: the [[words before the caret, when the caret is inside an unfinished [[ … on its line.
 export function mdLinkQuery(text, caret) {
   const line = text.slice(text.lastIndexOf("\n", caret - 1) + 1, caret);
-  const m = /\[\[([^\[\]\n]{0,60})$/.exec(line);
+  const m = /\[\[([^[\]\n]{0,60})$/.exec(line);
   return m ? { query: m[1], from: caret - m[0].length, to: caret } : null;
 }

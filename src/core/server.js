@@ -29,6 +29,9 @@ export const apiWithKey = (p) => new URL(api(p), location.href).href + (token() 
 // Who is signed in: unknown (still asking), in, out (needs to sign in), setup (no account yet), away (no server answers).
 export const session = reactive({ status: "unknown", user: null, mode: null, via: null });
 // via: how the person got in: "password", "header" (a login service in front of Notes) or "off" (sign-in turned off).
+// A brand-new server reached from outside its owner's own network asks for the setup code it printed in its log, with
+// the first account (server/auth.js). needed: it asks for one here.
+export const setup = reactive({ code: "", needed: false });
 
 
 export async function call(p, opts = {}) {

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import crypto from "node:crypto";
 const { install, commandFor, noNewPrivs, relaunchCmd } = createRequire(import.meta.url)("../desktop/linux-install.js");
 
 function bin(names) {
@@ -15,22 +16,29 @@ function bin(names) {
 }
 const lookIn = (d) => (n) => (fs.existsSync(path.join(d, n)) ? path.join(d, n) : null);
 const pkg = () => { const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pkg-")), "notes-desktop-9.9.9.x86_64.rpm"); fs.writeFileSync(f, "x"); return f; };
+// the release's SHA-512 of a package made by pkg() (base64, as latest-linux.yml has it)
+const SHA = crypto.createHash("sha512").update("x").digest("base64");
+// what dnf was run on: a copy of the file, with its name, in a folder of the installing step's own
+const ranOn = (d) => fs.readFileSync(path.join(d, "ran"), "utf8").trim();
+const copyOf = (f) => new RegExp(`^install -y --nogpgcheck (/\\S+)/${path.basename(f).replace(/\./g, "\\.")}$`);
 
-test("an .rpm on Fedora: the password prompt runs dnf on the file itself (no shell in between)", async () => {
+test("an .rpm on Fedora: the password prompt runs dnf on a checked copy of the file", async () => {
   const d = bin({ pkexec: 'shift; "$@"', dnf: 'echo "$@" > "$(dirname "$0")/ran"' });
   const f = pkg();
-  assert.deepEqual(await install(f, { look: lookIn(d) }), { ok: true });
-  assert.equal(fs.readFileSync(path.join(d, "ran"), "utf8").trim(), `install -y --nogpgcheck ${f}`);
+  assert.deepEqual(await install(f, { sha512: SHA, look: lookIn(d) }), { ok: true });
+  const m = ranOn(d).match(copyOf(f));
+  assert.ok(m, ranOn(d));
+  assert.notEqual(m[1], path.dirname(f), "a copy, not the file the person's programs can change");
 });
 
 test("the password prompt closed (126): cancelled, not a failure", async () => {
   const d = bin({ pkexec: "exit 126", dnf: "exit 0" });
-  assert.deepEqual(await install(pkg(), { look: lookIn(d) }), { ok: false, cancelled: true });
+  assert.deepEqual(await install(pkg(), { sha512: SHA, look: lookIn(d) }), { ok: false, cancelled: true });
 });
 
 test("refused (127): a failure, with what the system said", async () => {
   const d = bin({ pkexec: 'echo "Error executing command as another user: Not authorized" >&2; exit 127', dnf: "exit 0" });
-  const r = await install(pkg(), { look: lookIn(d) });
+  const r = await install(pkg(), { sha512: SHA, look: lookIn(d) });
   assert.equal(r.ok, false); assert.equal(r.code, 127); assert.match(r.error, /Not authorized/);
 });
 
@@ -42,7 +50,7 @@ test("the right tool for each package and system", () => {
 });
 
 test("a downloaded file that's gone: says so, runs nothing", async () => {
-  const r = await install("/nonexistent/notes.rpm", { look: () => "/bin/false" });
+  const r = await install("/nonexistent/notes.rpm", { sha512: SHA, look: () => "/bin/false" });
   assert.equal(r.ok, false); assert.match(r.error, /gone/);
 });
 
@@ -59,18 +67,18 @@ test("with no_new_privs, the password prompt is started through the user's servi
   // systemd-run's stand-in: notes its own options, then runs what comes after --
   const d = bin({ "systemd-run": 'echo "$@" > "$(dirname "$0")/sr"; while [ "$1" != "--" ]; do shift; done; shift; "$@"', pkexec: 'shift; "$@"', dnf: 'echo "$@" > "$(dirname "$0")/ran"' });
   const f = pkg();
-  assert.deepEqual(await install(f, { look: lookIn(d), read: () => NNP }), { ok: true });
-  assert.match(fs.readFileSync(path.join(d, "sr"), "utf8"), /^--user --collect --quiet --wait --pipe -- .*pkexec --disable-internal-agent .*dnf install -y --nogpgcheck /);
-  assert.equal(fs.readFileSync(path.join(d, "ran"), "utf8").trim(), `install -y --nogpgcheck ${f}`);
+  assert.deepEqual(await install(f, { sha512: SHA, look: lookIn(d), read: () => NNP }), { ok: true });
+  assert.match(fs.readFileSync(path.join(d, "sr"), "utf8"), /^--user --collect --quiet --wait --pipe -- .*pkexec --disable-internal-agent [\s\S]*dnf install -y --nogpgcheck @FILE@/);
+  assert.match(ranOn(d), copyOf(f));
   // without the flag: pkexec straight away, as before
   const e = bin({ "systemd-run": 'echo used > "$(dirname "$0")/sr"; exit 1', pkexec: 'shift; "$@"', dnf: "exit 0" });
-  assert.deepEqual(await install(pkg(), { look: lookIn(e), read: () => NO }), { ok: true });
+  assert.deepEqual(await install(pkg(), { sha512: SHA, look: lookIn(e), read: () => NO }), { ok: true });
   assert.equal(fs.existsSync(path.join(e, "sr")), false);
 });
 
 test("the prompt refusing with 'must be setuid root': open the app again, not the software installer", async () => {
   const d = bin({ pkexec: 'echo "pkexec must be setuid root" >&2; exit 127', dnf: "exit 0" });
-  const r = await install(pkg(), { look: lookIn(d), read: () => NO });
+  const r = await install(pkg(), { sha512: SHA, look: lookIn(d), read: () => NO });
   assert.equal(r.ok, false); assert.equal(r.restart, true); assert.match(r.error, /open it again/);
 });
 
@@ -96,4 +104,17 @@ test("starting the new version: after this copy has gone, and without the flag",
   for (let i = 0; i < 40 && !fs.existsSync(path.join(d, "started")); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(fs.existsSync(path.join(d, "started")));
   assert.ok(Number(fs.readFileSync(path.join(d, "started"), "utf8")) / 1e6 >= gone - 50, `started ${gone - t0}ms in, after the old one ended`);
+});
+
+test("M-3: a file that isn't the release's (swapped after the download) is never installed as root", async () => {
+  const d = bin({ pkexec: 'shift; "$@"', dnf: 'echo "$@" > "$(dirname "$0")/ran"' });
+  const f = pkg();
+  fs.writeFileSync(f, "an attacker's package"); // swapped while it waited for the person to press Install
+  const r = await install(f, { sha512: SHA, look: lookIn(d) });
+  assert.equal(r.ok, false); assert.equal(r.mismatch, true); assert.match(r.error, /doesn't match/);
+  assert.equal(fs.existsSync(path.join(d, "ran")), false, "the package manager never ran");
+  // and without the release's SHA-512 nothing runs at all
+  const e = bin({ pkexec: 'echo ran > "$(dirname "$0")/ran"' });
+  assert.equal((await install(pkg(), { look: lookIn(e) })).ok, false);
+  assert.equal(fs.existsSync(path.join(e, "ran")), false);
 });

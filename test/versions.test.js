@@ -28,7 +28,7 @@ test("one version per sitting: the note as it was is kept when a save comes a si
   tick(5_000); rev = (await ask("PUT /api/notebook/note", { note: note({ body: "one two", at: now() }), base: rev })).data.rev;
   assert.equal((await ask("GET /api/notebook/versions", undefined, `?id=${id(1)}`)).data.versions.length, 0, "the same sitting: none yet");
   tick(SESSION + 1);
-  rev = (await ask("PUT /api/notebook/note", { note: note({ body: "three", title: "Plan B", at: now() }), base: rev })).data.rev;
+  await ask("PUT /api/notebook/note", { note: note({ body: "three", title: "Plan B", at: now() }), base: rev });
   const list = (await ask("GET /api/notebook/versions", undefined, `?id=${id(1)}`)).data.versions;
   assert.equal(list.length, 1); assert.equal(list[0].title, "Plan"); assert.equal(list[0].size, 7);
   const v = (await ask("GET /api/notebook/version", undefined, `?id=${id(1)}&at=${list[0].at}`)).data;

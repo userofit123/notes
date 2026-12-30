@@ -7,7 +7,7 @@ export const MAX = 20;
 const NAME_MAX = 60;
 export const HERE_NAME = "This server";
 
-// "192.0.2.10:8080", "home.example" or "https://home.example/dash/" → a full address. No scheme: http for a
+// An address and port ("nas.local:8080"), "home.example" or "https://home.example/dash/" → a full address. No scheme: http for a
 // local address (an IP, localhost, a .local or .lan name, or one with a port), https otherwise.
 export function serverAddress(input) {
   let s = String(input ?? "").trim();
@@ -80,7 +80,7 @@ export const baseFor = (acc) => (acc?.kind === "server" ? acc.url : "keep");
 // Adds a server. Throws a plain reason.
 export function addServerTo(list, input, newId) {
   const url = serverAddress(input);
-  if (!url) throw new Error("That isn't a web address. Try something like 192.0.2.10:8080.");
+  if (!url) throw new Error("That isn't a web address. Try something like nas.local:8080.");
   if (list.some((a) => a.url === url)) throw new Error("That server is already in your list.");
   if (list.length >= MAX) throw new Error(`That's ${MAX} already. Remove one first.`);
   return { list: [...list, { id: newId(), kind: "server", name: hostOf(url), url }], url };

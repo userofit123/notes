@@ -17,18 +17,28 @@ export const newKeyBytes = () => random(32);
 export const keyFrom = (raw, extractable = false) => subtle().importKey("raw", raw, { name: "AES-GCM" }, extractable, ["encrypt", "decrypt"]);
 
 // Bytes locked with a key: 12 bytes of IV, then the locked bytes. Unlocking with the wrong key throws.
-export async function seal(key, bytes) {
+// ad: what the locked bytes belong to (a note's id), bound to them: the same bytes put in another note's place (by a
+// server that isn't to be trusted) don't open (security audit L-12).
+export async function seal(key, bytes, ad = null) {
   const iv = random(12);
-  const ct = new Uint8Array(await subtle().encrypt({ name: "AES-GCM", iv }, key, bytes));
+  const ct = new Uint8Array(await subtle().encrypt({ name: "AES-GCM", iv, ...(ad ? { additionalData: te.encode(ad) } : {}) }, key, bytes));
   const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
   return out;
 }
-export async function open(key, sealed) {
+export async function open(key, sealed, ad = null) {
   const b = new Uint8Array(sealed);
-  return new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv: b.subarray(0, 12) }, key, b.subarray(12)));
+  return new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv: b.subarray(0, 12), ...(ad ? { additionalData: te.encode(ad) } : {}) }, key, b.subarray(12)));
 }
-export const sealText = async (key, text) => b64(await seal(key, te.encode(text)));
-export const openText = async (key, s) => td.decode(await open(key, unb64(s)));
+// Text locked bound to what it belongs to starts "n2:" (base64 never has a colon). Text from before, unbound, still
+// opens. Bound text is written only from the release after this one (BIND), once every device can read it: a device
+// still on 0.1.22 couldn't open a note saved bound, so for one release this only reads it.
+export const BIND = false;
+export const sealText = async (key, text, ad = null) => (BIND && ad ? "n2:" + b64(await seal(key, te.encode(text), "notes:" + ad)) : b64(await seal(key, te.encode(text))));
+export async function openText(key, s, ad = null) {
+  const str = String(s ?? "");
+  if (str.startsWith("n2:")) { if (!ad) throw new Error("bound to something not named"); return td.decode(await open(key, unb64(str.slice(3)), "notes:" + ad)); }
+  return td.decode(await open(key, unb64(str)));
+}
 
 // A recovery code: 25 letters and digits that are easy to read back (no 0/O, 1/I/L), in groups of five.
 const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";

@@ -10,6 +10,7 @@ export function reason(e) {
   if (!e?.status) return "The Notes server didn't answer. Check that it's running and that this device can reach it.";
   if (e.data?.error === "admin-only") return "Only an admin can do this.";
   if (e.status === 401) return "You're signed out. Sign in again, then retry.";
+  if (e.data?.id) return `Something went wrong on the Notes server. Its log says what, under ${e.data.id}.`;
   return `The Notes server answered with an error: ${e.data?.detail ?? e.data?.error ?? "no reason given"} (${e.status}).`;
 }
 

@@ -4,6 +4,9 @@ import { desktopApp, desk } from "../../core/desktopApp.js";
 import { noServer } from "../../core/server.js";
 import { update, checkUpdate, appBehind, serverBehind, openRelease, setReleaseToken, self, getUpdate, installUpdate, lookForUpdate, auto, setAuto } from "../../core/update.js";
 import Icon from "../Icon.vue";
+import { errorLog, errorText, clearErrors } from "../../core/errorLog.js";
+import { notebook } from "../../stores/notebook.js";
+import { toast } from "../../stores/notes.js";
 
 // Settings > About: what Notes is, the versions of this app and the server, whether a newer Notes is out, and
 // where it comes from (its repository, releases and license).
@@ -17,6 +20,11 @@ const token = ref(""), tokenErr = ref("");
 async function saveToken() {
   tokenErr.value = "";
   try { await setReleaseToken(token.value); token.value = ""; } catch { tokenErr.value = "That doesn't look like a GitHub token."; }
+}
+// What went wrong on this device (core/errorLog.js), to copy for a bug report; nothing of it is sent anywhere
+async function copyErrors() {
+  try { await navigator.clipboard.writeText(`Notes ${update.app || desk.version || ""}\n${errorText()}`); toast("Copied", { key: "errors", life: 1800 }); }
+  catch { toast("Couldn't copy it", { level: "warn" }); }
 }
 const ERR = { private: "Notes' releases can't be read without a GitHub token.", token: "GitHub refused the token.", unreachable: "GitHub isn't answering just now." };
 </script>
@@ -76,6 +84,15 @@ const ERR = { private: "Notes' releases can't be read without a GitHub token.", 
           </div>
         </form>
       </template>
+    </section>
+    <section v-if="errorLog.lines.length || notebook.syncError" class="set-sec" aria-labelledby="ab-err">
+      <h3 id="ab-err">Problems on this device</h3>
+      <p v-if="notebook.syncError" class="set-warn"><Icon name="info" :size="16" /><span><b>Notes can't sync just now.</b> {{ notebook.syncError }} Your changes are kept on this device meanwhile.</span></p>
+      <p class="muted set-note">{{ errorLog.lines.length === 1 ? "One thing" : `${errorLog.lines.length} things` }} went wrong here lately, the newest at {{ new Date(errorLog.lines.at(-1)?.at ?? Date.now()).toLocaleString() }}. Copy them for a bug report; they stay on this device.</p>
+      <div class="set-acts">
+        <button class="btn tonal sm" @click="copyErrors"><Icon name="copy" :size="15" />Copy details</button>
+        <button class="btn ghost sm" @click="clearErrors">Clear</button>
+      </div>
     </section>
     <section class="set-sec" aria-labelledby="ab-src">
       <h3 id="ab-src">Source and license</h3>
