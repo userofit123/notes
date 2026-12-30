@@ -119,7 +119,9 @@ jobs:
         run: |
           adb install -r -g android/android/app/build/outputs/apk/debug/app-debug.apk
           mkdir samples && node e2e/book-samples.cjs samples && printf 'not a book' > "samples/Not a book.pdb"
-          for f in samples/*; do adb push "$f" /sdcard/Download/ > /dev/null; done
+          # (a fresh phone's storage comes up a little after it starts: wait for it, and name each file in full)
+          adb shell 'for i in $(seq 60); do [ -d /sdcard/Android ] && break; sleep 2; done; mkdir -p /sdcard/Download'
+          for f in samples/*; do adb push "$f" "/sdcard/Download/$(basename "$f")" > /dev/null; done
           adb shell content call --uri content://media --method scan_volume --arg external_primary || true
           sleep 5
           adb shell content query --uri content://media/external/file --projection _id:_display_name --where "relative_path='Download/'" || true
