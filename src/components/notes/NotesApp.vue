@@ -360,8 +360,19 @@ function groundTop(el) {
   const t = getComputedStyle(document.body, "::before"); g.style.setProperty("--peek-tex", t.display === "none" ? "0" : t.opacity);
 }
 const groundGone = (el) => { const g = el?.querySelector?.(":scope > .nb-peekground"); if (g && !peekEls) g.style.top = ""; };
-function barGo(el) { groundTop(el); if (push.value === "n-none") return; el.dataset.barHold = "1"; barHold.value++; }
-function barGone(el) { if (el.dataset.barHold !== "1") return; delete el.dataset.barHold; barHold.value = Math.max(0, barHold.value - 1); }
+// (review 2b) on Back the bars swap when the note's slide really starts: the slide waits a frame or more for the screen
+// to take it over, and until then the note's bar stays on top, so the list's bar never shows before the note moves
+function barGo(el) {
+  groundTop(el); if (push.value === "n-none") return;
+  el.dataset.barHold = "1";
+  const on = () => { if (el.dataset.barHold === "1" && !el.dataset.barOn) { el.dataset.barOn = "1"; barHold.value++; } };
+  if (push.value !== "m-push-back" || still()) return on();
+  requestAnimationFrame(() => {
+    const a = [...el.children].filter((c) => !c.matches(".n-rbar, .nb-peekground")).flatMap((c) => c.getAnimations()).find((x) => x.playState !== "finished");
+    if (a && a.pending) { a.ready.then(on, on); setTimeout(on, 200); } else on();
+  });
+}
+function barGone(el) { if (el.dataset.barHold !== "1") return; delete el.dataset.barHold; if (el.dataset.barOn) { delete el.dataset.barOn; barHold.value = Math.max(0, barHold.value - 1); } }
 let peek = null;
 const NOSWIPE = "pre, table, .nb-tools, input:focus, textarea:focus, select, .nb-drawn, .ctx, [data-noswipe], .tableWrapper, .nb-find";
 function peekStart(e) {
@@ -2118,14 +2129,22 @@ function letTabs() {
   clearTimeout(tabHoldT);
   if (!tabHold.value) return;
   const ends = [".nb-top .nb-tab-new", ".nb-top .nb-tab-list"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().left]);
-  const was = new Set(tabEls().filter((e) => getComputedStyle(e).display !== "none").map((e) => e.dataset.tab));
+  // (review 1b) where every shown tab is now: a tab that has to make room for one coming back slides there in one piece
+  // (as on a close), in the same frame the row changes, never jumping
+  const before = tabPlaces();
   tabHold.value = null;
-  nextTick(() => requestAnimationFrame(() => {
+  nextTick(() => {
     if (still()) return;
     for (const [q, x] of ends) { const e = document.querySelector(q); if (!e || x == null) continue; const dx = x - e.getBoundingClientRect().left;
       if (Math.abs(dx) > 0.5) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" }); }
-    for (const e of tabEls()) if (!was.has(e.dataset.tab) && getComputedStyle(e).display !== "none") e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
-  }));
+    for (const e of tabEls()) {
+      if (!e.getClientRects().length || getComputedStyle(e).display === "none") continue;
+      const x = before.get(e.dataset.tab);
+      if (x == null) { e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out", fill: "backwards" }); continue; }
+      const dx = x - e.getBoundingClientRect().left;
+      if (Math.abs(dx) > 0.5) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" });
+    }
+  });
 }
 function tabsPointer(on) { tabPointer = on; if (!on && tabHold.value) { clearTimeout(tabHoldT); tabHoldT = setTimeout(letTabs, Math.max(0, holdEnds - performance.now())); } }
 let holdEnds = 0;

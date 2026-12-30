@@ -1662,6 +1662,88 @@ const ctx = async (opts) => {
     await c.close();
   }
 
+  // (review 0.1.23, 1b) after the pointer leaves the tab row, a tab that fits again comes back: the tabs already shown
+  // slide to make room, never jumping
+  for (const W of [1440, 1920]) {
+    const c = await b.newContext({ viewport: { width: W, height: 860 } }); const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`tabs leave ${W}: ` + e.message));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(() => {}); await sleep(700);
+    const rows = p.locator(".n-list .n-item"); const n = Math.min(16, await rows.count());
+    for (let i = 0; i < n; i++) { await rows.nth(i).click(); await sleep(160); }
+    await sleep(1000);
+    const first = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => getComputedStyle(e).display !== "none")[0]?.dataset.tab);
+    const xb = await p.locator(`.nb-top .nb-tab[data-tab="${first}"] .nb-tab-x`).boundingBox();
+    await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await sleep(300); await p.mouse.down(); await p.mouse.up(); await sleep(900);
+    const fr = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
+      const step = () => { out.push([...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => [e.dataset.tab, Math.round(e.getBoundingClientRect().left)]));
+        if (performance.now() - t0 < 1000) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
+    await sleep(40); await p.mouse.move(300, 600, { steps: 2 });
+    const f = await fr, before = new Set(f[0].map((t) => t[0])), last = new Map(); let jump = 0;
+    for (const x of f) for (const [id, l] of x) { if (!before.has(id)) continue; const pv = last.get(id); if (pv != null) jump = Math.max(jump, Math.abs(l - pv)); last.set(id, l); }
+    const came = f.at(-1).filter((t) => !before.has(t[0])).length;
+    check(`${W}: after the pointer leaves the tab row, a tab coming back makes the others slide over, not jump`, came >= 1 && jump <= 60, { "tabs that came back": came, "biggest one-frame move of a tab already shown": jump });
+    await c.close();
+  }
+
+  // (review 0.1.23, 2b) phone Back: the list's bar shows in the frame the note starts to slide, never before, and there's
+  // always one bar
+  {
+    const res = [];
+    for (const [W, rate] of [[360, 1], [390, 4], [390, 6]]) {
+      const c = await b.newContext({ viewport: { width: W, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push(`back bar ${W}: ` + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await sleep(1200);
+      await p.locator(".n-items .n-item").nth(2).tap(); await sleep(1400);
+      const cdp = await c.newCDPSession(p); if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const fr = p.evaluate(() => new Promise((res) => { const out = []; const read = document.querySelector(".nb > .n-read"), body = read?.querySelector(":scope > .nb-page");
+        const vis = (e) => !!e && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && +getComputedStyle(e).opacity > 0.05;
+        const tick = () => { out.push({ x: body && body.isConnected ? Math.round(body.getBoundingClientRect().left) : null, list: vis(document.querySelector(".nb > .n-list .n-lhead")), note: vis(read?.querySelector(":scope > .n-rbar")) });
+          if (out.length < 40) requestAnimationFrame(tick); else res(out); }; requestAnimationFrame(tick); }));
+      await sleep(30); await p.evaluate(() => window.notesBack?.());
+      const f = await fr; if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      const move = f.findIndex((v) => v.x == null || Math.abs(v.x - f[0].x) > 0.5), swap = f.findIndex((v) => v.list);
+      res.push({ W, rate, "frames the list's bar came early": move - swap, "frames with no bar": f.slice(1, Math.max(move, swap) + 4).filter((v) => !v.list && !v.note).length });
+      await c.close();
+    }
+    check("phone Back: the list's bar shows in the frame the note starts to slide (360 and 390, 1x/4x/6x), always one bar", res.every((r) => r["frames the list's bar came early"] <= 0 && !r["frames with no bar"]), res);
+  }
+
+  // (review 0.1.23, 3b) the "/" list moves with its line when the note scrolls, and closes once its line is out of sight;
+  // Escape closes the spelling popup on a computer
+  {
+    const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain", body: /index\.aff/.test(r.request().url()) ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" });
+    const out = {};
+    for (const [name, vp] of [["1440", { viewport: { width: 1440, height: 900 } }], ["390", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
+      const c = await b.newContext(vp); await c.route("**/api/dictionary?**", tiny); await c.route("https://cdn.jsdelivr.net/npm/**", tiny);
+      const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`slash scroll ${name}: ` + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");
+      await p.evaluate(() => localStorage.setItem("notes:spelling", JSON.stringify({ on: true, langs: ["en-US"], words: [] })));
+      await p.reload(); await p.waitForSelector(".n-items > li"); await sleep(1200);
+      const nn = p.locator(".nb-newbtn button", { hasText: "New note" }).first();
+      if (await nn.count() && await nn.isVisible()) await nn.click(); else await p.locator("[aria-label^='New note']:visible").first().click();
+      await sleep(900); await p.locator(".nb-title").fill("Scroll test"); await p.locator(".nb-body").click(); await sleep(200);
+      for (let i = 0; i < 30; i++) { await p.keyboard.type(`line ${i}`); await p.keyboard.press("Enter"); }
+      const at = () => p.evaluate(() => { const s = document.querySelector(".nb-slash"), sel = getSelection(), r = sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null; return s ? { gap: Math.round(s.getBoundingClientRect().top - (r?.bottom ?? 0)) } : null; });
+      const scroll = (dy) => p.evaluate((dy) => { let e = document.querySelector(".nb-body"); while (e && !(e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; (e ?? document.scrollingElement).scrollBy(0, dy); }, dy);
+      for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowUp"); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(500);
+      const a0 = await at(); await scroll(-60); await sleep(400); const a1 = await at();
+      out[`${name} small scroll`] = !a0 ? "didn't open" : !a1 ? "closed" : Math.abs(a1.gap - a0.gap) <= 8 ? "on its line" : `${Math.abs(a1.gap - a0.gap)}px off its line`;
+      await scroll(-900); await sleep(400);
+      out[`${name} line out of sight`] = (await at()) ? "still open" : "closed";
+      if (name === "1440") {
+        await p.keyboard.press("Escape"); await sleep(200);
+        await p.keyboard.press("Control+End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample"); await sleep(200);
+        await p.locator(".nb-body").evaluate((e) => e.blur()); await sleep(1800);
+        const w = p.locator(".nb-body .nb-miss", { hasText: "helo" }).first(); await w.scrollIntoViewIfNeeded().catch(() => {}); await w.click().catch(() => {}); await sleep(900);
+        const opened = await p.locator(".nb-spellpop").isVisible().catch(() => false); await p.keyboard.press("Escape"); await sleep(500);
+        out["1440 spelling, Escape"] = !opened ? "didn't open" : (await p.locator(".nb-spellpop").isVisible().catch(() => false)) ? "stays" : "closes";
+      }
+      await c.close();
+    }
+    check("the \"/\" list follows its line when the note scrolls and closes once the line is gone; Escape closes the spelling popup (computer)",
+      out["1440 small scroll"] === "on its line" && out["390 small scroll"] === "on its line" && out["1440 line out of sight"] === "closed" && out["390 line out of sight"] === "closed" && out["1440 spelling, Escape"] === "closes", out);
+  }
+
   await b.close();
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");
   for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);

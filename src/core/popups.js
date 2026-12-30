@@ -13,7 +13,10 @@ export function popupRules(isOpen, close, sel, { typing = true } = {}) {
   const key = (e) => { if (!typing || !isOpen() || e.target?.closest?.(sel) || e.key === "Escape") return; if (e.key.length === 1 || ["Backspace", "Delete", "Enter", "Tab"].includes(e.key)) close(); };
   const on = [["pointerdown", away], ["touchmove", away], ["wheel", away], ["keydown", key], ["notes:menu", shut], ["notes:popups", shut]];
   for (const [t, f] of on) addEventListener(t, f, { capture: true, passive: true });
-  onBeforeUnmount(() => { for (const [t, f] of on) removeEventListener(t, f, { capture: true }); });
+  // (review 3b) Escape closes it first, before the note's editor uses the key for something of its own
+  const esc = (e) => { if (e.key !== "Escape" || !isOpen()) return; close(); e.preventDefault(); e.stopImmediatePropagation(); };
+  addEventListener("keydown", esc, { capture: true });
+  onBeforeUnmount(() => { for (const [t, f] of on) removeEventListener(t, f, { capture: true }); removeEventListener("keydown", esc, { capture: true }); });
 }
 // Leaving a screen: whatever small popup was open on it closes
 export const leaveScreen = () => dispatchEvent(new Event("notes:popups"));

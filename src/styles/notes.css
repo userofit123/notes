@@ -1938,6 +1938,8 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: none; }
 /* (R "the top bar only changes after the note is opened or closed, this should happen at the same time") the bars swap
    in the frame the page starts to move: the one coming shows at once, in the same place; the one going is gone */
+/* (review 2b) on Back the list's bar stays unseen until the note's slide has really started (NotesApp barGo) */
+.nb.stack:not(.bar-hold) > .m-push-back-enter-active:is(.n-list) > .nb-pullbody > .n-lhead { visibility: hidden; }
 .nb.stack.bar-hold > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
 .nb.stack.bar-hold > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { visibility: hidden; }
 .nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
