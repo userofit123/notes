@@ -110,7 +110,14 @@ export function markdownToHtml(md) {
 // Some HTML (a file, a page) as a rich note's: only what a rich note has stays.
 export function cleanHtml(html) {
   const ext = documentFormatting();
-  return generateHTML(generateJSON(String(html ?? ""), ext), ext);
+  return generateHTML(generateJSON(noHandlers(String(html ?? "")), ext), ext);
+}
+// Event-handler attributes (onerror=, onclick=…) renamed before any HTML is parsed: none of it is ever looked at as
+// code, not even in a page that's never shown (the browser checks each one against the app's security policy as it
+// parses; functionality audit S-18). They never survived cleaning anyway.
+export function noHandlers(html) {
+  for (let i = 0, was = null; i < 100 && was !== html; i++) { was = html; html = html.replace(/(<[a-z][^>]*?[\s/"'])on([a-z]+\s*=)/gi, "$1data-was-on$2"); }
+  return html;
 }
 
 // A text read as rich and written back, to see what would be lost on the way (lib/notebook.js losesWords).

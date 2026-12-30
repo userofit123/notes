@@ -1,4 +1,4 @@
-// Files in and out, in a real browser (functionality audit S-3, S-13, S-17, S-18): Save as keeps a note's pictures
+// Files in and out, in a real browser (functionality audit S-3, S-13, S-17, S-18; security audit L-6): Save as keeps a note's pictures
 // in every kind of file, an edited linked text file is written back as it is, an RTF file's headings, lists and tables
 // come in, and reading an HTML file never makes the page try to run its code. Fails (exit 1) on any failed check.
 //   node e2e/files.cjs            (starts its own Vite server for this folder; NOTES_ROOT=<folder> for another copy)
@@ -46,6 +46,9 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     out.rtf = { picts: (rtf.match(/\\pngblip/g) ?? []).length };
     // the files open as documents again (valid XML)
     out.xmlOk = [doc, content].every((x) => !new DOMParser().parseFromString(x, "application/xml").querySelector("parsererror"));
+    // L-6: a body that didn't come from the editor (written through the server's API) is cleaned when saved as a page
+    const dirty = await (await F.write({ title: "Page", type: "rich", body: `<p>Words</p><script>alert(1)</script><img src="https://example.org/x.png" onerror="alert(2)"><a href="javascript:alert(3)">l</a>` }, "html", { picture: null })).text();
+    out.l6 = { words: dirty.includes("Words"), code: /<script|onerror|javascript:/i.test(dirty) };
     // S-3: a linked text file written back exactly as it is
     const yaml = "# settings\nlist:\n  - one\n  - two\nx &amp; y **literal**\nZZ";
     out.linkedTxt = await (await F.write({ title: "config", type: "plain", body: yaml, link: { name: "config.yaml" } }, "txt")).text() === yaml;
@@ -72,6 +75,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   check("S-13 OpenDocument: both pictures in the document", got.odt.pics.length === 2 && got.odt.frames === 2 && got.odt.listed === 2, got.odt);
   check("S-13 RTF: both pictures in the document", got.rtf.picts === 2, got.rtf);
   check("S-13 the documents are still valid", got.xmlOk, got.xmlOk);
+  check("L-6 Save as HTML keeps the words and none of a stored body's code", got.l6.words && !got.l6.code, got.l6);
   check("S-3 a linked .yaml file is written back exactly as it is", got.linkedTxt, got.linkedTxt);
   const rt = got.rtfIn;
   check("S-17 RTF heading comes in as a heading, in its place", /^<h1[^>]*>Docx heading<\/h1><ul>/.test(rt), rt);

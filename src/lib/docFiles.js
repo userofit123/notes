@@ -5,7 +5,7 @@
 // format (.doc) are read only: their words come in, but they can't be written back.
 // The big readers (Word, PDF) load only when such a file is opened.
 import JSZip from "jszip";
-import { cleanHtml, htmlToMarkdown, markdownToHtml, isHtml } from "./noteFormat.js";
+import { cleanHtml, htmlToMarkdown, markdownToHtml, isHtml, noHandlers } from "./noteFormat.js";
 import { plainText, pictureIds } from "./notebook.js";
 
 export const FORMATS = {
@@ -37,13 +37,6 @@ const decode = (b) => {
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const paragraphs = (text) => text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
 
-// An HTML file's event-handler attributes (onerror=, onclick=…) are renamed before it's parsed at all: none of its
-// code is ever looked at as code, not even in a page that's never shown (functionality audit S-18; nothing ran before
-// either, but the browser checked each one against the app's security policy).
-const noHandlers = (html) => {
-  for (let i = 0, was = null; i < 100 && was !== html; i++) { was = html; html = html.replace(/(<[a-z][^>]*?[\s/"'])on([a-z]+\s*=)/gi, "$1data-was-on$2"); }
-  return html;
-};
 // picture(blob, name) → a note's address for it (stores/notebook.js addPicture), or null: pictures inside documents
 export async function read(file, { name = file?.name, picture = null } = {}) {
   const format = formatOf(name);

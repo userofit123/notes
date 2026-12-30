@@ -45,6 +45,11 @@ docker compose up -d --build
 Open `http://<server>:8080` and choose a name and password: the first account is the owner's. Your notes are kept in
 `./data`.
 
+From your own network (this computer, your home or office network, a private VPN) that's all. Opened from anywhere
+else, or through a proxy, a brand-new server also asks for its setup code, so a stranger who finds it first can't make
+it theirs. The server prints the code when it starts: `docker compose logs notes | grep "setup code"`. To choose it
+yourself, set `NOTES_SETUP_CODE`.
+
 Options are in [`docker-compose.yml`](docker-compose.yml), like sign-in through a login proxy (`AUTH_HEADER` with
 `TRUSTED_PROXIES`).
 
@@ -60,6 +65,13 @@ should reach it over HTTPS. Two ways:
 
 Browsers only install the web app on an https address (or `localhost`). The app warns on the sign-in screen and in
 Settings when the connection is plain http.
+
+### Sign-in off
+
+With `AUTH: "off"` (only when something else already protects Notes), Notes answers only to the names it knows: an IP
+address, `localhost` and this computer's own name. Reached by another name (`notes.example.com`, `nas.local`), list it in
+`ALLOWED_HOSTS` (`ALLOWED_HOSTS: "notes.example.com, *.example.org"`). This stops other websites from reaching your notes
+through your browser (DNS rebinding). Until then, those addresses show a page that says so.
 
 ### One person
 
