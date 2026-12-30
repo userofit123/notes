@@ -11,6 +11,7 @@
 //  - a phone: the bars go while reading, a tap on an edge or a swipe turns, a tap in the middle brings the bars back
 //  - "Open with" Notes: a file from outside shows at once, nothing is added until Save to Notes, then it's in the list
 //  - a book added on one device opens on another (a fresh browser on the same server)
+//  - a PDF opens in an older web view (no Promise.withResolvers, as in Android 14's own before updates)
 //   NOTES_URL=http://localhost:8097/ node e2e/books.cjs [screenshot dir]
 const { chromium } = require("playwright");
 const fs = require("fs"), path = require("path"), os = require("os"), { execFileSync } = require("child_process");
@@ -279,6 +280,31 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
       await p.evaluate(() => document.querySelectorAll(".toast button").forEach((b) => b.click())); await sleep(300);
     }
     check(`${w}: a book whose file is missing on the server says so (notice and page) and can be closed, every kind`, !Object.keys(bad).length, bad);
+    await c.close();
+  }
+
+  // ---- an older web view (Android 14's own, before updates): no Promise.withResolvers in the page or its workers.
+  // A PDF still opens. (Failed on 0.1.25: PDF.js's worker needs it, and every PDF "couldn't be opened".) ----
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 860 }, serviceWorkers: "block" });
+    await c.addInitScript(launchQueue);
+    await c.addInitScript(() => {
+      delete Promise.withResolvers;
+      // every worker the page starts begins the same way (one more step before the worker's own script)
+      const W = window.Worker;
+      window.Worker = function (url, opts) {
+        const abs = new URL(url, location.href).href;
+        const code = opts?.type === "module" ? `delete Promise.withResolvers; await import(${JSON.stringify(abs)});` : `delete Promise.withResolvers; importScripts(${JSON.stringify(abs)});`;
+        window.__oldWorkers = (window.__oldWorkers ?? 0) + 1;
+        return new W(URL.createObjectURL(new Blob([code], { type: "text/javascript" })), opts);
+      };
+    });
+    const p = await c.newPage(); watch(p, "old web view");
+    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    await launch(p, sample(/Document\.pdf$/));
+    const ok = await ready(p);
+    const got = await p.evaluate(() => ({ cant: !!document.querySelector(".obk .bk-cant"), page: !!document.querySelector(".obk canvas"), workers: window.__oldWorkers ?? 0 }));
+    check("older web view: a PDF opens (no Promise.withResolvers in the page or its workers)", ok && !got.cant && got.page && got.workers > 0, got);
     await c.close();
   }
 

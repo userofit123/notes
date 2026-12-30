@@ -46,7 +46,7 @@ export async function pdfLib() {
   if (pdfjs) return pdfjs;
   // (an Android phone's own web view can be a few versions old: PDF.js's legacy build reads PDFs there too)
   const lib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  lib.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")).default;
+  lib.GlobalWorkerOptions.workerSrc = (await import("./pdfWorker.js?worker&url")).default; // (its worker too: lib/pdfWorker.js)
   return (pdfjs = lib);
 }
 // A PDF to read in pieces: PDF.js asks for the ranges it needs (the file may be on the server, core/rangeFile.js)
