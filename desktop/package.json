@@ -97,5 +97,10 @@
         "linux/io.github.userofit123.notes.metainfo.xml=/usr/share/metainfo/io.github.userofit123.notes.metainfo.xml"
       ]
     }
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }

@@ -2,10 +2,11 @@ name: Checks
 # The tests, the web app build, a first look at the app in a
 # browser (e2e/smoke.cjs), and the Android app compiled. About 10 minutes of Linux runner time.
 # The desktop installers are built by CI and Release.
-# Runs when asked for (Actions › Checks › Run workflow). To run it on every push, add under "on:":
-#   push: { branches: [main] }
-#   pull_request:
+# Runs on every push to main, on every pull request, and when asked for (Actions › Checks › Run workflow).
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
       - run: npm ci && npm test
       - run: npm run build
       - name: Install a browser for the screen checks
-        run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
       - name: Screen checks
         run: |
           D="$(mktemp -d)"

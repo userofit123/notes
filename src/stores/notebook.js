@@ -9,6 +9,8 @@ import { ACCOUNT, DEVICE_KEYS, cleanAccount, effective, chainOf } from "../lib/s
 import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck, checkGen, remembers } from "../core/vault.js";
 import { toast } from "./notes.js";
 import { logError } from "../core/errorLog.js";
+// (a write to this device's database that failed: not a reason to stop, but kept in Settings > About > Problems, BP-8)
+const noted = (what) => (e) => logError(what, e);
 
 // The notes (stores/notes.js is the pop-ups). Every change is kept on this device first, then
 // sent to the server a moment later. Without a connection it waits here and goes out by itself when the server is back;
@@ -148,7 +150,7 @@ export function ensureNotebook() {
     const last = readLast();
     if (last && !ownLocked(last, folders)) {
       const i = notes.findIndex((n) => n.id === last.id);
-      if (i < 0 || last.at >= notes[i].at) { if (i < 0) notes.push(last); else notes[i] = last; await db.put("notes", last).then(() => dropLast(last.id)).catch(() => {}); }
+      if (i < 0 || last.at >= notes[i].at) { if (i < 0) notes.push(last); else notes[i] = last; await db.put("notes", last).then(() => dropLast(last.id)).catch(noted("The last words typed couldn't be moved into the device's database (they stay kept beside it)")); }
       else dropLast(last.id);
     }
     const kept = JSON.parse(localStorage.getItem(SETTINGS()) ?? "null");
@@ -165,6 +167,8 @@ export function ensureNotebook() {
     unsealAll();
     if (notes.some((n) => n.dirty)) notebook.state = noServer() ? "saved" : "here";
     if (read) dropPictures(); // a list that couldn't be read says nothing about which pictures are used
+    // (this device's copy is the only one, with no server: the browser is asked never to clear it to make room, BP-4)
+    if (noServer()) globalThis.navigator?.storage?.persist?.().catch(() => {});
     syncNotebook();
   })());
 }
@@ -414,7 +418,7 @@ export function deleteFolder(id) {
   Object.assign(f, { gone: true, dirty: true });
   if (noServer()) {
     const was = localTrash(); was.unshift({ id, name: f.name, parent: up, set: f.set ?? {}, deleted: Date.now(), folders: notebook.folders.filter((c) => c.parent === up && movedUp.folders.includes(c.id)).map((c) => c.id), notes: movedUp.notes });
-    localStorage.setItem(TRASH_FOLDERS, JSON.stringify(was.filter((x) => Date.now() - x.deleted <= KEEP_DELETED).slice(0, 200))); notebook.folders = notebook.folders.filter((x) => x !== f); writes = writes.then(() => db.remove("folders", id)).catch(() => {}); return; }
+    localStorage.setItem(TRASH_FOLDERS, JSON.stringify(was.filter((x) => Date.now() - x.deleted <= KEEP_DELETED).slice(0, 200))); notebook.folders = notebook.folders.filter((x) => x !== f); writes = writes.then(() => db.remove("folders", id)).catch(noted("Something deleted couldn\'t be cleared from this device")); return; }
   mark(UNSENT, "1");
   keepFolder(f);
   later(100);
@@ -465,7 +469,7 @@ function keepVersionHere(n) {
     await db.put("versions", v);
     const mine = (await db.all("versions")).filter((x) => x.note === n.id).sort((a, z) => z.at - a.at);
     for (const x of mine.slice(KEEP_HERE)) await db.remove("versions", x.id);
-  }).catch(() => {});
+  }).catch(noted("A version of a note couldn't be kept on this device"));
 }
 export async function versionList(n) {
   if (noServer()) return (await db.all("versions").catch(() => [])).filter((x) => x.note === n.id).sort((a, z) => z.at - a.at).map(({ body, ...v }) => v);
@@ -569,9 +573,9 @@ export async function restoreTrash(item) {
 }
 export async function forgetTrash(item) {
   if (noServer()) {
-    if (item === "all") { for (const n of notebook.notes.filter((x) => x.gone)) db.remove("notes", n.id).catch(() => {}); notebook.notes = notebook.notes.filter((x) => !x.gone); localStorage.removeItem(TRASH_FOLDERS); return; }
+    if (item === "all") { for (const n of notebook.notes.filter((x) => x.gone)) db.remove("notes", n.id).catch(noted("Something deleted couldn\'t be cleared from this device")); notebook.notes = notebook.notes.filter((x) => !x.gone); localStorage.removeItem(TRASH_FOLDERS); return; }
     if (item.kind === "folder") localStorage.setItem(TRASH_FOLDERS, JSON.stringify(localTrash().filter((x) => x.id !== item.id)));
-    else { notebook.notes = notebook.notes.filter((x) => x.id !== item.id); db.remove("notes", item.id).catch(() => {}); }
+    else { notebook.notes = notebook.notes.filter((x) => x.id !== item.id); db.remove("notes", item.id).catch(noted("Something deleted couldn\'t be cleared from this device")); }
     return;
   }
   await call("notebook/trash/empty", { method: "POST", body: item === "all" ? { all: true, from: page } : { id: item.id, kind: item.kind, from: page } });
@@ -636,7 +640,7 @@ async function pictureBlobOf(id) {
     if (shows.enc === 2) return { blob, ownLocked: true }; // never kept here unlocked
   }
   // kept here only when a note that's kept here shows it (sentLocked: the server's copy is locked already, S-9)
-  if (notebook.notes.some((n) => !n.gone && keptHere(n) && pictureIds(n.body).includes(id))) db.put("pictures", { id, blob, at: Date.now(), sent: true, sentLocked: locked }).catch(() => {});
+  if (notebook.notes.some((n) => !n.gone && keptHere(n) && pictureIds(n.body).includes(id))) db.put("pictures", { id, blob, at: Date.now(), sent: true, sentLocked: locked }).catch(noted("A picture couldn\'t be kept on this device"));
   return { blob };
 }
 // The picture as a Blob (Settings > Backup reads it so: a page address can't be read back, S-4)
@@ -670,11 +674,11 @@ async function sendPicture(id, again = false, key = null) {
     if (e.status !== 413 && e.status !== 415) throw e;
     refused.add(id);
     if (!p.refused) toast("A picture stays on this device only", { message: "Your notes have no room left for pictures on the server.", level: "warn" });
-    await db.put("pictures", { ...p, sent: false, refused: true }).catch(() => {});
+    await db.put("pictures", { ...p, sent: false, refused: true }).catch(noted("A picture couldn\'t be kept on this device"));
     return;
   }
   if (p.fromServer) return; // (not kept here: it wasn't before)
-  await db.put("pictures", { ...p, sent: true, refused: false, sentLocked: !!key }).catch(() => {});
+  await db.put("pictures", { ...p, sent: true, refused: false, sentLocked: !!key }).catch(noted("A picture couldn\'t be kept on this device"));
 }
 let retried = false;
 async function retryPictures() {
@@ -686,12 +690,12 @@ async function retryPictures() {
 // Pictures in no note any more go a day later, when the app is next opened.
 async function dropPictures() {
   // without a server, a deleted note waits here 30 days (Recently deleted), then goes with its pictures
-  if (noServer()) for (const n of notebook.notes.filter((x) => x.gone && Date.now() - (x.deleted ?? 0) > KEEP_DELETED)) { notebook.notes = notebook.notes.filter((x) => x !== n); db.remove("notes", n.id).catch(() => {}); }
+  if (noServer()) for (const n of notebook.notes.filter((x) => x.gone && Date.now() - (x.deleted ?? 0) > KEEP_DELETED)) { notebook.notes = notebook.notes.filter((x) => x !== n); db.remove("notes", n.id).catch(noted("Something deleted couldn\'t be cleared from this device")); }
   const live = notebook.notes.filter((n) => !n.gone || noServer());
   // a locked note whose pictures aren't known (kept by an older version) says nothing about which are used: none go
   if (live.some((n) => n.sealed && !Array.isArray(n.pics))) return;
   const used = new Set(live.flatMap((n) => (n.sealed ? n.pics : pictureIds(n.body))));
-  for (const p of await db.all("pictures").catch(() => [])) if (!used.has(p.id) && Date.now() - p.at > 86_400_000) db.remove("pictures", p.id).catch(() => {});
+  for (const p of await db.all("pictures").catch(() => [])) if (!used.has(p.id) && Date.now() - p.at > 86_400_000) db.remove("pictures", p.id).catch(noted("Something deleted couldn\'t be cleared from this device"));
 }
 
 // ---- the server ----
@@ -757,7 +761,7 @@ async function push() {
     if (f.gone) {
       await call("notebook/folder/delete", { method: "POST", body: { id: f.id, from: page } });
       notebook.folders = notebook.folders.filter((x) => x.id !== f.id);
-      await db.remove("folders", f.id).catch(() => {});
+      await db.remove("folders", f.id).catch(noted("Something deleted couldn\'t be cleared from this device"));
     } else {
       // (an encrypted name: sent encrypted, so it waits for the key; one this device couldn't read waits too, M-7)
       const sealName = folderSealed(f);
@@ -768,7 +772,7 @@ async function push() {
         // deleted on another device meanwhile: it stays deleted (it's in Recently deleted), and leaves here too (S-15)
         if (e.status === 410) {
           notebook.folders = notebook.folders.filter((x) => x.id !== f.id);
-          await db.remove("folders", f.id).catch(() => {});
+          await db.remove("folders", f.id).catch(noted("Something deleted couldn\'t be cleared from this device"));
           toast(`“${f.name}” was deleted on another device`, { message: "It's in Recently deleted, with what was in it.", level: "warn", key: "folder-gone:" + f.id });
           continue;
         }
@@ -799,7 +803,7 @@ async function sendNote(n) {
         if (n.rev) await call("notebook/delete", { method: "POST", body: { id: n.id, base: n.rev, from: page } });
         if (!n.gone) { Object.assign(n, { rev: 0, base: null }); continue; } // brought back meanwhile
         notebook.notes = notebook.notes.filter((x) => x.id !== n.id);
-        await db.remove("notes", n.id).catch(() => {});
+        await db.remove("notes", n.id).catch(noted("Something deleted couldn\'t be cleared from this device"));
         return;
       }
       const enc = n.link ? 0 : encOf(n), key = keyOf(n, enc), pics = n.link ? [] : pictureIds(n.body);
@@ -894,13 +898,13 @@ async function pull() {
   if (goneFolders.length) {
     const gone = new Set(goneFolders.map((f) => f.id));
     notebook.folders = notebook.folders.filter((x) => !gone.has(x.id));
-    for (const id of gone) db.remove("folders", id).catch(() => {});
+    for (const id of gone) db.remove("folders", id).catch(noted("Something deleted couldn\'t be cleared from this device"));
   }
   const goneNotes = toRaw(notebook.notes).filter((x) => x.rev && !x.dirty && !there.has(x.id));
   if (goneNotes.length) {
     const gone = new Set(goneNotes.map((n) => n.id));
     notebook.notes = notebook.notes.filter((x) => !gone.has(x.id));
-    for (const id of gone) { keptAs.delete(id); db.remove("notes", id).catch(() => {}); }
+    for (const id of gone) { keptAs.delete(id); db.remove("notes", id).catch(noted("Something deleted couldn\'t be cleared from this device")); }
   }
   // a note changed here meanwhile is left alone: sending it settles the two. One not kept here is read for this visit.
   let at = new Map(toRaw(notebook.notes).map((n, i) => [n.id, i]));
