@@ -79,8 +79,10 @@ jobs:
             adb uninstall app.notes.android > /dev/null 2>&1 || true
             adb install -r -g ../${r%2}.apk
             for sz in "1080x2400 420" "720x1600 320"; do
-              # (a slow emulator sometimes never lets Playwright reach the app: that size is tried once more)
-              timeout 1500 node e2e/android-compare.cjs look ../out/$r $sz || { [ $? = 124 ] && timeout 1500 node e2e/android-compare.cjs look ../out/$r $sz; } || echo "(the $r run's own checks failed at $sz: in the comparison)"
+              # (a slow emulator sometimes never lets Playwright reach the app, or loses it: that size is tried once more)
+              s=0; timeout 1500 node e2e/android-compare.cjs look ../out/$r $sz || s=$?
+              if [ $s = 124 ] || [ $s = 2 ]; then s=0; timeout 1500 node e2e/android-compare.cjs look ../out/$r $sz || s=$?; fi
+              [ $s = 0 ] || echo "(the $r run's own checks failed at $sz: in the comparison)"
             done
           done
           python3 e2e/android-compare.py ../out/old ../out/new ../out/old2 ../out/new2

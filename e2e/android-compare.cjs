@@ -148,7 +148,7 @@ async function make() {
   await backToList(p);
   // a folder, and a note in it
   await press(p.locator(".btn.ghost:has-text('New folder'), [aria-label='New folder']")); await sleep(1200);
-  await p.keyboard.type("Recipes"); await p.keyboard.press("Enter"); await sleep(1500);
+  await p.keyboard.insertText("Recipes"); await sleep(500); await p.keyboard.press("Enter"); await sleep(1500); // (one input: a slow emulator dropped typed letters)
   await newNote(p, "Pancakes", "Two eggs, a cup of milk."); await p.evaluate(() => document.activeElement?.blur()); await backToList(p);
   // a book, saved to Notes
   const uri = pdfUri();
@@ -229,5 +229,6 @@ async function kept() {
   process.exit(report.checks.every((c) => c.ok) ? 0 : 1);
 })().catch(stopped);
 // (one report for each run: a phone size, or the upgrade's steps)
-function stopped(e) { console.error(e); fs.writeFileSync(path.join(out, REPORT), JSON.stringify({ ...report, error: String(e?.stack ?? e) }, null, 1)); process.exit(1); }
+// (exit 2: the run itself broke, not a check, and the workflow tries that size once more)
+function stopped(e) { console.error(e); fs.writeFileSync(path.join(out, REPORT), JSON.stringify({ ...report, error: String(e?.stack ?? e) }, null, 1)); process.exit(2); }
 process.on("uncaughtException", stopped);

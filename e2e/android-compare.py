@@ -6,6 +6,7 @@
 # build's own runs too, so it doesn't count. The same for animations: one counts as changed when neither new run's
 # set matches either old run's.
 import sys, os, json, glob, io, base64
+os.set_blocking(sys.stdout.fileno(), True)  # (the pictures are long lines: a full pipe must wait, not fail)
 from PIL import Image, ImageChops
 a, b = sys.argv[1], sys.argv[2]
 a2 = sys.argv[3] if len(sys.argv) > 3 else None
