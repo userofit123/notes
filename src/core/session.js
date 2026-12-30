@@ -1,4 +1,5 @@
-import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup } from "./server.js";
+import { api, call, token, setToken, session, setServerBase, serverBase, noServer, refusedPlain, setup } from "./server.js";
+import { plainRefusedText } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
 import { toast } from "../stores/notes.js";
 
@@ -40,6 +41,12 @@ let retry;
 export async function checkSession() {
   clearTimeout(retry);
   if (noServer()) return (session.status = "away");
+  // A saved address that is plain http outside the home network, in the Android app: said once, in plain words, and
+  // not asked again (nothing would change). The notes this device keeps stay open.
+  if (refusedPlain()) {
+    toast("This server's address needs https", { message: plainRefusedText(serverBase()), level: "warn", life: 60_000, key: "plain-http" });
+    return (session.status = "away");
+  }
   try {
     const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(10_000) } /* (a server that never answers counts as away: never a blank window) */);
     if (res.status === 403) await refusedName(res);
@@ -92,6 +99,7 @@ export async function signIn(name, password, { first = false, server } = {}) {
       const asked = setup.needed; setup.needed = true;
       throw Object.assign(new Error(asked ? "That setup code isn't right. It's in the server's log, printed when it started." : "This server asks for its setup code. It's in the server's log, printed when it started."), { code: true });
     }
+    if (e.plain) throw new Error(e.message);
     throw new Error(e.status === 401 ? "That name and password don't match."
       : e.status === 429 ? "Too many tries. Wait a minute, then try again."
       : e.status === 400 ? "Use a name, and a password of at least 8 characters."

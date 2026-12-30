@@ -1,6 +1,6 @@
 name: CI
-# Builds everything: the web app, the desktop apps (Linux, Windows, macOS) and the Android app. Runs only when asked
-# for (Actions › CI › Run workflow): Windows and macOS runners use Actions minutes fast. Checks runs on every push.
+# Builds everything: the web app, the desktop apps (Linux, Windows) and the Android app. Runs only when asked
+# for (Actions › CI › Run workflow): Windows runners use Actions minutes fast. Checks runs on every push.
 on:
   workflow_dispatch:
 permissions:
@@ -27,7 +27,6 @@ jobs:
           # Linux pinned to 24.04: electron-builder's rpm step needs the rpm tools from there
           - { os: ubuntu-24.04, target: linux }
           - { os: windows-latest, target: win }
-          - { os: macos-latest, target: mac }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

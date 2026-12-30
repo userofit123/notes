@@ -1,6 +1,6 @@
 import { reactive } from "vue";
 import { ACCOUNT_KEYS, refusedText } from "./session.js";
-import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, cleanName, ownName } from "./serverList.js";
+import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, plainRefused, plainRefusedText, cleanName, ownName } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
 
 // Accounts, in the apps (desktop and Android): the app can hold several side by side and switch between them.
@@ -106,6 +106,7 @@ export { serverAddress };
 // The check sends nothing of this device's: no key, no cookies.
 export async function addServer(input) {
   const { list, url } = addServerTo(accounts.list, input, newId);
+  if (plainRefused(url, !!window.notesApp?.android)) throw new Error(plainRefusedText(url));
   if (blockedMixed(location.protocol, url, inApp))
     throw new Error(`${url} uses http, and this page is on https, so the browser won't let Notes talk to it. Give that server an https address (through your reverse proxy), or open this server by its http address.`);
   let s;

@@ -1,4 +1,5 @@
 import { reactive } from "vue";
+import { plainRefused, plainRefusedText } from "./serverList.js";
 // Where the Notes server is. Empty: the same place this page came from (the usual case).
 // The desktop app is not served by it: there the open account (core/accounts.js, Settings → Servers & accounts) sets it.
 const KEY = "notes:server";
@@ -17,6 +18,10 @@ export function plainHttp() {
     return u.protocol === "http:" && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(u.hostname);
   } catch { return false; }
 }
+// In the Android app, plain http to anywhere but the home network is refused (core/serverList.js): a server saved
+// with such an address says so, instead of "nothing answers".
+export const refusedPlain = () => !!serverBase() && plainRefused(serverBase(), !!window.notesApp?.android);
+const plainError = () => Object.assign(new Error(plainRefusedText(serverBase())), { status: 0, plain: true });
 export const api = (p) => `${serverBase() ? serverBase() + "/" : ""}api/${p}`;
 
 // Signing in: the server gives this device a key (token) that goes with every request.
@@ -36,6 +41,7 @@ export const setup = reactive({ code: "", needed: false });
 
 export async function call(p, opts = {}) {
   if (noServer()) throw Object.assign(new Error("no server"), { status: 0 });
+  if (refusedPlain()) throw plainError();
   // (the device's own id: Settings > Devices, and this device's own reminder settings)
   const headers = { ...(opts.body !== undefined && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : {}), ...(token() ? { authorization: "Bearer " + token() } : {}), "x-notes-device": deviceId };
   const res = await fetch(api(p), {

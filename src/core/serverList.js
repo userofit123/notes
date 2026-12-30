@@ -40,6 +40,41 @@ export function blockedMixed(pageProtocol, url, inApp = false) {
   try { const u = new URL(url); return u.protocol === "http:" && !/^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(u.hostname); } catch { return false; }
 }
 
+// The owner's own network, as the server counts it (server/hosts.js): this phone or computer, a home or office network,
+// a private VPN (Tailscale and the like), and the names only such a network gives (one word like "nas", .local, .lan,
+// .home.arpa, .internal, .localdomain). android/…/LocalNet.java keeps the same rule for the app's own window.
+export function homeHost(hostname) {
+  const h = String(hostname ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!h) return false;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254);
+  }
+  if (h.includes(":")) {
+    if (h === "::1") return true;
+    const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(h); // (an IPv4 address written as IPv6)
+    if (mapped) {
+      if (mapped[1]) return homeHost(mapped[1]);
+      const [x, y] = [parseInt(mapped[2], 16), parseInt(mapped[3], 16)];
+      return homeHost([x >> 8, x & 255, y >> 8, y & 255].join("."));
+    }
+    const first = parseInt(h.split(":")[0] || "0", 16);
+    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80; // fc00::/7 home networks, fe80::/10 this network
+  }
+  if (/^(\d+|0x[0-9a-f]+)$/.test(h)) return false; // a number standing for an address, not a name
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  return !h.includes(".") || /\.(local|home\.arpa|internal|lan|localdomain)$/.test(h);
+}
+
+// In the Android app, plain http reaches only the home network: anywhere else the address needs https, so nothing
+// crosses the internet unencrypted. (The app's own window refuses it too: android/…/LocalNet.java.)
+export function plainRefused(url, android) {
+  if (!android) return false;
+  try { const u = new URL(url); return u.protocol === "http:" && !homeHost(u.hostname); } catch { return false; }
+}
+export const plainRefusedText = (url) => `${url} uses plain http. On Android, Notes uses plain http only on your home network (like nas.local); anywhere else, give the server an https address.`;
+
 // Whatever was read back from storage: only good accounts, each id and each server address once.
 export function cleanList(list) {
   const out = [];

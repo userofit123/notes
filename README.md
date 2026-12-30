@@ -4,7 +4,7 @@ Notes for one person, on your own server: rich notes with formatting and picture
 preview, kept in folders and the same on every device. They work offline too.
 
 It runs as a small Node server with a web app on top, and installs everywhere: a Docker container for the server,
-a web app you can install from the browser, desktop apps for Linux, Windows and macOS, and an Android app.
+a web app you can install from the browser, desktop apps for Linux and Windows, and an Android app.
 
 ## Features
 
@@ -69,6 +69,8 @@ should reach it over HTTPS. Two ways:
 
 Browsers only install the web app on an https address (or `localhost`). The app warns on the sign-in screen and in
 Settings when the connection is plain http.
+The Android app uses plain http only on your home network (an address like `nas.local`, or one of the home network's
+own); anywhere else it needs https. Certificates you add to the phone yourself (a home server's own) are trusted.
 
 ### Sign-in off
 
@@ -88,8 +90,7 @@ too), and there is no way to add anyone else.
 
 Settings → About shows when a newer Notes is out. The desktop app (Linux and Windows) and the Android app update
 themselves: they download the new version in the background (Android only on Wi-Fi), then install it when you choose
-*Restart to update* or *Install*. The macOS app, and an Android test build (a debug APK), point to the release page
-instead.
+*Restart to update* or *Install*. An Android test build (a debug APK) points to the release page instead.
 
 To update the server: in its folder, `git pull` and `docker compose up -d --build`.
 
@@ -113,8 +114,14 @@ shown.
 ## Install it on your devices
 
 - **Any browser (PWA):** open the server's address and choose *Install* (Chrome, Edge) or *Add to Home Screen* (Safari).
-- **Desktop (Linux, Windows, macOS):** download the installer from the repository's Releases, or build it (below).
+- **Desktop (Linux, Windows):** download the installer from the repository's Releases, or build it (below).
 - **Android:** install the APK from Releases, or build it (below). It needs Android 8.0 or newer.
+
+The desktop installers aren't signed (signing costs money), so each takes one more step the first time:
+
+- **Windows:** if SmartScreen says it protected your PC, choose *More info*, then *Run anyway*.
+- **Linux AppImage:** make it runnable first, then open it: `chmod +x Notes-*.AppImage`. The deb and rpm install as
+  usual.
 
 On the first start, the desktop and Android apps ask where your notes are kept:
 

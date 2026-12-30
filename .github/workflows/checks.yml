@@ -142,6 +142,8 @@ jobs:
           adb shell content query --uri content://media/external/file --projection _id:_display_name --where "relative_path='Download/'" || true
       - name: Open with Notes, Send to Notes, Save to Notes
         run: npm i --no-save playwright-core@1 && node e2e/android-open.cjs
+      - name: Plain http only on the home network
+        run: node e2e/android-net.cjs
       - if: failure()
         run: |
           "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE "notes|chromium|AndroidRuntime" | tail -200 || true

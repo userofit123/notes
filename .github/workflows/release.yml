@@ -1,6 +1,6 @@
 name: Release
 # Publishes a GitHub release for a version tag (v0.2.0): the web app, the Linux packages (AppImage, deb, rpm), the
-# Windows installer, the macOS app and the Android APK.
+# Windows installer and the Android APK. (No macOS app: there's no Mac to test it on.)
 # Run it from Actions › Release › Run workflow: type a version (0.2.0) to release main under the tag v0.2.0, made for
 # you, or leave it empty and choose an existing version tag under "Use workflow from".
 # The Android APK is signed when the repository has the NOTES_KEYSTORE_B64 and NOTES_KEYSTORE_PASSWORD secrets
@@ -94,8 +94,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, target: linux }
           - { os: windows-latest, target: win }
-          # (macos-latest, the arm64 machines, were often all busy: a job waited and was cancelled)
-          - { os: macos-14, target: mac }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,7 +121,7 @@ jobs:
         run: |
           shopt -s nullglob
           # latest*.yml and the blockmaps are what the desktop app reads to update itself (electron-updater)
-          gh release upload "$TAG" desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.rpm desktop/dist/*.exe desktop/dist/*.dmg desktop/dist/*-mac.zip desktop/dist/latest*.yml desktop/dist/*.blockmap --clobber
+          gh release upload "$TAG" desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.rpm desktop/dist/*.exe desktop/dist/latest*.yml desktop/dist/*.blockmap --clobber
 
   android:
     permissions:
