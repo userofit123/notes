@@ -5,7 +5,7 @@ import vue from "eslint-plugin-vue";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/", "dev-dist/", "android/android/", "android/node_modules/", "desktop/node_modules/", "desktop/dist/", "node_modules/", "test/fixtures/"] },
+  { ignores: ["dist/", "dev-dist/", "android/android/", "android/node_modules/", "desktop/node_modules/", "desktop/dist/", "desktop/build/", "android/www/", "dist-android/", "node_modules/", "test/fixtures/"] },
   js.configs.recommended,
   ...vue.configs["flat/essential"],
   {

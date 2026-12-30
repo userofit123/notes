@@ -80,7 +80,7 @@ async function newNote(p, title, body) {
 const pdfUri = () => { const o = sh(`content query --uri content://media/external/file --projection _id --where "_display_name='The Sample Document.pdf'"`); const id = /_id=(\d+)/.exec(o)?.[1]; return id ? `content://media/external/file/${id}` : null; };
 
 async function look() {
-  { const size = SIZE, dens = DENS;
+  { const size = SIZE;
     for (const mode of ["light", "dark"]) {
       const tag = `${size}-${mode}`;
       sh(`pm clear ${APP}`); sh(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`); // (a fresh start each time)

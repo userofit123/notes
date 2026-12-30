@@ -4,8 +4,6 @@ name: Android compare
 # build installed over that one with notes on it, which must all still be there. Run it from Actions › Android
 # compare › Run workflow, on the branch with the change. About an hour of Linux runner time for each Android version.
 on:
-  push:
-    branches: [cap9] # (for testing this branch; taken out before it's merged)
   workflow_dispatch:
     inputs:
       base:
