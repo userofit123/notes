@@ -29,6 +29,21 @@ test("S-1: deleting a folder with 'Delete them too' deletes its notes (they don'
   assert.ok([a, b].every((id) => t.notes.some((n) => n.id === id)), "in Recently deleted");
 });
 
+test("S-14: Unlink folder takes its linked notes out of Notes on every device (the files stay)", async () => {
+  const link = { where: "server", root: "Docs", path: "Docs", name: "Docs" };
+  const f = S.saveFolder("Docs", undefined, { link });
+  const linked = ["config", "data"].map((t) => S.addNote({ title: t, body: "", type: "plain", folder: f, link: { where: "server", root: "Docs", path: `Docs/${t}.txt`, name: `${t}.txt` } }));
+  const mine = S.newNote({ folder: f }); S.editNote(mine, { title: "My own", body: "kept" });
+  await S.syncNotebook(); await S.syncNotebook();
+  assert.ok(linked.every((id) => S.notebook.notes.some((n) => n.id === id)));
+  await S.unlinkFolder(f);
+  await S.syncNotebook(); await S.syncNotebook();
+  const there = (await onServer()).notes.map((n) => n.id);
+  assert.deepEqual(linked.filter((id) => there.includes(id)), [], "the linked notes are gone from the server");
+  assert.deepEqual(linked.filter((id) => S.noteById(id)), [], "and from this device");
+  assert.ok(there.includes(mine) && (await serverNote(mine)).folder === null, "my own note in it is kept, in All notes");
+});
+
 test("S-12: putting back a folder deleted with its subfolder brings the subfolder back inside it", async () => {
   const f = S.saveFolder("Parent P"), sub = S.saveFolder("Child C", undefined, { parent: f });
   await S.syncNotebook();

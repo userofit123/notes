@@ -61,3 +61,29 @@ test("BP-3: a note this device can't read now is never put in empty: it's left o
     assert.equal(r.unread, 1, "said");
   } finally { net.down = false; }
 });
+
+const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a3bc0000000049454e44ae426082", "hex");
+test("S-4: a backup holds the notes' pictures", async () => {
+  const pid = await S.addPicture(new File([PNG], "dot.png", { type: "image/png" }));
+  const id = S.newNote({}); S.editNote(id, { title: "Has a picture", body: `![dot](${pid})` });
+  await S.syncNotebook();
+  const r = await make(), b = JSON.parse(r.data), pic = /note-image:([0-9a-f-]{36})/.exec(pid)?.[1] ?? pid;
+  assert.equal(r.missed, 0);
+  assert.match(b.pictures?.[pic] ?? "", /^data:image\/png;base64,/);
+  assert.equal(Buffer.from(b.pictures[pic].split(",")[1], "base64").compare(PNG), 0, "the picture itself");
+});
+
+test("S-5: a backup with pictures is put back, and one picture that can't be read doesn't stop the rest", async () => {
+  const B = await import(new URL(`file://${backupJs}`).href).catch(() => null);
+  assert.ok(B, "core/backup.js: 0.1.22 kept putting a backup back in BackupSection.vue, which fetched each data: picture (refused by the page's security policy)");
+  const good = "aaaaaaaa-1111-4222-8333-444444444444", bad = "bbbbbbbb-1111-4222-8333-444444444444";
+  const backup = { app: "notes", backup: 2, folders: [{ id: "f1", name: "Restored folder", parent: null }],
+    notes: [{ id: "n1", title: "Picture note", body: `![p](note-image:${good})`, type: "plain", folder: "f1" }, { id: "n2", title: "Broken picture note", body: `![p](note-image:${bad})`, type: "plain", folder: "f1" }],
+    pictures: { [good]: "data:image/png;base64," + PNG.toString("base64"), [bad]: "data:image/png;base64,%%%" } };
+  const r = await B.putBack(backup);
+  assert.equal(r.added, 2, "both notes put back");
+  assert.equal(r.badPictures, 1, "the bad picture is counted");
+  const blob = await S.pictureBlob(good);
+  assert.ok(blob && Buffer.from(await blob.arrayBuffer()).compare(PNG) === 0, "the good picture is there");
+  assert.ok(S.liveNotes().some((n) => n.title === "Picture note") && S.notebook.folders.some((f) => f.name === "Restored folder" && !f.gone));
+});
