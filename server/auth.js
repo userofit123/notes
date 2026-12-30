@@ -18,10 +18,11 @@ const scrypt = promisify(crypto.scrypt);
 const hashOf = async (pw, salt) => (await scrypt(String(pw), salt, 64)).toString("hex");
 const sameName = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 
-// "::ffff:10.0.0.2" (IPv4 seen by an IPv6 socket) is the same address as "10.0.0.2".
+// An IPv4 address seen by an IPv6 socket ("::ffff:" and the IPv4 address) is the same as the IPv4 address alone.
 const plainIp = (a) => String(a ?? "").replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, "");
 
-// TRUSTED_PROXIES: "172.18.0.0/16, 10.0.0.5, fd00::/8" → a test for an address, or null when the list is empty.
+// TRUSTED_PROXIES: addresses and network ranges (address/bits), IPv4 or IPv6, separated by commas → a test for an
+// address, or null when the list is empty.
 export function proxyList(spec) {
   const list = new net.BlockList();
   let any = false;
@@ -87,7 +88,7 @@ export function createAuth(dir, {
   const fromProxy = (req) => !!trusted && trusted(req.socket?.remoteAddress);
   if (header && !off && !trusted) {
     warn(`Notes: AUTH_HEADER is set but TRUSTED_PROXIES is not, so the ${header} header is ignored and people sign in with a password. ` +
-      "Set TRUSTED_PROXIES to your login proxy's address (for example 172.18.0.0/16) to use it.");
+      "Set TRUSTED_PROXIES to your login proxy's address, or its network range (address/bits), to use it.");
     header = null;
   }
 

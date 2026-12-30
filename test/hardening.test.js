@@ -56,3 +56,19 @@ test("BP-7: a sync that fails for another reason than the server being away is s
   await S.syncNotebook();
   assert.equal(S.notebook.syncError, null, "and stops saying so once it syncs again");
 });
+
+test("H-1: an app that reaches a sign-in-off server by a name it doesn't answer to says what to change, not just 'waiting'", async () => {
+  const L = await import("./lib-store.js");
+  const S = await L.loadStore();
+  const { checkSession } = await import(new URL(`file://${path.join(root, "src/core/session.js")}`).href);
+  const real = globalThis.fetch;
+  globalThis.fetch = async (u) => (String(u).includes("auth/status") ? new Response(JSON.stringify({ error: "unknown-host", host: "notes.example.org" }), { status: 403, headers: { "content-type": "application/json" } }) : real(u));
+  try { await checkSession(); } finally { globalThis.fetch = real; }
+  const t = S.toasts.find((x) => /doesn't answer to this address/.test(x.title));
+  assert.ok(t, JSON.stringify(S.toasts.map((x) => x.title)));
+  assert.match(t.message, /“notes\.example\.org” to ALLOWED_HOSTS/);
+  // (the name added on the server: the app's next look finds it, and stops asking)
+  globalThis.fetch = async (u) => (String(u).includes("auth/status") ? new Response(JSON.stringify({ mode: "off", user: { id: "me", name: "Me" } }), { status: 200 }) : real(u));
+  try { assert.equal(await checkSession(), "in"); } finally { globalThis.fetch = real; }
+  (await import(new URL(`file://${path.join(root, "src/stores/notes.js")}`).href)).dismissToast(t.id);
+});

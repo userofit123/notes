@@ -69,9 +69,11 @@ Settings when the connection is plain http.
 ### Sign-in off
 
 With `AUTH: "off"` (only when something else already protects Notes), Notes answers only to the names it knows: an IP
-address, `localhost` and this computer's own name. Reached by another name (`notes.example.com`, `nas.local`), list it in
-`ALLOWED_HOSTS` (`ALLOWED_HOSTS: "notes.example.com, *.example.org"`). This stops other websites from reaching your notes
-through your browser (DNS rebinding). Until then, those addresses show a page that says so.
+address, `localhost`, this computer's own name, and names only your own network can give (one word like `nas`, or names
+ending in `.local`, `.lan`, `.home.arpa`, `.internal`). Reached by another name, like `notes.example.com`, list it in
+`ALLOWED_HOSTS` in `docker-compose.yml` (`ALLOWED_HOSTS: "notes.example.com, *.example.org"`) and restart. This stops
+other websites from reaching your notes through your browser (DNS rebinding). Until then, that address shows a page
+with the exact line to add, the apps say the same, and the log names the address.
 
 ### One person
 

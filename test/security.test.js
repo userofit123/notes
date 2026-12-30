@@ -42,6 +42,26 @@ test("H-1: ALLOWED_HOSTS lets a name in (and *.name for its subdomains)", async 
   assert.equal(hostAllowed("my-box.local", { own: new Set(["my-box", "my-box.local"]) }), true, "this computer's own name");
 });
 
+test("H-1: names only a home network can give keep working with nothing set (an upgrade never shuts the owner out)", async (t) => {
+  const s = await startServer(t, { AUTH: "off" });
+  for (const host of ["nas", "nas.local", "notes.home.arpa", "box.internal", "server.lan:8080", "pi.localdomain"]) assert.equal((await s.ask("GET", "/api/notebook", { headers: { host } })).status, 200, host);
+  for (const host of ["nas.example", "local.example.com", "evil.lan.example.com"]) assert.equal((await s.ask("GET", "/api/notebook", { headers: { host } })).status, 403, host);
+});
+
+test("H-1: any other name gets a page that says exactly what to add and where, and the app is told the same", async (t) => {
+  const s = await startServer(t, { AUTH: "off" });
+  const page = await s.ask("GET", "/", { headers: { host: "notes.example.org" } });
+  assert.equal(page.status, 403);
+  assert.match(page.headers["content-type"], /text\/html/);
+  assert.match(page.body, /ALLOWED_HOSTS: "notes\.example\.org"/, "the line for docker-compose.yml");
+  assert.match(page.body, /docker compose up -d/);
+  assert.match(page.headers["content-security-policy"], /default-src 'none'/, "nothing on it runs");
+  const api = await s.ask("GET", "/api/auth/status", { headers: { host: "notes.example.org" } });
+  assert.deepEqual(api.json, { error: "unknown-host", host: "notes.example.org" });
+  assert.match(s.log(), /sign-in is off\. It answers to IP addresses, localhost/, "the log says which names it answers to");
+  assert.match(s.log(), /ALLOWED_HOSTS=notes\.example\.org/);
+});
+
 test("M-1: a new server can be claimed from the owner's network, but from the internet only with the setup code from the log", async (t) => {
   const s = await startServer(t, { AUTH: "on" });
   const code = s.log().match(/setup code: ([A-Z0-9-]+)/)?.[1];

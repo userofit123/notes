@@ -1,5 +1,6 @@
 import { api, call, token, setToken, session, setServerBase, serverBase, noServer, setup } from "./server.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
+import { toast } from "../stores/notes.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
 // the previous person's setup is cleared from this device first.
@@ -41,6 +42,7 @@ export async function checkSession() {
   if (noServer()) return (session.status = "away");
   try {
     const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(10_000) } /* (a server that never answers counts as away: never a blank window) */);
+    if (res.status === 403) await refusedName(res);
     if (!res.ok) throw new Error();
     const s = await res.json();
     session.mode = s.mode;
@@ -63,6 +65,15 @@ export async function checkSession() {
   return session.status;
 }
 addEventListener("online", () => { if (session.status === "away") checkSession(); });
+
+// A server with sign-in off answers only to the names it knows (ALLOWED_HOSTS, security audit H-1). One reached by
+// another name says so: said here in plain words, with what to change on the server, instead of "waiting".
+export const refusedText = (host) => `On the server, add ${host ? `“${host}”` : "this name"} to ALLOWED_HOSTS and restart it (docker-compose.yml has the line). Your notes are safe and unchanged.`;
+async function refusedName(res) {
+  const b = await res.clone().json().catch(() => null);
+  if (b?.error !== "unknown-host") return;
+  toast("This server doesn't answer to this address yet", { message: refusedText(b.host), level: "warn", life: 60_000, key: "unknown-host" });
+}
 
 // first: making the very first account. Throws with a plain reason.
 export async function signIn(name, password, { first = false, server } = {}) {

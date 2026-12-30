@@ -4,7 +4,8 @@
 // The browser then sends that page's requests to the server, with "Host: evil.example:8080" and that page as their
 // origin, so they look like Notes' own page. With sign-in off nothing else stops them, so the server then answers only
 // to names it knows (hostAllowed): an address written as numbers (a rebinding page always has a name), localhost, this
-// computer's own name, and the names set in ALLOWED_HOSTS ("notes.example.com, nas.local"; "*" turns the check off).
+// computer's own name, names only a private network can give (nas, nas.local, nas.home.arpa…), and the names set in
+// ALLOWED_HOSTS ("notes.example.com, *.example.org"; "*" turns the check off).
 import os from "node:os";
 import net from "node:net";
 
@@ -36,6 +37,11 @@ export function hostAllowed(header, { allowed = new Set(), own = ownNames() } = 
   if (net.isIP(name)) return true;
   if (name === "localhost" || name.endsWith(".localhost")) return true;
   if (own.has(name)) return true;
+  // Names only a home or office network can give (a rebinding page needs a name the public DNS answers for its
+  // owner): one word with no dot ("nas"), and names under the endings kept for private networks (.local from mDNS,
+  // .home.arpa, .internal, .lan, .localdomain). So a server reached the usual ways at home keeps working after an
+  // upgrade with nothing to set.
+  if (!name.includes(".") || /\.(local|home\.arpa|internal|lan|localdomain)$/.test(name)) return true;
   for (const a of allowed) if (a === name || (a.startsWith("*.") && name.endsWith(a.slice(1)))) return true;
   return false;
 }

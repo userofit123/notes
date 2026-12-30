@@ -159,17 +159,32 @@ const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inl
   "font-src 'self' data:; connect-src 'self' http: https:; frame-src 'none'; worker-src 'self'; " +
   "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
 
-// A request to a name this server doesn't answer to (sign-in off): said once in the log, with what to do about it
+// A request to a name this server doesn't answer to (sign-in off): a page that says exactly what to add and where
+// (the app says the same when its requests get { error: "unknown-host" }), and a line in the log, once for each name.
 const toldHosts = new Set();
+const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 function unknownHost(req, res, url) {
-  const name = hostName(req.headers.host) ?? "(none)";
+  const name = hostName(req.headers.host) ?? "";
   if (!toldHosts.has(name) && toldHosts.size < 100) {
     toldHosts.add(name);
-    console.warn(`Notes: a request came for "${name}", a name this server doesn't answer to while sign-in is off. If that is how you reach Notes, add it to ALLOWED_HOSTS (for example ALLOWED_HOSTS=${name}).`);
+    console.warn(`Notes: a request came for "${name || "(no name)"}", a name this server doesn't answer to while sign-in is off. If that is how you reach Notes, add it to ALLOWED_HOSTS (ALLOWED_HOSTS=${name || "your.name"}) and restart the server.`);
   }
   if (url.pathname.startsWith("/api/")) return send(res, 403, { error: "unknown-host", host: name });
-  res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store" });
-  res.end(`Notes doesn't answer to the name "${name}" while sign-in is off. If this is your server, add the name to ALLOWED_HOSTS (see the README).`);
+  const n = escHtml(name || "this name");
+  res.writeHead(403, { "content-type": "text/html; charset=utf-8", "x-content-type-options": "nosniff", "cache-control": "no-store",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" });
+  res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Notes: one setting to add</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1.25rem;color:#1f2328}code,pre{font:14px ui-monospace,monospace;background:#f2f3f5;border-radius:6px}code{padding:.1em .3em}pre{padding:.75rem 1rem;overflow:auto}
+@media (prefers-color-scheme:dark){body{background:#16171a;color:#e6e6e6}code,pre{background:#26282c}}</style></head><body>
+<h1>Notes doesn't answer to “${n}” yet</h1>
+<p>Sign-in is off on this server, so it only answers to the names it knows: its IP addresses, <code>localhost</code> and the computer's own name. That stops other websites from reaching your notes through your browser.</p>
+<p>To open Notes at this address, add the name to <code>ALLOWED_HOSTS</code> and restart the server.</p>
+<p><b>With Docker:</b> in <code>docker-compose.yml</code>, under <code>environment:</code></p>
+<pre>ALLOWED_HOSTS: "${n}"</pre>
+<p>then run <code>docker compose up -d</code>.</p>
+<p><b>Otherwise:</b> start the server with <code>ALLOWED_HOSTS=${n}</code>. Several names go in one line, separated by commas.</p>
+<p>Your notes are safe and unchanged. Until then, Notes opens at the server's IP address.</p>
+</body></html>`);
 }
 
 // HTTPS of its own: TLS_CERT and TLS_KEY name a certificate and its key (PEM files), for a server that isn't behind a
@@ -223,7 +238,11 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   fs.createReadStream(pack?.file ?? file).on("error", () => res.destroy()).pipe(res);
 });
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
-server.listen(PORT, process.env.LISTEN_HOST || undefined, () => console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`));
+server.listen(PORT, process.env.LISTEN_HOST || undefined, () => {
+  console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`);
+  // (sign-in off: which names it answers to, so a name that's missing is easy to see in the log, security audit H-1)
+  if (auth.off) console.log(`Notes: sign-in is off. It answers to IP addresses, localhost${[...OWN].length ? ", " + [...OWN].join(", ") : ""}${[...ALLOWED].length ? ", " + [...ALLOWED].join(", ") : ""}. Reached by another name? Add it to ALLOWED_HOSTS.`);
+});
 // Sign-in on, plain http, and open to other computers: passwords would cross the network as plain text.
 if (!TLS && !auth.off && !/^(127\.|::1$|localhost$)/.test(process.env.LISTEN_HOST ?? "") && !process.env.BEHIND_HTTPS_PROXY)
   console.warn("Notes: this server talks plain http. Put it behind a reverse proxy with HTTPS, or set TLS_CERT and TLS_KEY (see the README).");
