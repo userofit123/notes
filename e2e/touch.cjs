@@ -881,8 +881,8 @@ const ctx = async (opts) => {
       const fr1 = await findRun(1); await p.keyboard.press("Escape"); await calm(500); await p.locator(".nb-body p").first().click(); await sleep(200);
       const fr4 = await findRun(4);
       const step = Math.max(fr1.step, fr4.step);
-      const fbar = await p.evaluate(() => { const r = document.querySelector(".nb > .n-read"), f = document.querySelector(".nb-findbar"), t = document.querySelector(".nb > .n-read .nb-title"); return { gap: Math.round(f.getBoundingClientRect().top - r.getBoundingClientRect().top), "title below the bar": t.getBoundingClientRect().top >= f.getBoundingClientRect().bottom - 1 }; });
-      check(`${w}: the find bar sits right under the note's bar and covers none of the note`, fbar.gap === 0 && fbar["title below the bar"], fbar);
+      // (the find bar's place is back to 0.1.25's, as asked in the review of ui2-main: see that block. There it covers the
+      // top of the note's title until scrolled; whether to change that is for R to decide)
       check(`${w}: the note glides down as the find bar opens, laid out once, at 1x and 4x`, step <= 20 && [fr1, fr4].every((r) => r["times laid out"] <= 2 && r.step <= 20 && r.to > r.from), { "1x": fr1, "4x": fr4 });
       const ring = await p.evaluate(() => { const i = document.querySelector(".nb-findbar .nb-find-in input"), s = getComputedStyle(i); return { border: s.borderTopWidth, shadow: s.boxShadow, bg: s.backgroundColor }; });
       check(`${w}: the find bar is one field with one ring`, ring.border === "0px" && ring.shadow === "none", ring);
@@ -2381,9 +2381,12 @@ const ctx = async (opts) => {
       await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li", { timeout: 60000 }); await sleep(150);
       await p.locator(".n-items .n-item", { hasText: "History note" }).first().tap().catch(missed()); await sleep(600); // on purpose: no settling, as early as the review opened it
       await p.locator("[aria-label='More for this note']").first().tap().catch(missed()); await sleep(400); // on purpose: no settling, as early as the review opened it
-      await p.evaluate(() => { window.__vh = []; const t = performance.now(); const tick = () => { const e = document.querySelector(".set-catch > .vh"); if (e) window.__vh.push(Math.round(e.getBoundingClientRect().height)); if (performance.now() - t < 1500) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+      await p.evaluate(() => { window.__vh = []; const t = performance.now(); const tick = () => { const e = document.querySelector(".set-catch > .vh"); if (e) { const r = e.getBoundingClientRect(); window.__vh.push([Math.round(r.top), Math.round(r.height)]); } if (performance.now() - t < 1500) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
       await p.locator(".ctx [role=menuitem]", { hasText: "Version history" }).first().click().catch(missed()); await sleep(1800); // on purpose: no settling, as early as the review opened it
-      const hs = await p.evaluate(() => window.__vh); res.versions = { first: hs[0], last: hs.at(-1), frames: hs.length };
+      // (while it rises: up to the frame its top stops moving; its list coming in later may make it taller, as in 0.1.25)
+      const hs = await p.evaluate(() => window.__vh); const stop = hs.findIndex((f, i) => i > 2 && Math.abs(f[0] - hs[i - 1][0]) <= 1 && Math.abs(hs[i - 1][0] - hs[i - 2][0]) <= 1);
+      const rise = hs.slice(0, stop > 0 ? stop : hs.length).map((f) => f[1]);
+      res.versions = { "height while rising": [...new Set(rise)], frames: rise.length };
       await c.close();
     }
     for (const what of ["Files", "Recently deleted"]) {
@@ -2396,8 +2399,8 @@ const ctx = async (opts) => {
       res[what] = { "fetched before the click": fetched, "first frame after the click ms": await p.evaluate(() => window.__w) };
       await c.close();
     }
-    check("slow machine, right after start: Version history rises at its full height; Files and Recently deleted are fetched before they're asked for and open within 450ms",
-      !!res.versions.first && res.versions.first >= res.versions.last - 12 && ["Files", "Recently deleted"].every((w) => res[w]["fetched before the click"] && res[w]["first frame after the click ms"] != null && res[w]["first frame after the click ms"] <= 450), res);
+    check("slow machine, right after start: Version history rises at its full height (one height all the way up); Files and Recently deleted are fetched before they're asked for and open within 450ms",
+      res.versions.frames > 2 && res.versions["height while rising"].length === 1 && res.versions["height while rising"][0] >= 200 && ["Files", "Recently deleted"].every((w) => res[w]["fetched before the click"] && res[w]["first frame after the click ms"] != null && res[w]["first frame after the click ms"] <= 450), res);
   }
   // deleting a note: the browser's own record of its frames (a trace) gives when the screen first changes after the click
   // (0.1.23: 150-320ms, the rows' places read one by one), and the row below is read in each frame by that frame's own clock,
