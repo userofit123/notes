@@ -52,6 +52,11 @@ test("M-6: a new password on another device makes this device forget the key it 
   await fetch("api/notebook/vault", { method: "PUT", body: JSON.stringify({ vault: { ...rec, gen: (rec.gen ?? 0) + 1 }, old: rec.check }) });
   await S.syncNotebook();
   assert.equal(V.vault.key, null, "forgotten here: the new password is asked for");
+  // given again here, it's kept: the next look at the server doesn't forget it again
+  const u = L.needKey(); await type(PW); await u;
+  assert.ok(V.vault.key, "unlocked");
+  await S.syncNotebook(); await S.syncNotebook();
+  assert.ok(V.vault.key, "still unlocked after the next syncs");
 });
 
 test("L-12: text bound to a note opens only as that note (another note's in its place doesn't), and older text still opens", async () => {
