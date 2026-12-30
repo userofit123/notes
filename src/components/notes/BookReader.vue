@@ -61,6 +61,7 @@ onMounted(async () => {
     state.value = "open";
     peek();
   } catch (e) {
+    console.warn("Notes: the book didn't open:", e?.name, e?.message, e?.stack?.split("\n").slice(0, 3).join(" | "));
     state.value = "cant"; gone.value = !!e?.missing;
     why.value = e?.cant ? e.message : e?.name === "UnsupportedTypeError" ? cantSay(null) : /password/i.test(e?.message ?? "") ? "This PDF is locked with a password." : "This book couldn't be opened. The file may be damaged.";
     emit("cant", why.value);

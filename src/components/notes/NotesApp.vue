@@ -1503,8 +1503,8 @@ const outsideFolders = computed(() => folderRows(false).map(({ f, lvl }) => ({ i
 async function openOutside(files) {
   for (const it of files ?? []) {
     let file;
-    try { file = await fileFromApp(it); } catch { toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); continue; }
-    const got = await bookKind(file).catch(() => null);
+    try { file = await fileFromApp(it); } catch (e) { console.warn("Notes: a file from outside didn't come:", e?.message); toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); continue; }
+    const got = await bookKind(file).catch((e) => { console.warn("Notes: a file from outside couldn't be read:", e?.message); return null; });
     if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`, { level: "error" }); continue; }
     const o = { id: "out-" + crypto.randomUUID(), file, kind: got.kind };
     if (desk.value) outs.value = [...outs.value, o];
