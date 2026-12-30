@@ -259,7 +259,8 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (b.db.trash.notes[n.id]) { delete b.db.trash.notes[n.id]; fs.rmSync(path.join(b.dir, "t", n.id + ".md"), { force: true }); }
       tidy(b); if (enc && !old?.enc && old) b.saveSealed(); else b.save();
       told(user, { from, id: n.id });
-      reply(200, { rev: next.rev, missing: missing() });
+      // folder: where it is now (a folder deleted meanwhile on another device puts it in none: the device learns so, S-16)
+      reply(200, { rev: next.rev, missing: missing(), folder: next.folder });
     }),
     // (R, Round B) a note's earlier versions, newest first (without their words), and one version with its words
     "GET /api/notebook/versions": (req, res, url, send) => {
@@ -298,6 +299,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (!enc && old?.enc && typeof name === "string" && name.slice(0, 80) === old.name.slice(0, 80)) { name = old.name; enc = 1; }
       name = enc === 1 ? (b64(name, 1000) && name ? name : "") : String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!ID.test(id) || !name) return reply(400, { error: "bad-request" });
+      // deleted meanwhile on another device (it's in Recently deleted): it stays deleted, and the device is told,
+      // instead of the folder coming back empty while it also waits there (functionality audit S-15)
+      if (!old && Object.hasOwn(b.db.trash.folders, id)) return reply(410, { error: "deleted" });
       if (!old && Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
       b.db.folders[id] = { name, ...(enc === 1 ? { enc: 1 } : {}), parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, 400) ? lock : null, link: cleanLink(link), order: Number.isFinite(order) ? Math.max(-1e9, Math.min(1e9, order)) : null };
       if (enc === 1 && old && !old.enc) b.saveSealed(); else b.save();
@@ -351,12 +355,24 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         const f = b.db.trash.folders[id];
         if (!f) return reply(404, { error: "gone" });
         if (Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
-        const { deleted, folders: kids = [], notes: inside = [], ...rest } = f;
-        const parent = rest.parent && Object.hasOwn(b.db.folders, rest.parent) ? rest.parent : null;
-        b.db.folders[id] = { ...rest, parent };
-        for (const k of kids) if (b.db.folders[k] && (b.db.folders[k].parent ?? null) === parent) b.db.folders[k].parent = id;
-        for (const k of inside) if (b.db.notes[k] && (b.db.notes[k].folder ?? null) === parent) { b.db.notes[k].folder = id; b.db.notes[k].rev++; }
-        delete b.db.trash.folders[id];
+        // (functionality audit S-12) the folders that were in it and were deleted with it (within a minute) come back
+        // inside it; live ones move back in, as before. Notes deleted with it wait in Recently deleted, and go back
+        // into it when they're put back.
+        const when = f.deleted;
+        const back = (fid, parentNow) => {
+          const t = b.db.trash.folders[fid];
+          const { deleted, folders: kids = [], notes: inside = [], ...rest } = t;
+          b.db.folders[fid] = { ...rest, parent: parentNow };
+          delete b.db.trash.folders[fid];
+          // (where its folders and notes were moved up to when it was deleted)
+          const up = fid === id ? parentNow : rest.parent ?? null;
+          for (const k of kids) {
+            if (b.db.folders[k] && (b.db.folders[k].parent ?? null) === up) b.db.folders[k].parent = fid;
+            else if (b.db.trash.folders[k] && Math.abs(b.db.trash.folders[k].deleted - when) <= 60_000 && Object.keys(b.db.folders).length < LIMITS.folders) back(k, fid);
+          }
+          for (const k of inside) if (b.db.notes[k] && (b.db.notes[k].folder ?? null) === up) { b.db.notes[k].folder = fid; b.db.notes[k].rev++; }
+        };
+        back(id, f.parent && Object.hasOwn(b.db.folders, f.parent) ? f.parent : null);
       } else {
         const n = b.db.trash.notes[id];
         if (!n) return reply(404, { error: "gone" });

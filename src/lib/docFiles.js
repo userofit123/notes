@@ -202,8 +202,12 @@ export async function write(n, format) {
   if (!f?.write) throw new Error("Notes can't save this kind of file.");
   const mime = { type: f.mime };
   if (format === "md") return new Blob([(n.title && !n.link ? `# ${n.title}\n\n` : "") + mdOf(n)], mime);
-  if (format === "txt") return new Blob([(n.title && !n.link ? `${n.title}\n\n` : "") + plainText(mdOf(n))], mime);
-  if (format === "html") return new Blob([`<!doctype html>\n<html><head><meta charset="utf-8"><title>${esc(n.title || "Note")}</title></head><body>\n${n.title && !n.link ? `<h1>${esc(n.title)}</h1>\n` : ""}${htmlOf(n)}\n</body></html>\n`], mime);
+  // (a linked text file, .txt .csv .yaml .json…: its words are the file's own, written back exactly as they are, never
+  // made into "plain words" from Markdown: that took comment marks, dashes and indents out of people's files, S-3)
+  if (format === "txt") return new Blob([n.link && n.type === "plain" ? n.body : (n.title && !n.link ? `${n.title}\n\n` : "") + plainText(mdOf(n))], mime);
+  // (through the same cleaning as anything shown in a note: a body that came another way than the editor can't carry
+  // a script into the saved page, security audit L-6)
+  if (format === "html") return new Blob([`<!doctype html>\n<html><head><meta charset="utf-8"><title>${esc(n.title || "Note")}</title></head><body>\n${n.title && !n.link ? `<h1>${esc(n.title)}</h1>\n` : ""}${cleanHtml(htmlOf(n))}\n</body></html>\n`], mime);
   const blocks = toBlocks(htmlOf(n), n.link ? "" : n.title);
   if (format === "rtf") return new Blob([toRtf(blocks)], mime);
   if (format === "docx") return toDocx(blocks);

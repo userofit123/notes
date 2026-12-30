@@ -131,6 +131,9 @@ export function relocked(test) {
 // Is this note kept on this device? (A phone's own account keeps everything: it's the only copy.)
 export const keptHere = (n) => noServer() || !!n.dirty || effective("offline", { note: n, folder: n.folder, folders: notebook.folders, account: notebook.settings }).value;
 const page = crypto.randomUUID(); // this page, so it knows its own changes when the server announces them
+// (held while this page is open: another page of Notes on this device can tell that this one is gone, S-2)
+const TAB_LOCK = "notes-page-";
+globalThis.navigator?.locks?.request(TAB_LOCK + page, () => new Promise(() => {})).catch(() => {});
 export const noteById = (id) => notebook.notes.find((n) => n.id === id && !n.gone);
 
 let db = null, loading = null, watching = false;
@@ -203,6 +206,7 @@ function keep(n) {
   // a note this device doesn't keep: only what the list needs (its name stays, its text goes)
   // (a linked note: its file is the copy; this device keeps only where it is)
   const v = toDb(n);
+  if (v.dirty) v.tab = page; // (which page kept this unsent edit: another page takes it over once this one is closed, S-2)
   keptAs.set(n.id, v.thin ? "thin" : "full");
   // (decided now, with the words as they are now; a locked record keeps which pictures it shows, so they aren't let go
   // of while its words can't be read: dropPictures)
@@ -216,12 +220,28 @@ function keep(n) {
     } else if (rest) {
       Object.assign(v, { title: "", body: "", base: null, rest: await sealWith(rest, JSON.stringify({ t: v.title, b: v.body, base: v.base })), sealed: true, pics });
     }
+    // (another tab of Notes on this device may have kept an edit here that it couldn't send yet: a copy of this page
+    // that isn't changed itself never goes over it; this page takes that edit in instead, and sends it, S-2)
+    if (!v.dirty && !v.gone) {
+      const cur = await db.get("notes", v.id).catch(() => null);
+      if (cur?.dirty && !cur.gone && (cur.at ?? 0) >= (v.at ?? 0) && !sameNote(cur, v)) { takeIn(n, cur); return; }
+    }
     return db.put("notes", v);
   }).then(() => {
     if (!db.kept) notebook.state = noServer() ? "failed" : notebook.state;
     else if (noServer()) notebook.state = "saved";
   }).catch((e) => { notebook.state = "failed"; logError("A note couldn't be kept on this device", e); });
   return writes;
+}
+const sameNote = (a, b) => FIELDS.every((k) => sameVal(a[k], b[k]));
+// another tab's unsent copy of a note, taken in by this page (S-2)
+function takeIn(n, cur) {
+  if (n.dirty || n.sealed || cur.sealed) return;
+  const got = fromDb({ ...cur });
+  // (with the version it started from, so the server settles it with anything newer instead of it going over that)
+  Object.assign(n, { ...Object.fromEntries(FIELDS.map((k) => [k, got[k] ?? (k === "set" ? {} : null)])), at: got.at, by: got.by ?? n.by, rev: got.rev ?? n.rev, base: got.base ?? n.base, dirty: true });
+  notebook.state = "saving";
+  later(100);
 }
 // Many notes kept at once (from the server): one write to the database for all of them. One with a password of its
 // own is locked first, as keep() does.
@@ -235,7 +255,13 @@ function keepAll(list) {
     plainOnes.push(v);
   }
   if (!plainOnes.length) return writes;
-  writes = writes.then(() => db.putMany("notes", plainOnes)).catch((e) => { notebook.state = "failed"; logError("Notes from the server couldn't be kept on this device", e); });
+  writes = writes.then(async () => {
+    // (never over another tab's unsent edit: S-2)
+    const unsent = new Map((await db.all("notes").catch(() => [])).filter((x) => x.dirty && !x.gone).map((x) => [x.id, x]));
+    const go = plainOnes.filter((v) => !unsent.has(v.id) || v.dirty);
+    for (const v of plainOnes.filter((v) => unsent.has(v.id) && !v.dirty)) { const n = noteById(v.id); if (n) takeIn(n, unsent.get(v.id)); }
+    return db.putMany("notes", go);
+  }).catch((e) => { notebook.state = "failed"; logError("Notes from the server couldn't be kept on this device", e); });
   return writes;
 }
 function changed(n) {
@@ -585,41 +611,58 @@ export async function putPicture(id, blob) {
   await db.put("pictures", { id, blob, at: Date.now(), sent: false });
 }
 // A note put back or added from a file: a new note with these words, kept and sent like one written here.
-export function addNote({ title = "", body = "", type = "plain", folder = null, pinned = false, at = Date.now(), created = at, link = null } = {}) {
+export function addNote({ title = "", body = "", type = "plain", folder = null, pinned = false, at = Date.now(), created = at, link = null, set = {}, lock = null } = {}) {
   const id = newNote({ type, folder }), n = noteById(id);
-  Object.assign(n, { title: String(title).slice(0, 200), body: String(body), pinned: !!pinned, at, created, dirty: true }, link ? { link, thin: true } : {});
+  Object.assign(n, { title: String(title).slice(0, 200), body: String(body), pinned: !!pinned, at, created, dirty: true, set: { ...set }, ...(lock ? { lock } : {}) }, link ? { link, thin: true } : {});
   changed(n);
   return id;
 }
+// A picture itself: from this device, else from the server (opened with its note's key when it's locked there, and
+// kept here when a note kept here shows it). { blob, ownLocked } or null: can't be had now.
+async function pictureBlobOf(id) {
+  await ensureNotebook();
+  let blob = (await db.get("pictures", id).catch(() => null))?.blob;
+  if (blob || noServer()) return blob ? { blob } : null;
+  const res = await fetch(api("notebook/picture?id=" + id), { headers: token() ? { authorization: "Bearer " + token() } : {} }).catch(() => null);
+  if (!res?.ok) return null;
+  blob = await res.blob();
+  const locked = !!res.headers.get("content-type")?.startsWith("application/octet-stream");
+  // a locked note's picture: opened with the key of the note that shows it
+  if (locked) {
+    const shows = notebook.notes.find((n) => !n.gone && !n.sealed && pictureIds(n.body).includes(id));
+    const key = shows ? keyOf(shows, shows.enc) : null;
+    try { blob = key ? await openFile(key, blob, "image/webp") : null; } catch { blob = null; }
+    if (!blob) return null;
+    if (shows.enc === 2) return { blob, ownLocked: true }; // never kept here unlocked
+  }
+  // kept here only when a note that's kept here shows it (sentLocked: the server's copy is locked already, S-9)
+  if (notebook.notes.some((n) => !n.gone && keptHere(n) && pictureIds(n.body).includes(id))) db.put("pictures", { id, blob, at: Date.now(), sent: true, sentLocked: locked }).catch(() => {});
+  return { blob };
+}
+// The picture as a Blob (Settings > Backup reads it so: a page address can't be read back, S-4)
+export async function pictureBlob(id) { return (await pictureBlobOf(id))?.blob ?? null; }
 // A picture's address on this page: from this device, else from the server (and then kept here). null: can't be had now.
 export async function pictureUrl(id) {
   if (seen.has(id)) return seen.get(id);
-  await ensureNotebook();
-  let blob = (await db.get("pictures", id).catch(() => null))?.blob;
-  if (!blob && !noServer()) {
-    const res = await fetch(api("notebook/picture?id=" + id), { headers: token() ? { authorization: "Bearer " + token() } : {} }).catch(() => null);
-    if (!res?.ok) return null;
-    blob = await res.blob();
-    // a locked note's picture: opened with the key of the note that shows it
-    if (res.headers.get("content-type")?.startsWith("application/octet-stream")) {
-      const shows = notebook.notes.find((n) => !n.gone && !n.sealed && pictureIds(n.body).includes(id));
-      const key = shows ? keyOf(shows, shows.enc) : null;
-      try { blob = key ? await openFile(key, blob, "image/webp") : null; } catch { blob = null; }
-      if (!blob) return null;
-      if (shows.enc === 2) { if (!seen.has(id)) seen.set(id, URL.createObjectURL(blob)); return seen.get(id); } // never kept here unlocked
-    }
-    // kept here only when a note that's kept here shows it
-    if (notebook.notes.some((n) => !n.gone && keptHere(n) && pictureIds(n.body).includes(id))) db.put("pictures", { id, blob, at: Date.now(), sent: true, sentLocked: true }).catch(() => {});
-  }
-  if (!blob) return null;
-  if (!seen.has(id)) seen.set(id, URL.createObjectURL(blob));
+  const got = await pictureBlobOf(id);
+  if (!got) return null;
+  if (!seen.has(id)) seen.set(id, URL.createObjectURL(got.blob));
   return seen.get(id);
 }
+const lockedThere = new Set(); // pictures known to be locked on the server already (this visit)
 const refused = new Set(); // pictures the server had no room for: asked again when Notes is next opened, not at every save
 // key: the picture is in a locked note, so it goes locked too
 async function sendPicture(id, again = false, key = null) {
   if (refused.has(id)) return;
-  const p = await db.get("pictures", id).catch(() => null);
+  let p = await db.get("pictures", id).catch(() => null);
+  // a locked note's picture that this device never had (added on another device before encryption was turned on):
+  // read from the server, and sent back locked if it's there as it was (functionality audit S-9)
+  if (!p && key && !refused.has(id) && !lockedThere.has(id)) {
+    const res = await fetch(api("notebook/picture?id=" + id), { headers: token() ? { authorization: "Bearer " + token() } : {} }).catch(() => null);
+    if (!res?.ok) return;
+    if (res.headers.get("content-type")?.startsWith("application/octet-stream")) { lockedThere.add(id); return; }
+    p = { id, blob: await res.blob(), at: Date.now(), sent: true, sentLocked: false, fromServer: true };
+  }
   if (!p || p.locked || (p.sent && !again && (!key || p.sentLocked))) return;
   // a picture the server won't take (too many of them) must not hold back the words around it
   try { await call("notebook/picture?id=" + id + (key ? "&enc=1" : ""), { method: "POST", body: key ? await sealFile(key, p.blob) : p.blob }); }
@@ -630,6 +673,7 @@ async function sendPicture(id, again = false, key = null) {
     await db.put("pictures", { ...p, sent: false, refused: true }).catch(() => {});
     return;
   }
+  if (p.fromServer) return; // (not kept here: it wasn't before)
   await db.put("pictures", { ...p, sent: true, refused: false, sentLocked: !!key }).catch(() => {});
 }
 let retried = false;
@@ -704,6 +748,9 @@ async function push() {
     await call("notebook/settings", { method: "PUT", body: { settings: notebook.settings, from: page } });
     if (JSON.stringify(notebook.settings) === sent) { notebook.settingsDirty = false; keepSettings(); }
   }
+  // notes deleted here go first: a folder's deletion moves its notes up on the server (a new version of each), and a
+  // note deleted after it would then look changed there and come back (functionality audit S-1, S-14)
+  for (const n of notebook.notes.filter((x) => x.dirty && x.gone)) await sendNote(n);
   // top folders first: a subfolder's folder must be there before it
   for (const f of notebook.folders.filter((x) => x.dirty).sort((a, b) => levelOf(notebook.folders, a.id) - levelOf(notebook.folders, b.id))) {
     const name = f.name, was = JSON.stringify([f.name, f.parent, f.set, f.lock, f.link, f.order]);
@@ -718,6 +765,13 @@ async function push() {
       const out = sealName ? await sealWith(vault.key, name) : name;
       try { await call("notebook/folder", { method: "PUT", body: { id: f.id, name: out, ...(sealName ? { enc: 1 } : {}), parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, from: page } }); f.enc = sealName ? 1 : 0; }
       catch (e) {
+        // deleted on another device meanwhile: it stays deleted (it's in Recently deleted), and leaves here too (S-15)
+        if (e.status === 410) {
+          notebook.folders = notebook.folders.filter((x) => x.id !== f.id);
+          await db.remove("folders", f.id).catch(() => {});
+          toast(`“${f.name}” was deleted on another device`, { message: "It's in Recently deleted, with what was in it.", level: "warn", key: "folder-gone:" + f.id });
+          continue;
+        }
         if (e.status !== 409 || e.data?.error !== "too-many") throw e;
         // it stays here and is tried again each round; the notes go out without it
         if (!f.stuck) toast("This folder stays on this device only", { message: "There are too many folders on the server. The notes in it are still sent.", level: "warn" });
@@ -762,6 +816,12 @@ async function sendNote(n) {
       n.enc = enc;
       // keep: a version is going back in (Version history): what the server has now is kept as a version first
       const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page, ...(n.keepWas ? { keep: true } : {}) } });
+      // (the folder it was sent to was deleted on another device: the server put it in none, and so does this device, S-16)
+      // (not a folder this device still has, waiting to go out: its notes go now, and again once it's there)
+      if (r.folder !== undefined && (r.folder ?? null) !== (sent.folder ?? null) && !n.link && !notebook.folders.some((f) => f.id === sent.folder && !f.gone)) {
+        if ((n.folder ?? null) === (sent.folder ?? null)) n.folder = r.folder;
+        sent.folder = r.folder;
+      }
       Object.assign(n, { rev: r.rev, base: sent, stuck: undefined, keepWas: undefined });
       n.dirty = !!n.gone || differs(n, sent);
       for (const id of r.missing ?? []) await sendPicture(id, true, key);
@@ -825,6 +885,12 @@ async function pull() {
   }
   if (moved) rekeep();
   const goneFolders = toRaw(notebook.folders).filter((x) => !x.dirty && !ids.has(x.id));
+  // (a note here in a folder deleted on another device is read again: the server has it somewhere else now, S-16)
+  const stray = new Set();
+  if (goneFolders.length) {
+    const gone = new Set(goneFolders.map((f) => f.id));
+    for (const n of toRaw(notebook.notes)) if (!n.dirty && !n.gone && n.rev && gone.has(n.folder)) stray.add(n.id);
+  }
   if (goneFolders.length) {
     const gone = new Set(goneFolders.map((f) => f.id));
     notebook.folders = notebook.folders.filter((x) => !gone.has(x.id));
@@ -839,7 +905,7 @@ async function pull() {
   // a note changed here meanwhile is left alone: sending it settles the two. One not kept here is read for this visit.
   let at = new Map(toRaw(notebook.notes).map((n, i) => [n.id, i]));
   const noteAt = (id) => (at.has(id) ? toRaw(notebook.notes)[at.get(id)] : null);
-  let want = notes.filter((n) => { const have = noteAt(n.id); return !have || (!have.dirty && (have.rev !== n.rev || (have.thin && !have.link))); }).map((n) => n.id);
+  let want = notes.filter((n) => { const have = noteAt(n.id); return !have || (!have.dirty && (have.rev !== n.rev || stray.has(n.id) || (have.thin && !have.link))); }).map((n) => n.id);
   while (want.length) {
     const got = (await call("notebook/read", { method: "POST", body: { ids: want.slice(0, 200) } })).notes;
     if (!got.length) break;
@@ -875,6 +941,24 @@ async function pull() {
 // "Remember on this device" changed (core/vault.js): encrypted notes are kept here again, locked or readable (atRest)
 addEventListener("notes:remember", () => { for (const n of notebook.notes) if (!n.gone && !n.sealed && encOf(n) === 1) keep(n); });
 addEventListener("notes:notebook", (e) => { if (e.detail?.from !== page && notebook.loaded) later(50); });
-addEventListener("online", () => notebook.loaded && later(50));
+addEventListener("online", () => { if (notebook.loaded) adoptOrphans().finally(() => later(50)); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && notebook.loaded) adoptOrphans(); });
+
+// Edits another page of Notes on this device kept but couldn't send before it was closed (offline): this page takes
+// them in and sends them, instead of them waiting until Notes is opened again (functionality audit S-2). Only a page
+// that is gone: one still open sends its own.
+async function adoptOrphans() {
+  const locks = globalThis.navigator?.locks;
+  if (!db || !locks?.query || noServer()) return;
+  try {
+    const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
+    const left = (await db.all("notes")).filter((x) => x.dirty && !x.gone && x.tab && x.tab !== page && !held.has(TAB_LOCK + x.tab));
+    for (const cur of left) {
+      const n = noteById(cur.id);
+      if (n) { if ((cur.at ?? 0) >= (n.at ?? 0) && !sameNote(cur, n)) takeIn(n, cur); }
+      else if (!notebook.notes.some((x) => x.id === cur.id) && !cur.sealed) { notebook.notes.push({ set: {}, ...fromDb({ ...cur }), dirty: true }); notebook.state = "saving"; later(100); }
+    }
+  } catch (e) { logError("Edits from another window couldn't be read", e); }
+}
 
 export const liveNotes = () => notebook.notes.filter((n) => !n.gone).sort(byEdited);

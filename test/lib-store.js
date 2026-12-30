@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { registerHooks } from "node:module";
-import { Readable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { createNotebook } from "../server/notebook.js";
 
 // Vite fills in import.meta.env in the app; here there is none
@@ -50,8 +50,15 @@ globalThis.fetch = async (url, { method = "GET", body } = {}) => {
   const req = Object.assign(Readable.from(buf.length ? [buf] : []), { user: { id: "me" }, headers: { "content-type": "application/json" } });
   const route = server[`${method} ${u.pathname}`];
   if (!route) return { ok: false, status: 404, json: async () => ({ error: "not-found" }), headers: new Map() };
+  // (a route answers through send(), or writes to the answer itself, as a picture does)
   let out;
-  await route(req, { writeHead() {}, end() {} }, u, (r, status, d) => { out = { status, data: d }; });
+  const raw = await new Promise((done) => {
+    const chunks = [], head = { status: 200, headers: new Map() };
+    const res = new Writable({ write(c, e, cb) { chunks.push(Buffer.from(c)); cb(); }, final(cb) { cb(); done({ ...head, body: Buffer.concat(chunks) }); } });
+    res.writeHead = (status, h = {}) => { head.status = status; for (const [k, v] of Object.entries(h)) head.headers.set(k.toLowerCase(), v); };
+    Promise.resolve(route(req, res, u, (r, status, d) => { out = { status, data: d }; done(null); })).catch(() => done(null));
+  });
+  if (!out && raw) return { ok: raw.status < 400, status: raw.status, headers: raw.headers, blob: async () => new Blob([raw.body], { type: raw.headers.get("content-type") ?? "" }), json: async () => JSON.parse(raw.body) };
   return { ok: out.status < 400, status: out.status, json: async () => out.data, headers: new Map() };
 };
 export const onServer = async () => (await (await fetch("api/notebook")).json());

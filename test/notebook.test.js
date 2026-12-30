@@ -28,7 +28,7 @@ const note = (over = {}) => ({ id: id(1), title: "One", body: "Hello", type: "ri
 
 test("a note is kept as a Markdown file and read back; a second person never sees it", async () => {
   const { ask, dir, said } = make();
-  assert.deepEqual((await ask("me", "PUT /api/notebook/note", { note: note(), base: 0, from: "p" })).data, { rev: 1, missing: [] });
+  assert.deepEqual((await ask("me", "PUT /api/notebook/note", { note: note(), base: 0, from: "p" })).data, { rev: 1, missing: [], folder: null });
   assert.equal(fs.readFileSync(path.join(dir, "notebook/me/n", id(1) + ".md"), "utf8"), "Hello");
   assert.equal((await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0].body, "Hello");
   assert.deepEqual(said[0], ["notebook", { from: "p", id: id(1) }, "me"]);

@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from "vue";
-import { notebook, ensureNotebook, liveNotes, pictureUrl, putPicture, addNote, saveFolder } from "../../stores/notebook.js";
-import { pictureIds } from "../../lib/notebook.js";
+import { addNote } from "../../stores/notebook.js";
+import { makeBackup, putBack } from "../../core/backup.js";
 import { saveFile, readFile } from "../../lib/saveFile.js";
 import Icon from "../Icon.vue";
 
@@ -10,58 +10,27 @@ import Icon from "../Icon.vue";
 const busy = ref("");
 const msg = ref({});
 const say = (k, text, bad = false) => (msg.value = { ...msg.value, [k]: { text, bad } });
-const FIELDS = ["id", "title", "body", "type", "folder", "pinned", "at", "created"];
-const asData = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
-
+// (the backup itself and putting one back: core/backup.js)
 async function backup() {
   busy.value = "backup"; say("backup", "");
   try {
-    await ensureNotebook();
-    const notes = liveNotes().map((n) => Object.fromEntries(FIELDS.map((k) => [k, n[k] ?? null])));
-    const pictures = {};
-    let missed = 0;
-    for (const id of new Set(notes.flatMap((n) => pictureIds(n.body)))) {
-      const url = await pictureUrl(id);
-      try { pictures[id] = await asData(await (await fetch(url)).blob()); } catch { missed++; }
-    }
-    const out = { app: "notes", backup: 1, made: new Date().toISOString(), folders: notebook.folders.filter((f) => !f.gone).map((f) => ({ id: f.id, name: f.name })), notes, pictures };
+    const r = await makeBackup();
     const day = new Date().toISOString().slice(0, 10);
-    if (await saveFile(`notes-backup-${day}.json`, JSON.stringify(out), "application/json"))
-      say("backup", `Saved ${notes.length} ${notes.length === 1 ? "note" : "notes"}.${missed ? ` ${missed} ${missed === 1 ? "picture" : "pictures"} couldn't be read, so ${missed === 1 ? "it isn't" : "they aren't"} in it.` : ""}`, !!missed);
+    if (await saveFile(`notes-backup-${day}.json`, r.data, "application/json")) {
+      const left = [r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
+      say("backup", `Saved ${r.notes} ${r.notes === 1 ? "note" : "notes"}.${left.length ? ` ${left.join("; ")}.` : ""}`, left.length > 0);
+    }
   } catch { say("backup", "Couldn't make the backup. Try again.", true); }
   finally { busy.value = ""; }
 }
 
-// Putting a backup back: its folders (one with the same name is used as it is), then its notes as new notes, next to
-// the ones here, so nothing here is changed or lost. A note that is already here, word for word, is left out.
 async function restore(e) {
   const file = e.target.files?.[0];
   e.target.value = "";
   if (!file) return;
   busy.value = "restore"; say("restore", "");
   try {
-    const b = JSON.parse(await readFile(file, 500_000_000));
-    if (b?.app !== "notes" || !Array.isArray(b.notes)) throw new Error("not a backup");
-    await ensureNotebook();
-    const folderOf = new Map();
-    for (const f of (Array.isArray(b.folders) ? b.folders : []).filter((f) => typeof f?.name === "string" && f.name.trim())) {
-      const name = f.name.trim().slice(0, 80);
-      const same = notebook.folders.find((x) => !x.gone && x.name.toLowerCase() === name.toLowerCase());
-      folderOf.set(f.id, same ? same.id : saveFolder(name));
-    }
-    for (const [id, data] of Object.entries(b.pictures ?? {})) {
-      if (!/^[0-9a-f-]{36}$/.test(id) || typeof data !== "string" || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(data)) continue;
-      await putPicture(id, await (await fetch(data)).blob());
-    }
-    const here = new Set(liveNotes().map((n) => `${n.title ?? ""}\n${n.body}`));
-    let added = 0, same = 0;
-    for (const n of b.notes) {
-      if (!n || typeof n.body !== "string") continue;
-      if (here.has(`${n.title ?? ""}\n${n.body}`)) { same++; continue; }
-      addNote({ title: n.title ?? "", body: n.body, type: n.type === "plain" ? "plain" : "rich", folder: folderOf.get(n.folder) ?? null, pinned: n.pinned,
-        at: Number(n.at) || Date.now(), created: Number(n.created) || Number(n.at) || Date.now() });
-      added++;
-    }
+    const { added, same } = await putBack(JSON.parse(await readFile(file, 500_000_000)));
     say("restore", `${added} ${added === 1 ? "note" : "notes"} put back.${same ? ` ${same} ${same === 1 ? "was" : "were"} already here.` : ""}`);
   } catch (err) { say("restore", err.big ? "That file is too big." : "That file isn't a Notes backup.", true); }
   finally { busy.value = ""; }
