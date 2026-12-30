@@ -2787,7 +2787,10 @@ const dqTagList = computed(() => { const out = []; const walk = (xs) => xs.forEa
 const dqRows = computed(() => {
   const t = dq.value.trim(); if (!t) return [];
   const low = t.toLowerCase();
-  const notes = findNotes(visible.value.filter((n) => !shut(n)), t).slice(0, 30).map((n) => ({ k: "n", id: n.id, n }));
+  // (R, decision 17: the quick switcher folded into this search) a note whose name is what you typed comes first, then
+  // names that start with it, then names with all its words, then the rest that has them in its words
+  const ws = low.split(/\s+/), rank = (n) => { const ti = titleOf(n).toLowerCase(); return ti === low ? 0 : ti.startsWith(low) ? 1 : ws.every((w) => ti.includes(w)) ? 2 : 3; };
+  const notes = findNotes(visible.value.filter((n) => !shut(n)), t).map((n, i) => [rank(n), i, n]).sort((a, z) => a[0] - z[0] || a[1] - z[1]).slice(0, 30).map(([, , n]) => ({ k: "n", id: n.id, n }));
   const fs = folders.value.filter((f) => !folderShut(f.id) && f.name.toLowerCase().includes(low)).slice(0, 8).map((f) => ({ k: "f", id: f.id, f }));
   const ts = dqTagList.value.filter((x) => x.path.toLowerCase().includes(low.replace(/^#/, ""))).slice(0, 8).map((x) => ({ k: "t", id: "tag-" + x.path, t: x }));
   return [...notes, ...fs, ...ts];

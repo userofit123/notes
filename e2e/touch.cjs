@@ -1171,12 +1171,13 @@ const ctx = async (opts) => {
         return { inset: Math.round(rr.left - sc.left), offs: [...r.querySelectorAll("button.ib")].filter((e) => e.getClientRects().length && e.querySelector("svg")).map((e) => { const b = e.getBoundingClientRect(), g = e.querySelector("svg").getBoundingClientRect(); return Math.max(Math.abs(g.left + g.width / 2 - b.left - b.width / 2), Math.abs(g.top + g.height / 2 - b.top - b.height / 2)); }) }; }, rowSel));
     }
     check("1440: a sidebar row's buttons have their icons in the middle (±0.5px), and rows sit 8px from the edge in Tree and Panels", cen.every((c) => c.inset === 8 && c.offs.length && c.offs.every((o) => o <= 0.5)), cen);
-    // (R) the Tree has All notes as its first row; it opens Panels with all your notes; the folders' section is "Notes"
+    // (R) the Tree has All notes as its first row; it opens Panels with all your notes; the folders' section is "Folders"
+    // (R's decision 13, which replaced "Notes")
     await view(0);
     const treeTop = await p.evaluate(() => ({ first: document.querySelector(".nb-navscroll .n-box")?.textContent.trim(), sec: document.querySelector(".nb-navscroll .nb-navsec > span")?.textContent.trim() }));
     await p.locator(".nb-navscroll .n-box", { hasText: "All notes" }).first().click(); await calm(900);
     const afterAll = await p.evaluate(() => ({ panels: document.querySelector(".nb-viewseg [role=radio][aria-checked=true]")?.getAttribute("aria-label"), list: document.querySelector(".nb-lhead-d .nb-lname")?.textContent.trim(), sec: document.querySelector(".nb-navscroll .nb-navsec > span")?.textContent.trim() }));
-    check("1440: the Tree starts with All notes, which opens Panels with all your notes; the folders' section says Notes in both", /^All notes/.test(treeTop.first ?? "") && treeTop.sec === "Notes" && /^Panels/.test(afterAll.panels ?? "") && afterAll.list === "All notes" && afterAll.sec === "Notes", { treeTop, afterAll });
+    check("1440: the Tree starts with All notes, which opens Panels with all your notes; the folders' section says Folders in both", /^All notes/.test(treeTop.first ?? "") && treeTop.sec === "Folders" && /^Panels/.test(afterAll.panels ?? "") && afterAll.list === "All notes" && afterAll.sec === "Folders", { treeTop, afterAll });
     // (R) the top row: one height and one line in every view; the list header never squeezed; window buttons on its middle line
     const rowsAt = [];
     for (const k of [0, 1, 2]) { await view(k); rowsAt.push(await p.evaluate(() => { const g = (s) => [...document.querySelectorAll(s)].find((e) => e.getClientRects().length)?.getBoundingClientRect(); const t = g(".nb-top"), l = g(".nb-lhead-d"); return { top: t && [Math.round(t.top), Math.round(t.height)], lhead: l && [Math.round(l.top), Math.round(l.height)] }; })); }
@@ -2151,14 +2152,14 @@ const ctx = async (opts) => {
         await q.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
         const psec = await secHover(q); check(`${W}: a sidebar section header's hover box hugs its row, as tall as a row's`, secOk(psec), psec);
         if (W === 390) { // (R) the phone's one search is for notes and folders: its name says so, and a folder's name finds the folder
-          await q.locator(".nb-scrim").first().tap({ position: { x: W - 20, y: 400 } }).catch(missed()); await calm(700);
-          await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap(); await calm(600); await q.keyboard.type("Work", { delay: 30 }); await calm(800);
+          await q.touchscreen.tap(W - 15, 400); await calm(800);
+          await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap({ timeout: 5000 }).catch(missed()); await calm(600); await q.keyboard.type("Work", { delay: 30 }); await calm(800);
           const ps = { placeholder: await q.locator(".nb-psearch input").getAttribute("placeholder"), folder: await q.locator(".n-list .nb-subrow", { hasText: "Work" }).count() };
           check("390: the phone's search is Search notes and folders, and finds a folder by its name", ps.placeholder === "Search notes and folders" && ps.folder >= 1, ps);
-          await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap(); await calm(600);
-          await q.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
+          await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap({ timeout: 5000 }).catch(missed()); await calm(600);
+          await q.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 5000 }).catch(missed()); await calm(800);
         }
-        const phBadge = await q.locator(".nb-drawer .nb-footbadge, .nb-drawer [class*=badge]:has-text(/^[0-9]/)").count();
+        const phBadge = await q.evaluate(() => [...document.querySelectorAll(".nb-drawer .nb-footbadge, .nb-drawer [class*=badge]")].filter((e) => e.getClientRects().length && /^\s*\d/.test(e.textContent)).length);
         await q.locator("button:visible", { hasText: "Recently deleted" }).first().tap(); await calm(900);
         await q.locator(".rd-row .rd-t").first().tap(); await calm(900);
         const pk = await q.evaluate(() => { const e = document.querySelector(".rd-peek"), r = e?.getBoundingClientRect(); const bg = e && getComputedStyle(e).backgroundColor; return e && { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), solid: !/rgba\(.*, 0(\.\d+)?\)$/.test(bg), bar: /In Recently deleted/.test(e.innerText), restore: /Restore/.test(e.innerText), forever: !!e.querySelector("[aria-label], .btn") && [...e.querySelectorAll(".rd-ph .btn")].some((b) => /Delete forever/.test(b.textContent)), edit: !!e.querySelector("[contenteditable=true], textarea, input"), over: document.elementFromPoint(innerWidth / 2, innerHeight - 20)?.closest(".rd-peek") === e }; });
@@ -2253,7 +2254,7 @@ const ctx = async (opts) => {
       await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
       await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await calm(600);
       const crumbs = () => p.evaluate(() => [...document.querySelectorAll(".nb-here .nb-here-b")].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()));
-      await p.locator(".n-nav .n-src.nb-fold", { hasText: "Meetings" }).first().click().catch(missed()); await calm(600);
+      await p.locator(".n-nav .n-src.nb-fold", { hasText: "Health" }).first().click().catch(missed()); await calm(600);
       await p.locator(".n-items .n-item").first().click(); await calm(700); const inFolder = await crumbs();
       await p.locator(".n-nav .n-box", { hasText: "All notes" }).first().click(); await calm(600);
       await p.locator(".n-items .n-item", { hasText: "Shopping list" }).first().click(); await calm(700); const noFolder = await crumbs();
@@ -2262,7 +2263,7 @@ const ctx = async (opts) => {
       const setRow = await p.locator(".set-nav, .set-side, .set").first().innerText().catch(() => "");
       await p.keyboard.press("Escape"); await calm(400);
       check("1440: where you are starts at the folder (no server), a note in no folder at All notes; the sidebar says Folders and Settings Notes and folders",
-        inFolder.length >= 2 && /Work|Meetings/.test(inFolder[0]) && !/server/i.test(inFolder.join(" ")) && noFolder[0] === "All notes" && head.trim() === "Folders" && /Notes and folders/.test(setRow), { inFolder, noFolder, head, settings: /Notes and folders/.test(setRow) });
+        inFolder.length >= 2 && inFolder[0] === "Health" && !/server/i.test(inFolder.join(" ")) && noFolder[0] === "All notes" && head.trim() === "Folders" && /Notes and folders/.test(setRow), { inFolder, noFolder, head, settings: /Notes and folders/.test(setRow) });
       await c.close();
     }
     // (R, decision 11) a Markdown note in the normal font: its marks dimmed, headings strong, code tinted, painted under
@@ -2296,8 +2297,10 @@ const ctx = async (opts) => {
       const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
       p.on("pageerror", (e) => errs.push("ui3 preview tab: " + e.message));
       await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
-      const tabsNow = () => p.evaluate(() => [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && !e.classList.contains("nb-tab-leave-active")).map((e) => ({ t: e.querySelector(".nb-tab-b").textContent.trim(), it: getComputedStyle(e.querySelector(".nb-tab-b bdi")).fontStyle === "italic" })));
-      const row = (i) => p.locator(".n-items .n-item").nth(i), name = (i) => row(i).locator(".n-title").innerText();
+      const tabsNow = () => p.evaluate(() => [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => (e.getClientRects().length || e.classList.contains("tab-off")) && !e.classList.contains("nb-tab-leave-active")).map((e) => ({ t: e.querySelector(".nb-tab-b").textContent.trim(), it: getComputedStyle(e.querySelector(".nb-tab-b bdi")).fontStyle === "italic" })));
+      // (each row picked by its name, read at the start: an edited note moves to the top of the list)
+      const names = await p.evaluate(() => [...document.querySelectorAll(".n-items .n-item .n-title")].map((e) => e.textContent.trim()));
+      const row = (i) => p.locator(".n-items .n-item").filter({ has: p.locator(".n-title", { hasText: new RegExp(`^\\s*${names[i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`) }) }).first(), name = async (i) => names[i];
       const seen = {};
       await row(2).click(); await calm(500); seen.one = await tabsNow();
       await row(3).click(); await calm(500); seen.two = await tabsNow(); const n3 = await name(3);
@@ -2352,7 +2355,7 @@ const ctx = async (opts) => {
       await c.close();
     }
     {
-    const JSZip = require("jszip");
+    const JSZip = require(require.resolve("jszip", { paths: [process.cwd(), __dirname] })); // (the repo's own, wherever this file is run from)
     // ---- (R, decision 18) Duplicate, Export as Markdown files, sort direction, rename in place ----
     {
       const c = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }); const p = await c.newPage();
@@ -2376,7 +2379,6 @@ const ctx = async (opts) => {
       await p.locator(".ctx [role=menuitem]", { hasText: /^Name$/ }).first().click({ timeout: 2000 }).catch(missed()); await calm(600);
       await p.locator(".nb-lhead-d .nb-sortbtn").click({ timeout: 3000 }).catch(missed()); await calm(400);
       const items2 = await p.evaluate(() => [...document.querySelectorAll(".ctx [role=menuitem]")].map((e) => e.textContent.trim()));
-      const zOn = await p.evaluate(() => [...document.querySelectorAll(".ctx [role=menuitem]")].find((e) => /Z to A/.test(e.textContent))?.querySelector("svg") ? true : false);
       await p.keyboard.press("Escape"); await calm(300);
       const o3 = await order();
       check(`1440: the order can go either way: Newest or Oldest first (A to Z or Z to A by name), pinned notes still on top`, o1.join() === "Order gamma,Order beta,Order alpha" && o2.join() === "Order alpha,Order beta,Order gamma" && items.includes("Oldest first") && items2.includes("Z to A") && o3.join() === "Order gamma,Order beta,Order alpha", { o1, o2, o3, items, items2 });
