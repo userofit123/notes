@@ -58,6 +58,8 @@ export async function checkGen(record) {
 export async function setRemember(on) {
   localStorage.setItem(REMEMBER, on ? "1" : "0");
   if (on && vault.key) await keepKey(vault.key); else if (!on) await forgetKey();
+  // (encrypted notes are kept locked on this device while it doesn't remember the key: stores/notebook.js atRest)
+  dispatchEvent(new CustomEvent("notes:remember"));
 }
 
 // ---- making, unlocking and changing it ----

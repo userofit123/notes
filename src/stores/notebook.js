@@ -6,7 +6,7 @@ import { api, call, noServer, session, token } from "../core/server.js";
 import { hasUnsent, openNotebookDb } from "../core/notebookDb.js";
 import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
 import { ACCOUNT, DEVICE_KEYS, cleanAccount, effective, chainOf } from "../lib/settings.js";
-import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck, checkGen } from "../core/vault.js";
+import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck, checkGen, remembers } from "../core/vault.js";
 import { toast } from "./notes.js";
 import { logError } from "../core/errorLog.js";
 
@@ -41,12 +41,19 @@ export function lockOf(n, folders = notebook.folders) {
 // on this device, localStorage included (security audit M-2)
 const ownLocked = (n, folders = notebook.folders) => n?.enc === 2 || (lockOf(n, folders).value === "own" && !!lockOf(n, folders).rec);
 // How the server gets a note: 0 as it is, 1 locked with the notes' key (encryption), 2 locked with a password of its own.
+// A folder or note locked with the Notes password goes to the server encrypted too, whatever its Encrypt setting: a
+// lock is protection, not only a screen over it (security audit M-4).
 export function encOf(n) {
   const l = lockOf(n);
   if (l.value === "own" && l.rec) return 2;
-  return notebook.vault && effective("encrypt", { folder: n.folder, folders: notebook.folders, account: notebook.settings }).value ? 1 : 0;
+  if (!notebook.vault) return 0;
+  return l.value === "app" || effective("encrypt", { folder: n.folder, folders: notebook.folders, account: notebook.settings }).value ? 1 : 0;
 }
 const keyOf = (n, enc = encOf(n)) => (enc === 2 ? vault.own.get(lockOf(n).owner) ?? null : enc === 1 ? vault.key : null);
+// An encrypted note on a device that doesn't remember the key ("Remember on this device" off): kept locked here too,
+// with the notes' key, and read in memory only once the password is given (security audit M-5: the device kept every
+// encrypted note readable, whatever that setting said).
+const atRest = (n) => !n.sealed && !n.link && encOf(n) === 1 && !!vault.key && !remembers();
 // Is it shut now (locked with the Notes password and not unlocked, or with its own and not unlocked)?
 export function isShut(n) {
   if (n?.sealed) return true;
@@ -62,6 +69,16 @@ async function unsealed(n) {
 // After the Notes password (or a lock's own) is given: the notes that were waiting for it are read.
 export async function unsealAll() {
   for (const n of notebook.notes.filter((x) => x.sealed)) {
+    if (n.rest) {
+      // locked on this device only (atRest): its words, and the server's copy it started from, come back as they were
+      if (!vault.key) continue;
+      try {
+        const { t, b, base } = JSON.parse(await openWith(vault.key, n.rest));
+        Object.assign(n, { title: String(t ?? ""), body: String(b ?? ""), base: base ?? null, sealed: false });
+        fromDb(n); delete n.rest; delete n.pics;
+      } catch { /* another key's: stays locked */ }
+      continue;
+    }
     const got = await unsealed(n);
     if (!got) continue;
     Object.assign(n, got, { sealed: false });
@@ -72,6 +89,15 @@ export async function unsealAll() {
     if (last?.id === n.id && last.at >= (n.at ?? 0)) { Object.assign(n, { title: last.title ?? "", body: last.body ?? "", at: last.at, dirty: true }); changed(n); keep(n).then(() => dropLast(n.id)); continue; }
     keep(n);
   }
+  encryptLeftOvers();
+}
+// A note that should go to the server encrypted but is there as it was (a folder locked with the Notes password before
+// 0.1.23 was only hidden, M-4): sent again, encrypted, once its key is here. Only ever towards encryption, never back.
+function encryptLeftOvers() {
+  if (!notebook.vault || !vault.key || noServer()) return;
+  let n0 = 0;
+  for (const n of notebook.notes) if (!n.gone && !n.sealed && !n.thin && !n.link && n.rev && !n.dirty && !n.enc && encOf(n) === 1) { n.dirty = true; keep(n); n0++; }
+  if (n0) { notebook.state = "saving"; later(200); }
 }
 // Locked again: notes with a password of their own are shut (their words leave the page); the rest stay readable.
 addEventListener("notes:relock", () => {
@@ -160,12 +186,17 @@ function keep(n) {
   // (a linked note: its file is the copy; this device keeps only where it is)
   const v = toDb(n);
   keptAs.set(n.id, v.thin ? "thin" : "full");
+  // (decided now, with the words as they are now; a locked record keeps which pictures it shows, so they aren't let go
+  // of while its words can't be read: dropPictures)
+  const own = encOf(n) === 2 && !n.sealed, rest = !own && atRest(n) ? vault.key : null, pics = own || rest ? pictureIds(n.body) : undefined;
   writes = writes.then(async () => {
     // one with a password of its own is kept locked here too (its words only ever on the page, while it's unlocked)
-    if (encOf(n) === 2 && !n.sealed) {
+    if (own) {
       const key = keyOf(n, 2);
       if (key) { n.cipher = await sealWith(key, JSON.stringify({ t: n.title, b: n.body })); n.enc = 2; }
-      Object.assign(v, { title: "", body: "", base: null, cipher: n.cipher, enc: 2, sealed: true });
+      Object.assign(v, { title: "", body: "", base: null, cipher: n.cipher, enc: 2, sealed: true, pics });
+    } else if (rest) {
+      Object.assign(v, { title: "", body: "", base: null, rest: await sealWith(rest, JSON.stringify({ t: v.title, b: v.body, base: v.base })), sealed: true, pics });
     }
     return db.put("notes", v);
   }).then(() => {
@@ -179,7 +210,7 @@ function keep(n) {
 function keepAll(list) {
   const plainOnes = [];
   for (const n of list) {
-    if (encOf(n) === 2 && !n.sealed) { keep(n); continue; }
+    if ((encOf(n) === 2 && !n.sealed) || atRest(n)) { keep(n); continue; }
     clearTimeout(waiting.get(n.id)); waiting.delete(n.id);
     const v = toDb(n);
     keptAs.set(n.id, v.thin ? "thin" : "full");
@@ -203,7 +234,7 @@ function leave() {
     const n = notebook.notes.find((x) => x.id === id);
     if (!n) continue;
     // (never one with a password of its own: its words are only ever kept locked, M-2; the database write is usually in time)
-    if (!ownLocked(n)) mark(LAST(), JSON.stringify(n)); // (too long for it: the database write below is usually in time)
+    if (!ownLocked(n) && !atRest(n)) mark(LAST(), JSON.stringify(n)); // (too long for it: the database write below is usually in time)
     keep(n).then(() => dropLast(n.id));
   }
   if (!noServer()) syncNotebook();
@@ -553,7 +584,10 @@ async function retryPictures() {
 async function dropPictures() {
   // without a server, a deleted note waits here 30 days (Recently deleted), then goes with its pictures
   if (noServer()) for (const n of notebook.notes.filter((x) => x.gone && Date.now() - (x.deleted ?? 0) > KEEP_DELETED)) { notebook.notes = notebook.notes.filter((x) => x !== n); db.remove("notes", n.id).catch(() => {}); }
-  const used = new Set(notebook.notes.filter((n) => !n.gone || noServer()).flatMap((n) => pictureIds(n.body)));
+  const live = notebook.notes.filter((n) => !n.gone || noServer());
+  // a locked note whose pictures aren't known (kept by an older version) says nothing about which are used: none go
+  if (live.some((n) => n.sealed && !Array.isArray(n.pics))) return;
+  const used = new Set(live.flatMap((n) => (n.sealed ? n.pics : pictureIds(n.body))));
   for (const p of await db.all("pictures").catch(() => [])) if (!used.has(p.id) && Date.now() - p.at > 86_400_000) db.remove("pictures", p.id).catch(() => {});
 }
 
@@ -634,7 +668,8 @@ async function push() {
     }
   }
   // a locked note waits for its key (the Notes password, given on this device) before it can go
-  for (const n of notebook.notes.filter((x) => x.dirty)) { if (n.gone || encOf(n) === 0 || keyOf(n) || (n.enc === 2 && n.cipher)) await sendNote(n); }
+  // (one locked on this device only, atRest, waits for the key too: its words aren't on the page before that)
+  for (const n of notebook.notes.filter((x) => x.dirty && !(x.sealed && x.rest && !x.gone))) { if (n.gone || encOf(n) === 0 || keyOf(n) || (n.enc === 2 && n.cipher)) await sendNote(n); }
   await retryPictures();
 }
 
@@ -767,8 +802,11 @@ async function pull() {
     const done = new Set(got.map((n) => n.id));
     want = want.filter((id) => !done.has(id));
   }
+  encryptLeftOvers();
 }
 
+// "Remember on this device" changed (core/vault.js): encrypted notes are kept here again, locked or readable (atRest)
+addEventListener("notes:remember", () => { for (const n of notebook.notes) if (!n.gone && !n.sealed && encOf(n) === 1) keep(n); });
 addEventListener("notes:notebook", (e) => { if (e.detail?.from !== page && notebook.loaded) later(50); });
 addEventListener("online", () => notebook.loaded && later(50));
 
