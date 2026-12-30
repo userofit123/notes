@@ -54,7 +54,8 @@ runs_a = [ra] + ([reports(a2)] if a2 else []); runs_b = [rb] + ([reports(b2)] if
 key = lambda L: sorted(json.dumps(x, sort_keys=True) for x in L)
 for k in sorted(set(ra["animations"]) | set(rb["animations"])):
     if not any(key(p["animations"].get(k, [])) == key(q["animations"].get(k, [])) for p in runs_a for q in runs_b):
-        bad.append(f"animations differ: {k}: before {ra['animations'].get(k)} after {rb['animations'].get(k)}"[:1500])
+        short = lambda r: [(x.get("name"), x.get("target"), x.get("duration"), x.get("delay")) for x in r["animations"].get(k, [])]
+        bad.append(f"animations differ: {k}: before {[short(r) for r in runs_a]} after {[short(r) for r in runs_b]}"[:3000])
 for r, t in [(r, "before") for r in runs_a] + [(r, "after") for r in runs_b]:
     bad += [f"{t}: check failed: {c['name']}" for c in r.get("checks", []) if not c["ok"]]
     if r.get("error"): bad.append(f"{t}: {r['error'][:300]}")

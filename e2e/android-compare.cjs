@@ -42,14 +42,18 @@ async function start() { sh(`am force-stop ${APP}`); sh(`am start -W -n ${ACT}`)
 const quiet = (p) => p.waitForTimeout(900);
 // an action's animations: each one paused as it starts, then shown at set points and finished
 async function frames(p, name, act, cpu = 1) {
-  const cdp = cpu > 1 ? await p.context().newCDPSession(p).catch(() => null) : null;
-  await cdp?.send("Emulation.setCPUThrottlingRate", { rate: cpu }).catch(() => {});
-  await p.evaluate(() => { window.__seen = []; window.__obs = setInterval(() => { for (const a of document.getAnimations()) if (!window.__seen.includes(a)) { a.pause(); window.__seen.push(a); } }, 0); });
+  // Every animation the step starts stays at its first frame: the page's animation clock is stopped (DevTools'
+  // animation speed 0) for the step, so a slow emulator can't let one run, or finish, before it is caught.
+  const cdp = await p.context().newCDPSession(p).catch(() => null);
+  await cdp?.send("Animation.enable").catch(() => {});
+  await cdp?.send("Animation.setPlaybackRate", { playbackRate: 0 }).catch(() => {});
+  if (cpu > 1) await cdp?.send("Emulation.setCPUThrottlingRate", { rate: cpu }).catch(() => {});
+  await p.evaluate(() => { window.__old = document.getAnimations(); });
   await act();
   await p.waitForTimeout(150 * cpu);
   const info = await p.evaluate(() => {
-    clearInterval(window.__obs);
-    for (const a of document.getAnimations()) if (!window.__seen.includes(a)) { a.pause(); window.__seen.push(a); }
+    window.__seen = document.getAnimations().filter((a) => !window.__old.includes(a));
+    for (const a of window.__seen) a.pause();
     return window.__seen.map((a) => { const t = a.effect?.getComputedTiming?.() ?? {}, el = a.effect?.target;
       return { name: a.animationName ?? a.transitionProperty ?? a.id ?? "", target: el ? `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}` : "", duration: t.duration, delay: t.delay, easing: t.easing, keyframes: (a.effect?.getKeyframes?.() ?? []).map((f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== "computedOffset"))) }; });
   });
@@ -59,7 +63,9 @@ async function frames(p, name, act, cpu = 1) {
     await p.waitForTimeout(150); snap(`${name}-${cpu}x-${f * 100}`);
   }
   await p.evaluate(() => { for (const a of window.__seen) { try { a.finish(); } catch { a.cancel(); } } });
-  await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => {});
+  await cdp?.send("Animation.setPlaybackRate", { playbackRate: 1 }).catch(() => {});
+  if (cpu > 1) await cdp?.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => {});
+  await cdp?.detach().catch(() => {});
   await quiet(p);
   return info;
 }
@@ -187,13 +193,19 @@ async function kept() {
   await backToList(p);
   // the folder and its note
   await press(p.locator(".nb-side-btn")); await sleep(1200);
-  const folder = await p.locator(".n-box, .nb-frow, [role=treeitem]", { hasText: "Recipes" }).count();
-  check("kept: the folder is there", folder > 0);
-  await p.keyboard.press("Escape"); await sleep(800);
+  // (a slow emulator can take a while to draw the sidebar and the book: each is waited for, up to 30 seconds)
+  const folderRow = p.locator(".n-box, .nb-frow, [role=treeitem]", { hasText: "Recipes" });
+  const folder = await folderRow.first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+  check("kept: the folder is there", folder, folder ? null : await p.evaluate(() => document.querySelector(".nb-drawer, .nb-side")?.innerText?.slice(0, 300) ?? "(no sidebar)"));
+  snap("kept-sidebar");
+  await p.keyboard.press("Escape"); await p.locator(".nb-drawer").waitFor({ state: "hidden", timeout: 15000 }).catch(() => {}); await sleep(800);
   // the book opens
-  await press(p.locator(".n-list .n-item, .n-list .nb-tile").filter({ hasText: /PDF|Sample Document/ })); await sleep(4000);
+  const bookRow = p.locator(".n-list .n-item, .n-list .nb-tile").filter({ hasText: /PDF|Sample Document/ });
+  await bookRow.first().waitFor({ timeout: 30000 }).catch(() => {});
+  await press(bookRow);
+  await p.locator(".bk-foot, .bk-cant").first().waitFor({ timeout: 30000 }).catch(() => {}); await sleep(1500);
   const book = await p.evaluate(() => !!document.querySelector(".bk-foot") && !document.querySelector(".bk-cant"));
-  check("kept: the book opens", book); snap("kept-book");
+  check("kept: the book opens", book, book ? null : await p.evaluate(() => document.body.innerText.slice(0, 300))); snap("kept-book");
   sh("input keyevent 4"); await sleep(1500);
   // the Notes password still opens the notes after a restart (Lock Notes)
   p = await start(); const ask = await p.locator("input[type=password]").count();
