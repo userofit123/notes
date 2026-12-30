@@ -27,7 +27,7 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
   // (what the page says, to read when a check fails)
   const said = [], heard = new WeakSet();
   const page = async () => { const p = await (await dev.webView({ pkg: APP }, { timeout: 30000 })).page(); p.setDefaultTimeout(15000);
-    if (!heard.has(p)) { heard.add(p); p.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") said.push(`${m.type()}: ${m.text().slice(0, 300)}`); }); p.on("pageerror", (e) => said.push(`pageerror: ${e.message.slice(0, 300)}`)); }
+    if (!heard.has(p)) { heard.add(p); p.on("console", (m) => { if (m.type() === "error" || /^Notes:/.test(m.text())) said.push(`${m.type()}: ${m.text().slice(0, 400)}`); }); p.on("pageerror", (e) => said.push(`pageerror: ${e.message.slice(0, 300)}`)); }
     return p; };
   const screen = (p) => p.evaluate(() => ({ text: (document.querySelector(".n-read, .obk, .bk")?.innerText ?? document.body.innerText).replace(/\s+/g, " ").slice(0, 240), parts: [".obk", ".bk", ".bk-foot", ".bk-cant", ".bk-wait", ".n-read", ".toasts .toast"].filter((q) => document.querySelector(q)) })).catch((e) => String(e));
   let p = await page();
