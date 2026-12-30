@@ -70,6 +70,8 @@ async function tap(p, sel) {
   sh(`input tap ${Math.round(r.x * r.d)} ${Math.round(r.y * r.d)}`);
 }
 const backToList = async (p) => { for (let i = 0; i < 3 && (await p.locator(".n-rbar .nb-backonly").isVisible().catch(() => false)); i++) { await press(p.locator(".n-rbar .nb-backonly")); await sleep(1200); } };
+// every note: All notes, from the sidebar
+async function allNotes(p) { await backToList(p); await press(p.locator(".nb-side-btn")); await sleep(1200); await press(p.locator(".n-box", { hasText: "All notes" })); await sleep(1500); if (await p.locator(".nb-drawer").isVisible().catch(() => false)) { await p.keyboard.press("Escape"); await sleep(1000); } }
 async function firstStart(p) { if (await p.locator(".pick").count()) { await press(p.locator(".pick").nth(1)); await sleep(2500); } await p.waitForSelector(".nb"); }
 async function newNote(p, title, body) {
   await press(p.locator(".btn.tonal:has-text('New note'), .nb-fab2[aria-label='New note'], [aria-label='New note']")); await sleep(1500);
@@ -157,7 +159,8 @@ async function make() {
   const lockOn = p.locator(".srow.tog", { hasText: "Lock Notes" }).locator("input");
   if (!(await lockOn.isChecked().catch(() => true))) { await press(lockOn); await sleep(1500); }
   await p.keyboard.press("Escape"); await sleep(800); await p.keyboard.press("Escape"); await sleep(1500);
-  const titles = await p.evaluate(() => [...document.querySelectorAll(".n-list .n-item, .n-list .nb-tile")].map((e) => e.innerText.split("\n")[0].trim()));
+  await allNotes(p);
+  const titles = await p.evaluate(() => [...document.querySelectorAll(".n-list :is(.n-item, .nb-tile)")].map((e) => (e.querySelector(".n-title, .nb-tile-n") ?? e).textContent.trim()));
   report.made = { titles };
   check("make: four notes and a book in the list", titles.length >= 4, titles);
   snap("made");
@@ -171,7 +174,8 @@ async function kept() {
   const pw = p.locator("input[type=password]");
   if (await pw.count()) { await pw.first().fill(PW); await p.keyboard.press("Enter"); await sleep(3000); }
   p = await page(); await p.waitForSelector(".nb", { timeout: 20000 }).catch(() => {});
-  const titles = await p.evaluate(() => [...document.querySelectorAll(".n-list .n-item, .n-list .nb-tile")].map((e) => e.innerText.split("\n")[0].trim()));
+  await allNotes(p);
+  const titles = await p.evaluate(() => [...document.querySelectorAll(".n-list :is(.n-item, .nb-tile)")].map((e) => (e.querySelector(".n-title, .nb-tile-n") ?? e).textContent.trim()));
   check("kept: every note and the book are in the list", made.titles.every((t) => titles.includes(t)), { made: made.titles, now: titles });
   snap("kept-list");
   // the picture
