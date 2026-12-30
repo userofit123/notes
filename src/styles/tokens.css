@@ -88,7 +88,7 @@ html[data-mode="dark"] {
   --fw-regular: 420;
   --up-fg: #5fd49a; --soon-fg: #f5b95f; --down-fg: #ff7a7e;
   --scrim: color-mix(in srgb, #000 55%, transparent);
-  --scrim-soft: color-mix(in srgb, #000 32%, transparent);
+  --scrim-soft: color-mix(in srgb, #000 18%, transparent); /* (review) the finder's dim is 18% in both, as before 0.1.23 */
 }
 
 /* the page backdrop. --wall is the picture itself, so the phone's frosted glass can draw a blurred copy of it

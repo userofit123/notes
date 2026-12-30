@@ -90,8 +90,8 @@ onMounted(() => {
   // (review) one at a time, when the page is idle a few seconds after start, so their reading doesn't land in the middle of a
   // first slide or delete (at 1.5s it could hold a slide's start up by 30-80ms, much more on a slow phone)
   const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 200));
-  const warm = (list) => { const c = list.shift(); if (!c) return; idle(() => (c.__asyncLoader?.() ?? Promise.resolve()).catch(() => {}).then(() => warm(list))); };
-  setTimeout(() => warm([RecentlyDeleted, FileBrowser, VersionHistory]), 4000);
+  const warm = (list) => { const k = list.shift(); if (!k) return; idle(() => fetchPage(k).then(() => warm(list))); };
+  setTimeout(() => warm(["trash", "files", "versions"]), 1000);
   if (notebook.loaded) syncNotebook();
   ro = new ResizeObserver(([e]) => { if (e.contentRect.width) width.value = e.contentRect.width; });
   ro.observe(root.value);
@@ -874,6 +874,7 @@ function folderMenu(e, f, opts) {
 }
 // the explorer's own ⋮ (when it's narrow beside a note): what its row has no room for
 const explorerMenu = (e) => openMenu(e, [
+  lheadLevel.value >= 5 && !q.value.trim() && { label: inFolder.value ? `New note in ${folderName(inFolder.value)}` : "New note", icon: "noteplus", hint: "N", run: () => add() },
   !q.value.trim() && !pinnedBox.value && { label: "Sort by", icon: "sort", items: Object.entries(sortLabel).map(([k, l]) => ({ label: l, icon: sortBy.value === k ? "check" : "blank",
     run: () => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...ownSet("folder", folderOf(inFolder.value)), sort: k } }) : saveSettings({ sort: k })) })) },
   (!inFolder.value || canHold(inFolder.value)) && { label: inFolder.value ? "New folder here…" : "New folder…", icon: "folderplus", run: () => newFolder() },
@@ -1488,6 +1489,17 @@ let trashT = 0;
 const countTrash = () => { clearTimeout(trashT); trashT = setTimeout(() => trashList().then((r) => (trashN.value = (r?.notes?.length ?? 0) + (r?.folders?.length ?? 0)), () => {}), 700); };
 watch(() => [notebook.notes.filter((n) => n.gone).length, notebook.notes.length, notebook.folders.length, trashOpen.value], countTrash, { immediate: true });
 const versionsOf = ref(null); // (R, Round B) Version history of this note: VersionHistory.vue
+// (review 1, 3) each of these opens only once its code is here, through the component's own loader, so it's drawn whole
+// on its first frame with its opening motion, as when it came with the app (0.1.25); a hover or a press on its button
+// starts fetching it, so an early open on a slow machine hardly waits
+const pageReady = reactive({ files: false, trash: false, versions: false });
+const PAGES = { files: FileBrowser, trash: RecentlyDeleted, versions: VersionHistory };
+const fetchPage = (k) => (pageReady[k] ? Promise.resolve() : (PAGES[k].__asyncLoader?.() ?? Promise.resolve()).catch(() => {}).then(() => { pageReady[k] = true; }));
+watch(browsing, (v) => v && fetchPage("files"));
+watch(trashOpen, (v) => v && fetchPage("trash"));
+watch(versionsOf, (v) => v && fetchPage("versions"));
+// a menu that opens may hold any of them (a note's Version history, the app menu's Files and Recently deleted)
+watch(() => menu.open, (o) => { if (o) for (const k of ["versions", "trash", "files"]) fetchPage(k); });
 // (audit D-B7) Files and Recently deleted take the same place: opening one closes the other, so neither opens behind
 watch(trashOpen, (v) => { if (v) browsing.value = false; });
 watch(browsing, (v) => { if (v) trashOpen.value = false; });
@@ -2618,9 +2630,15 @@ watch([lheadLevel, lheadW, () => boxName.value, () => countText.value, () => vie
   const nm = el.querySelector(".nb-lname"), nw = nm ? nm.getBoundingClientRect().width : 0,
     // (review) a squeezed name first gets the tightest row (as in 0.1.23: two lines, the count goes); only a name still
     // squeezed to a letter or two there folds the buttons into ⋮
-    small = !!nm && ((lheadLevel.value === 2 && nw + 1 < Math.min(96, nm.scrollWidth)) || (lheadLevel.value >= 3 && nw + 1 < Math.min(48, nm.scrollWidth)));
-  const over = el.scrollWidth > el.clientWidth + 1 || (lheadLevel.value < 2 && isCut(nm)) || small;
-  if (over && lheadLevel.value < 4) lheadLevel.value++;
+    small = !!nm && ((lheadLevel.value === 2 && nw + 1 < Math.min(96, nm.scrollWidth)) || (lheadLevel.value === 3 && nw + 1 < Math.min(48, nm.scrollWidth))),
+    // (review 5) the buttons folded and the folder's own name still down to a letter or two (Explorer's path): New note
+    // goes into the ⋮ too, so the name keeps its first letters and its "…"
+    cur = nm?.querySelector?.(".cur"), tiny = lheadLevel.value === 4 && !!cur && cur.clientWidth + 1 < Math.min(48, cur.scrollWidth);
+  // (review) Explorer's path, cut or down to the open folder alone, goes on to the tightest row (which drops the count)
+  // as in 0.1.25
+  const alone = browse.value && lheadLevel.value === 2 && xFold.value >= 3;
+  const over = el.scrollWidth > el.clientWidth + 1 || ((lheadLevel.value < 2 || (browse.value && lheadLevel.value < 3)) && isCut(nm)) || alone || small || tiny;
+  if (over && lheadLevel.value < (lheadLevel.value === 4 ? (tiny ? 5 : 4) : 4)) lheadLevel.value++;
 }, { flush: "post" });
 watch(lheadEl, (el) => { lheadRo?.disconnect(); if (el) { lheadRo = new ResizeObserver(([e]) => { glideSet(lheadW, Math.round(e.contentRect.width)); }); lheadRo.observe(el); } });
 onUnmounted(() => lheadRo?.disconnect());
@@ -2637,6 +2655,7 @@ const xPath = computed(() => {
   return { root, hidden: [], shown: all };
 });
 watch([() => inFolder.value, lheadW, () => view.value], () => { xFold.value = 0; });
+watch(xFold, (n) => { if (n >= 3 && browse.value && lheadLevel.value === 2) lheadLevel.value = 3; }, { flush: "post" });
 watch([xFold, () => inFolder.value, lheadW], () => { const el = xPathEl.value; const cur = el?.querySelector('.cur'); if (el && (el.scrollWidth > el.clientWidth + 1 || (cur && cur.scrollWidth > cur.clientWidth + 1)) && xFold.value < 3) xFold.value++; }, { flush: "post" });
 const xPathMenu = (e) => openMenu(e, xPath.value.hidden.map((c) => ({ label: c.name, icon: c.id ? "folder" : "inbox", run: () => pick(c.id) })), below(e));
 const xUp = () => { if (!browse.value || (!inFolder.value && !sideBox()) || q.value.trim()) return false; pick(inFolder.value ? parentOf(inFolder.value) : null); return true; };
@@ -3033,8 +3052,8 @@ function onKey(e) {
       </div>
       <div v-if="stack" class="nb-drawfoot">
         <button class="nb-drawact" @click="drawer = false; newFolder(null)"><Icon name="folderplus" :size="19" /><span>New folder</span></button>
-        <button class="nb-drawact" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>Files</span></button>
-        <button class="nb-drawact" @click="drawer = false; trashOpen = true"><Icon name="trash" :size="19" /><span>Recently deleted</span></button>
+        <button class="nb-drawact" @pointerdown="fetchPage('files')" @click="drawer = false; browsing = true"><Icon name="linkfile" :size="19" /><span>Files</span></button>
+        <button class="nb-drawact" @pointerdown="fetchPage('trash')" @click="drawer = false; trashOpen = true"><Icon name="trash" :size="19" /><span>Recently deleted</span></button>
         <button class="nb-drawact" @click="drawer = false; emit('settings')"><Icon name="settings" :size="19" /><span>Settings</span></button>
       </div>
       <!-- a newer Notes, in the apps: here at the foot of the folders, or a bar along the bottom where they're hidden -->
@@ -3044,14 +3063,14 @@ function onKey(e) {
         <UpdateNotice class="nb-upd" @settings="emit('settings', 'about')" />
         <!-- (R) on a computer: one row of icons, each named on hover and on keyboard focus; the theme is a small menu -->
         <div v-if="desk" class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
-          <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
-          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @pointerenter="fetchPage('files')" @pointerdown="fetchPage('files')" @focus="fetchPage('files')" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
           <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
           <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD}+,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
         </div>
         <template v-else>
-        <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @click="drawer = false; browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
-        <button class="n-box" :class="{ on: trashOpen }" @click="drawer = false; trashOpen = true"><span class="n-bi"><Icon name="trash" :size="18" /></span><span class="n-bn">Recently deleted</span></button>
+        <button class="n-box" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" @pointerdown="fetchPage('files')" @click="drawer = false; browsing = true"><span class="n-bi"><Icon name="linkfile" :size="18" /></span><span class="n-bn">Files</span></button>
+        <button class="n-box" :class="{ on: trashOpen }" @pointerdown="fetchPage('trash')" @click="drawer = false; trashOpen = true"><span class="n-bi"><Icon name="trash" :size="18" /></span><span class="n-bn">Recently deleted</span></button>
         <button class="n-box" @click="drawer = false; emit('settings')"><span class="n-bi"><Icon name="settings" :size="18" /></span><span class="n-bn">Settings</span><kbd aria-hidden="true">{{ MOD }}+,</kbd></button>
         </template>
       </div>
@@ -3071,7 +3090,7 @@ function onKey(e) {
           <button v-for="[v, ic, tip] in VIEWS" :key="v" role="radio" :class="{ on: view === v }" :aria-checked="view === v" :aria-label="tip.split(':')[0]" :data-tip="tip" @click="switchView(v)"><Icon :name="ic" :size="16" /></button>
         </div>
       </div>
-      <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadLevel >= 1, tighter: lheadLevel >= 2, tightest: lheadLevel >= 3, 'tight-more': lheadLevel >= 4 }">
+      <div v-if="!stack" ref="lheadEl" class="n-lhead nb-lhead-d" :class="{ tight: lheadLevel >= 1, tighter: lheadLevel >= 2, tightest: lheadLevel >= 3, 'tight-more': lheadLevel >= 4, 'tight-most': lheadLevel >= 5 }">
         <button v-if="browse && (inFolder || sideBox()) && !q.trim()" class="ib sm nb-up" :aria-label="`Up to ${inFolder ? folderName(parentOf(inFolder)) ?? 'All notes' : 'All notes'}`" :data-tip="`Up to ${inFolder ? folderName(parentOf(inFolder)) ?? 'All notes' : 'All notes'}`" @click="xUp()"><Icon name="chevron" :size="16" class="flip" /></button>
         <!-- the name and its count: side by side, or (short of room) the count on a line under the name -->
         <div class="nb-ltt"><nav v-if="browse && inFolder && !q.trim()" ref="xPathEl" class="nb-lname nb-lpath" aria-label="Where you are">
@@ -3183,8 +3202,8 @@ function onKey(e) {
       </div>
       <div v-if="browse && !stack" class="nb-navend nb-xend">
         <div class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
-          <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
-          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @pointerenter="fetchPage('files')" @pointerdown="fetchPage('files')" @focus="fetchPage('files')" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
           <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
           <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD}+,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
         </div>
@@ -3352,14 +3371,14 @@ function onKey(e) {
     </Transition></Teleport>
     <UpdateNotice v-if="!solo && !shows(0) && !(stack && lvl === 2)" bar @settings="emit('settings', 'about')" />
     <Transition name="nb-fset"><FolderSettings v-if="editing && folderOf(editing)" :id="editing" @close="editing = null" /></Transition>
-    <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen" @close="trashOpen = false" /></Transition>
+    <Transition name="nb-files"><RecentlyDeleted v-if="trashOpen && pageReady.trash" @close="trashOpen = false" /></Transition>
     <Transition name="nb-files"><OpenNotes v-if="openNotesOn" :ids="openIds" :current="lvl === 2 || !stack ? win.nitem : null" :title="(id) => titleOf(noteById(id))" :where="(id) => pathName(noteById(id)?.folder) || 'All notes'" :shut="(id) => shut(noteById(id))"
       @close="openNotesOn = false" @open="(id) => { openNotesOn = false; open(id); }" @shut="shutNote" @shut-all="shutAll" @menu="openRowMenu" /></Transition>
-    <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
+    <Transition name="nb-files"><VersionHistory v-if="versionsOf && pageReady.versions" :id="versionsOf" @close="versionsOf = null" /></Transition>
     <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="(id) => (tree ? goTo(id) : pick(id))" @run="palRun" />
     <Transition name="nb-files"><OutsideBook v-if="outside" :key="outside.id" :file="outside.file" :kind="outside.kind" :folders="outsideFolders" :saving="outsideSaving" :tabbed="desk" @close="closeOut()" @save="saveOutside" /></Transition>
-    <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
+    <Transition name="nb-files"><FileBrowser v-if="browsing && pageReady.files" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
     <div v-if="warmEd" class="nb-warm" aria-hidden="true" inert><NoteEditor id="warm" body="<p>Warm</p>" :readonly="true" @ready="warmDone" /></div>
   </div>
 </template>

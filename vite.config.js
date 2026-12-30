@@ -52,6 +52,33 @@ function foliateGuards() {
     },
   };
 }
+// (review 1, 3) the pages that open from the sidebar's foot or a note's menu come after start (audit P-H2), but the page
+// asks the browser for them at once, at its lowest priority (rel=prefetch: after everything the page needs, with
+// nothing run), so an early open finds them here, as when they came with the app
+const LATER_PAGES = /(FileBrowser|RecentlyDeleted|VersionHistory)\.vue$/;
+function prefetchPages() {
+  return {
+    name: "notes-prefetch-pages",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, { bundle }) {
+        if (!bundle) return html;
+        // (and the pieces they bring that the page itself doesn't load at start)
+        const atStart = new Set(), files = new Set();
+        const walk = (name, into) => { const c = bundle[name]; if (!c || c.type !== "chunk" || into.has(name)) return; into.add(name); for (const i of c.imports ?? []) walk(i, into); };
+        for (const c of Object.values(bundle)) if (c.type === "chunk" && c.isEntry) walk(c.fileName, atStart);
+        for (const c of Object.values(bundle)) {
+          if (c.type !== "chunk" || !c.facadeModuleId || !LATER_PAGES.test(c.facadeModuleId)) continue;
+          const mine = new Set(); walk(c.fileName, mine);
+          // (not the editor: the page fetches it itself as it starts)
+          for (const f of mine) { if (atStart.has(f) || /NoteEditor\.vue$/.test(bundle[f].facadeModuleId ?? "")) continue; files.add(f); for (const css of bundle[f].viteMetadata?.importedCss ?? []) files.add(css); }
+        }
+        return { html, tags: [...files].map((f) => ({ tag: "link", attrs: { rel: "prefetch", href: "./" + f, ...(f.endsWith(".css") ? { as: "style" } : { as: "script", crossorigin: "" }) }, injectTo: "head" })) };
+      },
+    },
+  };
+}
 export default defineConfig(({ mode }) => ({
   base: "./",
   define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) },
@@ -60,7 +87,7 @@ export default defineConfig(({ mode }) => ({
   // (books) a module file kept as an asset (PDF.js's worker is .mjs) is named .js, so every server and the Android
   // app's own file server send it as a script
   build: { ...(mode === "android" ? { outDir: "dist-android" } : {}), rollupOptions: { output: { assetFileNames: (a) => (/\.mjs$/.test(a.names?.[0] ?? a.name ?? "") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") } } },
-  plugins: mode === "android" ? [vue(), libarchive(), foliateGuards()] : [
+  plugins: mode === "android" ? [vue(), libarchive(), foliateGuards()] : [prefetchPages(),
     vue(),
     libarchive(),
     foliateGuards(),

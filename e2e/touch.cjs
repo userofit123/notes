@@ -2297,6 +2297,108 @@ const ctx = async (opts) => {
     check("1440: the quick switcher dims the window behind it again (as before 0.1.23), the Ctrl+K search panel doesn't", sw != null && sw > 0.05 && sq != null && sq < 0.02, { "switcher dim": sw, "search panel dim": sq });
     await c.close();
   }
+  // ---- (review of ui2-main, reviewer 3) each failed on c29a3b0 and passes now ----
+  // 4. the quick switcher's dim is 18% in dark too (it was 32%), as in light and as before 0.1.23
+  for (const mode of ["light", "dark"]) {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.addInitScript((m) => localStorage.setItem("notes:theme", JSON.stringify({ mode: m })), mode);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1100);
+    await p.keyboard.press("Control+o"); await calm(400);
+    const a = await p.evaluate(() => { const e = document.querySelector(".pal-catch"); if (!e) return null; const m = getComputedStyle(e).backgroundColor.match(/[\d.]+/g) || []; return m.length > 3 ? +m[3] : null; });
+    await p.keyboard.press("Escape"); await calm(300);
+    check(`1440 ${mode}: the quick switcher's dim is 18%, the same in light and dark`, a != null && Math.abs(a - 0.18) < 0.015, { dim: a });
+    await c.close();
+  }
+  // 5. Explorer at 900 wide: the open folder's name keeps its first letters (whole when it fits) and ends in "…" in its
+  // own box when it's cut; every button inside the pane; New note, when it gives way, is in the ⋮
+  {
+    const c = await b.newContext({ viewport: { width: 900, height: 800 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+    await p.locator("button[data-tip^='Explorer']").first().click().catch(missed()); await calm(800);
+    const res = {};
+    for (const path of [["Work"], ["Household bills and papers"]]) {
+      for (const x of path) { await p.locator(".nb-tile", { hasText: x }).first().click().catch(missed()); await calm(700); }
+      res[path.at(-1)] = await p.evaluate(() => { const h = document.querySelector(".nb-lhead-d"), cur = h?.querySelector(".nb-lcrumb.cur"), nav = h?.querySelector(".nb-lpath"); if (!cur) return null;
+        const pane = document.querySelector(".n-list").getBoundingClientRect(), cr = cur.getBoundingClientRect(), nr = nav.getBoundingClientRect(), cs = getComputedStyle(cur);
+        const shown = Math.min(cr.right, nr.right) - cr.left - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        return { whole: cur.scrollWidth <= cur.clientWidth + 1 && cr.right <= nr.right + 1, ellipsis: cs.textOverflow === "ellipsis" && cr.right <= nr.right + 1, shown: Math.round(shown),
+          inside: [...h.querySelectorAll("button")].filter((e) => e.getClientRects().length).every((e) => { const r = e.getBoundingClientRect(); return r.left >= pane.left - 1 && r.right <= pane.right + 1; }),
+          add: !!h.querySelector(".nb-ladd")?.getClientRects().length };
+      });
+      if (res[path.at(-1)] && !res[path.at(-1)].add) { await p.locator(".nb-lhead-d .nb-xmore").click().catch(missed()); await calm(400); res[path.at(-1)].inMenu = (await p.locator(".ctx [role=menuitem]", { hasText: /^New note/ }).count()) > 0; await p.keyboard.press("Escape"); await calm(300); }
+      await p.locator("button[data-tip^='Explorer']").first().click().catch(missed()); await calm(300); for (let k = 0; k < 3; k++) await p.keyboard.press("Alt+ArrowUp"); await calm(600);
+    }
+    const ok = Object.values(res).every((r) => r && r.inside && (r.whole || (r.ellipsis && r.shown >= 30)) && (r.add || r.inMenu));
+    check("900: Explorer keeps the folder's name (whole, or its first letters and \"…\"), every button inside the pane, New note in ⋮ when it gives way", ok && res.Work.whole, res);
+    await c.close();
+  }
+  // Explorer's count line shows where 0.1.25 showed it, and not where it didn't (at 1024 the folder alone: no count)
+  {
+    const got = {};
+    for (const W of [1024, 1440]) {
+      const c = await b.newContext({ viewport: { width: W, height: 800 } }); const p = await c.newPage();
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+      await p.locator("button[data-tip^='Explorer']").first().click().catch(missed()); await calm(800);
+      await p.locator(".nb-tile", { hasText: "Work" }).first().click().catch(missed()); await calm(800);
+      got[W] = await p.evaluate(() => !!document.querySelector(".nb-lhead-d .nb-count")?.getClientRects().length);
+      await c.close();
+    }
+    check("Explorer in Work: no count line at 1024 (as in 0.1.25), the count at 1440", got[1024] === false && got[1440] === true, got);
+  }
+  // the find bar on a computer opens where it did in 0.1.25: a note bar's height under the top of the note's pane
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+    await p.locator(".n-items .n-item", { hasText: "Long note" }).first().click().catch(missed()); await calm(900);
+    await p.keyboard.press("Control+f"); await calm(700);
+    const at = await p.evaluate(() => { const f = document.querySelector(".nb-findbar"), r = f?.closest(".n-read"); if (!f) return null; return { off: Math.round(f.getBoundingClientRect().top - r.getBoundingClientRect().top), bar: Math.round(parseFloat(getComputedStyle(f).top)) }; });
+    await p.keyboard.press("Escape"); await calm(300);
+    check("1440: the find bar opens where it did in 0.1.25 (its place not moved up under the note bar)", !!at && at.bar >= 40 && at.off >= 40, at);
+    await c.close();
+  }
+  // 2. a phone's search chips (Everywhere, Titles only): a 44px tap, though their row scrolls sideways and their words
+  // can be cut; the chips themselves don't move
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+    await p.locator(".nb-listmore[aria-label^='Search notes']").first().tap().catch(missed()); await calm(600); await p.keyboard.type("note", { delay: 30 }); await calm(900);
+    const taps = await p.evaluate(() => [...document.querySelectorAll(".nb-qscope > button")].filter((e) => e.getClientRects().length).map((e) => {
+      const r = e.getBoundingClientRect(), x = r.left + r.width / 2, hit = (y) => { const t = document.elementFromPoint(x, y); return !!t && (t === e || e.contains(t)); };
+      return { t: e.textContent.trim(), h: Math.round(r.height), top: Math.round(r.top), above: hit(r.top - 5.5), below: hit(r.bottom + 5.5) }; }));
+    check("390: the search chips take a 44px tap (6px above and below them), drawn where they were", taps.length >= 2 && taps.every((x) => x.above && x.below && x.h === 32), taps);
+    await c.close();
+  }
+  // 1 and 3. on a slow machine right after start: Version history (a phone) rises at its full height, and Files and
+  // Recently deleted (a computer) open as quickly as in 0.1.25: their code is fetched before they're asked for
+  {
+    const slow = async (opts) => { const c = await b.newContext(opts); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      await cdp.send("Network.enable"); await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 400, downloadThroughput: 1.5e6 / 8 * 10, uploadThroughput: 1e6 });
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 }); return { c, p }; };
+    const res = {};
+    {
+      const { c, p } = await slow({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      // (as soon as the list shows: no waiting for the page to go quiet, which would let it fetch everything first)
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li", { timeout: 60000 }); await sleep(150);
+      await p.locator(".n-items .n-item", { hasText: "History note" }).first().tap().catch(missed()); await sleep(600); // on purpose: no settling, as early as the review opened it
+      await p.locator("[aria-label='More for this note']").first().tap().catch(missed()); await sleep(400); // on purpose: no settling, as early as the review opened it
+      await p.evaluate(() => { window.__vh = []; const t = performance.now(); const tick = () => { const e = document.querySelector(".set-catch > .vh"); if (e) window.__vh.push(Math.round(e.getBoundingClientRect().height)); if (performance.now() - t < 1500) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+      await p.locator(".ctx [role=menuitem]", { hasText: "Version history" }).first().click().catch(missed()); await sleep(1800); // on purpose: no settling, as early as the review opened it
+      const hs = await p.evaluate(() => window.__vh); res.versions = { first: hs[0], last: hs.at(-1), frames: hs.length };
+      await c.close();
+    }
+    for (const what of ["Files", "Recently deleted"]) {
+      const { c, p } = await slow({ viewport: { width: 1440, height: 900 } });
+      const t0 = Date.now(); await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li", { timeout: 60000 });
+      await calm(Math.max(0, 4300 - (Date.now() - t0)));
+      const fetched = await p.evaluate((w) => performance.getEntriesByType("resource").some((e) => new RegExp(w === "Files" ? "FileBrowser-" : "RecentlyDeleted-").test(e.name)), what);
+      await p.evaluate(() => { window.__w = null; const t = performance.now(); const tick = () => { if (document.querySelector(".fb, .rd")) { window.__w = Math.round(performance.now() - t); return; } if (performance.now() - t < 3000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+      await p.locator(`button[aria-label^='${what}']:visible`).first().click().catch(missed()); await calm(1500);
+      res[what] = { "fetched before the click": fetched, "first frame after the click ms": await p.evaluate(() => window.__w) };
+      await c.close();
+    }
+    check("slow machine, right after start: Version history rises at its full height; Files and Recently deleted are fetched before they're asked for and open within 450ms",
+      !!res.versions.first && res.versions.first >= res.versions.last - 12 && ["Files", "Recently deleted"].every((w) => res[w]["fetched before the click"] && res[w]["first frame after the click ms"] != null && res[w]["first frame after the click ms"] <= 450), res);
+  }
   // deleting a note: the browser's own record of its frames (a trace) gives when the screen first changes after the click
   // (0.1.23: 150-320ms, the rows' places read one by one), and the row below is read in each frame by that frame's own clock,
   // so a reading that lands late over a skipped frame doesn't look like a jump the screen never showed. The frames the

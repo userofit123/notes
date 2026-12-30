@@ -874,6 +874,11 @@ html.frameless .nb.desk:not(.float) .nb-topfind { translate: calc((var(--winbtns
 .nb.is-phone .n-lhead > .n-ltitle { min-height: var(--nb-bar); }
 .nb.is-phone .nb-psearch > .n-search { margin-bottom: 8px; }
 .nb.is-phone .nb-psearch > .nb-qscope { padding-top: 0; padding-bottom: 8px; }
+/* (review 2) a chip cuts its long words with "…", which also cut off its own 44px tap (6px above and below it): it
+   keeps 6px of room around itself for that; and its row, which scrolls sideways, has 6px of room above the chips for
+   it too, taken back from its place (nothing moves) */
+html.phone .nb-qscope > button { overflow: clip; overflow-clip-margin: 8px; }
+.nb.is-phone .nb-psearch > .nb-qscope { padding-top: 8px; margin-top: -8px; }
 /* R1-7: the sort's words go before the list's name is cut (tight is set when the name would not fit with them) */
 .nb.desk .nb-lhead-d.tight .nb-sortlbl, .nb.desk .nb-lhead-d.tight .nb-down { display: none; }
 .nb.desk .nb-lhead-d.tight .nb-sortbtn { padding-inline: 8px; }
@@ -1844,6 +1849,10 @@ html[data-rad="soft"] .nb .nb-fab2, html[data-rad="sharp"] .nb .nb-fab2 { border
 .nb.desk .nb-lhead-d > .nb-ltt:has(> .nb-lpath) { flex: 0 1 auto; min-width: 0 !important; }
 .nb.desk .nb-lpath > .nb-lcrumb:not(.cur) { flex: none; min-width: 0; }
 .nb.desk .nb-lpath > .nb-lcrumb.cur { flex: 0 1 auto; min-width: 3em; }
+/* (review 5) the folder's name ends in "…" inside its own box when it's too long (it was clipped to a letter with no
+   "…"); and where even then only a letter or two would show (Explorer at 900), New note goes into the ⋮ as well */
+.nb.desk .nb-lhead-d.tight-most .nb-ladd { display: none; }
+.nb.desk .nb-lhead-d.tight-most > .nb-ltt:has(> .nb-lpath) { flex: 1 1 auto; }
 .nb.desk .nb-lhead-d > :is(.nb-up, .nb-lfold, .nb-ladd, .nb-sortbtn, .nb-fmore, .nb-xmore) { flex: none; }
 /* (R) search is a button on the top row, the same as the others; it opens the search panel */
 .nb.desk > .nb-top > .nb-topfind, .nb.desk .nb-top.many > .nb-topfind { width: auto !important; flex: none; }
@@ -2067,6 +2076,3 @@ html.phone :is(.set, .fb, .rd, .vh, .nb-qscope) :is(.ib, .btn.sm, .seg > button,
 .nb-lately-b bdi, .nb-tab-b bdi { text-align: match-parent; }
 .nb-lately-b bdi:dir(rtl) { text-align: left; } [dir=rtl] .nb-lately-b bdi:dir(rtl) { text-align: right; }
 .nb-tab-b bdi:dir(rtl) { text-align: left; } [dir=rtl] .nb-tab-b bdi:dir(rtl) { text-align: right; }
-/* (review) a computer's note bar sits in the top rows, not in the note's pane: the find bar sticks to the pane's own top
-   (it stuck 44px down, a note-bar's height, leaving a gap above it and covering the top of the note's title) */
-.nb .n-read:not(:has(> .n-rbar)) > .nb-findbar { top: 0; }
