@@ -1,10 +1,11 @@
 <script setup>
 import { ref } from "vue";
 import Icon from "../Icon.vue";
-import { shown } from "../../core/locks.js";
+import { shown, codeSaved } from "../../core/locks.js";
 import { saveFile } from "../../lib/saveFile.js";
 
-// The recovery code, once, just after the Notes password is made: the only way back in if the password is forgotten.
+// The recovery code, once, just after the Notes password is made (or a new code): the only way back in if the password
+// is forgotten. Nothing it belongs to is kept until Done (core/locks.js, CS-1).
 const copied = ref(false), kept = ref(false);
 async function copy() { try { await navigator.clipboard.writeText(shown.code); copied.value = true; } catch {} }
 const download = () => saveFile("notes-recovery-code.txt", `Notes recovery code\n\n${shown.code}\n\nKeep it somewhere safe. It unlocks your encrypted notes if you forget your Notes password.\n`, "text/plain");
@@ -18,7 +19,7 @@ const download = () => saveFile("notes-recovery-code.txt", `Notes recovery code\
       <code class="rc-code" dir="ltr">{{ shown.code }}</code>
       <div class="rc-acts"><button class="btn tonal sm" @click="copy"><Icon :name="copied ? 'check' : 'copy'" :size="15" />{{ copied ? "Copied" : "Copy" }}</button><button class="btn tonal sm" @click="download"><Icon name="download" :size="15" />Save as a file</button></div>
       <label class="rc-ok"><input type="checkbox" v-model="kept" /> I've saved it somewhere safe</label>
-      <div class="ask-btns"><button class="btn filled" :disabled="!kept" @click="shown.code = ''">Done</button></div>
+      <div class="ask-btns"><button class="btn filled" :disabled="!kept" @click="kept = false; copied = false; codeSaved()">Done</button></div>
     </div>
   </div>
 </template>

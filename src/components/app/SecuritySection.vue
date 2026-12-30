@@ -3,7 +3,7 @@ import { computed, onMounted } from "vue";
 import Icon from "../Icon.vue";
 import { notebook, saveSettings, relocked, encOf, accountNow } from "../../stores/notebook.js";
 import { vault, remembers, setRemember, bioCheck, bioForget, lockNow } from "../../core/vault.js";
-import { setUpPassword, changePassword, useRecoveryCode, turnOnFingerprint, needKey, turnOffPassword } from "../../core/locks.js";
+import { setUpPassword, changePassword, useRecoveryCode, newRecoveryCode, turnOnFingerprint, needKey, turnOffPassword } from "../../core/locks.js";
 import { ref } from "vue";
 import { noServer } from "../../core/server.js";
 
@@ -38,6 +38,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
           <input type="checkbox" :checked="remember" @change="toggleRemember($event.target.checked)" /></label>
         <div class="srow sec-btns">
           <button class="btn tonal sm" @click="changePassword">Change password</button>
+          <button class="btn ghost sm" @click="newRecoveryCode">New recovery code</button>
           <button class="btn ghost sm" @click="useRecoveryCode">Forgot it? Use the recovery code</button>
           <button class="btn ghost sm danger-t" @click="turnOffPassword">{{ noServer() ? "Remove the Notes password" : "Turn off encryption" }}</button>
         </div>

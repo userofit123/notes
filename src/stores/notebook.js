@@ -6,7 +6,7 @@ import { api, call, noServer, session, token } from "../core/server.js";
 import { hasUnsent, openNotebookDb } from "../core/notebookDb.js";
 import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
 import { ACCOUNT, DEVICE_KEYS, cleanAccount, effective, chainOf } from "../lib/settings.js";
-import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck } from "../core/vault.js";
+import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck, checkGen } from "../core/vault.js";
 import { toast } from "./notes.js";
 import { logError } from "../core/errorLog.js";
 
@@ -108,6 +108,7 @@ export function ensureNotebook() {
     if (kept) Object.assign(notebook, { settings: cleanAccount(kept.settings), settingsDirty: !!kept.dirty, vault: kept.vault ?? null });
     // the notes' key, if this device keeps it (core/vault.js); Notes starts locked when it's set to
     await loadKey(db.name);
+    await checkGen(kept?.vault);
     if (notebook.settings.lock === "app" && notebook.vault) vault.appLocked = true;
     takeOver({ settings: kept?.settings, folders, notes });
     if (noServer()) tookOver();
@@ -703,6 +704,8 @@ async function pull() {
   if (!dev.done) { takeOver({ settings, folders, notes }); if (prefs?.nick && !notebook.prefs?.nick) notebook.prefs = { ...(notebook.prefs ?? {}), nick: prefs.nick }; tookOver(); }
   if (!notebook.settingsDirty && settings && JSON.stringify(cleanAccount(settings)) !== JSON.stringify(notebook.settings)) { notebook.settings = cleanAccount(settings); rekeep(); }
   notebook.vault = vault ?? null;
+  // (the password was changed, or the recovery code used, on another device: the key kept here is forgotten, M-6)
+  await checkGen(notebook.vault);
   keepSettings();
   // (looked up by id, on the plain array, not through Vue's watching: with 1,500 notes a find for each note was a second's
   // freeze on a phone after every save, best-practice audit P-C1)

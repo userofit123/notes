@@ -1,13 +1,17 @@
 import { reactive } from "vue";
 import { askPassword, ask } from "./ask.js";
 import { notebook, saveVault, saveFolder, editNote, unsealAll, relocked, lockOf, encOf } from "../stores/notebook.js";
-import { vault, createVault, unlockVault, checkPassword, rewrap, makeOwnLock, openOwnLock, bioUnlock, bioEnroll, bioCheck, relockAll } from "./vault.js";
+import { vault, createVault, useVault, newRecovery, recoveryCode, keepGen, unlockVault, checkPassword, rewrap, makeOwnLock, openOwnLock, bioUnlock, bioEnroll, bioCheck, relockAll } from "./vault.js";
 import { toast } from "../stores/notes.js";
 import { descendants } from "../lib/folders.js";
 
 // What a person does with the Notes password and the locks (core/vault.js keeps the keys): make the password, unlock,
 // lock a folder or a note, and the recovery code shown once.
-export const shown = reactive({ code: "" }); // the recovery code, shown once after the password is made (RecoveryCode.vue)
+export const shown = reactive({ code: "", done: null }); // the recovery code, shown once after the password is made (RecoveryCode.vue)
+// The recovery code on screen until the person says it's saved (RecoveryCode.vue's Done): nothing it belongs to is kept
+// before that (CS-1).
+const showCode = (code) => new Promise((ok) => Object.assign(shown, { code, done: ok }));
+export function codeSaved() { const done = shown.done; Object.assign(shown, { code: "", done: null }); done?.(); }
 const fingerprint = () => (vault.bio.on ? { label: "Use fingerprint", run: () => bioUnlock(notebook.vault) } : null);
 
 // Make the Notes password: the notes' key is made with it, and folders set to encrypt (all of them, by default) go to
@@ -16,9 +20,11 @@ export async function setUpPassword() {
   const pw = await askPassword({ title: "Make a Notes password", text: "It encrypts your notes before they reach the server, and unlocks Notes and the folders you lock. Use one you'll remember: without it or the recovery code, encrypted notes can't be read.", yes: "Make password", twice: true });
   if (!pw) return false;
   try {
-    const { record, code } = await createVault(pw);
-    await saveVault(record);
-    shown.code = code;
+    const made = await createVault(pw);
+    // (CS-1) the code first: the password is made, and the notes encrypted, only once it's saved
+    await showCode(made.code);
+    await saveVault(made.record);
+    await useVault(made);
     relocked((n) => encOf(n) === 1);
     return true;
   } catch (e) {
@@ -39,7 +45,7 @@ export async function changePassword() {
   if (old === null) return;
   const pw = await askPassword({ title: "A new Notes password", text: "Your notes stay as they are; only the password that unlocks them changes.", yes: "Change password", twice: true });
   if (!pw) return;
-  try { await saveVault(await rewrap(notebook.vault, pw), notebook.vault.check); toast("The Notes password is changed"); if (vault.bio.on) await bioEnroll(); }
+  try { const rec = await rewrap(notebook.vault, pw); await saveVault(rec, notebook.vault.check); await keepGen(rec.gen); toast("The Notes password is changed", { message: "Your other devices ask for the new one." }); if (vault.bio.on) await bioEnroll(); }
   catch { toast("The password wasn't changed", { message: "The server couldn't be reached. Try again when it can.", level: "error" }); }
 }
 // Forgot the password: the recovery code unlocks the key, then a new password is made for it.
@@ -48,8 +54,28 @@ export async function useRecoveryCode() {
     check: async (c) => (await unlockVault(notebook.vault, c, { recovery: true })) || "That code isn't right." });
   if (code === null) return;
   await unsealAll();
-  const pw = await askPassword({ title: "A new Notes password", text: "The recovery code still works afterwards.", yes: "Make password", twice: true });
-  if (pw) { await saveVault(await rewrap(notebook.vault, pw), notebook.vault.check); toast("Your new Notes password is set"); }
+  // (a code that has been used may be known to someone else: a new one replaces it, M-6)
+  const pw = await askPassword({ title: "A new Notes password", text: "Then a new recovery code: the one you just used stops working.", yes: "Next", twice: true });
+  if (!pw) return;
+  try {
+    const code = recoveryCode();
+    const rec = await newRecovery(await rewrap(notebook.vault, pw), code);
+    await showCode(code);
+    await saveVault(rec, notebook.vault.check); await keepGen(rec.gen);
+    toast("Your new Notes password is set", { message: "Your other devices ask for the new one." });
+  } catch { toast("The password wasn't changed", { message: "The server couldn't be reached. Try again when it can.", level: "error" }); }
+}
+// (CS-1) A new recovery code, while Notes is unlocked: the old one stops working.
+export async function newRecoveryCode() {
+  const ok = await askPassword({ title: "Make a new recovery code", text: "Your Notes password first. The recovery code you have now stops working.", yes: "Next", check: async (p) => (await checkPassword(notebook.vault, p)) || "That password isn't right." });
+  if (ok === null) return;
+  try {
+    const code = recoveryCode();
+    const rec = await newRecovery(notebook.vault, code);
+    await showCode(code);
+    await saveVault(rec, notebook.vault.check);
+    toast("Your new recovery code is set", { message: "The old one doesn't work any more." });
+  } catch { toast("The recovery code wasn't changed", { message: "The server couldn't be reached. Your old code still works.", level: "error" }); }
 }
 export async function turnOnFingerprint() {
   await bioCheck();
