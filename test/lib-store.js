@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { registerHooks } from "node:module";
 import { Readable, Writable } from "node:stream";
-import { createNotebook } from "../server/notebook.js";
+// (NOTES_SERVER_ROOT: the server code of another copy of the app, as the 0.1.22 data for test/migrate.test.js was made with)
+const { createNotebook } = await import(new URL(`file://${path.join(process.env.NOTES_SERVER_ROOT ?? path.resolve(import.meta.dirname, ".."), "server", "notebook.js")}`).href);
 
 // Vite fills in import.meta.env in the app; here there is none
 registerHooks({ load: (url, ctx, next) => { const r = next(url, ctx); return url.includes("/src/") && r.source ? { ...r, source: String(r.source).replaceAll("import.meta.env", "({})") } : r; } });
@@ -40,7 +41,7 @@ globalThis.innerWidth ??= 1280; globalThis.innerHeight ??= 800;
 globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
 
 // the server: its data folder, and every request the store made ("GET /api/notebook")
-export const data = fs.mkdtempSync(path.join(os.tmpdir(), "notes-store-"));
+export const data = process.env.NOTES_TEST_DATA ?? fs.mkdtempSync(path.join(os.tmpdir(), "notes-store-")); // (NOTES_TEST_DATA: data kept from before)
 export let server = createNotebook(data);
 export const restartServer = () => (server = createNotebook(data));
 export const asked = [];

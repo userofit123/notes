@@ -50,6 +50,8 @@ jobs:
           DATA_DIR="$D" AUTH=off PORT=8099 node server/index.js > server.log 2>&1 &
           for i in $(seq 30); do curl -fs http://localhost:8099/ >/dev/null && break; sleep 1; done
           NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
+          NOTES_URL=http://localhost:8099/ node e2e/backup.cjs
+          node e2e/files.cjs
       # The touch gate: with a real finger on phones (360, 390, sideways) and a mouse on computers, on a server of its
       # own. Every screen scrolls, every button can be tapped, the formatting bar and the settings behave. It fails
       # the release.

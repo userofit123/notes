@@ -1,6 +1,6 @@
 name: Checks
 # The tests, the web app build, a first look at the app in a
-# browser (e2e/smoke.cjs), and the Android app compiled. About 10 minutes of Linux runner time.
+# browser (e2e/smoke.cjs, backup.cjs, files.cjs), and the Android app compiled. About 10 minutes of Linux runner time.
 # The desktop installers are built by CI and Release.
 # Runs on every push to main, on every pull request, and when asked for (Actions › Checks › Run workflow).
 on:
@@ -32,6 +32,8 @@ jobs:
           DATA_DIR="$D" AUTH=off PORT=8099 node server/index.js > server.log 2>&1 &
           for i in $(seq 30); do curl -fs http://localhost:8099/ >/dev/null && break; sleep 1; done
           NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
+          NOTES_URL=http://localhost:8099/ node e2e/backup.cjs
+          node e2e/files.cjs
       - if: failure()
         run: cat server.log || true
   android:
