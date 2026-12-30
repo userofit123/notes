@@ -102,7 +102,10 @@ jobs:
           for t in 1 2 3; do "$SDK/sdkmanager" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > sdk.log 2>&1 && [ -x "$ANDROID_HOME/emulator/emulator" ] && break; tail -3 sdk.log; sleep 10; done
           [ -x "$ANDROID_HOME/emulator/emulator" ] || { echo "the emulator didn't download"; tail -30 sdk.log; exit 1; }
           ls -l /dev/kvm || true
-          echo no | "$SDK/avdmanager" create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6
+          # (the emulator looked for the phone where avdmanager hadn't put it: both now use one folder, and it is checked)
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$SDK/avdmanager" create avd --force -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6 2>&1 | tail -5
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx t || { echo "the emulator's phone wasn't made"; ls -la "$ANDROID_AVD_HOME" ~/.android ~/.config/.android 2>/dev/null; exit 1; }
           "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -accel on -gpu swiftshader_indirect > emulator.log 2>&1 &
           EMU=$!
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -124,5 +127,5 @@ jobs:
         run: npm i --no-save playwright-core@1 && node e2e/android-open.cjs
       - if: failure()
         run: |
-          adb logcat -d | grep -iE "notes|chromium|AndroidRuntime" | tail -200 || true
+          "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE "notes|chromium|AndroidRuntime" | tail -200 || true
           tail -50 emulator.log || true
