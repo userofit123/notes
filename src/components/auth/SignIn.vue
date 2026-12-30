@@ -3,13 +3,12 @@ import { ref, computed, nextTick } from "vue";
 import { session, serverBase, plainHttp, setup } from "../../core/server.js";
 import { signIn } from "../../core/session.js";
 import { inApp, accounts, activeAccount, switchTo } from "../../core/accounts.js";
-import { clock } from "../../core/theme.js";
 import Logo from "../Logo.vue";
 
 // The sign-in screen; on a brand-new server it makes the first account instead.
 // A page opened from a file isn't served by a server, so it also asks for the server's address. The apps don't:
 // there the address is the open account's (Settings → Accounts), and the other accounts are a press away.
-// The time and date sit above it.
+// (R, decision 14) no clock or date here: the sign-in and sign-up card stands alone (the lock screen keeps its clock).
 const first = computed(() => session.status === "setup");
 // A browser's other servers are accounts too: their address is the account's, never asked here.
 const needsServer = !inApp && (location.protocol === "file:" || (!!serverBase() && activeAccount()?.kind === "here"));
@@ -41,13 +40,10 @@ async function go() {
   finally { busy.value = false; }
 }
 const bad = (f) => (field.value === f ? "true" : null);
-const time = computed(() => clock.value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
-const date = computed(() => clock.value.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" }));
 </script>
 
 <template>
   <div class="gate">
-    <div class="gate-clock" aria-hidden="true"><b>{{ time }}</b><span>{{ date }}</span></div>
     <form ref="form" class="gate-card glass-pop" novalidate @submit.prevent="go">
       <header class="gate-head">
         <Logo :size="52" />

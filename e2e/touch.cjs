@@ -2224,6 +2224,27 @@ const ctx = async (opts) => {
       check(`1440 ${rate}x: switching the sidebar's view (every pair, both ways), it stays in view: its content never fades out, and its left edge and the view switch don't move`, !Object.keys(bad).length, bad);
       await c.close();
     }
+    // (R, decisions 12 and 13) where you are starts at the folder (the server shows only once a second one is added; a
+    // note in no folder starts at All notes); the sidebar's heading over the folders says Folders, and Settings' section
+    // for them Notes and folders
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 crumbs: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
+      await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await calm(600);
+      const crumbs = () => p.evaluate(() => [...document.querySelectorAll(".nb-here .nb-here-b")].filter((e) => e.getClientRects().length).map((e) => e.textContent.trim()));
+      await p.locator(".n-nav .n-src.nb-fold", { hasText: "Meetings" }).first().click().catch(missed()); await calm(600);
+      await p.locator(".n-items .n-item").first().click(); await calm(700); const inFolder = await crumbs();
+      await p.locator(".n-nav .n-box", { hasText: "All notes" }).first().click(); await calm(600);
+      await p.locator(".n-items .n-item", { hasText: "Shopping list" }).first().click(); await calm(700); const noFolder = await crumbs();
+      const head = await p.locator(".n-nav .nb-navsec:not(.nb-tagsec):not(.nb-linksec) > span").first().textContent();
+      await p.keyboard.press("Control+Comma"); await calm(700);
+      const setRow = await p.locator(".set-nav, .set-side, .set").first().innerText().catch(() => "");
+      await p.keyboard.press("Escape"); await calm(400);
+      check("1440: where you are starts at the folder (no server), a note in no folder at All notes; the sidebar says Folders and Settings Notes and folders",
+        inFolder.length >= 2 && /Work|Meetings/.test(inFolder[0]) && !/server/i.test(inFolder.join(" ")) && noFolder[0] === "All notes" && head.trim() === "Folders" && /Notes and folders/.test(setRow), { inFolder, noFolder, head, settings: /Notes and folders/.test(setRow) });
+      await c.close();
+    }
     // (R, decision 11) a Markdown note in the normal font: its marks dimmed, headings strong, code tinted, painted under
     // the typing box letter for letter (the paint as tall as the box, each line where the box puts it), and what's
     // typed is painted before the next frame
@@ -2236,7 +2257,7 @@ const ctx = async (opts) => {
       await p.reload(); await p.waitForSelector(".nb .n-item"); await calm(900);
       await p.locator(".n-items .n-item", { hasText: "Paint check" }).first().click(); await calm(900);
       const r = await p.evaluate(() => { const ta = document.querySelector(".nb-plainwrap > textarea.nb-plain"), pt = document.querySelector(".nb-plainwrap > .nb-mdpaint"); if (!ta || !pt) return null;
-        const cs = getComputedStyle(ta), body = getComputedStyle(document.querySelector(".nb-title") ?? document.body);
+        const cs = getComputedStyle(ta);
         const col = (q) => { const e = pt.querySelector(q); return e && getComputedStyle(e).color; };
         return { mono: /mono|Menlo|Consolas/i.test(cs.fontFamily), sameFont: cs.fontFamily === getComputedStyle(pt).fontFamily && cs.fontSize === getComputedStyle(pt).fontSize, hidden: cs.color === "rgba(0, 0, 0, 0)",
           heights: [Math.round(ta.getBoundingClientRect().height), Math.round(pt.getBoundingClientRect().height)], lines: [ta.value.split("\n").length, pt.children.length],

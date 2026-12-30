@@ -4,10 +4,10 @@
   overflow-y: auto; }
 /* "safe": when the card is taller than the screen it starts at the top and scrolls, instead of being cut off above */
 .gate { align-content: safe center; }
-.gate-clock, .lock-clock { display: grid; justify-items: center; gap: 2px; color: var(--tx); text-align: center;
+.lock-clock { display: grid; justify-items: center; gap: 2px; color: var(--tx); text-align: center;
   text-shadow: 0 1px 12px color-mix(in srgb, var(--bg) 70%, transparent); }
-.gate-clock b, .lock-clock b { font-size: var(--fs-display); font-weight: var(--fw-light); letter-spacing: -.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
-.gate-clock span, .lock-clock span { font-size: var(--fs-body); color: var(--tx2); }
+.lock-clock b { font-size: var(--fs-display); font-weight: var(--fw-light); letter-spacing: -.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.lock-clock span { font-size: var(--fs-body); color: var(--tx2); }
 .gate-card { width: min(380px, 100%); display: grid; gap: 14px; padding: 28px 24px 24px; border-radius: var(--r-xl); }
 .gate-head { display: grid; justify-items: center; gap: 8px; text-align: center; margin-block-end: 6px; }
 .gate-head .logo { margin-block-end: 4px; }
@@ -19,7 +19,6 @@
 .gate-card .err { color: var(--down-fg); font-size: var(--fs-small); }
 .gate-card .btn { justify-self: stretch; justify-content: center; height: 44px; margin-top: 4px; }
 .small { font-size: var(--fs-small); }
-@media (max-height: 640px) { .gate-clock { display: none; } }
 
 .lockscreen { position: fixed; inset: 0; z-index: var(--z-lock); display: grid; grid-template-rows: auto 1fr; justify-items: center; outline: none;
   padding: max(56px, calc(var(--st) + 40px)) 20px max(24px, var(--sb)); overflow-y: auto;

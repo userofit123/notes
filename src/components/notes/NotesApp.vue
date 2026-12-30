@@ -23,7 +23,7 @@ import { tagsOf, tagTree, under } from "../../lib/tags.js";
 import { toast, notes, dismissToast } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
-import { activeAccount, thisDevice } from "../../core/accounts.js";
+import { accounts, activeAccount, thisDevice } from "../../core/accounts.js";
 import { animate, moves, motionMs, EASE } from "../../core/motion.js";
 import { ownChecker, spelling, mistakes, suggestions, addWord, ignoreWord, WORD } from "../../core/spell.js";
 import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
@@ -2270,14 +2270,17 @@ const folderPath = (id) => chainUp(id).map((x) => ({ id: x, name: folderName(x) 
 // a book's line in its bar: its kind and size ("EPUB · 240 KB")
 const bookLine = (n) => { const b = bookOf(n?.body); return b?.kind ? `${KINDS[b.kind].badge} · ${sizeText(b.size)}` : ""; };
 const hereEdited = computed(() => (note.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value).replace(/^Just/, "just")}` : ""));
+// (R, decision 12) where you are starts at the folder, not at the server: the server shows first only once a second
+// one is added. A note in no folder, or the top level, starts at All notes (a click goes to the top)
+const manyServers = computed(() => accounts.list.length > 1);
 const here = computed(() => {
-  const top = { id: null, name: whereName.value, top: true };
-  if (note.value && desk.value) return [top, ...folderPath(note.value.folder), { id: "note:" + note.value.id, name: titleOf(note.value), note: true }];
-  if (note.value) return [top, ...folderPath(note.value.folder)];
-  if (pinnedBox.value) return [top, { id: "pinned", name: "Pinned" }];
-  if (tagBox.value) return [top, ...tagBox.value.split("/").map((p, i, a) => ({ id: "tag:" + a.slice(0, i + 1).join("/"), name: (i ? "" : "#") + p }))];
-  if (everyBox.value) return [top, { id: "every", name: "All notes" }];
-  return [top, ...folderPath(inFolder.value)];
+  const head = (rest) => (manyServers.value ? [{ id: null, name: whereName.value, top: true }, ...rest] : rest.length ? rest : [{ id: null, name: "All notes", top: true, all: true }]);
+  if (note.value && desk.value) return [...head(folderPath(note.value.folder)), { id: "note:" + note.value.id, name: titleOf(note.value), note: true }];
+  if (note.value) return head(folderPath(note.value.folder));
+  if (pinnedBox.value) return head([{ id: "pinned", name: "Pinned" }]);
+  if (tagBox.value) return head(tagBox.value.split("/").map((p, i, a) => ({ id: "tag:" + a.slice(0, i + 1).join("/"), name: (i ? "" : "#") + p })));
+  if (everyBox.value) return head([{ id: "every", name: "All notes" }]);
+  return head(folderPath(inFolder.value));
 });
 // (D-6) a deep place shows its first and last two steps, with the ones between behind "…"
 // (R1-7) the steps that fit the room the bar gives them: middle steps fold into "…" before any is cut. After each
@@ -2657,7 +2660,7 @@ onUnmounted(() => lheadRo?.disconnect());
 // come back to is where you left it (its scroll is kept for this visit).
 const xFold = ref(0), xPathEl = ref(null);
 const xPath = computed(() => {
-  const all = inFolder.value ? folderPath(inFolder.value) : [], root = { id: null, name: whereName.value };
+  const all = inFolder.value ? folderPath(inFolder.value) : [], root = { id: null, name: manyServers.value ? whereName.value : "All notes" };
   // short of room: first the middle folds into "…", then everything but the folder you're in (never cut to a letter or two)
   if (xFold.value >= 3) return { root: null, hidden: [], shown: all.slice(-1) }; // (the Up button beside it still goes up)
   if (xFold.value >= 2) return { root: null, hidden: [root, ...all.slice(0, -1)], shown: all.slice(-1) };
@@ -3000,7 +3003,7 @@ function onKey(e) {
           <span class="n-bi"><Icon name="pin" :size="18" /></span><span class="n-bn">Pinned</span><span class="n-count">{{ pinnedCount }}</span>
         </button>
       </div>
-      <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>Notes</span>
+      <div v-if="!stack" class="nb-navsec" :class="dropCls(null)" v-bind="tree ? dropProps(null) : {}"><span>Folders</span>
         <span class="nb-navsec-acts"><button class="ib sm" aria-label="New folder" data-tip="New folder" @click="newFolder(null)"><Icon name="folderplus" :size="17" /></button><button v-if="tree" class="ib sm" aria-label="New note" :data-tip="`New note · N`" @click="add(null, null)"><Icon name="noteplus" :size="17" /></button></span></div>
       <!-- the tree: each folder opens to its folders and notes; notes in no folder come after the folders -->
       <TransitionGroup v-if="tree" tag="ul" :name="rowMotion" move-class="nbl-still" :css="!rowsQuick && !treeQuick" class="nb-tree" @before-leave="pinLeave" :class="{ ramp: treePage.ramping.value }" role="tree" aria-label="Folders and notes">
@@ -3256,8 +3259,8 @@ function onKey(e) {
               <button v-if="c.more" class="nb-here-b nb-here-more" :aria-label="`${c.more.length} more folders`" aria-haspopup="menu" @click="openMenu($event, c.more.map((m) => ({ label: m.name, icon: 'folder', run: () => pick(m.id) })), { at: $event.currentTarget.getBoundingClientRect() })">…</button>
               <button v-else-if="c.only" class="nb-here-b last nb-here-only" :data-tip="here.map((h) => h.name).join(' › ')" :aria-label="`${c.name}, in ${here.slice(0, -1).map((h) => h.name).join(', ')}`" aria-haspopup="menu" @click="openMenu($event, here.filter((h) => !h.note).map((h) => ({ label: h.name, icon: h.top ? (noServer() ? 'devices' : 'server') : 'folder', run: () => (h.top ? goTop() : pick(h.id)) })))"><Icon name="folder" :size="14" /><bdi dir="auto">{{ c.name }}</bdi><Icon name="chevron" :size="12" class="nb-down" /></button>
           <span v-else-if="c.note" class="nb-here-b last nb-here-note" aria-current="page"><bdi dir="auto">{{ c.name }}</bdi></span>
-              <button v-else class="nb-here-b" :class="{ last: i === hereShown.length - 1, top: c.top, ico: c.top && hereTopIcon && i !== hereShown.length - 1 }" :aria-label="c.top && hereTopIcon ? c.name : undefined" :aria-current="i === hereShown.length - 1 && !note ? 'page' : undefined" :data-tip="c.top ? (noServer() ? 'All your notes' : 'All your notes · right-click to nickname this server') : undefined" v-bind="c.top ? dropProps(null) : {}" @click="c.top ? goTop() : goTo(c.id)" @contextmenu.prevent="c.top && topMenu($event)">
-                <Icon v-if="c.top" :name="noServer() ? 'devices' : 'server'" :size="15" /><bdi>{{ c.name }}</bdi></button>
+              <button v-else class="nb-here-b" :class="{ last: i === hereShown.length - 1, top: c.top && !c.all, ico: c.top && !c.all && hereTopIcon && i !== hereShown.length - 1 }" :aria-label="c.top && !c.all && hereTopIcon ? c.name : undefined" :aria-current="i === hereShown.length - 1 && !note ? 'page' : undefined" :data-tip="c.top && !c.all ? (noServer() ? 'All your notes' : 'All your notes · right-click to nickname this server') : undefined" v-bind="c.top ? dropProps(null) : {}" @click="c.top ? goTop() : goTo(c.id)" @contextmenu.prevent="c.top && !c.all && topMenu($event)">
+                <Icon v-if="c.top && !c.all" :name="noServer() ? 'devices' : 'server'" :size="15" /><bdi>{{ c.name }}</bdi></button>
             </template>
             
           </nav>
