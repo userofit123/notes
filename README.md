@@ -130,17 +130,20 @@ npm install
 npm start        # the server on :8080 (data in ./data)
 npm run dev      # the web app with live reload, in another terminal
 npm test
+npm run lint      # ESLint
+npm run typecheck # the server's code, type-checked
 npm run build    # the web app into dist/
 ```
 
-Screen checks (needs Playwright: `npm i --no-save playwright && npx playwright install chromium`):
+Screen checks (Playwright comes with `npm install`; its browser: `npx playwright install chromium`):
 
 ```sh
 npm run build && AUTH=off DATA_DIR=$(mktemp -d) PORT=8099 node server/index.js &
 NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
 ```
 
-GitHub can run the tests, the build, the screen checks and an Android compile: Actions › Checks › Run workflow.
+GitHub runs the code checks, the tests, the build, the screen checks and an Android compile on every push to main and
+every pull request (Actions › Checks), and when asked (Run workflow).
 
 To change the icon, edit `public/icon.svg` and run `node scripts/icons.mjs`: it makes every size for the web, desktop
 and Android apps.

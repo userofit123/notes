@@ -352,6 +352,7 @@ function toBlocks(html, title) {
   return out;
 }
 
+// eslint-disable-next-line no-control-regex -- (every character outside plain ASCII, from the first one)
 const rtfText = (s) => String(s).replace(/[\\{}]/g, (m) => "\\" + m).replace(/\n/g, "\\line ").replace(/[^\x00-\x7f]/g, (ch) => `\\u${ch.charCodeAt(0) > 32767 ? ch.charCodeAt(0) - 65536 : ch.charCodeAt(0)}?`);
 function toRtf(blocks, pics = new Map()) {
   const run = (r) => r.pic ? picRtf(pics.get(r.pic)) : `{${r.b ? "\\b" : ""}${r.i ? "\\i" : ""}${r.u ? "\\ul" : ""}${r.s ? "\\strike" : ""}${r.code ? "\\f1" : ""} ${rtfText(r.text)}}`;

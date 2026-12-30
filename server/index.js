@@ -133,7 +133,7 @@ const routes = {
     fs.writeFileSync(path.join(dir, name), buf);
     send(res, 200, { photo: "server:" + name });
     try {
-      const old = fs.readdirSync(dir).map((f) => [f, fs.statSync(path.join(dir, f)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(40);
+      const old = fs.readdirSync(dir).map((f) => /** @type {[string, number]} */ ([f, fs.statSync(path.join(dir, f)).mtimeMs])).sort((a, b) => b[1] - a[1]).slice(40);
       for (const [f] of old) fs.rmSync(path.join(dir, f), { force: true });
     } catch {}
   },

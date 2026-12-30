@@ -38,7 +38,6 @@ const hashAll = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => fs.s
     else { await p.locator(".nb-side-btn:visible").first().tap(); await sleep(800); }
     await t(p.locator(".n-nav :is(button, .n-src)", { hasText: `Linked ${k}` }).first()); await sleep(2500);
     const labels = async () => p.evaluate(() => [...document.querySelectorAll(".ctx button, .ctx [role=menuitem]")].map((x) => x.textContent.trim()));
-    const menuOf = async (btn) => { await t(btn); await sleep(500); const l = await labels(); await p.keyboard.press("Escape"); await sleep(300); if (phone && (await p.locator(".menu-catch").count())) { await p.mouse.click(5, 5); await sleep(300); } return l; };
     // the folder's ⋮ in the sidebar (a phone: in the drawer; a computer: on its row)
     if (phone) { await p.locator(".nb-side-btn:visible").first().tap(); await sleep(800); }
     // a phone: a long press on the folder's row (its ⋮ is for a pointer)

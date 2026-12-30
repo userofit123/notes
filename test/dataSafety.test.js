@@ -2,7 +2,7 @@
 // P-C1, P-H6, P-M5). Each of these failed on 0.1.22.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { storage, kept, loadStore, onServer, serverNote, idbDump, asked, hidePage, settle } from "./lib-store.js";
+import { storage, loadStore, onServer, serverNote, idbDump, hidePage, settle } from "./lib-store.js";
 
 const S = await loadStore();
 await S.ensureNotebook();

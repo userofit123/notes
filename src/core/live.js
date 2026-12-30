@@ -1,4 +1,4 @@
-import { onMounted, onUnmounted, reactive } from "vue";
+import { reactive } from "vue";
 import { api, apiWithKey, call, noServer, token } from "./server.js";
 
 // Live updates from the server: a note changed on another device is told to every open page of that person at once

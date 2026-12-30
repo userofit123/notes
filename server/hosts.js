@@ -49,8 +49,8 @@ export function hostAllowed(header, { allowed = new Set(), own = ownNames() } = 
 // The owner's own network: this computer, a private network at home or work, or a private VPN (Tailscale and the like
 // use 100.64.0.0/10). Everyone else on the internet is not.
 const LOCAL = new net.BlockList();
-for (const [ip, bits] of [["127.0.0.0", 8], ["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["100.64.0.0", 10], ["169.254.0.0", 16]]) LOCAL.addSubnet(ip, bits, "ipv4");
-for (const [ip, bits] of [["::1", 128], ["fc00::", 7], ["fe80::", 10]]) LOCAL.addSubnet(ip, bits, "ipv6");
+for (const [ip, bits] of /** @type {[string, number][]} */ ([["127.0.0.0", 8], ["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16], ["100.64.0.0", 10], ["169.254.0.0", 16]])) LOCAL.addSubnet(ip, bits, "ipv4");
+for (const [ip, bits] of /** @type {[string, number][]} */ ([["::1", 128], ["fc00::", 7], ["fe80::", 10]])) LOCAL.addSubnet(ip, bits, "ipv6");
 export function localAddress(addr) {
   const a = plainIp(addr);
   return net.isIPv4(a) ? LOCAL.check(a, "ipv4") : net.isIPv6(a) ? LOCAL.check(a, "ipv6") : false;

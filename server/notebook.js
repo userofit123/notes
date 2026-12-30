@@ -93,6 +93,7 @@ export function pictureType(b) {
   return null;
 }
 
+/** @param {string} dataDir @param {any} [options] */
 export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => true, sameOrigin = () => true, now = Date.now } = {}) {
   const root = path.join(dataDir, "notebook");
   const dirOf = (user) => path.join(root, /^[\w-]{1,64}$/.test(user) ? user : crypto.createHash("sha1").update(String(user)).digest("hex"));
@@ -244,6 +245,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (!old && Object.keys(b.db.notes).length >= LIMITS.notes) return reply(409, { error: "too-many" });
       // enc: the title and text are locked on the device (src/core/vault.js): the server keeps what it's given and can't read it
       const enc = n.enc === 1 || n.enc === 2 ? n.enc : 0;
+      /** @type {any} */
       const next = { title: enc ? "" : String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: ["plain", "rich"].includes(n.type) ? n.type : "rich", folder: folderIn(b, n.folder),
         pinned: !!n.pinned, at: time(n.at), created: old?.created ?? time(n.created), set: pickFrom(SETTINGS.note, n.set), enc,
         lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by),

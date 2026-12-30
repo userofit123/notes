@@ -23,6 +23,7 @@ export function parseRoots(spec = "") {
   return roots;
 }
 
+/** @param {string} spec @param {any} [options] */
 export function createFiles(spec, { ownPage = () => true, sameOrigin = () => true } = {}) {
   const roots = parseRoots(spec);
   // The real place of a path under a root, or null: nothing outside the root, through a link or "..", and no hidden files.
@@ -59,7 +60,7 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
         if (st.isDirectory()) items.push({ name: d.name, dir: true });
         else if (st.isFile() && SHOW.test(d.name)) items.push({ name: d.name, dir: false, ...info(st) });
       }
-      items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+      items.sort((a, b) => (Number(b.dir) - Number(a.dir)) || a.name.localeCompare(b.name, undefined, { numeric: true }));
       send(res, 200, { items: items.slice(0, 2000), rw: p.r.rw });
     },
     // a file's bytes (and when it last changed, in x-mtime)

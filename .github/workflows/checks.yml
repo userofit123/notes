@@ -1,5 +1,5 @@
 name: Checks
-# The tests, the web app build, a first look at the app in a
+# The code checks (npm run lint: ESLint; npm run typecheck: the server type-checked), the tests, the web app build, a first look at the app in a
 # browser (e2e/smoke.cjs, backup.cjs, files.cjs, second-device.cjs), and the Android app compiled. About 10 minutes of Linux runner time.
 # The desktop installers are built by CI and Release.
 # Runs on every push to main, on every pull request, and when asked for (Actions › Checks › Run workflow).
@@ -22,7 +22,10 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: npm }
-      - run: npm ci && npm test
+      - run: npm ci
+      - name: Code checks
+        run: npm run lint && npm run typecheck
+      - run: npm test
       - run: npm run build
       - name: Install a browser for the screen checks
         run: npx playwright install --with-deps chromium

@@ -27,7 +27,8 @@ export function proxyList(spec) {
   const list = new net.BlockList();
   let any = false;
   for (const part of String(spec ?? "").split(/[\s,]+/).filter(Boolean)) {
-    let [ip, bits] = part.split("/");
+    /** @type {[string, any]} */
+    let [ip, bits] = /** @type {any} */ (part.split("/"));
     if (plainIp(ip) !== ip) { ip = plainIp(ip); if (bits !== undefined) bits = Number(bits) - 96; } // ::ffff:a.b.c.d/120
     const type = net.isIPv6(ip) ? "ipv6" : net.isIPv4(ip) ? "ipv4" : null;
     if (!type || (bits !== undefined && !(Number(bits) >= 0))) continue;
@@ -60,6 +61,7 @@ export async function ensurePassword(dir, name, password) {
   return u.name;
 }
 
+/** @param {string} dir @param {any} [options] (settings, each with a default) */
 export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
   log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m), ended = () => {},
@@ -329,7 +331,7 @@ export function createAuth(dir, {
     },
   };
   routes["POST /api/events/ticket"] = (req, res, url, send) => {
-    const me = who(req, url);
+    const me = /** @type {any} */ (who(req, url));
     if (!me) return send(res, 401, { error: "sign-in" });
     send(res, 200, { ticket: me.session ? newTicket(me.session) : null });
   };

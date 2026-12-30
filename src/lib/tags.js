@@ -4,7 +4,7 @@
 // code or inside a web address isn't one. Tags are matched without case, and shown as first written.
 import { plainText } from "./notebook.js";
 
-const TAG = /(^|[\s(\[{,;:!?"'“‘])#([\p{L}][\p{L}\p{N}_-]*(?:\/[\p{L}\p{N}_-]+)*)/gu;
+const TAG = /(^|[\s([{,;:!?"'“‘])#([\p{L}][\p{L}\p{N}_-]*(?:\/[\p{L}\p{N}_-]+)*)/gu;
 const cache = new Map();
 // a rich note's code (<pre>, <code>) and a Markdown note's code (``` and `…`) are left out
 const noCode = (body) => String(body ?? "").replace(/<pre[\s\S]*?<\/pre>/gi, " ").replace(/<code[\s\S]*?<\/code>/gi, " ").replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");

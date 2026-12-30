@@ -133,7 +133,7 @@ export async function openLock(l, name) {
   if (vault.own.has(l.owner)) return true;
   if (!l.rec) return true;
   let key = null;
-  const pw = await askPassword({ title: `Unlock “${name}”`, text: "It has a password of its own.", check: async (p) => ((key = await openOwnLock(l.rec, p)) ? true : "That password isn't right.") });
+  const pw = await askPassword({ title: `Unlock “${name}”`, text: "It has a password of its own.", check: async (p) => { key = await openOwnLock(l.rec, p); return key ? true : "That password isn't right."; } });
   if (pw === null || !key) return false;
   vault.own = new Map([...vault.own, [l.owner, key]]);
   await unsealAll();

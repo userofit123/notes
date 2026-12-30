@@ -23,9 +23,30 @@ test("BP-19 / L-9: the screen checks use the Playwright in the lockfile, not wha
 
 test("BP-6: Checks runs on every push to main and on pull requests", () => {
   const on = read(".github/workflows/checks.yml").split(/\njobs:/)[0];
-  assert.match(on, /\n  push:\s*\n\s+branches: \[main\]/);
-  assert.match(on, /\n  pull_request:/);
+  assert.match(on, /\n {2}push:\s*\n\s+branches: \[main\]/);
+  assert.match(on, /\n {2}pull_request:/);
   assert.ok(fs.existsSync(path.join(root, ".github/dependabot.yml")), "library updates are offered (Dependabot)");
+});
+
+test("BP-16: the code is linted and the server type-checked on every push", () => {
+  const pkg = JSON.parse(read("package.json"));
+  assert.equal(pkg.scripts?.lint, "eslint .");
+  assert.equal(pkg.scripts?.typecheck, "tsc -p jsconfig.json");
+  for (const d of ["eslint", "@eslint/js", "eslint-plugin-vue", "typescript"]) assert.ok(pkg.devDependencies?.[d], d);
+  assert.ok(fs.existsSync(path.join(root, "eslint.config.js")) && fs.existsSync(path.join(root, "jsconfig.json")));
+  assert.match(JSON.parse(read("jsconfig.json").replace(/^\s*"\/\/".*$/m, "")).include.join(), /server/);
+  assert.match(read(".github/workflows/checks.yml"), /run: npm run lint && npm run typecheck/);
+});
+
+test("BP-18: the touch gate fails a tap that didn't work, and waits for the page as well as for a time", () => {
+  const t = read("e2e/touch.cjs");
+  const quiet = t.match(/\.(tap|click|dblclick|hover|fill|press|check|focus|selectOption|waitForFunction|waitForSelector)\((?:[^()]|\([^()]*\))*\)\.catch\(\(\) => \{\}\)/g) ?? [];
+  assert.deepEqual(quiet, [], "no step's failure passed over");
+  assert.match(t, /\.catch\(missed\(\)\)/);
+  const fixed = t.split("\n").filter((l) => /(?<![\w.])sleep\((2[5-9]\d|[3-9]\d\d|\d{4,})\)/.test(l) && !/on purpose/.test(l));
+  assert.deepEqual(fixed, [], "a long fixed wait is either calm(), or says why it is timed on purpose");
+  assert.match(t, /async function calm\(ms\)/);
+  assert.match(t, /addInitScript\(QUIET\)/);
 });
 
 test("BP-21: a release never publishes a debug Android app unless that is asked for", () => {
