@@ -24,7 +24,12 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
   // doesn't do, like where downloads go, and stops)
   const [dev] = await _android.devices();
   if (!dev) throw new Error("no Android device");
-  const page = async () => { const p = await (await dev.webView({ pkg: APP }, { timeout: 30000 })).page(); p.setDefaultTimeout(15000); return p; };
+  // (what the page says, to read when a check fails)
+  const said = [], heard = new WeakSet();
+  const page = async () => { const p = await (await dev.webView({ pkg: APP }, { timeout: 30000 })).page(); p.setDefaultTimeout(15000);
+    if (!heard.has(p)) { heard.add(p); p.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") said.push(`${m.type()}: ${m.text().slice(0, 300)}`); }); p.on("pageerror", (e) => said.push(`pageerror: ${e.message.slice(0, 300)}`)); }
+    return p; };
+  const screen = (p) => p.evaluate(() => ({ text: (document.querySelector(".n-read, .obk, .bk")?.innerText ?? document.body.innerText).replace(/\s+/g, " ").slice(0, 240), parts: [".obk", ".bk", ".bk-foot", ".bk-cant", ".bk-wait", ".n-read", ".toasts .toast"].filter((q) => document.querySelector(q)) })).catch((e) => String(e));
   let p = await page();
   // the first start: keep the notes on this device
   if (await p.locator(".pick").count()) { await press(p.locator(".pick").nth(1)); await sleep(2500); }
@@ -56,7 +61,7 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
     if (shown) { await press(p.locator(".obk-save")); await sleep(600); await press(p.locator(".ctx button", { hasText: "No folder" }).first()); await sleep(5000); }
     const gone = !(await p.locator(".obk").isVisible().catch(() => false));
     const after = await listed(p); k.after = after;
-    check(`${k.file}: shown at once without being added, and Save to Notes copies it into Notes`, shown && !!title && after === count + 1 && gone, { shown, title, before: count, after, gone });
+    check(`${k.file}: shown at once without being added, and Save to Notes copies it into Notes`, shown && !!title && after === count + 1 && gone, { shown, title, before: count, after, gone, ...(shown ? {} : { screen: await screen(p), said: said.slice(-6) }) });
     count = after;
   }
   // Send (share) to Notes, from another app
@@ -72,7 +77,7 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
     await press(row);
     await p.waitForSelector(".bk-foot, .bk-cant", { timeout: 25000 }).catch(() => {});
     const open = await p.evaluate(() => !!document.querySelector(".bk-foot") && !document.querySelector(".bk-cant"));
-    check("a copied book opens in Notes", open, { open }); }
+    check("a copied book opens in Notes", open, { open, ...(open ? {} : { screen: await screen(p), said: said.slice(-6) }) }); }
   await dev.close().catch(() => {});
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");
   for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);
