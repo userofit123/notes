@@ -22,7 +22,7 @@ import { logError } from "../core/errorLog.js";
 // All notes' settings as this device uses them: its own (core/deviceSets.js) over encryption and the lock, which
 // come with the notes from the server.
 export const accountNow = computed(() => ({ ...ACCOUNT, ...withoutDevice(notebook.settings), ...dev.account }));
-export const notebook = reactive({ loaded: false, firstPull: false, notes: [], folders: [], state: "saved", away: 0, syncError: null, settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
+export const notebook = reactive({ loaded: false, firstPull: false, notes: [], folders: [], state: "saved", away: 0, syncError: null, caps: [], settings: cleanAccount({}), settingsDirty: false, vault: null, prefs: null });
 const UNSENT = "notes:notebook-unsent";
 const FIELDS = ["title", "body", "type", "folder", "pinned", "set", "lock", "link"];
 const plain = (n) => JSON.parse(JSON.stringify(n));
@@ -54,6 +54,15 @@ const keyOf = (n, enc = encOf(n)) => (enc === 2 ? vault.own.get(lockOf(n).owner)
 // with the notes' key, and read in memory only once the password is given (security audit M-5: the device kept every
 // encrypted note readable, whatever that setting said).
 const atRest = (n) => !n.sealed && !n.link && encOf(n) === 1 && !!vault.key && !remembers();
+// A folder whose notes go to the server encrypted (or locked) has its name encrypted there too (security audit M-7:
+// "Divorce lawyer" was readable on the server), when the server can keep it so (caps). Read with the notes' key.
+export const LOCKED_FOLDER = "Encrypted folder"; // its name, on a device that doesn't have the key yet
+const folderSealed = (f) => !!notebook.vault && notebook.caps.includes("folder-names") && !f.link && encOf({ folder: f.id, set: {} }) > 0;
+async function folderName(f) {
+  if (!f.enc) return { name: f.name, sealedName: null };
+  const got = vault.key ? await openWith(vault.key, f.name).catch(() => null) : null;
+  return got !== null ? { name: got, sealedName: null } : { name: LOCKED_FOLDER, sealedName: f.name };
+}
 // Is it shut now (locked with the Notes password and not unlocked, or with its own and not unlocked)?
 export function isShut(n) {
   if (n?.sealed) return true;
@@ -68,6 +77,11 @@ async function unsealed(n) {
 }
 // After the Notes password (or a lock's own) is given: the notes that were waiting for it are read.
 export async function unsealAll() {
+  for (const f of notebook.folders.filter((x) => x.sealedName)) {
+    const got = await folderName({ enc: 1, name: f.sealedName });
+    if (got.sealedName) continue;
+    Object.assign(f, got); keepFolder(f);
+  }
   for (const n of notebook.notes.filter((x) => x.sealed)) {
     if (n.rest) {
       // locked on this device only (atRest): its words, and the server's copy it started from, come back as they were
@@ -97,6 +111,7 @@ function encryptLeftOvers() {
   if (!notebook.vault || !vault.key || noServer()) return;
   let n0 = 0;
   for (const n of notebook.notes) if (!n.gone && !n.sealed && !n.thin && !n.link && n.rev && !n.dirty && !n.enc && encOf(n) === 1) { n.dirty = true; keep(n); n0++; }
+  for (const f of notebook.folders) if (!f.gone && !f.dirty && !f.enc && !f.sealedName && folderSealed(f)) { f.dirty = true; keepFolder(f); n0++; }
   if (n0) { notebook.state = "saving"; later(200); }
 }
 // Locked again: notes with a password of their own are shut (their words leave the page); the rest stay readable.
@@ -106,6 +121,9 @@ addEventListener("notes:relock", () => {
 // A lock or encryption changed (a folder's or a note's): what's in it goes to the server again, locked the new way.
 export function relocked(test) {
   for (const n of notebook.notes) if (!n.gone && !n.sealed && test(n)) { n.dirty = true; n.enc = encOf(n); keep(n); }
+  trashSealed = false;
+  // (and folders whose names are kept the other way now, M-7)
+  for (const f of notebook.folders) if (!f.gone && !f.sealedName && !!f.enc !== folderSealed(f)) { f.dirty = true; keepFolder(f); }
   notebook.state = "saving";
   later(200);
 }
@@ -131,7 +149,7 @@ export function ensureNotebook() {
       else dropLast(last.id);
     }
     const kept = JSON.parse(localStorage.getItem(SETTINGS()) ?? "null");
-    if (kept) Object.assign(notebook, { settings: cleanAccount(kept.settings), settingsDirty: !!kept.dirty, vault: kept.vault ?? null });
+    if (kept) Object.assign(notebook, { settings: cleanAccount(kept.settings), settingsDirty: !!kept.dirty, vault: kept.vault ?? null, caps: Array.isArray(kept.caps) ? kept.caps : [] });
     // the notes' key, if this device keeps it (core/vault.js); Notes starts locked when it's set to
     await loadKey(db.name);
     await checkGen(kept?.vault);
@@ -159,7 +177,7 @@ function mark(key, value) {
   catch (e) { logError("localStorage is full", e); return false; }
 }
 const SETTINGS = () => "notes:notebook-settings:" + db.name;
-const keepSettings = () => mark(SETTINGS(), JSON.stringify({ settings: notebook.settings, dirty: notebook.settingsDirty, vault: notebook.vault }));
+const keepSettings = () => mark(SETTINGS(), JSON.stringify({ settings: notebook.settings, dirty: notebook.settingsDirty, vault: notebook.vault, caps: notebook.caps }));
 const waiting = new Map(); // note id → timer
 let writes = Promise.resolve();
 // a note's own setting on this device (Keep offline): kept here, never sent (core/deviceSets.js)
@@ -445,6 +463,20 @@ export function restoreVersion(n, v) {
 const TRASH_FOLDERS = "notes:trash-folders";
 const localTrash = () => { try { return JSON.parse(localStorage.getItem(TRASH_FOLDERS) ?? "[]").filter((x) => Date.now() - x.deleted <= KEEP_DELETED); } catch { return []; } };
 const startOf = (n) => String(n.body ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+// What a deleted item's encrypted parts say, opened with the keys this device has: its title and first line, and the
+// name of the folder it was in (common-sense audit CS-3: Recently deleted showed "Locked note" on an unlocked device)
+async function openTrashNote(n) {
+  const out = { ...n };
+  if (n.folderNameEnc && n.folderName) out.folderName = (await folderName({ enc: 1, name: n.folderName })).name;
+  if (n.enc) {
+    let cipher = n.cipher;
+    if (cipher == null && keyOf({ ...n, set: n.set ?? {} }, n.enc)) cipher = (await call(`notebook/trash/note?id=${encodeURIComponent(n.id)}`).catch(() => null))?.cipher ?? null;
+    const got = cipher ? await unsealed({ id: n.id, enc: n.enc, cipher, folder: n.folder ?? null, set: n.set ?? {}, lock: n.lock ?? null }) : null;
+    if (got) Object.assign(out, { enc: 0, title: got.title, start: startOf({ body: got.body }), body: got.body });
+  }
+  delete out.cipher; delete out.set; delete out.lock; delete out.folderNameEnc;
+  return out;
+}
 export async function trashList() {
   if (noServer()) {
     const notes = notebook.notes.filter((n) => n.gone).map((n) => ({ id: n.id, title: n.title, type: n.type, enc: 0, folder: n.folder, folderName: notebook.folders.find((f) => f.id === n.folder)?.name ?? null, deleted: n.deleted ?? n.at, start: startOf(n) }));
@@ -452,12 +484,39 @@ export async function trashList() {
   }
   // a note deleted a moment ago may not have reached the server yet: send what's waiting first, so it's in the list
   if (notebook.notes.some((n) => n.gone && n.dirty) || notebook.folders.some((f) => f.gone && f.dirty)) await push().catch(() => {});
-  return call("notebook/trash");
+  const list = await call("notebook/trash");
+  const notes = [];
+  for (const n of list.notes ?? []) notes.push(await openTrashNote(n));
+  const folders = [];
+  for (const f of list.folders ?? []) folders.push(f.enc ? { ...f, ...(await folderName(f)), sealedName: undefined, enc: undefined } : f);
+  return { ...list, notes, folders };
+}
+// (security audit M-7) Notes that were in Recently deleted when encryption was turned on wait there as they were: the
+// device with the key encrypts them where they wait (their pictures too), once a visit, and again after a change of
+// lock or encryption. Their readable versions go with it (server/notebook.js).
+let trashSealed = false;
+async function sealTrash() {
+  if (trashSealed || !notebook.vault || !vault.key || noServer() || !notebook.caps.includes("trash-seal")) return;
+  trashSealed = true;
+  const { notes = [] } = await call("notebook/trash");
+  for (const n of notes) {
+    const folder = notebook.folders.some((f) => f.id === n.folder && !f.gone) ? n.folder : null;
+    if (n.enc || encOf({ id: n.id, folder, set: {} }) !== 1) continue;
+    const { title = "", body = "" } = await call(`notebook/trash/note?id=${encodeURIComponent(n.id)}`);
+    const pics = pictureIds(body);
+    for (const id of pics) {
+      const res = await fetch(api("notebook/picture?id=" + id), { headers: token() ? { authorization: "Bearer " + token() } : {} }).catch(() => null);
+      if (res?.ok && !res.headers.get("content-type")?.startsWith("application/octet-stream")) await call("notebook/picture?id=" + id + "&enc=1", { method: "POST", body: await sealFile(vault.key, await res.blob()) });
+    }
+    const name = n.folderName && !n.folderNameEnc && notebook.caps.includes("folder-names") ? await sealWith(vault.key, n.folderName) : undefined;
+    await call("notebook/trash/seal", { method: "POST", body: { id: n.id, body: await sealWith(vault.key, JSON.stringify({ t: title, b: body })), pictures: pics, ...(name ? { folderName: name } : {}), from: page } });
+  }
 }
 // (R) a deleted note's words (Recently deleted's preview); a folder's: what was in it, by name (they stay where they are)
 export async function trashNote(item) {
   if (noServer()) { const n = notebook.notes.find((x) => x.id === item.id); return { id: item.id, title: n?.title, type: n?.type, enc: 0, body: n?.body ?? "" }; }
-  return call(`notebook/trash/note?id=${encodeURIComponent(item.id)}`);
+  const n = await call(`notebook/trash/note?id=${encodeURIComponent(item.id)}`);
+  return n.enc ? openTrashNote(n) : n;
 }
 export function trashFolderKids(item) {
   const rec = noServer() ? localTrash().find((x) => x.id === item.id) : { folders: item.folderIds, notes: item.noteIds };
@@ -604,6 +663,7 @@ export async function syncNotebook() {
     try {
       await push();
       await pull();
+      await sealTrash().catch((e) => logError("Recently deleted couldn't be encrypted", e));
       wait = 0; notebook.away = 0; notebook.syncError = null;
       if (!notebook.notes.some((n) => n.dirty && !n.stuck) && !notebook.folders.some((f) => f.dirty && !f.stuck) && !notebook.settingsDirty) {
         const stuck = [...notebook.notes, ...notebook.folders].some((x) => x.stuck);
@@ -652,7 +712,11 @@ async function push() {
       notebook.folders = notebook.folders.filter((x) => x.id !== f.id);
       await db.remove("folders", f.id).catch(() => {});
     } else {
-      try { await call("notebook/folder", { method: "PUT", body: { id: f.id, name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, from: page } }); }
+      // (an encrypted name: sent encrypted, so it waits for the key; one this device couldn't read waits too, M-7)
+      const sealName = folderSealed(f);
+      if ((sealName || f.sealedName) && !vault.key) continue;
+      const out = sealName ? await sealWith(vault.key, name) : name;
+      try { await call("notebook/folder", { method: "PUT", body: { id: f.id, name: out, ...(sealName ? { enc: 1 } : {}), parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, from: page } }); f.enc = sealName ? 1 : 0; }
       catch (e) {
         if (e.status !== 409 || e.data?.error !== "too-many") throw e;
         // it stays here and is tried again each round; the notes go out without it
@@ -732,7 +796,8 @@ async function sendNote(n) {
 }
 
 async function pull() {
-  const { folders, notes, settings, vault, prefs } = await call("notebook");
+  const { folders, notes, settings, vault, prefs, caps } = await call("notebook");
+  notebook.caps = Array.isArray(caps) ? caps : [];
   // how Notes looks and is laid out, the same on every device of this account (core/prefs.js); an older server has none
   // (R) every device is its own: the look and the layout are no longer read from the server. The first time, this
   // device keeps the server's nickname and these settings as they were (core/deviceSets.js, core/prefs.js).
@@ -750,8 +815,10 @@ async function pull() {
   let moved = false;
   for (const f of folders) {
     const have = folderAt.has(f.id) ? notebook.folders[folderAt.get(f.id)] : null;
-    const next = { name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null };
-    if (have?.dirty || (have && JSON.stringify([have.name, have.parent ?? null, have.set ?? {}, have.lock ?? null, have.link ?? null, have.order ?? null]) === JSON.stringify(Object.values(next)))) continue;
+    if (have?.dirty) continue;
+    const next = { ...(await folderName(f)), parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, enc: f.enc ? 1 : 0 };
+    const KEYS = ["name", "sealedName", "parent", "set", "lock", "link", "order", "enc"], now = (x) => JSON.stringify(KEYS.map((k) => x[k] ?? (k === "set" ? {} : k === "enc" ? 0 : null)));
+    if (have && now(have) === now(next)) continue;
     moved = true;
     if (have) Object.assign(have, next); else notebook.folders.push({ id: f.id, ...next });
     keepFolder(have ?? notebook.folders.at(-1));

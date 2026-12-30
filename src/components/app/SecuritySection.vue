@@ -34,7 +34,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
         </div>
         <label v-if="!noServer()" class="srow tog"><span class="lbl"><b>Encrypt notes by default</b><small class="wrap">Every folder is encrypted unless it turns it off in its settings. This goes with your notes, so it's the same on all your devices.</small></span>
           <input type="checkbox" :checked="notebook.settings.encrypt" @change="setEncrypt($event.target.checked)" /></label>
-        <label class="srow tog"><span class="lbl"><b>Remember on this device</b><small class="wrap">The key stays here, so your password is asked once. Off: it's asked each time Notes starts.</small></span>
+        <label class="srow tog"><span class="lbl"><b>Remember on this device</b><small class="wrap">The key stays here, so your password is asked once. Off: it's asked each time Notes starts, and your encrypted notes stay locked on this device until then.</small></span>
           <input type="checkbox" :checked="remember" @change="toggleRemember($event.target.checked)" /></label>
         <div class="srow sec-btns">
           <button class="btn tonal sm" @click="changePassword">Change password</button>
@@ -48,7 +48,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
   <section class="grp">
     <h3>Locks</h3>
     <div class="sbox">
-      <label class="srow tog"><span class="lbl"><b>Lock Notes</b><small class="wrap">Notes asks for your Notes password{{ vault.bio.can ? " or fingerprint" : "" }} when it opens, and after it's been away.</small></span>
+      <label class="srow tog"><span class="lbl"><b>Lock Notes</b><small class="wrap">Notes asks for your Notes password{{ vault.bio.can ? " or fingerprint" : "" }} when it opens, and after it's been away. It covers the screen; encryption is what keeps your notes unreadable anywhere else.</small></span>
         <input type="checkbox" :checked="notebook.settings.lock === 'app'" @change="setAppLock($event.target.checked)" /></label>
       <div class="srow">
         <span class="lbl"><b>Lock again after</b><small class="wrap">How long Notes, and the folders and notes you've unlocked, stay open once you leave. Just on this device.</small></span>
@@ -59,7 +59,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
       <label v-if="vault.bio.can && has" class="srow tog"><span class="lbl"><b>Unlock with fingerprint</b><small class="wrap">On this phone, instead of typing your Notes password.</small></span>
         <input type="checkbox" :checked="vault.bio.on" @change="$event.target.checked ? turnOnFingerprint() : bioForget()" /></label>
       <div class="srow col">
-        <span class="lbl"><small class="wrap">A folder or a note can be locked too: from its menu, or in a folder's settings. With your Notes password, or with a password of its own. Locks go with your notes, so they're the same on all your devices.</small></span>
+        <span class="lbl"><small class="wrap">A folder or a note can be locked too: from its menu, or in a folder's settings. With your Notes password, its words are encrypted before they reach the server; with a password of its own, they're encrypted everywhere, this device included. Locks go with your notes, so they're the same on all your devices.</small></span>
         <button v-if="has" class="btn tonal sm sec-go" @click="lockNow(notebook.settings.lock === 'app')"><Icon name="lock" :size="16" />Lock now</button>
       </div>
     </div>
