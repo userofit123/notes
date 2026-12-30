@@ -77,7 +77,9 @@ jobs:
           for r in old new old2; do
             adb uninstall app.notes.android > /dev/null 2>&1 || true
             adb install -r -g ../${r%2}.apk
-            node e2e/android-compare.cjs look ../out/$r || echo "(the $r run's own checks failed: in the comparison)"
+            for sz in "1080x2400 420" "720x1600 320"; do
+              node e2e/android-compare.cjs look ../out/$r $sz || echo "(the $r run's own checks failed at $sz: in the comparison)"
+            done
           done
           python3 e2e/android-compare.py ../out/old ../out/new ../out/old2
       - name: The new app installed over the old, with notes on it
@@ -86,6 +88,7 @@ jobs:
           cd new
           adb uninstall app.notes.android > /dev/null 2>&1 || true
           adb install -r -g ../old.apk
+          adb shell wm size reset; adb shell wm density reset
           node e2e/android-compare.cjs make ../out/upgrade
           adb install -r -g ../new.apk
           node e2e/android-compare.cjs kept ../out/upgrade

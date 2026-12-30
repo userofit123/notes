@@ -2,7 +2,8 @@
 // (an emulator: .github/workflows/android-compare.yml). Nothing the person sees may change, so the same steps run on
 // both builds and every picture of the screen (status and navigation bars included) and every frame of every
 // animation is compared after (e2e/android-compare.py). Steps:
-//   node e2e/android-compare.cjs look <out folder>     the screens: two phone sizes, light and dark, the keyboard, a
+//   node e2e/android-compare.cjs look <out folder> <W>x<H> <density>
+//                                                      the screens at one phone size, light and dark, the keyboard, a
 //                                                      sheet, the sidebar, Settings, a book in the reader; each
 //                                                      animation's frames at 0, 25, 50, 75 and 100% (paused there,
 //                                                      so they don't depend on timing), at 1x and 4x CPU, and none
@@ -14,7 +15,7 @@
 const { execFileSync } = require("child_process");
 const fs = require("fs"), path = require("path");
 const { _android } = require("playwright-core");
-const [mode, out] = process.argv.slice(2);
+const [mode, out, SIZE, DENS] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const APP = "app.notes.android", ACT = `${APP}/.MainActivity`;
@@ -22,6 +23,7 @@ const adb = (...a) => execFileSync("adb", a, { encoding: "utf8", maxBuffer: 64 <
 const sh = (cmd) => adb("shell", cmd);
 const PW = "a good password 1";
 const report = { mode, checks: [], animations: {} };
+const REPORT = `report-${mode}${SIZE ? "-" + SIZE : ""}.json`;
 const check = (name, ok, more) => { report.checks.push({ name, ok: !!ok, more }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : " " + JSON.stringify(more ?? null).slice(0, 400)}`); };
 const press = (loc) => loc.first().evaluate((e) => e.click());
 let n = 0;
@@ -76,8 +78,7 @@ async function newNote(p, title, body) {
 const pdfUri = () => { const o = sh(`content query --uri content://media/external/file --projection _id --where "_display_name='The Sample Document.pdf'"`); const id = /_id=(\d+)/.exec(o)?.[1]; return id ? `content://media/external/file/${id}` : null; };
 
 async function look() {
-  for (const [size, dens] of [["1080x2400", 420], ["720x1600", 320]]) {
-    sh(`wm size ${size}`); sh(`wm density ${dens}`); await sleep(2500); demo();
+  { const size = SIZE, dens = DENS;
     for (const mode of ["light", "dark"]) {
       const tag = `${size}-${mode}`;
       sh(`pm clear ${APP}`); sh(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`); // (a fresh start each time)
@@ -115,13 +116,14 @@ async function look() {
       // Animations off: nothing moves
       await setLook(p, mode, "off"); await p.reload(); await sleep(3000); p = await page();
       const offA = await frames(p, `${tag}-motion-off-sidebar`, () => press(p.locator(".nb-side-btn")));
-      check(`${tag}: Animations off, the sidebar opens with nothing moving`, offA.every((a) => !a.duration), offA.map((a) => a.target));
+      // (a quick fade in place of the slide, on purpose: NotesApp.vue)
+      const moves = offA.filter((a) => a.keyframes.some((f) => ["transform", "translate", "left", "top", "width", "height", "scale"].some((k) => k in f)));
+      check(`${tag}: Animations off, the sidebar opens with nothing moving (a quick fade only)`, !moves.length && offA.every((a) => !a.duration || a.duration <= 150), offA.map((a) => [a.target, a.duration]));
       await p.keyboard.press("Escape"); await sleep(800);
       await frames(p, `${tag}-motion-off-note`, () => press(p.locator(".n-list .n-item, .n-list .nb-tile").first()));
       snap(`${tag}-motion-off-note`);
     }
   }
-  sh("wm size reset"); sh("wm density reset");
 }
 
 async function make() {
@@ -196,11 +198,16 @@ async function kept() {
 }
 
 (async () => {
+  // (a screen size is set before Playwright links to the phone: changing it breaks that link)
+  if (mode === "look") { sh(`wm size ${SIZE}`); sh(`wm density ${DENS}`); await sleep(4000); }
   [dev] = await _android.devices();
   if (!dev) throw new Error("no Android device");
   demo();
   if (mode === "look") await look(); else if (mode === "make") await make(); else if (mode === "kept") await kept(); else throw new Error("no mode " + mode);
-  fs.writeFileSync(path.join(out, "report.json"), JSON.stringify(report, null, 1));
+  fs.writeFileSync(path.join(out, REPORT), JSON.stringify(report, null, 1));
   await dev.close().catch(() => {});
   process.exit(report.checks.every((c) => c.ok) ? 0 : 1);
-})().catch((e) => { console.error(e); fs.writeFileSync(path.join(out, "report.json"), JSON.stringify({ ...report, error: String(e?.stack ?? e) }, null, 1)); process.exit(1); });
+})().catch(stopped);
+// (one report for each run: a phone size, or the upgrade's steps)
+function stopped(e) { console.error(e); fs.writeFileSync(path.join(out, REPORT), JSON.stringify({ ...report, error: String(e?.stack ?? e) }, null, 1)); process.exit(1); }
+process.on("uncaughtException", stopped);
