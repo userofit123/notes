@@ -10,10 +10,13 @@ const APP = "app.notes.android", ACT = `${APP}/.MainActivity`;
 const adb = (...a) => execFileSync("adb", a, { encoding: "utf8" }).trim();
 const sh = (cmd) => adb("shell", cmd);
 const results = {};
+// (a press done in the page itself: the web view reports its own size to Playwright differently from what it draws, so
+// a pointer press can land "outside the screen")
+const press = (loc) => loc.evaluate((e) => e.click());
 const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.stringify(got ?? null); };
 const BOOKS = ".n-list :is(.n-item, .nb-tile).n-book, .n-list .nb-tile:has(.bkc-tile)";
 // back to the list (a phone shows one page at a time), and how many books it lists
-const listed = async (p) => { for (let i = 0; i < 3 && (await p.locator(".n-rbar .nb-backonly").isVisible().catch(() => false)); i++) { await p.locator(".n-rbar .nb-backonly").click(); await sleep(1200); } return p.locator(BOOKS).count(); };
+const listed = async (p) => { for (let i = 0; i < 3 && (await p.locator(".n-rbar .nb-backonly").isVisible().catch(() => false)); i++) { await press(p.locator(".n-rbar .nb-backonly")); await sleep(1200); } return p.locator(BOOKS).count(); };
 const uriOf = (name) => { const out = sh(`content query --uri content://media/external/file --projection _id --where "_display_name='${name}'"`); const id = /_id=(\d+)/.exec(out)?.[1]; return id ? `content://media/external/file/${id}` : null; };
 (async () => {
   sh(`am start -W -n ${ACT}`); await sleep(6000);
@@ -24,7 +27,7 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
   const page = async () => { const p = await (await dev.webView({ pkg: APP }, { timeout: 30000 })).page(); p.setDefaultTimeout(15000); return p; };
   let p = await page();
   // the first start: keep the notes on this device
-  if (await p.locator(".pick").count()) { await p.locator(".pick").nth(1).click(); await sleep(2500); }
+  if (await p.locator(".pick").count()) { await press(p.locator(".pick").nth(1)); await sleep(2500); }
   await p.waitForSelector(".nb");
   const cases = [
     { file: "The Mill on the River.epub", type: "application/epub+zip", book: true },
@@ -50,7 +53,7 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
     }
     const shown = await p.locator(".obk").isVisible().catch(() => false);
     const title = shown ? (await p.locator("#obk-t").textContent()).trim() : null;
-    if (shown) { await p.locator(".obk-save").click(); await sleep(600); await p.locator(".ctx button", { hasText: "No folder" }).first().click(); await sleep(5000); }
+    if (shown) { await press(p.locator(".obk-save")); await sleep(600); await press(p.locator(".ctx button", { hasText: "No folder" }).first()); await sleep(5000); }
     const gone = !(await p.locator(".obk").isVisible().catch(() => false));
     const after = await listed(p); k.after = after;
     check(`${k.file}: shown at once without being added, and Save to Notes copies it into Notes`, shown && !!title && after === count + 1 && gone, { shown, title, before: count, after, gone });
@@ -61,12 +64,12 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
     const before = await listed(await page());
     sh(`am start -W -a android.intent.action.SEND -t '${k.type}' --eu android.intent.extra.STREAM '${uri}' --grant-read-uri-permission -n ${ACT}`); await sleep(5000);
     p = await page(); const shown = await p.locator(".obk").isVisible().catch(() => false);
-    if (shown) { await p.locator(".obk-save").click(); await sleep(600); await p.locator(".ctx button", { hasText: "No folder" }).first().click(); await sleep(5000); }
+    if (shown) { await press(p.locator(".obk-save")); await sleep(600); await press(p.locator(".ctx button", { hasText: "No folder" }).first()); await sleep(5000); }
     const after = await listed(p);
     check(`Send an EPUB to Notes: shown, and Save to Notes copies it in`, shown && after === before + 1, { shown, before, after }); }
   // the copied books open in Notes, with their own copy (not the file they came from)
   { p = await page(); await listed(p); const row = p.locator(BOOKS).filter({ hasText: /EPUB/ }).first();
-    await row.click(); await sleep(5000);
+    await press(row); await sleep(5000);
     const open = await p.evaluate(() => !!document.querySelector(".bk-foot") && !document.querySelector(".bk-cant"));
     check("a copied book opens in Notes", open, { open }); }
   await dev.close().catch(() => {});
