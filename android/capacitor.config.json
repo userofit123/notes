@@ -2,6 +2,16 @@
   "appId": "app.notes.android",
   "appName": "Notes",
   "webDir": "www",
-  "android": { "backgroundColor": "#111218", "allowMixedContent": true },
-  "server": { "androidScheme": "https" }
+  "android": {
+    "backgroundColor": "#111218",
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "SystemBars": {
+      "disabled": true
+    }
+  }
 }

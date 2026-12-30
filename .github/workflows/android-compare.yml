@@ -1,0 +1,98 @@
+name: Android compare
+# The Android app before and after a change to its native side (like a Capacitor update), on an Android emulator:
+# every screen and animation frame of this build against the one named (e2e/android-compare.cjs and .py), and this
+# build installed over that one with notes on it, which must all still be there. Run it from Actions › Android
+# compare › Run workflow, on the branch with the change. About an hour of Linux runner time for each Android version.
+on:
+  push:
+    branches: [cap9] # (for testing this branch; taken out before it's merged)
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "The build to compare with (a branch, tag or commit)"
+        default: main
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: new }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: old, ref: "${{ inputs.base || 'main' }}" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Both debug apps (the same debug key, so one installs over the other)
+        run: |
+          for d in old new; do
+            # (each with the Java its Android project asks for)
+            J=$(grep -o 'VERSION_[0-9]*' "$d/android/android/app/capacitor.build.gradle" | head -1 | cut -d_ -f2)
+            JH=$(eval echo "\$JAVA_HOME_${J}_X64")
+            (cd $d && npm ci && npm run build:android && cd android && npm ci && npm run sync && cd android && chmod +x gradlew && JAVA_HOME="$JH" ./gradlew assembleDebug)
+            cp $d/android/android/app/build/outputs/apk/debug/app-debug.apk $d.apk
+          done
+          ls -l *.apk
+      - name: An Android emulator (API ${{ matrix.api }})
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          IMG="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          (yes || true) | "$SDK/sdkmanager" --licenses > /dev/null 2>&1 || true
+          for t in 1 2 3; do "$SDK/sdkmanager" "emulator" "platform-tools" "$IMG" > sdk.log 2>&1 && [ -x "$ANDROID_HOME/emulator/emulator" ] && break; tail -3 sdk.log; sleep 10; done
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$SDK/avdmanager" create avd --force -n t -k "$IMG" -d pixel_6 2>&1 | tail -3
+          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -accel on -gpu swiftshader_indirect > emulator.log 2>&1 &
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 360 adb wait-for-device || { tail -60 emulator.log; exit 1; }
+          for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 3; done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] || { tail -60 emulator.log; exit 1; }
+          adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
+          # (the on-screen keyboard shows, as on a phone)
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: The sample book on the phone
+        run: |
+          mkdir samples && node new/e2e/book-samples.cjs samples
+          adb shell 'for i in $(seq 90); do [ -d /sdcard/Android ] && touch /sdcard/Download/.t 2>/dev/null && break; sleep 2; done; mkdir -p /sdcard/Download'
+          for t in 1 2 3 4 5; do adb push "samples/The Sample Document.pdf" "/sdcard/Download/The Sample Document.pdf" && break; sleep 10; done
+          adb shell content call --uri content://media --method scan_volume --arg external_primary || true
+          sleep 5
+          cd new && npm i --no-save playwright-core@1 && python3 -m pip install --quiet pillow
+      - name: Every screen and animation, the old app, the new one, the old one again
+        run: |
+          cd new
+          for r in old new old2; do
+            adb uninstall app.notes.android > /dev/null 2>&1 || true
+            adb install -r -g ../${r%2}.apk
+            node e2e/android-compare.cjs look ../out/$r || echo "(the $r run's own checks failed: in the comparison)"
+          done
+          python3 e2e/android-compare.py ../out/old ../out/new ../out/old2
+      - name: The new app installed over the old, with notes on it
+        if: always()
+        run: |
+          cd new
+          adb uninstall app.notes.android > /dev/null 2>&1 || true
+          adb install -r -g ../old.apk
+          node e2e/android-compare.cjs make ../out/upgrade
+          adb install -r -g ../new.apk
+          node e2e/android-compare.cjs kept ../out/upgrade
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "android-compare-${{ matrix.api }}", path: out, retention-days: 7 }
+      - if: failure()
+        run: |
+          adb logcat -d | grep -iE "notes|chromium|AndroidRuntime|capacitor" | tail -200 || true
+          tail -40 emulator.log || true

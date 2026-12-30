@@ -114,7 +114,7 @@ shown.
 
 - **Any browser (PWA):** open the server's address and choose *Install* (Chrome, Edge) or *Add to Home Screen* (Safari).
 - **Desktop (Linux, Windows, macOS):** download the installer from the repository's Releases, or build it (below).
-- **Android:** install the APK from Releases, or build it (below).
+- **Android:** install the APK from Releases, or build it (below). It needs Android 8.0 or newer.
 
 On the first start, the desktop and Android apps ask where your notes are kept:
 
@@ -165,7 +165,7 @@ Installers are written to `desktop/dist/`.
 
 ### Android app
 
-Needs the Android SDK and Java 17.
+Needs the Android SDK, Java 21 and Node 24.
 
 ```sh
 npm run build:android    # the app into dist-android/
