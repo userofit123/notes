@@ -117,8 +117,8 @@ async function openPdf(file) {
   const { pdfDocument, pdfLib } = await import("../../lib/bookOpen.js");
   const lib = await pdfLib();
   globalThis.pdfjsLib = lib;
-  const ui = await import("pdfjs-dist/web/pdf_viewer.mjs");
-  await import("pdfjs-dist/web/pdf_viewer.css");
+  const ui = await import("pdfjs-dist/legacy/web/pdf_viewer.mjs");
+  await import("pdfjs-dist/legacy/web/pdf_viewer.css");
   let doc = null, password = null;
   for (let tries = 0; !doc; tries++) {
     try { doc = await pdfDocument(file, { password }); }
