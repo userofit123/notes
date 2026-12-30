@@ -9,16 +9,19 @@ on:
       base:
         description: "The build to compare with (a branch, tag or commit)"
         default: main
+      apis:
+        description: "Android versions (API levels) to run on"
+        default: "[34, 36]"
 permissions:
   contents: read
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 36]
+        api: ${{ fromJSON(inputs.apis || '[34, 36]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, path: new }
@@ -76,7 +79,8 @@ jobs:
             adb uninstall app.notes.android > /dev/null 2>&1 || true
             adb install -r -g ../${r%2}.apk
             for sz in "1080x2400 420" "720x1600 320"; do
-              node e2e/android-compare.cjs look ../out/$r $sz || echo "(the $r run's own checks failed at $sz: in the comparison)"
+              # (a slow emulator sometimes never lets Playwright reach the app: that size is tried once more)
+              timeout 1500 node e2e/android-compare.cjs look ../out/$r $sz || { [ $? = 124 ] && timeout 1500 node e2e/android-compare.cjs look ../out/$r $sz; } || echo "(the $r run's own checks failed at $sz: in the comparison)"
             done
           done
           python3 e2e/android-compare.py ../out/old ../out/new ../out/old2 ../out/new2

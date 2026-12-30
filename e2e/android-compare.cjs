@@ -179,7 +179,9 @@ async function kept() {
   check("kept: every note and the book are in the list", made.titles.every((t) => titles.includes(t)), { made: made.titles, now: titles });
   snap("kept-list");
   // the picture
-  await press(p.locator(".n-list .n-item, .n-list .nb-tile").filter({ hasText: "With a picture" })); await sleep(2500);
+  const withPic = p.locator(".n-list .n-item, .n-list .nb-tile").filter({ hasText: "With a picture" });
+  await withPic.first().waitFor({ timeout: 60000 }); // (a slow emulator can still be redrawing the list)
+  await press(withPic); await sleep(2500);
   const pic = await p.locator(".ProseMirror .nb-pic img").evaluate((i) => i.complete && i.naturalWidth > 0).catch(() => false);
   check("kept: the picture shows", pic); snap("kept-picture");
   await backToList(p);
