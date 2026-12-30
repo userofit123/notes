@@ -13,7 +13,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   const vite = await createServer({ root: ROOT, configFile: path.join(ROOT, "vite.config.js"), logLevel: "error", server: { port: 5199, strictPort: false } });
   await vite.listen();
   const base = `http://localhost:${vite.config.server.port}`;
-  const b = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const b = await chromium.launch();
   const p = await (await b.newContext()).newPage();
   const errs = [], blocked = [];
   p.on("pageerror", (e) => errs.push(e.message));
