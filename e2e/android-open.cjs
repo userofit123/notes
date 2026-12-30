@@ -4,7 +4,7 @@
 // plain file, a zipped FB2 as a zip) is read by its first bytes; one that isn't a book is named as such, not added.
 // Needs: adb with the emulator up, the debug app installed, the samples in /sdcard/Download (Checks, the android-open job).
 const { execFileSync } = require("child_process");
-const { chromium } = require("playwright-core");
+const { _android } = require("playwright-core");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const APP = "app.notes.android", ACT = `${APP}/.MainActivity`;
 const adb = (...a) => execFileSync("adb", a, { encoding: "utf8" }).trim();
@@ -17,11 +17,12 @@ const listed = async (p) => { for (let i = 0; i < 3 && (await p.locator(".n-rbar
 const uriOf = (name) => { const out = sh(`content query --uri content://media/external/file --projection _id --where "_display_name='${name}'"`); const id = /_id=(\d+)/.exec(out)?.[1]; return id ? `content://media/external/file/${id}` : null; };
 (async () => {
   sh(`am start -W -n ${ACT}`); await sleep(6000);
-  const pid = sh(`pidof ${APP}`);
-  adb("forward", "tcp:9333", `localabstract:webview_devtools_remote_${pid}`);
-  const b = await chromium.connectOverCDP("http://localhost:9333");
-  const page = () => b.contexts()[0].pages()[0];
-  let p = page(); p.setDefaultTimeout(15000);
+  // (Playwright's own Android link to the app's web view: the general browser link asks the web view for things it
+  // doesn't do, like where downloads go, and stops)
+  const [dev] = await _android.devices();
+  if (!dev) throw new Error("no Android device");
+  const page = async () => { const p = await (await dev.webView({ pkg: APP }, { timeout: 30000 })).page(); p.setDefaultTimeout(15000); return p; };
+  let p = await page();
   // the first start: keep the notes on this device
   if (await p.locator(".pick").count()) { await p.locator(".pick").nth(1).click(); await sleep(2500); }
   await p.waitForSelector(".nb");
@@ -40,7 +41,7 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
     const offers = sh(`pm query-activities --brief -a android.intent.action.VIEW -d '${uri}' -t '${k.type}'`);
     check(`${k.file} (${k.type}): Android offers Notes to open it`, offers.includes(APP), offers.slice(0, 300));
     sh(`am start -W -a android.intent.action.VIEW -d '${uri}' -t '${k.type}' --grant-read-uri-permission -n ${ACT}`); await sleep(5000);
-    p = page();
+    p = await page();
     if (!k.book) {
       const toast = await p.evaluate(() => document.querySelector(".toasts")?.textContent ?? "");
       const shown = await p.locator(".obk").count();
@@ -57,18 +58,18 @@ const uriOf = (name) => { const out = sh(`content query --uri content://media/ex
   }
   // Send (share) to Notes, from another app
   { const k = cases[0], uri = uriOf(k.file);
-    const before = await listed(page());
+    const before = await listed(await page());
     sh(`am start -W -a android.intent.action.SEND -t '${k.type}' --eu android.intent.extra.STREAM '${uri}' --grant-read-uri-permission -n ${ACT}`); await sleep(5000);
-    p = page(); const shown = await p.locator(".obk").isVisible().catch(() => false);
+    p = await page(); const shown = await p.locator(".obk").isVisible().catch(() => false);
     if (shown) { await p.locator(".obk-save").click(); await sleep(600); await p.locator(".ctx button", { hasText: "No folder" }).first().click(); await sleep(5000); }
     const after = await listed(p);
     check(`Send an EPUB to Notes: shown, and Save to Notes copies it in`, shown && after === before + 1, { shown, before, after }); }
   // the copied books open in Notes, with their own copy (not the file they came from)
-  { p = page(); await listed(p); const row = p.locator(BOOKS).filter({ hasText: /EPUB/ }).first();
+  { p = await page(); await listed(p); const row = p.locator(BOOKS).filter({ hasText: /EPUB/ }).first();
     await row.click(); await sleep(5000);
     const open = await p.evaluate(() => !!document.querySelector(".bk-foot") && !document.querySelector(".bk-cant"));
     check("a copied book opens in Notes", open, { open }); }
-  await b.close().catch(() => {});
+  await dev.close().catch(() => {});
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");
   for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);
   process.exit(failed.length ? 1 : 0);
