@@ -68,7 +68,7 @@ test("M-7: a folder deleted while encrypted keeps its name encrypted in Recently
   assert.equal((await S.trashList()).folders.find((x) => x.id === f)?.name, "Medical");
 });
 
-test("M-7: a device from before 0.1.23 that sends an encrypted name back as it got it doesn't spoil it", async () => {
+test("M-7: a device from before 0.1.25 that sends an encrypted name back as it got it doesn't spoil it", async () => {
   const f = (await onServer()).folders.find((x) => x.id === lawyer);
   // what 0.1.22 sends when it moves the folder: the name as it read it, nothing about encryption
   await fetch("api/notebook/folder", { method: "PUT", body: JSON.stringify({ id: lawyer, name: f.name, parent: null, set: f.set }) });

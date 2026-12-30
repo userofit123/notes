@@ -21,7 +21,7 @@ a web app you can install from the browser, desktop apps for Linux, Windows and 
 - **Encryption:** with a Notes password, notes are encrypted on the device before they reach the server, which only keeps
   scrambled copies. On by default once the password is made; a folder can turn it off. A recovery code is shown once.
   Changing the password (or using the recovery code) gives the notes a new key, and every device asks for the new
-  password. Update Notes on every device first: a device on 0.1.23 or older can't take the new key, and keeps what was
+  password. Update Notes on every device first: a device on 0.1.24 or older can't take the new key, and keeps what was
   written on it until it is updated.
 - **Locks:** lock Notes itself, or any folder or note, with the Notes password, a password of its own, or a fingerprint
   on Android. Locked again when Notes has been away a while.

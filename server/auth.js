@@ -132,7 +132,7 @@ export function createAuth(dir, {
   // The token goes in the Authorization header. Only the live connection and wallpaper pictures can't send
   // headers (EventSource, <img>), so only they may carry it in the address, where it can end up in logs.
   const IN_ADDRESS = ["/api/events", "/api/wallpaper"];
-  // (Apps from before 0.1.23 still send it there; this version's own page sends neither: it opens the live connection
+  // (Apps from before 0.1.25 still send it there; this version's own page sends neither: it opens the live connection
   // with a ticket (below) and fetches wallpapers with the header.)
   const tokenOf = (req, url) => req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
     ?? ((req.method ?? "GET") === "GET" && IN_ADDRESS.includes(url.pathname) ? url.searchParams.get("token") : null);

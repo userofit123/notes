@@ -37,7 +37,7 @@ test("M-4: a folder locked with the Notes password goes to the server encrypted,
   assert.equal((await serverNote(open)).body, "milk");
 });
 
-test("M-4: a folder locked before 0.1.23 (its notes on the server as they were) is encrypted there once the key is here", async () => {
+test("M-4: a folder locked before 0.1.25 (its notes on the server as they were) is encrypted there once the key is here", async () => {
   const f = S.saveFolder("Old lock", undefined, { set: { encrypt: false } });
   const id = S.newNote({ folder: f });
   S.editNote(id, { title: "Diary", body: "kept plain by 0.1.22" });

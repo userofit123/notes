@@ -144,7 +144,7 @@ export async function unsealAll() {
   if (notebook.loaded) sendWaitingBooks();
 }
 // A note that should go to the server encrypted but is there as it was (a folder locked with the Notes password before
-// 0.1.23 was only hidden, M-4): sent again, encrypted, once its key is here. Only ever towards encryption, never back.
+// 0.1.25 was only hidden, M-4): sent again, encrypted, once its key is here. Only ever towards encryption, never back.
 function encryptLeftOvers() {
   if (!notebook.vault || !vault.key || noServer()) return;
   let n0 = 0;

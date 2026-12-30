@@ -42,7 +42,7 @@ export async function needKey(why = "Your notes are encrypted. Unlock them with 
   return true;
 }
 // A new password (security audit M-6): the notes get a new key with it, and a new recovery code (the old code opened the
-// old key). Shown first, kept only after Done (CS-1). A server from before 0.1.23 can't keep the earlier keys: there
+// old key). Shown first, kept only after Done (CS-1). A server from before 0.1.25 can't keep the earlier keys: there
 // the key stays, under the new password, as before.
 async function newPassword(pw) {
   if (!noServer() && !notebook.caps.includes("key-chain")) {

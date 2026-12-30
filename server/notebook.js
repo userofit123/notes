@@ -349,7 +349,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     "PUT /api/notebook/folder": change((b, { id, name, enc, parent, set, lock, link, order, from }, reply, user) => {
       const old = Object.hasOwn(b.db.folders, id) ? b.db.folders[id] : null;
       // enc: the name is encrypted on the device (an encrypted or locked folder, security audit M-7): kept as given.
-      // A device from before 0.1.23 sends an encrypted name back as it got it, without saying so: it stays encrypted.
+      // A device from before 0.1.25 sends an encrypted name back as it got it, without saying so: it stays encrypted.
       if (!enc && old?.enc && typeof name === "string" && name.slice(0, 80) === old.name.slice(0, 80)) { name = old.name; enc = 1; }
       name = enc === 1 ? (b64(name, 1000) && name ? name : "") : String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!ID.test(id) || !name) return reply(400, { error: "bad-request" });

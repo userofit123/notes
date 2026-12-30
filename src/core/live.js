@@ -6,7 +6,7 @@ import { api, apiWithKey, call, noServer, token } from "./server.js";
 export const live = reactive({ on: false });
 let source = null, retry = 0, wanted = false;
 // The connection is opened with a one-minute ticket, asked for with the sign-in key in a header, so the key itself
-// never goes in an address (a proxy's logs keep addresses: security audit L-2). A server older than 0.1.23 has no
+// never goes in an address (a proxy's logs keep addresses: security audit L-2). A server older than 0.1.25 has no
 // tickets: the key goes in the address then, as before.
 let opening = false;
 async function addressNow() {

@@ -17,7 +17,7 @@ export default [
     },
   },
   { files: ["**/*.cjs"], languageOptions: { sourceType: "commonjs" } },
-  // (the screens: what's flagged there (unused code, two names alike) is tidied with the screen work after 0.1.23, so
+  // (the screens: what's flagged there (unused code, two names alike) is tidied with the screen work after 0.1.25, so
   // the two branches don't change the same lines; shown as warnings until then)
   { files: ["src/components/**/*.vue"], rules: { "no-unused-vars": "warn", "no-dupe-keys": "warn", "vue/no-dupe-keys": "warn", "vue/no-ref-as-operand": "warn", "vue/no-side-effects-in-computed-properties": "warn" } },
 ];

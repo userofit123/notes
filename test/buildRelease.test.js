@@ -64,7 +64,7 @@ test("BP-22: Android version codes keep growing past patch 99, and stay above th
   const code = (v) => { const parts = v.split(".").map(Number); return Function("parts", `return ${f}`)(parts); };
   assert.ok(code("0.1.100") < code("0.2.0"), "0.1.100 comes before 0.2.0");
   assert.ok(code("0.9.999") < code("1.0.0"));
-  assert.ok(code("0.1.23") > 122, "above 0.1.22's code (122 with the old formula), so it installs over it");
+  assert.ok(code("0.1.25") > 124, "above 0.1.24's code (124 with the old formula), so it installs over it");
 });
 
 test("BP-15: libraries the app imports are declared, and dead files are gone", () => {

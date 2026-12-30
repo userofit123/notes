@@ -71,7 +71,7 @@ S.deleteNote(ids.oldBill); await sync();
 S.deleteNote(ids.gone); await sync();
 for (const n of S.liveNotes().filter((x) => x.folder === archive)) S.deleteNote(n.id);
 S.deleteFolder(archive); await sync();
-// Claude access, on (removed in 0.1.23)
+// Claude access, on (removed in 0.1.25)
 const claude = createClaude(data, { readBook: server.readBook ?? (() => ({ db: { folders: {} } })), version: "0.1.22", ownPage: () => true });
 await new Promise((ok) => claude["POST /api/claude/key"](Object.assign(Readable.from([JSON.stringify({ folders: [] })]), { user: { id: "me" }, headers: { "content-type": "application/json" } }), {}, new URL("http://x/api/claude/key"), () => ok()));
 // the moment of the upgrade: offline, a note being typed in, and the app closed
