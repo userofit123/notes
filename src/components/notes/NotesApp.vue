@@ -48,7 +48,7 @@ import { bookFile, addBook, bookHere, bookState, bookKind } from "../../stores/n
 // (R) the reader loads only when a book is opened (foliate-js, PDF.js)
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
-import { isShut, lockOf, trashList } from "../../stores/notebook.js";
+import { isShut, lockOf } from "../../stores/notebook.js";
 import { theme } from "../../core/theme.js";
 import { vault } from "../../core/vault.js";
 import { openLock, setLock, needKey } from "../../core/locks.js";
@@ -231,7 +231,8 @@ function settleSizes() {
   const rw = box(readEl.value); if (rw != null) readW.value = rw;
   const he = hereEl.value && (desk.value && hereEl.value.parentElement ? hereEl.value.parentElement : hereEl.value); const hw = box(he); if (hw != null) hereW.value = Math.round(hw);
   const lw = box(lheadEl.value); if (lw != null) lheadW.value = Math.round(lw);
-  tabsFit();
+  // (R) the tabs follow the room they have on every frame of the slide, so they're read as it goes, not ahead of it
+  if (!sideSliding) tabsFit();
 }
 function toggleSide(e) {
   if (overlay.value) { drawer.value = !drawer.value; return; }
@@ -255,27 +256,22 @@ function moveEdge(pane, dx, closing) {
 }
 async function switchDesk(v) {
   if (sideHidden.value) { setView(v); slideSide(); return; }
-  // (R) A view switch changes the sidebar in place. Its left edge never moves, and the view switch over it stays as it
-  // is (its highlight already gliding). Only the sidebar's right edge moves when the width changes: Tree is the
-  // leftmost column alone; Panels is it plus the notes' column; Explorer is one pane as wide as those two. So Panels and
-  // Explorer swap what's inside with no move at all; to Tree, the right part folds shut first; from Tree, it opens out
-  // to the right. What's new inside a pane fades in; the leftmost column, when it stays, doesn't change at all.
-  const kind = (el) => (el.classList.contains("n-nav") ? "nav" : "list");
+  // (R "just do it like when i go from tab 2 to tab 1, the sidebar adjusts but shows") every switch is the one from
+  // Panels to Tree: the sidebar stays in view the whole time, its left edge and the view switch over it never move, and
+  // only its right edge moves when the width changes (Tree is the leftmost column alone; Panels is it plus the notes'
+  // column; Explorer is one pane as wide as those two). What's inside changes in place, with no fade: nothing in the
+  // sidebar goes blank or comes back. Narrower: the edge folds in first, then the new view is there; wider: the new view
+  // is there at once and the edge opens out to the right
   const total = (els) => els.reduce((t, el) => t + el.getBoundingClientRect().width, 0);
-  const fadeIn = (el) => { for (const c of el.querySelectorAll(":scope > :not(.nb-navtop, .nb-navend, .nb-navsize, .nb-xend, .nb-pullbody), :scope > .nb-pullbody > :not(.nb-xtop, .nb-xend)")) c.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(160), easing: EASE.out }); };
-  const was = sidePanes(), had = new Set(was.map(kind)), Tb = total(was);
+  const was = sidePanes(), Tb = total(was);
   const listPx = listW.value || parseFloat(getComputedStyle(root.value).getPropertyValue("--nb-listw")) || 300;
   const Ta = v === "tree" ? navPx() : navPx() + listPx;
   if (!still() && was.length && Ta < Tb - 1) {
     settle(PANE_MS * 2);
     const last = was.at(-1), w = last.getBoundingClientRect().width, to = Math.max(0, w - (Tb - Ta));
-    const goes = kind(last) === "list" && !had.has("nav"); // Explorer → Tree: the pane narrows to the column's width as its tiles fade
-    const inner = goes ? [...last.querySelectorAll(":scope > .nb-pullbody > :not(.nb-xtop, .nb-xend), :scope > :not(.nb-pullbody, .nb-xend)")] : [];
-    for (const c of inner) c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: motionMs(PANE_MS * 0.6), easing: EASE.out, fill: "forwards" });
     await moveEdge(last, w - to, true).finished.catch(() => {});
     setView(v); await nextTick();
-    for (const a of [...last.getAnimations(), ...inner.flatMap((c) => c.getAnimations())]) a.cancel();
-    for (const el of sidePanes()) if (!(kind(el) === "nav" && had.has("nav"))) fadeIn(el);
+    for (const a of last.getAnimations()) a.cancel();
     return;
   }
   setView(v);
@@ -283,7 +279,6 @@ async function switchDesk(v) {
   if (still()) return;
   const panes = sidePanes(), Tn = total(panes);
   settle(PANE_MS);
-  for (const el of panes) if (!(kind(el) === "nav" && had.has("nav"))) fadeIn(el);
   // wider than before (from Tree): the sidebar's right edge glides out from where it was
   if (Tn > Tb + 1 && panes.length) {
     const last = panes.at(-1), w = last.getBoundingClientRect().width, from = Math.max(0, w - (Tn - Tb));
@@ -1215,42 +1210,34 @@ const tabEls = () => [...document.querySelectorAll(".nb-top .nb-tab[data-tab]:no
 // (review) where each tab is now: only the tabs that are drawn (a tab waiting in ▾ has no place: measured, it would seem
 // to stand at the window's left edge, and fly in from there)
 const tabPlaces = () => new Map(tabEls().filter((el) => el.getClientRects().length && getComputedStyle(el).display !== "none").map((el) => [el.dataset.tab, el.getBoundingClientRect().left]));
-let tabsBefore = null;
+let tabsBefore = null, endsBefore = null;
+const TAB_MS = 180; // (R "lively") a short, quick slide
+const endPlaces = () => [".nb-top .nb-tab-new", ".nb-top .nb-tab-list"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().left]);
+const slideFrom = (el, dx) => { el.style.transform = `translateX(${dx}px)`;
+  el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(TAB_MS), easing: EASE.out }).finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; }); };
 // (the tabs are drawn again after the list of tabs changes: then each one that moved slides from where it was)
 watch(() => tabs.value.join(), () => {
-  const before = tabsBefore; tabsBefore = null;
+  const before = tabsBefore, ends = endsBefore; tabsBefore = null; endsBefore = null;
   if (!before || still()) return;
   // (review) measured and set right after the change, before any frame is drawn: the closed tab is already out of the
   // row (it leaves out of the flow), so no frame shows the tabs in their new places before they slide there
-  for (const el of tabEls()) { const x = before.get(el.dataset.tab); if (x == null || !el.getClientRects().length || getComputedStyle(el).display === "none") continue; const dx = x - el.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) {
-    el.style.transform = `translateX(${dx}px)`;
-    el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(PANE_MS), easing: EASE.out }).finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; });
-  } }
+  for (const el of tabEls()) { if (!el.getClientRects().length || getComputedStyle(el).display === "none") continue; const x = before.get(el.dataset.tab);
+    if (x == null) { el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), delay: motionMs(TAB_MS), easing: EASE.out, fill: "backwards" }); continue; }
+    const dx = x - el.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) slideFrom(el, dx); }
+  for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) slideFrom(e, dx); }
 }, { flush: "post" });
 // (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
 function bookCant(why) { toast(why, { level: "error", key: "bookcant" }); }
 function closeBook(id) { if (stack.value) { if (win.nitem === id && lvl.value === 2) win.nlevel = 1; } else closeTab(id); }
 function closeTab(id) {
-  // (R) the other tabs just slide from where they are to their new place, each as one piece (nothing inside moves)
-  tabsBefore = tabPlaces();
+  // (R) the tab goes, and on the very next frame the others slide over to fill its place, each as one piece (same width,
+  // same title); + and ▾ sit right after the last tab and slide with them. A tab that waited in ▾ and now fits fades in
+  // where it belongs once the tabs sliding out of its place have gone
+  tabsBefore = tabPlaces(); endsBefore = endPlaces();
   const i = tabs.value.indexOf(id);
-  if (desk.value) holdTabs();
   win.tabs = tabs.value.filter((t) => t !== id);
   dropEmpty(id);
-  if (win.nitem === id) {
-    // the tab that takes over is the one to its right, or, when that one waits in ▾ (the row holds), the one to its left
-    let next = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null;
-    if (next && tabHold.value && !tabHold.value.shown.has(next) && i > 0 && tabHold.value.shown.has(win.tabs[i - 1])) next = win.tabs[i - 1];
-    win.nitem = next; if (!win.nitem && win.nlevel === 2) win.nlevel = 1;
-  }
-  // the open tab is one of those shown (a close can hand the open note to a tab that waited in ▾: then the row lets go)
-  if (tabHold.value) {
-    // (the only tab shown has closed: the one that takes over shows in its place, and the row still holds)
-    if (win.nitem && !tabHold.value.shown.has(win.nitem) && ![...tabHold.value.shown].some((t) => t !== id && win.tabs.includes(t))) tabHold.value.shown.add(win.nitem);
-    else if (win.nitem && !tabHold.value.shown.has(win.nitem)) return letTabs();
-    holdEnds = performance.now() + PANE_MS + 60; clearTimeout(tabHoldT);
-    if (!tabPointer) tabHoldT = setTimeout(letTabs, PANE_MS + 60);
-  }
+  if (win.nitem === id) { win.nitem = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; }
 }
 // (audit P-M2) choose several notes (from a note's menu: Select), then pin, move or delete them together
 const selecting = ref(false), sel = ref(new Set());
@@ -1494,11 +1481,6 @@ async function openFiles() {
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
 const trashOpen = ref(false); // (R) Recently deleted: RecentlyDeleted.vue
-// how many things wait in Recently deleted (the foot's badge): asked again when something is deleted or put back
-const trashN = ref(0);
-let trashT = 0;
-const countTrash = () => { clearTimeout(trashT); trashT = setTimeout(() => trashList().then((r) => (trashN.value = (r?.notes?.length ?? 0) + (r?.folders?.length ?? 0)), () => {}), 700); };
-watch(() => [notebook.notes.filter((n) => n.gone).length, notebook.notes.length, notebook.folders.length, trashOpen.value], countTrash, { immediate: true });
 const versionsOf = ref(null); // (R, Round B) Version history of this note: VersionHistory.vue
 // (review 1, 3) each of these opens only once its code is here, through the component's own loader, so it's drawn whole
 // on its first frame with its opening motion, as when it came with the app (0.1.25); a hover or a press on its button
@@ -2284,7 +2266,10 @@ const tabWidths = computed(() => {
   if (measureCtx) measureCtx.font = tabFont.value || "13px sans-serif";
   return tabs.value.map((t) => Math.min(TAB_MAX, Math.max(tabMin.value, Math.ceil((measureCtx?.measureText(titleOf(noteById(t))).width ?? 100) + tabExtra.value))));
 });
-const tabWin = computed(() => {
+// (R "it should adjust right away") the row follows the room it has on every frame, while the sidebar slides or is
+// dragged too: the same answer comes back as the same object, so a frame whose room changes nothing redraws nothing
+const tabWin = computed((prev) => { const w = tabWinOf(); return prev && prev.s === w.s && prev.k === w.k && prev.over === w.over ? prev : w; });
+function tabWinOf() {
   const n = tabs.value.length, room = tabRoom.value, gap = tabGap.value, w = tabWidths.value;
   const span = (a, b) => { let t = 0; for (let j = a; j <= b; j++) t += w[j] + (j > a ? gap : 0); return t; };
   if (n < 2 || span(0, n - 1) <= room) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
@@ -2297,8 +2282,8 @@ const tabWin = computed(() => {
   while (st > 0 && span(st - 1, en) <= fit) st--;
   lastStart = st;
   return { s: st, k: en - st + 1, over: true };
-});
-const tabsOver = computed(() => (tabHold.value ? tabHold.value.over : tabWin.value.over));
+}
+const tabsOver = computed(() => tabWin.value.over);
 let tabsRo = null;
 // ▾ shows only while the tabs don't all fit. A tab on its way out doesn't count (it's still in the strip for a
 // moment while it fades), and the strip is measured again once the move has ended.
@@ -2318,42 +2303,7 @@ function tabsFit() {
   // a tab whose title is cut shows it whole when the mouse rests on it
   nextTick(() => { for (const b of t.querySelectorAll(".nb-tab-b")) { const c = b.firstElementChild ?? b; if (c.scrollWidth > c.clientWidth + 1) b.dataset.tip = b.textContent.trim(); else delete b.dataset.tip; } });
 }
-// (R "keeping their width and state and just sliding over") while a tab closes, and for as long as the pointer stays on
-// the row, the row holds: the strip keeps its width and the same tabs stay shown, so the ones to the right slide over
-// as whole pieces and nothing else changes (+ and ▾ stay put). When the pointer leaves (or right after the slide, for
-// a close from the keyboard or a menu), the row lets go: tabs that now fit fade in where they belong, + and ▾ slide over.
-const tabHold = ref(null);
-let tabPointer = false, tabHoldT = 0;
-function holdTabs() {
-  const t = document.querySelector(".nb-top .nb-tabs"); if (!t || tabHold.value) return;
-  tabHold.value = { w: t.getBoundingClientRect().width, shown: new Set(tabs.value.filter((_, i) => tabShown(i))), over: tabWin.value.over };
-}
-function letTabs() {
-  clearTimeout(tabHoldT);
-  if (!tabHold.value) return;
-  const ends = [".nb-top .nb-tab-new", ".nb-top .nb-tab-list"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().left]);
-  // (review 1b) where every shown tab is now: a tab that has to make room for one coming back slides there in one piece
-  // (as on a close), in the same frame the row changes, never jumping
-  const before = tabPlaces();
-  tabHold.value = null;
-  nextTick(() => {
-    if (still()) return;
-    for (const [q, x] of ends) { const e = document.querySelector(q); if (!e || x == null) continue; const dx = x - e.getBoundingClientRect().left;
-      if (Math.abs(dx) > 0.5) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(PANE_MS), easing: EASE.out }); }
-    for (const e of tabEls()) {
-      if (!e.getClientRects().length || getComputedStyle(e).display === "none") continue;
-      const x = before.get(e.dataset.tab);
-      // (review) the tab coming back fades in only once its place is empty: after the tabs sliding out of it have gone
-      if (x == null) { e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(160), delay: motionMs(PANE_MS), easing: EASE.out, fill: "backwards" }); continue; }
-      const dx = x - e.getBoundingClientRect().left;
-      if (Math.abs(dx) > 0.5) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(PANE_MS), easing: EASE.out });
-    }
-  });
-}
-function tabsPointer(on) { tabPointer = on; if (!on && tabHold.value) { clearTimeout(tabHoldT); tabHoldT = setTimeout(letTabs, Math.max(0, holdEnds - performance.now())); } }
-let holdEnds = 0;
-addEventListener("resize", () => letTabs());
-const tabShown = (i) => (tabHold.value ? tabHold.value.shown.has(tabs.value[i]) : i >= tabWin.value.s && i < tabWin.value.s + tabWin.value.k);
+const tabShown = (i) => i >= tabWin.value.s && i < tabWin.value.s + tabWin.value.k;
 let tabsFitT = 0;
 // ▾ coming or going changes the strip's width: keep the open tab in view
 watch(tabsOver, () => nextTick(() => document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" })));
@@ -2361,7 +2311,7 @@ function tabList(e) { openMenu(e, tabs.value.map((t) => ({ label: titleOf(noteBy
 watch(() => [tabs.value.length, win.nitem, desk.value], () => nextTick(() => {
   tabsFit(); clearTimeout(tabsFitT); tabsFitT = setTimeout(() => { tabsFit(); document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: still() ? "auto" : "smooth" }); }, 320);
   const t = document.querySelector(".nb-top .nb-tabs"); if (!t) return;
-  if (!tabsRo) { tabsRo = new ResizeObserver(() => (gliding.value ? afterGlide.set(tabsFit, null) : tabsFit())); }
+  if (!tabsRo) { tabsRo = new ResizeObserver(() => tabsFit()); }
   tabsRo.disconnect(); tabsRo.observe(t.parentElement ?? t);
   t.querySelector(".nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }), { immediate: true });
@@ -2410,48 +2360,63 @@ function treeToggle(id, open) {
   if (was === will) return apply();
   return unfold("f" + id, will, apply);
 }
-// (R) A folder opens in place: the rows under it move down to make room, then its folders and notes fade in where
-// they belong; closing is the other way round (they fade out, then the rows close up). Nothing is ever drawn over
-// another row, nothing comes from outside the folder. One motion for every row that opens or closes in the sidebar
-// (the tree, folders in Panels and Explorer and on the phone, tags). Rows are the elements with data-k in the
-// sidebar's scroll area; a row's children are the rows after it that sit deeper (--lvl), unless kids says otherwise.
+// (R "the folder should just slide up and close") A folder opens and closes in one move, with no fade: what's in it
+// slides down out from under the folder's own row (or back up under it), cut off along that row's bottom edge so it is
+// never drawn over the folder or anything above it, and the rows below move with it at the same speed, as one piece.
+// One motion for every row that opens or closes in the sidebar (the tree, folders in Panels and Explorer and on the
+// phone, tags). Rows are the elements with data-k in the sidebar's scroll area; a row's children are the rows after it
+// that sit deeper (--lvl), unless kids says otherwise.
 let unfoldRun = 0;
-// (audit L-13) while a folder opens or closes, its rows come and go at once (they are already faded out, or fade in
-// here), so the list's own fades don't hold up the first frame of the rows below moving
+// (audit L-13) while a folder opens or closes, its rows come and go at once (the list's own fades don't hold up the
+// first frame of the rows below moving)
 const treeQuick = ref(false);
 const rowLvl = (el) => +(el.style.getPropertyValue("--lvl") || 0);
 async function unfold(parentKey, opening, apply, kids) {
   const root = navScroll.value;
-  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (!root || calm || !root.animate) return apply();
+  if (!root || still() || !root.animate) return apply();
   const run = ++unfoldRun;
   const rows = () => [...root.querySelectorAll("[data-k]")];
   // (gate, by geometry) what isn't a folder or tag row moves along too (the section headers, rows with no key), or it
   // would jump to its new place at once and be drawn over a row still on its way
   const others = () => [...root.querySelectorAll(".nb-secrow, .nb-navsec, .n-box, .nb-fold > button, .n-src")].filter((el) => !el.closest("[data-k]"));
-  for (const el of rows()) el.getAnimations().forEach((x) => x.cancel());
+  for (const el of [...rows(), ...others()]) el.getAnimations().forEach((x) => x.cancel());
   root.classList.add("unfolding");
   const css = getComputedStyle(root), ms = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) ? (/ms$/.test(v.trim()) ? n : n * 1000) : d; };
-  const mv = ms(css.getPropertyValue("--d-m"), 220), fade = ms(css.getPropertyValue("--d-s"), 160);
+  const mv = ms(css.getPropertyValue("--d-m"), 220), dur = opening ? mv : Math.round(mv * 0.85);
   const top = (el) => el.getBoundingClientRect().top;
-  const before = new Map(rows().map((el) => [el.dataset.k, top(el)]));
-  for (const el of others()) el.getAnimations().forEach((x) => x.cancel());
-  const beforeEl = new Map(others().map((el) => [el, top(el)]));
+  const kidsOf = (all) => { if (kids) return kids(all); const at = all.findIndex((el) => el.dataset.k === parentKey), out = [], l = rowLvl(all[at] ?? root); for (let i = at + 1; at >= 0 && i < all.length && rowLvl(all[i]) > l; i++) out.push(all[i]); return out; };
+  // the folder's contents as one block: how far it reaches (H), each row's place in it (o), the rows and headers below it
+  const block = (all) => {
+    const going = kidsOf(all); if (!going.length) return null;
+    const head = all.find((el) => el.dataset.k === parentKey), edge = head ? head.getBoundingClientRect().bottom : top(going[0]);
+    const lastB = Math.max(...going.map((el) => el.getBoundingClientRect().bottom)), set = new Set(going);
+    const below = [...all.filter((el) => !set.has(el) && el !== head && top(el) >= lastB - 1), ...others().filter((el) => top(el) >= lastB - 1)];
+    const H = (below.length ? Math.min(...below.map(top)) : lastB) - top(going[0]);
+    return { going, below, H, edge, o: going.map((el) => top(el) - edge) };
+  };
+  // a row of the contents: it moves by H, and is cut away above the folder's edge (keyframes along the way: the cut
+  // starts once the row reaches the edge)
+  const kf = (H, o, h) => { const at = (d) => (H > 0 ? Math.min(1, Math.max(0, d / H)) : 1), a = at(o), z = at(o + h), cut = Math.min(h, Math.max(0, H - o));
+    const k = [{ transform: "none", clipPath: "inset(0 0 0 0)", offset: 0 }, { transform: `translateY(${-o}px)`, clipPath: "inset(0 0 0 0)", offset: a }];
+    if (z < 1) k.push({ transform: `translateY(${-(o + h)}px)`, clipPath: `inset(${h}px 0 0 0)`, offset: z });
+    k.push({ transform: `translateY(${-H}px)`, clipPath: `inset(${cut}px 0 0 0)`, offset: 1 });
+    return k.filter((x, i) => i === 0 || x.offset > k[i - 1].offset || i === k.length - 1); };
+  const go = (b, dir) => [
+    ...b.going.map((el, i) => { let k = kf(b.H, b.o[i], el.getBoundingClientRect().height); if (dir) k = k.reverse().map((x) => ({ ...x, offset: 1 - x.offset }));
+      return el.animate(k, { duration: dur, easing: EASE.out, fill: dir ? "backwards" : "forwards" }); }),
+    ...b.below.map((el) => el.animate(dir ? [{ transform: `translateY(${-b.H}px)` }, { transform: "none" }] : [{ transform: "none" }, { transform: `translateY(${-b.H}px)` }], { duration: dur, easing: EASE.out, fill: dir ? "backwards" : "forwards" })),
+  ];
   if (!opening) {
-    const all = rows(), at = all.findIndex((el) => el.dataset.k === parentKey);
-    const going = kids ? kids(all) : (() => { const out = [], l = rowLvl(all[at] ?? root); for (let i = at + 1; at >= 0 && i < all.length && rowLvl(all[i]) > l; i++) out.push(all[i]); return out; })();
-    await Promise.all(going.map((el) => el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fade * 0.75, easing: EASE.out, fill: "forwards" }).finished.catch(() => {})));
-    if (run !== unfoldRun) { root.classList.remove("unfolding"); return apply(); }
+    const b = block(rows());
+    if (b) { await Promise.all(go(b, 0).map((a) => a.finished.catch(() => {}))); if (run !== unfoldRun) { root.classList.remove("unfolding"); return apply(); } }
+    treeQuick.value = true; apply(); await nextTick(); treeQuick.value = false;
+    for (const el of [...rows(), ...others()]) el.getAnimations().forEach((x) => x.cancel());
+    if (b) for (const el of b.going) el.getAnimations().forEach((x) => x.cancel());
+  } else {
+    treeQuick.value = true; apply(); await nextTick(); treeQuick.value = false;
+    const b = block(rows());
+    if (b) await Promise.all(go(b, 1).map((a) => a.finished.catch(() => {})));
   }
-  treeQuick.value = true; apply(); await nextTick(); treeQuick.value = false;
-  const after = rows(), moves = [];
-  for (const el of after) {
-    const k = el.dataset.k;
-    if (before.has(k)) { const dy = before.get(k) - top(el); if (Math.abs(dy) > 0.5) moves.push(el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: mv, easing: EASE.out }).finished.catch(() => {})); }
-    else moves.push(el.animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: fade, delay: opening ? mv * 0.9 : 0, easing: EASE.out, fill: "backwards" }).finished.catch(() => {}));
-  }
-  for (const el of others()) { const y = beforeEl.get(el); if (y == null) continue; const dy = y - top(el); if (Math.abs(dy) > 0.5) moves.push(el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: mv, easing: EASE.out }).finished.catch(() => {})); }
-  await Promise.all(moves);
   if (run === unfoldRun) root.classList.remove("unfolding");
 }
 const notesIn = (id) => visible.value.filter((n) => (n.folder && folderOf(n.folder) ? n.folder : null) === id)
@@ -2912,8 +2877,8 @@ function onKey(e) {
            read in page order, so a control that comes before this bar can't take a click from it; this comes after -->
       <span class="nb-top-hole" aria-hidden="true" />
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
-      <div class="nb-tabwrap" @pointerenter="tabsPointer(true)" @pointerleave="tabsPointer(false)">
-      <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" :style="tabHold ? { width: tabHold.w + 'px', flex: 'none' } : null" role="tablist" aria-label="Open notes">
+      <div class="nb-tabwrap">
+      <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
         <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
@@ -3075,7 +3040,7 @@ function onKey(e) {
         <!-- (R) on a computer: one row of icons, each named on hover and on keyboard focus; the theme is a small menu -->
         <div v-if="desk" class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
           <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @pointerenter="fetchPage('files')" @pointerdown="fetchPage('files')" @focus="fetchPage('files')" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
-          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" aria-label="Recently deleted" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
           <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
           <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD}+,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
         </div>
@@ -3214,7 +3179,7 @@ function onKey(e) {
       <div v-if="browse && !stack" class="nb-navend nb-xend">
         <div class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
           <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @pointerenter="fetchPage('files')" @pointerdown="fetchPage('files')" @focus="fetchPage('files')" @click="browsing = true"><Icon name="linkfile" :size="18" /></button>
-          <button class="ib nb-footbtn" :class="{ on: trashOpen }" :aria-label="trashN ? `Recently deleted, ${trashN}` : 'Recently deleted'" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" aria-label="Recently deleted" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
           <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
           <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD}+,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
         </div>

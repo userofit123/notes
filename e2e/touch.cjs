@@ -125,7 +125,10 @@ const unfoldFrames = (p, clickSel, label) => p.evaluate(([sel, label, ROWBOX]) =
   const clip = root.getBoundingClientRect();
   const tick = () => {
     frames++;
-    const rows = boxes().map((el) => { const r = el.getBoundingClientRect(); let o = 1; for (let e = el; e && e !== root; e = e.parentElement) o *= +getComputedStyle(e).opacity; return { el, y: r.top, h: r.height, o }; })
+    // (what's drawn: a row that slides under the folder's own row is cut off along its edge, so only what shows counts)
+    const rows = boxes().map((el) => { const r = el.getBoundingClientRect(); let o = 1; for (let e = el; e && e !== root; e = e.parentElement) o *= +getComputedStyle(e).opacity;
+      const k = el.closest("[data-k]"), m = k && /inset\(([\d.]+)px/.exec(getComputedStyle(k).clipPath), top = m ? Math.max(r.top, k.getBoundingClientRect().top + +m[1]) : r.top;
+      return { el, y: top, h: r.bottom - top, o }; })
       .filter((x) => x.h > 0 && x.o > 0.05 && x.y + x.h > clip.top && x.y < clip.bottom);
     const par = rows.find((x) => x.el === parentEl);
     let bad = false;
@@ -893,7 +896,18 @@ const ctx = async (opts) => {
       if (await p.locator(".ask-catch button", { hasText: /Delete/ }).count()) { await p.locator(".ask-catch button", { hasText: /Delete/ }).first().click(); await calm(600); }
       await p.locator("button[aria-label^='Recently deleted']:visible, button:visible:has-text('Recently deleted')").first().click(); await calm(600);
       const inTrash = await p.locator(".rd-row", { hasText: "Note 30" }).count();
-      await p.locator(".rd-row", { hasText: "Note 30" }).first().locator("button", { hasText: "Put back" }).click().catch(missed()); await calm(700);
+      // (R) a deleted note opens full size where notes open (not inside the small Recently deleted window), to read, with
+      // "In Recently deleted", Restore and Delete forever on its bar; nothing beside it moves; Back goes back to the list
+      const around = () => p.evaluate(() => [".nb > .n-nav", ".nb > .n-list", ".nb-top"].map((q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return r ? [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)].join(",") : null; }).join(" "));
+      const where = await p.evaluate(() => { const r = document.querySelector(".nb > .set-catch")?.getBoundingClientRect(); return r && { w: Math.round(r.width), h: Math.round(r.height) }; });
+      const before = await around();
+      await p.locator(".rd-row", { hasText: "Note 30" }).first().locator(".rd-t").click(); await calm(600);
+      const pk = await p.evaluate(() => { const e = document.querySelector(".rd-peek"), r = e?.getBoundingClientRect(); return e && { w: Math.round(r.width), h: Math.round(r.height), bar: /In Recently deleted/.test(e.innerText), restore: !!e.querySelector(".rd-ph .btn:not(.ghost)")?.textContent.includes("Restore"), forever: /Delete forever/.test(e.innerText), edit: !!e.querySelector("[contenteditable=true], textarea, input") }; });
+      const after = await around();
+      await p.keyboard.press("Escape"); await calm(400);
+      const backToList = await p.locator(".rd-list").isVisible().catch(() => false) && !(await p.locator(".rd-peek").count());
+      check(`${w}: a deleted note opens full size where notes open, read only, with Restore and Delete forever, and Back goes to the list`, !!pk && !!where && pk.w >= where.w - 4 && pk.h >= where.h - 4 && pk.bar && pk.restore && pk.forever && !pk.edit && before === after && backToList, { where, pk, "sidebar, list and top row the same": before === after, backToList });
+      await p.locator(".rd-row", { hasText: "Note 30" }).first().locator("button", { hasText: "Restore" }).click().catch(missed()); await calm(700);
       await p.keyboard.press("Escape"); await calm(400);
       check(`${w}: a deleted note waits in Recently deleted and comes back`, inTrash > 0 && (await p.locator(".n-list .n-item", { hasText: "Note 30" }).count()) > 0, { inTrash });
     }
@@ -1884,84 +1898,64 @@ const ctx = async (opts) => {
     await c.close();
   }
 
-  // (R 0.1.23) closing a tab on a computer: only that tab goes; every other tab keeps its width, title and place (those on
-  // its right slide over), nothing is cut off, no tab from ▾ shows mid-close, and +, ▾ and the strip don't move
-  for (const W of [1024, 1920]) {
+  // (R) closing a tab on a computer: the others start sliding over on the next frame, quick, each as one piece (same width,
+  // same title), none drawn over another; + and ▾ sit right after the last tab and slide with the tabs; and it's all
+  // done then: nothing changes later when the pointer leaves the row. (0.1.23 held the row until the pointer left)
+  for (const W of [1024, 1440, 1920]) for (const rate of [1, 4]) {
     const c = await b.newContext({ viewport: { width: W, height: 860 } });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`tabs ${W}: ` + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
     await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(missed()); await calm(700);
     const rows = p.locator(".n-list .n-item"); const n = Math.min(9, await rows.count());
-    for (let i = 0; i < n; i++) { await rows.nth(i).click(); await sleep(200); }
+    for (let i = 0; i < n; i++) { await rows.nth(i).click({ modifiers: ["Control"] }); await sleep(200); }
     await calm(900);
+    const cdp = await c.newCDPSession(p);
     const res = {};
-    for (const which of ["first", "last"]) {
-      const ids = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.dataset.tab));
-      if (ids.length < 2) { res[which] = "fewer than 2 tabs shown"; continue; }
-      const target = which === "first" ? ids[0] : ids[ids.length - 1];
+    for (const which of ["first", "middle", "last"]) {
+      const ids = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => e.dataset.tab));
+      if (ids.length < 3) { res[which] = "fewer than 3 tabs shown"; continue; }
+      const target = which === "first" ? ids[0] : which === "last" ? ids[ids.length - 1] : ids[1];
       const xb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"] .nb-tab-x`).boundingBox(), tb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"]`).boundingBox();
       await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await calm(400);
-      const rec = p.evaluate((target) => new Promise((res) => { const fr = [], t0 = performance.now();
-        const r = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === "none") return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.width)]; };
-        const step = () => { const sr = document.querySelector(".nb-top .nb-tabs")?.getBoundingClientRect();
-          fr.push({ tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.dataset.tab !== target && r(e) && +getComputedStyle(e).opacity > 0.05).map((e) => { const b = e.getBoundingClientRect();
-            return { id: e.dataset.tab, w: Math.round(b.width), x: Math.round(b.left), cut: sr ? Math.round(b.right - sr.right) > 1 : false }; }),
-            fixed: JSON.stringify([r(document.querySelector(".nb-top .nb-tab-new")), r(document.querySelector(".nb-top .nb-tab-list"))]) });
-          if (performance.now() - t0 < 900) requestAnimationFrame(step); else res(fr); };
-        requestAnimationFrame(step); }), target);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const rec = p.evaluate(([target, rate]) => new Promise((res) => { const fr = []; let t0 = 0; addEventListener("pointerup", () => (t0 = performance.now()), { capture: true, once: true });
+        const r = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === "none") return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; };
+        const step = (ts) => { const sr = document.querySelector(".nb-top .nb-tabwrap")?.getBoundingClientRect();
+          fr.push({ t: t0 ? ts - t0 : -1, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.dataset.tab !== target && r(e) && +getComputedStyle(e).opacity > 0.05).map((e) => { const b = e.getBoundingClientRect();
+            return { id: e.dataset.tab, w: Math.round(b.width), x: Math.round(b.left), r: Math.round(b.right), title: e.querySelector(".nb-tab-b").textContent.trim(), tx: Math.round(e.querySelector(".nb-tab-b").getBoundingClientRect().left - b.left), cut: sr ? Math.round(b.right - sr.right) > 1 : false }; }),
+            plus: r(document.querySelector(".nb-top .nb-tab-new")), list: r(document.querySelector(".nb-top .nb-tab-list")) });
+          if (fr.length < 400 && (!t0 || performance.now() - t0 < 700 * rate)) requestAnimationFrame(step); else res(fr); };
+        requestAnimationFrame(step); }), [target, rate]);
       await p.mouse.down(); await p.mouse.up();
-      const fr = await rec, f0 = fr[0], bad = {};
+      const fr = (await rec).filter((f) => f.t >= -1), f0 = fr.filter((f) => f.t < 0).at(-1) ?? fr[0], after = fr.filter((f) => f.t >= 0), bad = {};
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      const add = (k) => (bad[k] = (bad[k] ?? 0) + 1);
       const before = Object.fromEntries(f0.tabs.map((t) => [t.id, t]));
-      for (const f of fr) {
+      const right = f0.tabs.filter((t) => t.x > tb.x).map((t) => t.id);
+      // the first painted frame after the click (the app's own work done) already has the tabs on their way
+      const firstMove = right.length ? after.findIndex((f) => f.tabs.some((t) => right.includes(t.id) && t.x < before[t.id].x - 1)) : 0;
+      if (right.length && (firstMove < 0 || firstMove > 2)) add("the tabs didn't start sliding on the next frame");
+      for (const f of after) {
         for (const t of f.tabs) {
-          if (!before[t.id]) bad["a tab appeared"] = (bad["a tab appeared"] ?? 0) + 1;
-          else { if (Math.abs(t.w - before[t.id].w) > 1) bad["a tab's width changed"] = (bad["a tab's width changed"] ?? 0) + 1;
-            if (before[t.id].x < tb.x && Math.abs(t.x - before[t.id].x) > 1) bad["a tab on the left moved"] = (bad["a tab on the left moved"] ?? 0) + 1;
-            if (before[t.id].x > tb.x && t.x > before[t.id].x + 1) bad["a tab on the right moved back"] = (bad["a tab on the right moved back"] ?? 0) + 1; }
-          if (t.cut) bad["a tab cut off"] = (bad["a tab cut off"] ?? 0) + 1;
+          if (before[t.id]) { if (Math.abs(t.w - before[t.id].w) > 1) add("a tab's width changed"); if (t.title !== before[t.id].title || t.tx !== before[t.id].tx) add("a tab's title moved in its tab"); }
+          if (t.cut) add("a tab cut off");
         }
-        if (f.fixed !== f0.fixed) bad["+ or ▾ moved"] = (bad["+ or ▾ moved"] ?? 0) + 1;
+        const v = f.tabs; for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (Math.min(v[i].r, v[j].r) - Math.max(v[i].x, v[j].x) > 1) add("two tabs drawn over each other");
+        const lastR = Math.max(...f.tabs.map((t) => t.r)); if (f.plus && f.plus[0] < lastR - 1) add("+ drawn over a tab");
       }
+      const end = after.at(-1), lastR = Math.max(...end.tabs.map((t) => t.r));
+      if (end.plus && Math.abs(end.plus[0] - lastR) > 6) add(`+ isn't right after the last tab (${end.plus[0] - lastR}px)`);
+      // the slide is quick: settled within 300 ms at full speed
+      const settled = after.findIndex((f, i) => after.slice(i).every((g) => JSON.stringify(g.tabs.map((t) => t.x)) === JSON.stringify(end.tabs.map((t) => t.x))));
+      if (rate === 1 && settled >= 0 && after[settled].t > 300) add(`still moving ${Math.round(after[settled].t)} ms after the click`);
+      // and nothing waits for the pointer to leave the row
+      const was = JSON.stringify(end.tabs.map((t) => [t.id, t.x])) + JSON.stringify(end.plus);
+      await p.mouse.move(W - 200, 600); await calm(900);
+      const now = await p.evaluate(() => JSON.stringify([...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none" && +getComputedStyle(e).opacity > 0.05).map((e) => [e.dataset.tab, Math.round(e.getBoundingClientRect().left)])) + JSON.stringify((() => { const e = document.querySelector(".nb-top .nb-tab-new"); const b = e?.getBoundingClientRect(); return e && e.getClientRects().length ? [Math.round(b.left), Math.round(b.right)] : null; })()));
+      if (now !== was) add("the row changed again when the pointer left it");
       if (Object.keys(bad).length) res[which] = bad;
-      await p.mouse.move(W - 200, 600); await calm(700);
     }
-    check(`${W}: closing the first or the last tab changes nothing else (widths, titles, places, +, ▾), the pointer staying on the row`, !Object.keys(res).length, res);
-    await c.close();
-  }
-
-  // (review 0.1.23, 1b) after the pointer leaves the tab row, a tab that fits again comes back: the tabs already shown
-  // slide to make room, never jumping
-  for (const W of [1440, 1920]) {
-    const c = await b.newContext({ viewport: { width: W, height: 860 } }); const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`tabs leave ${W}: ` + e.message));
-    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
-    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(missed()); await calm(700);
-    const rows = p.locator(".n-list .n-item"); const n = Math.min(16, await rows.count());
-    for (let i = 0; i < n; i++) { await rows.nth(i).click(); await sleep(160); }
-    await calm(1000);
-    const first = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => getComputedStyle(e).display !== "none")[0]?.dataset.tab);
-    const xb = await p.locator(`.nb-top .nb-tab[data-tab="${first}"] .nb-tab-x`).boundingBox();
-    await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await calm(300); await p.mouse.down(); await p.mouse.up(); await calm(900);
-    const fr = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
-      const step = () => { out.push({ t: performance.now() - t0, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.tab, Math.round(r.left), Math.round(r.right), +getComputedStyle(e).opacity]; }) });
-        if (performance.now() - t0 < 1000) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
-    await sleep(40); await p.mouse.move(300, 600, { steps: 2 });
-    // (a jump is a move done in one frame: measured by time, not pixels, so a slower computer's longer frames don't count
-    // as one) each tab already shown that moves takes at least 100 ms to get to its new place, and no frame covers more
-    // than 70% of its way
-    const f = await fr, before = new Set(f[0].tabs.map((t) => t[0])), path = new Map();
-    for (const x of f) for (const [id, l] of x.tabs) { if (!before.has(id)) continue; if (!path.has(id)) path.set(id, []); path.get(id).push([x.t, l]); }
-    let jump = 0, quick = 0;
-    for (const pts of path.values()) {
-      const way = Math.abs(pts.at(-1)[1] - pts[0][1]); if (way < 20) continue;
-      let step = 0; for (let i = 1; i < pts.length; i++) step = Math.max(step, Math.abs(pts[i][1] - pts[i - 1][1]));
-      jump = Math.max(jump, Math.round(100 * step / way));
-      const go = pts.findIndex((q) => Math.abs(q[1] - pts[0][1]) > 1), end = pts.findIndex((q) => Math.abs(q[1] - pts.at(-1)[1]) <= 1);
-      if (go >= 0 && end >= 0 && pts[end][0] - pts[Math.max(go - 1, 0)][0] < 100) quick++;
-    }
-    const came = f.at(-1).tabs.filter((t) => !before.has(t[0])).length;
-    // (review) and no two tabs drawn over each other in any frame
-    let over = 0; for (const x of f) { const v = x.tabs.filter((t) => t[3] > 0.05); for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (Math.min(v[i][2], v[j][2]) - Math.max(v[i][1], v[j][1]) > 1) over++; }
-    check(`${W}: after the pointer leaves the tab row, a tab coming back makes the others slide over, not jump, and never shows over another`, came >= 1 && jump <= 70 && !quick && !over, { "tabs that came back": came, "biggest one-frame share of a tab's way, %": jump, "tabs that got there in under 100 ms": quick, "frames with two tabs over each other": over });
+    check(`${W} ${rate}x: closing the first, a middle or the last tab, the others slide over on the next frame as whole pieces and + follows the last tab, all done at once`, !Object.keys(res).length, res);
     await c.close();
   }
 
@@ -2117,6 +2111,137 @@ const ctx = async (opts) => {
         await c.close();
       }
       check("the list's header from 760 to 1920 (Panels and Explorer, All notes and a long folder): the name is whole or cut only when there's no room, and every button is inside and clickable", !Object.keys(bad).length, bad);
+    }
+    // ---- (R's decisions, ui3) ----
+    // 16b on a phone: a deleted note opens as a page of its own over everything (as a note does), read only, with
+    // Restore and Delete forever on its bar, and Back goes back to the Recently deleted list. 16: no count on the
+    // Recently deleted button in the sidebar's foot (R), on a computer or a phone; the foot's buttons stay where they were
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 trash: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      await p.locator(".n-items .n-item").nth(5).click({ button: "right" }); await calm(400); await p.locator(".ctx button", { hasText: /^Delete/ }).first().click(); await calm(700);
+      const ans = p.locator(".ask .btn", { hasText: /Delete/ }); if (await ans.count()) { await ans.first().click(); await calm(500); }
+      await calm(1500);
+      const secHover = (q) => q.evaluate(() => { const nav = [...document.querySelectorAll(".n-nav")].find((e) => e.getClientRects().length); const e = nav?.querySelector(".nb-secrow"); if (!e) return null; const r = e.getBoundingClientRect(), bc = getComputedStyle(e, "::before"), lab = e.querySelector("span").getBoundingClientRect(), mid = lab.top + lab.height / 2;
+        const top = bc.content === "none" || bc.content === "normal" ? r.top : r.top + parseFloat(bc.top), h = bc.content === "none" || bc.content === "normal" ? r.height : r.height - parseFloat(bc.top) - parseFloat(bc.bottom);
+        const rowH = Math.round([...nav.querySelectorAll(".n-box")].find((x) => x.getClientRects().length)?.getBoundingClientRect().height ?? 0); return { above: Math.round(mid - top), below: Math.round(top + h - mid), h: Math.round(h), rowH }; });
+      const secOk = (x) => !!x && Math.abs(x.above - x.below) <= 1 && Math.abs(x.h - x.rowH) <= 1;
+      const sec = await secHover(p);
+      check("1440: a sidebar section header's hover box hugs its row (same space above and below the label, as tall as a row's)", secOk(sec), sec);
+      const foot = await p.evaluate(() => { const bs = [...document.querySelectorAll(".n-nav .nb-footbtn")].filter((e) => e.getClientRects().length); const xs = bs.map((e) => Math.round(e.getBoundingClientRect().left)); const gaps = xs.slice(1).map((x, i) => x - xs[i]);
+        return { buttons: bs.length, badge: [...document.querySelectorAll(".nb-footbadge, .nb-footbtn [class*=badge]")].filter((e) => e.getClientRects().length).length, label: bs.find((e) => /Recently deleted/.test(e.getAttribute("aria-label") ?? ""))?.getAttribute("aria-label"), even: new Set(gaps).size <= 1 }; });
+      check("1440: the Recently deleted button in the sidebar's foot shows no count, with something in it, and the foot's buttons stay evenly spaced", foot.buttons >= 4 && foot.badge === 0 && foot.label === "Recently deleted" && foot.even, foot);
+      await c.close();
+      for (const W of [360, 390]) {
+        const c2 = await b.newContext({ viewport: { width: W, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }); const q = await c2.newPage();
+        q.on("pageerror", (e) => errs.push("ui3 trash phone: " + e.message));
+        await q.goto(URL + "?e2e"); await q.waitForSelector(".nb .n-item"); await calm(1100);
+        await q.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
+        const psec = await secHover(q); check(`${W}: a sidebar section header's hover box hugs its row, as tall as a row's`, secOk(psec), psec);
+        const phBadge = await q.locator(".nb-drawer .nb-footbadge, .nb-drawer [class*=badge]:has-text(/^[0-9]/)").count();
+        await q.locator("button:visible", { hasText: "Recently deleted" }).first().tap(); await calm(900);
+        await q.locator(".rd-row .rd-t").first().tap(); await calm(900);
+        const pk = await q.evaluate(() => { const e = document.querySelector(".rd-peek"), r = e?.getBoundingClientRect(); const bg = e && getComputedStyle(e).backgroundColor; return e && { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), solid: !/rgba\(.*, 0(\.\d+)?\)$/.test(bg), bar: /In Recently deleted/.test(e.innerText), restore: /Restore/.test(e.innerText), forever: !!e.querySelector("[aria-label], .btn") && [...e.querySelectorAll(".rd-ph .btn")].some((b) => /Delete forever/.test(b.textContent)), edit: !!e.querySelector("[contenteditable=true], textarea, input"), over: document.elementFromPoint(innerWidth / 2, innerHeight - 20)?.closest(".rd-peek") === e }; });
+        // the page slides in as one solid piece: every frame of the way back out keeps its own ground, and it leaves the list as it was
+        await q.evaluate(() => { window.__rf = []; const t0 = performance.now(); const tick = () => { const x = document.querySelector(".rd-peek"); if (x) window.__rf.push([Math.round(x.getBoundingClientRect().x), getComputedStyle(x).backgroundColor, getComputedStyle(x).opacity]); if (performance.now() - t0 < 700) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+        await q.locator(".rd-peek .nb-back").tap(); await calm(900);
+        const fr = await q.evaluate(() => window.__rf);
+        const backToList = await q.locator(".rd-list").isVisible().catch(() => false) && !(await q.locator(".rd-peek").count());
+        const xs = fr.map((f) => f[0]); let step = 0; for (let i = 1; i < xs.length; i++) step = Math.max(step, xs[i] - xs[i - 1]);
+        check(`${W}: a deleted note opens as a page of its own over everything, read only, with Restore and Delete forever; Back slides it away as one solid piece to the list`, !!pk && pk.x === 0 && pk.y === 0 && pk.w === W && pk.h === 800 && pk.solid && pk.bar && pk.restore && pk.forever && !pk.edit && pk.over && fr.every((f) => f[2] === "1" && f[1] === fr[0][1]) && xs.at(-1) > xs[0] && backToList && phBadge === 0, { pk, frames: fr.length, step, backToList, "count on the button": phBadge });
+        await c2.close();
+      }
+    }
+    // (R "the folder should just slide up and close") a folder closes and opens in one move: its rows never fade, they
+    // slide up under the folder's own row (or down out of it), cut off at its edge so none shows above it, while the
+    // rows below move from the first frames (0.1.25 faded them out first, and the rows below waited ~180 ms)
+    for (const [W, ph, rate] of [[1440, false, 1], [1440, false, 4], [390, true, 1], [360, true, 4]]) {
+      const c = await b.newContext({ viewport: { width: W, height: ph ? 800 : 900 }, isMobile: ph, hasTouch: ph }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 fold: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      if (!ph) { await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await calm(800); } else { await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(900); }
+      const cdp = await c.newCDPSession(p), res = {};
+      for (const dir of ["close", "open"]) {
+        const key = await p.evaluate(() => [...document.querySelectorAll(".n-nav [data-k]")].find((e) => e.getClientRects().length && e.querySelector(".nb-twist") && /^Work/.test(e.textContent.trim()))?.dataset.k);
+        if (!key) { res[dir] = "no folder with folders in it"; continue; }
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+        const rec = p.evaluate(([key, rate]) => new Promise((res) => { const f = []; let t1 = 0, t0 = performance.now(); addEventListener("pointerup", () => (t1 = performance.now()), { capture: true, once: true });
+          const tick = (ts) => { const nav = [...document.querySelectorAll(".n-nav")].find((e) => e.getClientRects().length); const all = [...nav.querySelectorAll("[data-k]")]; const at = all.findIndex((e) => e.dataset.k === key), head = all[at];
+            const l = +(head?.style.getPropertyValue("--lvl") || 0), kids = []; for (let i = at + 1; at >= 0 && i < all.length && +(all[i].style.getPropertyValue("--lvl") || 0) > l; i++) kids.push(all[i]);
+            const edge = head?.getBoundingClientRect().bottom ?? 0; let above = 0, minO = 1;
+            for (const k of kids) { const r = k.getBoundingClientRect(), m = /inset\(([\d.]+)px/.exec(getComputedStyle(k).clipPath), ct = m ? +m[1] : 0; if (r.top + ct < edge - 1 && ct < r.height - 0.5) above = Math.max(above, Math.round(edge - (r.top + ct))); let o = 1; for (let e = k; e && e !== nav; e = e.parentElement) o *= +getComputedStyle(e).opacity; minO = Math.min(minO, o); }
+            const nx = all.slice(at + 1).find((e) => !kids.includes(e)); f.push({ t: t1 ? ts - t1 : -1, above, minO, ny: nx ? Math.round(nx.getBoundingClientRect().top) : null });
+            if (performance.now() - t0 < 1000 * rate) requestAnimationFrame(tick); else res(f); }; requestAnimationFrame(tick); }), [key, rate]);
+        await sleep(40); const tw = p.locator(`.n-nav [data-k="${key}"] .nb-twist`).first(); if (ph) await tw.tap(); else await tw.click();
+        const f = (await rec).filter((x) => x.t >= 0); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await calm(500);
+        const ys = f.map((x) => x.ny), go = ys.findIndex((y) => y !== ys[0]);
+        res[dir] = { "rows below start moving, frame": go, "least opacity of its rows": Math.round(Math.min(...f.map((x) => x.minO)) * 100) / 100, "most shown above the folder, px": Math.max(...f.map((x) => x.above)) };
+      }
+      check(`${W} ${rate}x: a folder closes and opens in one slide, its rows never fading, never shown above the folder, the rows below moving at once`, Object.values(res).every((r) => typeof r === "object" && r["least opacity of its rows"] === 1 && r["most shown above the folder, px"] === 0 && r["rows below start moving, frame"] >= 0 && r["rows below start moving, frame"] <= 3), res);
+      await c.close();
+    }
+    // (R "the sidebar adjusts but shows") switching the sidebar's view, every pair both ways: its content never goes blank
+    // (0.1.25 faded it all out and back in, Explorer to Tree and the rest), its left edge and the view switch don't move
+    for (const rate of [1, 4]) {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 views: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      const cdp = await c.newCDPSession(p), V = ["Tree", "Panels", "Explorer"], go = (i) => p.locator(".nb-viewseg:visible [role=radio]").nth(i).click(), bad = {};
+      for (const [a, z] of [[2, 0], [0, 2], [1, 0], [0, 1], [1, 2], [2, 1]]) {
+        await go(a); await calm(900);
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+        const rec = p.evaluate((rate) => new Promise((res) => { const f = [], t0 = performance.now();
+          const tick = () => { const panes = [...document.querySelectorAll(".nb > :is(.n-nav, .n-list)")].filter((e) => e.getClientRects().length && e.getBoundingClientRect().width > 4 && !e.classList.contains("gone"));
+            let shown = 0; for (const pn of panes) for (const t of pn.querySelectorAll(".n-item, .nb-tile, .nb-xtile, .n-box")) { const r = t.getBoundingClientRect(); if (r.width < 2 || r.bottom < 60 || r.top > innerHeight) continue; let o = 1; for (let e = t; e && e !== document.body; e = e.parentElement) o *= +getComputedStyle(e).opacity; shown = Math.max(shown, o); }
+            const vs = document.querySelector(".nb-viewseg:not([hidden])")?.getBoundingClientRect();
+            f.push({ left: panes[0] ? Math.round(panes[0].getBoundingClientRect().left) : null, shown: Math.round(shown * 100), vs: vs && Math.round(vs.left) + "," + Math.round(vs.top) });
+            if (performance.now() - t0 < 900 * rate) requestAnimationFrame(tick); else res(f); }; requestAnimationFrame(tick); }), rate);
+        await sleep(30); await go(z); const f = await rec;
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+        const least = Math.min(...f.map((x) => x.shown));
+        if (least < 95 || new Set(f.map((x) => x.left)).size > 1 || new Set(f.map((x) => x.vs)).size > 1) bad[`${V[a]} to ${V[z]}`] = { "least content shown, %": least, "left edges": [...new Set(f.map((x) => x.left))], "view switch still": new Set(f.map((x) => x.vs)).size === 1 };
+      }
+      check(`1440 ${rate}x: switching the sidebar's view (every pair, both ways), it stays in view: its content never fades out, and its left edge and the view switch don't move`, !Object.keys(bad).length, bad);
+      await c.close();
+    }
+    // (R) a tab the pointer rests on is tinted like a list row (the open tab keeps its colour) and nothing on the bar moves
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      for (let i = 0; i < 3; i++) { await p.locator(".n-items .n-item").nth(i + 1).click({ modifiers: ["Control"] }); await sleep(200); }
+      await calm(700);
+      const bar = () => p.evaluate(() => JSON.stringify([...document.querySelectorAll(".nb-top .nb-tab, .nb-top .nb-tab-new, .nb-top .nb-tab-list, .nb-top-side, .nb-viewseg")].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; })));
+      const off = await p.locator(".nb-top .nb-tab:not(.on)").first(); const b0 = await bar();
+      const bg0 = await off.evaluate((e) => getComputedStyle(e).backgroundColor); await off.hover(); await calm(300);
+      const hv = await off.evaluate((e) => ({ bg: getComputedStyle(e).backgroundColor, x: getComputedStyle(e.querySelector(".nb-tab-x")).opacity }));
+      const row = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--hover").trim());
+      const on = await p.locator(".nb-top .nb-tab.on").first().evaluate((e) => getComputedStyle(e).backgroundColor); const b1 = await bar();
+      check("1440: a tab the pointer rests on is tinted (not like the open one), its ✕ shows, and nothing on the tab bar moves", hv.bg !== bg0 && hv.bg !== on && hv.x === "1" && b0 === b1, { before: bg0, hover: hv.bg, open: on, "hover colour": row, "✕": hv.x, "bar the same": b0 === b1 });
+      await c.close();
+    }
+    // (R) the tabs follow the sidebar's slide live (hiding and showing it) and the sidebar's width while it's dragged: the
+    // tabs shown change while the row's room changes, never after it has stopped (0.1.25: 300 ms after, 1.3 s at 4x)
+    for (const rate of [1, 4]) {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 tabs live: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      for (let i = 0; i < 7; i++) { await p.locator(".n-items .n-item").nth(i + 1).click({ modifiers: ["Control"] }); await sleep(200); }
+      await calm(900);
+      const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const rec = () => p.evaluate((rate) => new Promise((res) => { const f = [], t0 = performance.now(); const tick = (ts) => { const wrap = document.querySelector(".nb-top .nb-tabwrap").getBoundingClientRect();
+        const tabs = [...document.querySelectorAll(".nb-top .nb-tab[data-tab]:not(.tab-off)")].filter((e) => e.getClientRects().length); const nw = document.querySelector(".nb-top .nb-tab-new")?.getBoundingClientRect(), last = tabs.at(-1)?.getBoundingClientRect();
+        f.push({ ts, room: Math.round(wrap.width), n: tabs.length, past: last ? Math.round(last.right - wrap.right) : 0, plusGap: nw && last ? Math.round(nw.left - last.right) : 0 }); if (performance.now() - t0 < 1400 * rate) requestAnimationFrame(tick); else res(f); }; requestAnimationFrame(tick); }), rate);
+      const out = {};
+      for (const what of ["hide", "show"]) {
+        const r = rec(); await sleep(60); await p.locator(".nb-top-side").click(); const f = await r;
+        const roomEnd = f.findLastIndex((x, i) => i && x.room !== f[i - 1].room), nEnd = f.findLastIndex((x, i) => i && x.n !== f[i - 1].n);
+        out[what] = { "tabs shown": [...new Set(f.map((x) => x.n))].join("→"), "frames the tabs changed after the room stopped": Math.max(0, nEnd - roomEnd - 1), "most a tab ran past the row": Math.max(...f.map((x) => x.past)), "+ gap at the end": f.at(-1).plusGap };
+        await calm(500);
+      }
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      check(`1440 ${rate}x: the tabs follow the sidebar's slide live, hiding and showing it, with + right after the last tab`, Object.values(out).every((o) => o["frames the tabs changed after the room stopped"] === 0 && o["most a tab ran past the row"] <= 1 && /→/.test(o["tabs shown"]) && Math.abs(o["+ gap at the end"]) <= 6), out);
+      await c.close();
     }
     // 5. a confirm over a window that keeps Tab inside it (Recently deleted > Empty): Tab and Shift+Tab go round the
     // confirm's own buttons, and Escape gives the focus back to the window
