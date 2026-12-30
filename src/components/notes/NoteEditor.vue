@@ -168,19 +168,25 @@ function listRender(target) {
     const left = Math.max(8, Math.min(r.left, innerWidth - (target === linkPick ? 288 : 248)));
     return up ? { top: null, bottom: innerHeight - r.top + 6, left, max } : { top: r.bottom + 6, bottom: null, left, max };
   };
-  // (R: every popup behaves the same) when the note scrolls, the list closes, as the spelling popup does. A scroll that
-  // typing makes (the line kept in view as it grows) keeps it open, on its line: typing is how this list is used
-  let last = null, raf = 0, typedAt = 0;
-  const typed = () => { typedAt = performance.now(); };
+  // (R: every popup behaves the same) a scroll you make (the wheel, a finger, the scroll bar) closes the list, as it does
+  // the spelling popup. A scroll that typing or the caret makes (the line kept in view) only moves it with its line
+  let last = null, raf = 0;
+  const yours = (e) => { if (target.value && !e.target?.closest?.(".nb-slash")) target.value = null; };
   const follow = (e) => {
     if (!target.value || !last || e.target?.closest?.(".nb-slash")) return;
-    if (performance.now() - typedAt > 400) { target.value = null; return; }
     cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => { if (target.value && last) target.value = { ...target.value, ...place(last) }; });
+    raf = requestAnimationFrame(() => {
+      if (!target.value || !last) return;
+      const r = last.clientRect?.(), vv = window.visualViewport, bottom = vv ? vv.height + vv.offsetTop : innerHeight;
+      const top = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--st")) || 0) + 56;
+      if (!r || r.bottom < top || r.top > bottom) { target.value = null; return; }
+      target.value = { ...target.value, ...place(last) };
+    });
   };
-  const stop = () => { removeEventListener("scroll", follow, { capture: true }); removeEventListener("keydown", typed, { capture: true }); cancelAnimationFrame(raf); last = null; };
+  const USER = ["wheel", "touchmove"];
+  const stop = () => { removeEventListener("scroll", follow, { capture: true }); for (const t of USER) removeEventListener(t, yours, { capture: true }); cancelAnimationFrame(raf); last = null; };
   return {
-    onStart: (p) => { last = p; typedAt = performance.now(); addEventListener("scroll", follow, { capture: true, passive: true }); addEventListener("keydown", typed, { capture: true, passive: true }); target.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
+    onStart: (p) => { last = p; addEventListener("scroll", follow, { capture: true, passive: true }); for (const t of USER) addEventListener(t, yours, { capture: true, passive: true }); target.value = { items: p.items, at: 0, ...place(p), pick: (x) => p.command(x) }; },
     onUpdate: (p) => { last = p; if (!target.value) return; target.value = { ...target.value, items: p.items, at: Math.min(target.value.at, Math.max(0, p.items.length - 1)), ...place(p), pick: (x) => p.command(x) }; },
     onKeyDown: ({ event }) => {
       const s = target.value; if (!s) return false;

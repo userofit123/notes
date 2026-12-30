@@ -2140,7 +2140,8 @@ function letTabs() {
     for (const e of tabEls()) {
       if (!e.getClientRects().length || getComputedStyle(e).display === "none") continue;
       const x = before.get(e.dataset.tab);
-      if (x == null) { e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out", fill: "backwards" }); continue; }
+      // (review) the tab coming back fades in only once its place is empty: after the tabs sliding out of it have gone
+      if (x == null) { e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: PANE_MS, easing: "ease-out", fill: "backwards" }); continue; }
       const dx = x - e.getBoundingClientRect().left;
       if (Math.abs(dx) > 0.5) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" });
     }

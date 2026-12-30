@@ -1675,13 +1675,15 @@ const ctx = async (opts) => {
     const xb = await p.locator(`.nb-top .nb-tab[data-tab="${first}"] .nb-tab-x`).boundingBox();
     await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await sleep(300); await p.mouse.down(); await p.mouse.up(); await sleep(900);
     const fr = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
-      const step = () => { out.push([...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => [e.dataset.tab, Math.round(e.getBoundingClientRect().left)]));
+      const step = () => { out.push([...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.tab, Math.round(r.left), Math.round(r.right), +getComputedStyle(e).opacity]; }));
         if (performance.now() - t0 < 1000) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
     await sleep(40); await p.mouse.move(300, 600, { steps: 2 });
     const f = await fr, before = new Set(f[0].map((t) => t[0])), last = new Map(); let jump = 0;
     for (const x of f) for (const [id, l] of x) { if (!before.has(id)) continue; const pv = last.get(id); if (pv != null) jump = Math.max(jump, Math.abs(l - pv)); last.set(id, l); }
     const came = f.at(-1).filter((t) => !before.has(t[0])).length;
-    check(`${W}: after the pointer leaves the tab row, a tab coming back makes the others slide over, not jump`, came >= 1 && jump <= 60, { "tabs that came back": came, "biggest one-frame move of a tab already shown": jump });
+    // (review) and no two tabs drawn over each other in any frame
+    let over = 0; for (const x of f) { const v = x.filter((t) => t[3] > 0.05); for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (Math.min(v[i][2], v[j][2]) - Math.max(v[i][1], v[j][1]) > 1) over++; }
+    check(`${W}: after the pointer leaves the tab row, a tab coming back makes the others slide over, not jump, and never shows over another`, came >= 1 && jump <= 60 && !over, { "tabs that came back": came, "biggest one-frame move of a tab already shown": jump, "frames with two tabs over each other": over });
     await c.close();
   }
 
@@ -1708,7 +1710,8 @@ const ctx = async (opts) => {
     check("phone Back: the list's bar shows in the frame the note starts to slide (360 and 390, 1x/4x/6x), always one bar", res.every((r) => r["frames the list's bar came early"] <= 0 && !r["frames with no bar"]), res);
   }
 
-  // (review 0.1.23, 3b; R: every popup the same) the "/" list closes when the note scrolls, and stays while typing;
+  // (review 0.1.23, 3b; R: every popup the same) the "/" list closes on a scroll you make (wheel, finger), right after a
+  // key too; a scroll the page makes (the caret) moves it with its line; it stays while typing;
   // Escape closes the spelling popup on a computer
   {
     const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain", body: /index\.aff/.test(r.request().url()) ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" });
@@ -1727,7 +1730,16 @@ const ctx = async (opts) => {
       const scroll = (dy) => p.evaluate((dy) => { let e = document.querySelector(".nb-body"); while (e && !(e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; (e ?? document.scrollingElement).scrollBy(0, dy); }, dy);
       for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowUp"); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(500);
       const a0 = await at(); await scroll(-60); await sleep(400); const a1 = await at();
-      out[`${name} scroll`] = !a0 ? "didn't open" : !a1 ? "closed" : `still open, ${Math.abs(a1.gap - a0.gap)}px off its line`;
+      // (a scroll the page makes itself, as the caret does, moves it with its line; once the line is gone it closes)
+      out[`${name} scroll by the page`] = !a0 ? "didn't open" : !a1 ? "closed" : Math.abs(a1.gap - a0.gap) <= 8 ? "on its line" : `${Math.abs(a1.gap - a0.gap)}px off its line`;
+      await scroll(-900); await sleep(400); out[`${name} line out of sight`] = (await at()) ? "still open" : "closed";
+      // (review) a turn of the wheel (or a finger) right after a key closes it too: what closes it is the scroll you make
+      await p.keyboard.press("Escape"); await sleep(200); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(250);
+      const b0 = await at(); const mid = await p.locator(".nb-body").boundingBox();
+      if (name === "1440") { await p.keyboard.press("ArrowDown"); await p.mouse.move(mid.x + mid.width / 2, mid.y + 120); await p.mouse.wheel(0, -120); }
+      else { const cdp = await c.newCDPSession(p); await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 400 }] }); for (let k = 1; k <= 4; k++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 400 + k * 30 }] }); await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }
+      await sleep(400);
+      out[`${name} wheel or finger right after a key`] = !b0 ? "didn't open" : (await at()) ? "still open" : "closed";
       await p.keyboard.press("Escape"); await sleep(200); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/", { delay: 30 }); await sleep(500);
       await p.keyboard.type("he", { delay: 60 }); await sleep(400);
       out[`${name} typing`] = (await at()) ? "stays open" : "closed";
@@ -1741,8 +1753,8 @@ const ctx = async (opts) => {
       }
       await c.close();
     }
-    check("the \"/\" list closes when the note scrolls, as every small popup does, and stays while typing; Escape closes the spelling popup (computer)",
-      out["1440 scroll"] === "closed" && out["390 scroll"] === "closed" && out["1440 typing"] === "stays open" && out["390 typing"] === "stays open" && out["1440 spelling, Escape"] === "closes", out);
+    check("the \"/\" list closes on a scroll you make (wheel, finger, even right after a key), follows its line on the page's own scroll, and stays while typing; Escape closes the spelling popup (computer)",
+      out["1440 scroll by the page"] === "on its line" && out["390 scroll by the page"] === "on its line" && out["1440 line out of sight"] === "closed" && out["390 line out of sight"] === "closed" && out["1440 wheel or finger right after a key"] === "closed" && out["390 wheel or finger right after a key"] === "closed" && out["1440 typing"] === "stays open" && out["390 typing"] === "stays open" && out["1440 spelling, Escape"] === "closes", out);
   }
 
   await b.close();
