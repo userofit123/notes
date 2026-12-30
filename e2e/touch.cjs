@@ -866,13 +866,26 @@ const ctx = async (opts) => {
       await p.keyboard.press("Escape"); await calm(300);
       // (review RA-2) the find bar: one field with one ring, and the note glides down when it opens (no jump)
       await p.locator(".nb-body p").first().click(); await sleep(200);
-      await p.evaluate(() => { window.__tops = []; const t0 = performance.now(); const f = () => { const t = document.querySelector(".nb-title"); if (t) window.__tops.push(Math.round(t.getBoundingClientRect().top)); if (performance.now() - t0 < 600) requestAnimationFrame(f); }; requestAnimationFrame(f); });
-      await p.keyboard.press("Control+f"); await calm(700);
-      const tops = await p.evaluate(() => window.__tops);
-      const step = Math.max(0, ...tops.slice(1).map((v, k) => Math.abs(v - tops[k])));
+      // (review) read by each frame's own clock, and the title's place in the page too: the note glides down as one piece
+      // (laid out once), so a busy computer doesn't make it jump (a growing bar laid it out in every frame: 0.1.25 stepped
+      // 34px at 4x)
+      const findRun = async (rate) => {
+        if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+        await p.evaluate(() => { window.__tops = []; const t0 = performance.now(); const f = (ts) => { const t = document.querySelector(".nb > .n-read .nb-title"); if (t) window.__tops.push([ts, Math.round(t.getBoundingClientRect().top), t.offsetTop]); if (performance.now() - t0 < 900) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+        await p.keyboard.press("Control+f"); await sleep(1100); // on purpose: the frames are being read
+        const t = await p.evaluate(() => window.__tops); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+        let step = 0, raw = 0, laid = 0; for (let k = 1; k < t.length; k++) { const st = Math.abs(t[k][1] - t[k - 1][1]); raw = Math.max(raw, st); step = Math.max(step, st * 16.7 / Math.max(16.7, t[k][0] - t[k - 1][0])); if (t[k][2] !== t[k - 1][2]) laid++; }
+        return { step: Math.round(step), "biggest drawn step": raw, "times laid out": laid, from: t[0][1], to: t.at(-1)[1] };
+      };
+      const cdp = await c.newCDPSession(p);
+      const fr1 = await findRun(1); await p.keyboard.press("Escape"); await calm(500); await p.locator(".nb-body p").first().click(); await sleep(200);
+      const fr4 = await findRun(4);
+      const step = Math.max(fr1.step, fr4.step);
+      const fbar = await p.evaluate(() => { const r = document.querySelector(".nb > .n-read"), f = document.querySelector(".nb-findbar"), t = document.querySelector(".nb > .n-read .nb-title"); return { gap: Math.round(f.getBoundingClientRect().top - r.getBoundingClientRect().top), "title below the bar": t.getBoundingClientRect().top >= f.getBoundingClientRect().bottom - 1 }; });
+      check(`${w}: the find bar sits right under the note's bar and covers none of the note`, fbar.gap === 0 && fbar["title below the bar"], fbar);
+      check(`${w}: the note glides down as the find bar opens, laid out once, at 1x and 4x`, step <= 20 && [fr1, fr4].every((r) => r["times laid out"] <= 2 && r.step <= 20 && r.to > r.from), { "1x": fr1, "4x": fr4 });
       const ring = await p.evaluate(() => { const i = document.querySelector(".nb-findbar .nb-find-in input"), s = getComputedStyle(i); return { border: s.borderTopWidth, shadow: s.boxShadow, bg: s.backgroundColor }; });
       check(`${w}: the find bar is one field with one ring`, ring.border === "0px" && ring.shadow === "none", ring);
-      check(`${w}: the note glides down as the find bar opens (no jump)`, step <= 20 && tops.at(-1) > tops[0], { step, from: tops[0], to: tops.at(-1) });
       await p.keyboard.press("Escape"); await calm(400);
       // Recently deleted: delete a note, put it back
       await p.locator(".n-list .n-item", { hasText: "Note 30" }).first().click({ button: "right" }); await calm(300);
@@ -1601,7 +1614,8 @@ const ctx = async (opts) => {
           await word.waitFor({ state: "visible", timeout: 4000 }).then(() => word.scrollIntoViewIfNeeded(), () => null); await calm(300);
           const bb = await word.boundingBox().catch(() => null); if (!bb) continue;
           if (kind === "rich") await word.tap().catch(missed()); else { await p.locator("textarea.nb-plain").tap({ position: { x: bb.x - (await p.locator("textarea.nb-plain").boundingBox()).x + 6, y: bb.y - (await p.locator("textarea.nb-plain").boundingBox()).y + bb.height / 2 } }).catch(missed()); }
-          if (await p.locator(".nb-spellpop").waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) { await calm(300); return open(); }
+          // (audit C-22) a phone's corrections come in the bottom sheet
+          if (await p.locator(".ctx", { hasText: "to your words" }).waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) { await calm(300); return open(); }
         }
         return false; };
       const r = {};
@@ -1861,10 +1875,11 @@ const ctx = async (opts) => {
     const pin = p.locator(".n-nav .n-box", { hasText: "Pinned" }).first();
     if (await pin.count()) { await pin.tap(); await calm(900); await p.evaluate(() => window.notesBack?.()); await calm(900);
       res.pinned = { title: await p.locator(".n-lhead h2").first().textContent().catch(() => null), inApp: await p.locator(".nb").isVisible() }; }
-    await p.locator(".n-lhead [aria-label='Search']").first().tap().catch(missed()); await calm(600);
+    await p.locator(".n-lhead [aria-label='Search notes'], .n-lhead [aria-label='Search']").first().tap().catch(missed()); await calm(600);
+    const searchOpened = await p.locator(".nb > .n-list input:visible").count();
     await p.evaluate(() => window.notesBack?.()); await calm(800);
-    res.search = { inApp: await p.locator(".nb").isVisible(), searchOpen: await p.locator(".n-lhead .n-search input:visible").count() };
-    const ok = res.pinned?.inApp && /All notes/.test(res.pinned?.title ?? "") && res.search.inApp && !res.search.searchOpen;
+    res.search = { opened: searchOpened, inApp: await p.locator(".nb").isVisible(), searchOpen: await p.locator(".nb > .n-list input:visible").count() };
+    const ok = res.pinned?.inApp && /All notes/.test(res.pinned?.title ?? "") && res.search.opened > 0 && res.search.inApp && !res.search.searchOpen;
     check("390: Back from Pinned goes to All notes, and Back closes the search, staying in Notes", !!ok, res);
     await c.close();
   }
@@ -2086,7 +2101,7 @@ const ctx = async (opts) => {
         const c = await b.newContext({ viewport: { width: W, height: 800 } }); const p = await c.newPage();
         p.on("pageerror", (e) => errs.push("list head: " + e.message)); await p.addInitScript((v) => localStorage.setItem("notes:view", v), view);
         await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
-        if (where === "long") { await p.locator(".n-nav button, .nb-tile, .n-box", { hasText: LONG }).first().click().catch(missed()); await calm(800); }
+        if (where === "long") { const lf = p.locator(".n-nav button:visible, .nb-tile:visible, .n-box:visible", { hasText: LONG }).first(); if (await lf.count()) await lf.click().catch(missed()); await calm(800); }
         const r = await p.evaluate(() => {
           const h = document.querySelector(".nb-lhead-d"); if (!h) return null;
           const pane = h.getBoundingClientRect(), name = h.querySelector(".nb-lname"), cnt = h.querySelector(".nb-count"), nr = name?.getBoundingClientRect();

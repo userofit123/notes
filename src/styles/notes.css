@@ -2067,3 +2067,6 @@ html.phone :is(.set, .fb, .rd, .vh, .nb-qscope) :is(.ib, .btn.sm, .seg > button,
 .nb-lately-b bdi, .nb-tab-b bdi { text-align: match-parent; }
 .nb-lately-b bdi:dir(rtl) { text-align: left; } [dir=rtl] .nb-lately-b bdi:dir(rtl) { text-align: right; }
 .nb-tab-b bdi:dir(rtl) { text-align: left; } [dir=rtl] .nb-tab-b bdi:dir(rtl) { text-align: right; }
+/* (review) a computer's note bar sits in the top rows, not in the note's pane: the find bar sticks to the pane's own top
+   (it stuck 44px down, a note-bar's height, leaving a gap above it and covering the top of the note's title) */
+.nb .n-read:not(:has(> .n-rbar)) > .nb-findbar { top: 0; }

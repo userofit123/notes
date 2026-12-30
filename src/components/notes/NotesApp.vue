@@ -1364,20 +1364,27 @@ async function add(type = null, folder = inFolder.value, template = null) {
 }
 // (review RA-2) the find bar grows in from nothing and shrinks away (the note under it glides down and back up), and
 // while it shows, the outline column starts under it (--find-h on the note)
+// (review) the find bar takes its room at once, in one layout, and the note under it glides down that far as one piece
+// (by moving, not by the bar growing: a growing bar laid the note out again in every frame, and a busy computer skipped
+// frames, a jump of 20px and more); the bar itself fades in where it stands. Closing is the same the other way
+const underFind = (el) => { const out = []; for (let s = el.nextElementSibling; s; s = s.nextElementSibling) { const pos = getComputedStyle(s).position; if (pos !== "sticky" && pos !== "fixed" && pos !== "absolute") out.push(s); } return out; };
 function findIn(el, done) {
   const h = el.offsetHeight;
   readEl.value?.style.setProperty("--find-h", h + "px");
-  const ms = motionMs(200);
-  if (!ms) return done();
-  el.style.overflow = "hidden";
-  animate(el, [{ height: "0px", opacity: 0, paddingBlock: "0px" }, { height: h + "px", opacity: 1 }], { duration: 260, easing: EASE.out }).finished.then(() => { el.style.overflow = ""; done(); }, done);
+  if (!motionMs(200)) return done();
+  for (const s of underFind(el)) animate(s, [{ transform: `translateY(${-h}px)` }, { transform: "none" }], { duration: 260, easing: EASE.out });
+  const a = animate(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: EASE.out });
+  a ? a.finished.then(() => done(), done) : done();
 }
 function findOut(el, done) {
   readEl.value?.style.setProperty("--find-h", "0px");
-  const ms = motionMs(150);
-  if (!ms) return done();
-  el.style.overflow = "hidden";
-  animate(el, [{ height: el.offsetHeight + "px", opacity: 1 }, { height: "0px", opacity: 0, paddingBlock: "0px" }], { duration: 200, easing: EASE.out, fill: "forwards" }).finished.then(done, done);
+  if (!motionMs(150)) return done();
+  const h = el.offsetHeight, sibs = underFind(el);
+  // gives its room back at once, where it stands (the note takes the room in one layout and glides up into it)
+  Object.assign(el.style, { marginBottom: `${-h}px`, pointerEvents: "none" });
+  for (const s of sibs) animate(s, [{ transform: `translateY(${h}px)` }, { transform: "none" }], { duration: 240, easing: EASE.out });
+  const a = animate(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: EASE.out, fill: "forwards" });
+  a ? a.finished.then(done, done) : done();
 }
 // (review RA-1) put the cursor in a note that was just opened to write in, once its editor is there (it's made a frame or
 // two after the note opens), so what's typed lands in the note and never reaches the app's single-key shortcuts
