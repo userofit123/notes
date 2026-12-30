@@ -40,6 +40,81 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
 
+            <!-- (R) "Open with" Notes for PDF and books: the file opens in the reader, not added until "Save to Notes"
+                 (NotesSharePlugin, src/core/incoming.js). Android asks the person; Notes never makes itself the default -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.amazon.ebook" />
+                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/x-fictionbook" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/vnd.comicbook-rar" />
+                <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="application/x-cb7" />
+                <data android:mimeType="application/vnd.palm" />
+                <data android:mimeType="application/x-palm-database" />
+                <!-- (review) Android calls a .pdb file chemical/x-pdb; the app reads its first bytes and says plainly if it isn't a book -->
+                <data android:mimeType="chemical/x-pdb" />
+                <data android:mimeType="application/x-zip-compressed-fb2" />
+                <data android:mimeType="application/x-xtc" />
+                <data android:mimeType="application/x-xtch" />
+                <data android:mimeType="application/x-htmlz" />
+                <data android:mimeType="application/x-txtz" />
+            </intent-filter>
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/vnd.amazon.ebook" />
+                <data android:mimeType="application/vnd.amazon.mobi8-ebook" />
+                <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/x-fictionbook" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/vnd.comicbook-rar" />
+                <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="application/x-cb7" />
+                <data android:mimeType="application/vnd.palm" />
+                <data android:mimeType="application/x-palm-database" />
+                <!-- (review) Android calls a .pdb file chemical/x-pdb; the app reads its first bytes and says plainly if it isn't a book -->
+                <data android:mimeType="chemical/x-pdb" />
+                <data android:mimeType="application/x-zip-compressed-fb2" />
+                <data android:mimeType="application/x-xtc" />
+                <data android:mimeType="application/x-xtch" />
+                <data android:mimeType="application/x-htmlz" />
+                <data android:mimeType="application/x-txtz" />
+            </intent-filter>
+
+            <!-- (review) books that come with no book type of their own: Xteink (XTC, XTCH), AZW3, HTMLZ, TXTZ, zipped FB2 and
+                 Palm (PDB) files often come from file managers and mail as a plain file or a zip. Notes is offered for those
+                 too, and reads the file's first bytes (src/lib/books.js): what isn't a book gets a plain "can't open" -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+            </intent-filter>
+
         </activity>
 
         <!-- (R, Round B) the home screen widget: New note and Today (NotesWidget) -->

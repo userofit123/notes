@@ -12,7 +12,10 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 
 /**
@@ -24,6 +27,7 @@ import java.util.ArrayList;
 public class NotesSharePlugin extends Plugin {
     static final String ACTION_NEW = "app.notes.android.NEW_NOTE", ACTION_TODAY = "app.notes.android.TODAY_NOTE";
     private static final int MAX_PICTURES = 10, MAX_BYTES = 10_000_000, MAX_TEXT = 1_000_000;
+    private static final long MAX_BOOK = 500L * 1024 * 1024;
     private JSObject waiting = null;
 
     @Override
@@ -50,6 +54,24 @@ public class NotesSharePlugin extends Plugin {
         JSObject item = new JSObject();
         if (ACTION_NEW.equals(action) || ACTION_TODAY.equals(action)) {
             item.put("kind", ACTION_NEW.equals(action) ? "new" : "today");
+        } else if (Intent.ACTION_VIEW.equals(action) || (Intent.ACTION_SEND.equals(action) && sentBook(intent))) {
+            // (R) "Open with" Notes, or a PDF or book shared to it: copied into the app's own cache, where the page
+            // reads it (src/core/incoming.js); it becomes a note only when the person saves it
+            Uri u = Intent.ACTION_VIEW.equals(action) ? intent.getData() : intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u == null || !"content".equals(u.getScheme())) return false;
+            if (u.getAuthority() != null && u.getAuthority().startsWith(getContext().getPackageName())) return false;
+            String type = getContext().getContentResolver().getType(u);
+            String name = nameOf(u, "Book");
+            File f = copyToCache(u, name);
+            if (f == null) return false;
+            JSObject one = new JSObject();
+            one.put("name", name);
+            one.put("type", type == null ? "" : type);
+            one.put("path", f.getAbsolutePath());
+            JSArray files = new JSArray();
+            files.put(one);
+            item.put("kind", "open");
+            item.put("files", files);
         } else if (Intent.ACTION_SEND.equals(action) || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
             item.put("kind", "share");
             CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
@@ -77,7 +99,7 @@ public class NotesSharePlugin extends Plugin {
                 if (data == null) { skipped++; continue; }
                 JSObject p = new JSObject();
                 p.put("type", type);
-                p.put("name", nameOf(u));
+                p.put("name", nameOf(u, "picture"));
                 p.put("data", Base64.encodeToString(data, Base64.NO_WRAP));
                 pictures.put(p);
             }
@@ -110,10 +132,54 @@ public class NotesSharePlugin extends Plugin {
         }
     }
 
-    private String nameOf(Uri u) {
+    private static boolean isBook(String type) {
+        if (type == null) return false;
+        return type.equals("application/pdf") || type.equals("application/epub+zip") || type.contains("mobipocket") || type.contains("amazon")
+            || type.contains("fictionbook") || type.contains("comicbook") || type.equals("application/x-cbz") || type.equals("application/x-cbr") || type.equals("application/x-cb7")
+            || type.contains("palm") || type.equals("application/x-xtc") || type.equals("application/x-xtch") || type.equals("application/x-htmlz") || type.equals("application/x-txtz");
+    }
+    // (review) a book shared as a plain file or a zip (an XTC from a file manager comes as application/octet-stream): taken
+    // when its name says it's a book; the page reads its first bytes to be sure (src/lib/books.js)
+    private static final java.util.regex.Pattern BOOK_NAME = java.util.regex.Pattern.compile(
+        "(?i).*\\.(pdf|epub|mobi|prc|pdb|azw|azw3|kf8|fb2|fb2\\.zip|fbz|cbz|cbr|cb7|xtc|xtch|htmlz|txtz)$");
+    private boolean sentBook(Intent intent) {
+        String type = intent.getType();
+        if (isBook(type)) return true;
+        if (type == null || !(type.equals("application/octet-stream") || type.equals("application/zip") || type.equals("application/x-zip-compressed") || type.equals("chemical/x-pdb"))) return false;
+        Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        return u != null && BOOK_NAME.matcher(nameOf(u, "")).matches();
+    }
+
+    // The opened file, streamed into the cache (only the last one is kept there); null when it can't be read or is
+    // larger than a book may be
+    private File copyToCache(Uri u, String name) {
+        File dir = new File(getContext().getCacheDir(), "opened");
+        if (dir.exists()) { File[] old = dir.listFiles(); if (old != null) for (File o : old) o.delete(); }
+        if (!dir.exists() && !dir.mkdirs()) return null;
+        String safe = name.replaceAll("[^A-Za-z0-9._ -]", "_");
+        if (safe.isEmpty() || safe.startsWith(".")) safe = "book" + safe;
+        File out = new File(dir, safe);
+        try (InputStream in = getContext().getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(out)) {
+            if (in == null) return null;
+            byte[] buf = new byte[262144];
+            long total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_BOOK) { o.close(); out.delete(); return null; }
+                o.write(buf, 0, n);
+            }
+            return out;
+        } catch (Exception e) {
+            out.delete();
+            return null;
+        }
+    }
+
+    private String nameOf(Uri u, String fallback) {
         try (Cursor c = getContext().getContentResolver().query(u, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
             if (c != null && c.moveToFirst()) { String s = c.getString(0); if (s != null) return s.length() > 120 ? s.substring(0, 120) : s; }
         } catch (Exception e) { /* no name */ }
-        return "picture";
+        return fallback;
     }
 }

@@ -129,6 +129,7 @@ const P = {
   cut: "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12",
   paste: "M9 4h6v3H9zM16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2M9 12h6M9 16h4",
   selectall: "M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2M9 9h6v6H9z",
+  book: "M12 7v13M3 18.5V5a1 1 0 0 1 1-1h5a3 3 0 0 1 3 3 3 3 0 0 1 3-3h5a1 1 0 0 1 1 1v13.5a.5.5 0 0 1-.5.5H15a3 3 0 0 0-3 2 3 3 0 0 0-3-2H3.5a.5.5 0 0 1-.5-.5z", // an open book (books, the reader)
   toc: "M4 6h.01M8 6h12M8 12h.01M12 12h8M8 18h.01M12 18h8", // an outline: points, the lower headings further in
   download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14",
   upload: "M12 15V4M7.5 8.5L12 4l4.5 4.5M5 20h14",
@@ -137,6 +138,7 @@ const P = {
   arrowup: "M12 19V5M6.5 10.5L12 5l5.5 5.5",
   plug: "M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
+  alert: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.5h.01",
   chevronl: "M15 6l-6 6 6 6",
   logs: "M6 3h8l4 4v14H6zM14 3v4h4M9 11h6M9 14.5h6M9 18h3",
   server: "M4 4h16v6H4zM4 14h16v6H4zM7.5 7h.01M7.5 17h.01M11 7h5M11 17h5",

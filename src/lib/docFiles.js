@@ -163,8 +163,8 @@ export function readRtf(rtf) {
 }
 
 async function readPdf(b) {
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")).default;
   const pdf = await pdfjs.getDocument({ data: b, isEvalSupported: false }).promise;
   let html = "";
   for (let p = 1; p <= Math.min(pdf.numPages, 500); p++) {

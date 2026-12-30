@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, toRaw, watch, TransitionGroup } from "vue";
+import { computed, defineAsyncComponent, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, toRaw, watch, TransitionGroup } from "vue";
 import Icon from "../Icon.vue";
 import WhyNote from "../WhyNote.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
@@ -37,10 +37,16 @@ import RecentlyDeleted from "./RecentlyDeleted.vue";
 import OpenNotes from "./OpenNotes.vue";
 import VersionHistory from "./VersionHistory.vue";
 import SaveShared from "./SaveShared.vue";
-import { onIncoming } from "../../core/incoming.js";
+import { onIncoming, fileFromApp } from "../../core/incoming.js";
+import OutsideBook from "./OutsideBook.vue";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
+import BookCover from "./BookCover.vue";
+import { bookOf, KINDS, sizeText, BOOK_ACCEPT, isBookName, cantSay } from "../../lib/books.js";
+import { bookFile, addBook, bookHere, bookState, bookKind } from "../../stores/notebook.js";
+// (R) the reader loads only when a book is opened (foliate-js, PDF.js)
+const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
 import { isShut, lockOf, trashList } from "../../stores/notebook.js";
 import { theme } from "../../core/theme.js";
@@ -1094,6 +1100,8 @@ const noteRows = computed(() => noteRowsAll.value.slice(0, shownRows.value));
 function marks(n) {
   const out = [];
   if (n.type === "plain") out.push({ text: "MD", label: "Markdown" });
+  // (R) a book: its kind (EPUB, PDF, CBZ…)
+  if (n.type === "book") { const b = bookOf(n.body); if (b?.kind) out.push({ text: KINDS[b.kind].badge, label: KINDS[b.kind].label }); }
   if (lockOf(n).value !== "none") out.push({ icon: shut(n) ? "lock" : "unlock", label: shut(n) ? "Locked" : "Lock open" });
   else if (n.enc) out.push({ icon: "shield", label: "Encrypted" });
   if (n.link) out.push({ icon: "linkfile", label: `Linked: ${n.link.name}` });
@@ -1178,7 +1186,7 @@ const listMenu = (e) => openMenu(e, [
   "-",
   { label: inFolder.value && canHold(inFolder.value) ? "New folder inside…" : "New folder…", icon: "folderplus", run: () => newFolder(inFolder.value && canHold(inFolder.value) ? inFolder.value : null) },
   ...newItems(inFolder.value),
-  { label: "Import files…", icon: "import", run: openFiles },
+  { label: "Import files or books…", icon: "import", run: openFiles },
   ...(inFolder.value ? ["-", { label: "Folder settings…", icon: "sliders", run: () => (editing.value = inFolder.value) },
   ] : []),
   "-",
@@ -1262,6 +1270,9 @@ watch(() => tabs.value.join(), () => {
     el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" }).finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; });
   } }
 }, { flush: "post" });
+// (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
+function bookCant(why) { toast(why, { level: "error", key: "bookcant" }); }
+function closeBook(id) { if (stack.value) { if (win.nitem === id && lvl.value === 2) win.nlevel = 1; } else closeTab(id); }
 function closeTab(id) {
   // (R) the other tabs just slide from where they are to their new place, each as one piece (nothing inside moves)
   tabsBefore = tabPlaces();
@@ -1488,13 +1499,13 @@ const kinds = (e) => openMenu(e, [
   "-",
   { label: browse.value && inFolder.value && canHold(inFolder.value) ? "Folder in here…" : "Folder…", icon: "folder", run: () => newFolder() },
   "-",
-  { label: "Import files…", icon: "import", run: openFiles },
+  { label: "Import files or books…", icon: "import", run: openFiles },
   { label: "Browse files…", icon: "linkfile", run: () => (browsing.value = true) },
 ], below(e));
 // Files from this device as new notes, here (a copy: the files stay as they are)
 async function openFiles() {
   const { ACCEPT } = await import("../../lib/docFiles.js");
-  const ids = await importFiles(await pickFiles(ACCEPT), { folder: inFolder.value });
+  const ids = await importFiles(await pickFiles(ACCEPT + "," + BOOK_ACCEPT), { folder: inFolder.value });
   if (ids.length) open(ids[0]);
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
@@ -1517,10 +1528,46 @@ onMounted(() => {
     if (item.kind === "share") shared.value = item;
     else if (item.kind === "today") openToday();
     else if (item.kind === "new") add();
+    else if (item.kind === "open") openOutside(item.files);
   });
   onUnmounted(stop);
 });
 const sharedSaved = (id) => { shared.value = null; open(id); };
+// (R) a PDF or a book opened with Notes from outside: read at once, added only by "Save to Notes" (OutsideBook.vue)
+const outside = ref(null); // { id, file, kind }: the one shown
+// (review) a computer: each book opened from outside has its own tab, after the notes' tabs, marked as not in Notes yet;
+// going to another tab hides it, its tab brings it back, its close (or Save to Notes) ends it
+const outs = ref([]);
+const outName = (o) => o.file.name.replace(/\.[^.]+$/, "") || "Book";
+function showOut(o) { browsing.value = false; outside.value = o; }
+function closeOut(o = outside.value) { if (!o) return; outs.value = outs.value.filter((x) => x.id !== o.id); if (outside.value?.id === o.id) outside.value = null; }
+// a note's tab (or any note opened) takes the note's place back from a book opened from outside
+watch(() => win.nitem, () => { if (desk.value && outside.value) outside.value = null; });
+const outsideSaving = ref(false);
+const outsideFolders = computed(() => folderRows(false).map(({ f, lvl }) => ({ id: f.id, name: f.name, lvl })));
+async function openOutside(files) {
+  for (const it of files ?? []) {
+    let file;
+    try { file = await fileFromApp(it); } catch (e) { console.warn("Notes: a file from outside didn't come:", e?.message); toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); continue; }
+    const got = await bookKind(file).catch((e) => { console.warn("Notes: a file from outside couldn't be read:", e?.message); return null; });
+    if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`, { level: "error" }); continue; }
+    const o = { id: "out-" + crypto.randomUUID(), file, kind: got.kind };
+    if (desk.value) outs.value = [...outs.value, o];
+    showOut(o);
+    return;
+  }
+}
+async function saveOutside(folder) {
+  const o = outside.value;
+  if (!o || outsideSaving.value) return;
+  outsideSaving.value = true;
+  try {
+    const got = await addBook(o.file, { folder, kind: o.kind });
+    if (got?.error) { toast(got.error, { level: "error" }); return; }
+    closeOut(o);
+    open(got.id);
+  } finally { outsideSaving.value = false; }
+}
 // (R) Ctrl+O: go to a note or folder; Ctrl+P: every action by name (Palette.vue)
 const palette = ref(null); // "notes" | "commands" | null
 const palNotes = computed(() => visible.value.map((n) => ({ id: n.id, title: titleOf(n), where: pathName(n.folder) ?? "", locked: shut(n) })));
@@ -1543,7 +1590,7 @@ const palCommands = computed(() => {
     { id: "pin", label: n?.pinned ? "Unpin this note" : "Pin this note", icon: "pin", off: !here, run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
     { id: "details", label: "Show or hide Details", icon: "info", keys: `${MOD}+.`, off: !here || !desk.value, run: () => setDetailsPanel(!detailsPanel.value) },
     { id: "outline", label: "Show or hide the outline", icon: "toc", keys: `${MOD}+Shift+O`, off: !here || !heads.value.length, run: () => (desk.value && outlineRoom.value ? setOutline(!outlineOn.value) : null) },
-    { id: "delete", label: n?.link ? "Unlink this note" : "Delete this note", icon: n?.link ? "unlink" : "trash", off: !here, run: () => remove(n) },
+    { id: "delete", label: `${n?.link ? "Unlink" : "Delete"} this ${noteWord(n)}`, icon: n?.link ? "unlink" : "trash", off: !here, run: () => remove(n) },
     { id: "side", label: sideHidden.value ? "Show the sidebar" : "Hide the sidebar", icon: "sidebar", keys: `${MOD}+\\`, off: !desk.value, run: () => toggleSide() },
     { id: "tree", label: "View: Tree", icon: "list", off: !desk.value, run: () => switchDesk("tree") },
     { id: "panels", label: "View: Panels", icon: "panels", off: !desk.value, run: () => switchDesk("panel") },
@@ -1576,6 +1623,21 @@ async function saveAs(n, format) {
     const blob = await write(n, format), f = FORMATS[format];
     await saveFile(fileName(nameOf(n), f.ext), blob, f.mime);
   } catch (e) { toast("The file wasn't saved", { message: e?.message ?? "", level: "error" }); }
+}
+// (R) a book: its file as it came (an EPUB stays an EPUB), and a new name for it
+async function saveBookFile(n) {
+  const b = bookOf(n.body);
+  try {
+    const f = await bookFile(n);
+    if (!f || !b) throw new Error("It isn't on this device, and the server can't be reached now.");
+    if (window.notesApp?.android && f.size > 60_000_000) throw new Error("It's too big to save from the phone app. Save it from Notes on a computer or in a browser.");
+    const blob = f instanceof Blob ? f : await f.blob();
+    await saveFile(fileName(nameOf(n), KINDS[b.kind]?.ext[0] ?? "book"), blob, KINDS[b.kind]?.mime ?? "application/octet-stream");
+  } catch (e) { toast("The book wasn't saved", { message: e?.message ?? "", level: "error" }); }
+}
+async function renameBook(n) {
+  const name = await askText("Rename the book", "", "Rename", { value: n.title ?? "" });
+  if (name != null && name.trim()) editNote(n.id, { title: name.trim().slice(0, 200) }, { touch: false });
 }
 // Print, or save as PDF from the print window: only the note is printed
 function printNote(n) { if (win.nitem !== n.id) open(n.id); setTimeout(() => window.print(), 300); }
@@ -1765,10 +1827,11 @@ async function switchType(n) {
   editNote(n.id, { type: "rich" }, { touch: false });
 }
 // (R) where a linked file or folder stays, in words
+const noteWord = (n) => (n?.type === "book" ? "book" : "note");
 const linkWhere = (l) => (l?.where === "server" ? "on the server" : "on the device it's on");
 // (R) a linked note isn't deleted, it's unlinked: the file stays where it is, and only its place in Notes goes
 async function unlink(n, { asked = false } = {}) {
-  if (!asked && !(await ask(`Unlink “${nameOf(n)}”?`, `The file stays ${linkWhere(n.link)}, as it is. Only its place in Notes goes.`, "Unlink note"))) return;
+  if (!asked && !(await ask(`Unlink “${nameOf(n)}”?`, `The file stays ${linkWhere(n.link)}, as it is. Only its place in Notes goes.`, `Unlink ${noteWord(n)}`))) return;
   if (win.nitem === n.id) { win.nitem = null; if (win.nlevel === 2) win.nlevel = 1; }
   await unlinkNote(n.id);
   toast(`Unlinked “${nameOf(n)}”`, { message: `The file is still ${linkWhere(n.link)}.` });
@@ -1808,12 +1871,15 @@ const noteItems = (n, inBar) => groups(
     { label: "Details", icon: "info", hint: inBar && desk.value ? `${MOD}+.` : undefined, run: () => showDetails(n, inBar) },
     // (outline review) a phone's note bar keeps its room for where the note is and when it changed: these wait here
     inBar && !desk.value && n.type === "plain" && !preview.value && !n.link && { label: "Add a picture", icon: "image", run: () => picker.value?.click() },
-    !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
+    // (R) a book: its file, and its name
+    n.type === "book" && !shut(n) && { label: "Save the book's file", icon: "download", run: () => saveBookFile(n) },
+    n.type === "book" && !shut(n) && { label: "Rename…", icon: "edit", run: () => renameBook(n) },
+    n.type !== "book" && !n.sealed && !shut(n) && { label: "Copy note", icon: "copy", hint: desk.value ? `${MOD}+Shift+C` : undefined, run: () => copyNote(n) },
     // (audit P-M9) share a note to another app, where the system offers sharing (a phone's browser, some computers)
-    !n.sealed && !shut(n) && typeof navigator.share === "function" && { label: "Share…", icon: "share", run: () => shareNote(n) },
-    !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
-    !n.sealed && !shut(n) && (inBar || (desk.value && n.id === win.nitem)) && { label: "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
-    !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
+    n.type !== "book" && !n.sealed && !shut(n) && typeof navigator.share === "function" && { label: "Share…", icon: "share", run: () => shareNote(n) },
+    n.type !== "book" && !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
+    !n.sealed && !shut(n) && (inBar || (desk.value && n.id === win.nitem)) && { label: n.type === "book" ? "Search in the book" : "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
+    n.type !== "book" && !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
   { label: n.pinned ? "Unpin" : "Pin to the top", icon: "pin", run: () => editNote(n.id, { pinned: !n.pinned }, { touch: false }) },
   stack.value && !inBar && { label: "Select", icon: "check", run: () => selStart(n) },
@@ -1855,7 +1921,7 @@ const noteItems = (n, inBar) => groups(
   ]],
   // (D-15) the same menu from the row and from the note's ⋮; what's used less waits under More
   [null, [{ label: "More", icon: "more", items: [
-    !shut(n) && !n.thin && { label: "Save as", icon: "download", items: [
+    n.type !== "book" && !shut(n) && !n.thin && { label: "Save as", icon: "download", items: [
       { label: "Word (.docx)", icon: "file", run: () => saveAs(n, "docx") },
       { label: "OpenDocument (.odt)", icon: "file", run: () => saveAs(n, "odt") },
       { label: "Markdown (.md)", icon: "code", run: () => saveAs(n, "md") },
@@ -1865,9 +1931,10 @@ const noteItems = (n, inBar) => groups(
       !window.notesApp?.android && { label: "PDF (print)…", icon: "file", run: () => printNote(n) },
     ].filter(Boolean) },
     n.type === "rich" && { label: n.id === win.nitem && source.value ? "Back to the note" : "Show the Markdown", icon: "code", run: async () => { if (n.id !== win.nitem) { await open(n.id); source.value = true; } else source.value = !source.value; } },
-    { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
+    n.type !== "book" && { label: n.type === "rich" ? "Switch to a Markdown note" : "Switch to a rich note", icon: "refresh", run: () => switchType(n) },
   ].filter(Boolean) }]],
-  [null, [n.link ? { label: "Unlink note", icon: "unlink", danger: true, run: () => remove(n) } : { label: "Delete note", icon: "trash", danger: true, run: () => remove(n) }]],
+  // (review) a book's menu says book
+  [null, [n.link ? { label: `Unlink ${noteWord(n)}`, icon: "unlink", danger: true, kill: true, run: () => remove(n) } : { label: `Delete ${noteWord(n)}`, icon: "trash", danger: true, kill: true, run: () => remove(n) }]],
 ); 
 let wanted = false; // Enter in the title before the editor was there
 // The title wraps over several lines but is one line of text: Enter goes on to the note, pasted line breaks become spaces.
@@ -1962,8 +2029,23 @@ const taFind = ref({ q: "", cs: false, list: [], at: 0 });
 const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
 const findInfo = computed(() => (findOpen.value && note.value?.type === "plain" && !preview.value ? { count: taFind.value.list.length, current: taFind.value.list.length ? taFind.value.at + 1 : 0 } : editor.value?.findInfo ?? { count: 0, current: 0 }));
 const canReplace = computed(() => !!note.value && !viewing.value && !note.value.readonly && !source.value);
+const phoneBook = ref(null), bookChrome = ref(true), bookEls = reactive({}), bookSize = reactive({});
+// (review) a computer keeps the books open in its tabs alive (six at most, the newest tabs first): switching back to one
+// shows its page at once, where it was
+const liveBooks = computed(() => (!desk.value ? [] : tabs.value.map((t) => noteById(t)).filter((n) => n?.type === "book" && !n.sealed && !shut(n) && bookOf(n.body)?.kind).slice(-6)));
+const setBookEl = (id, el) => { if (el) bookEls[id] = markRaw(el); else delete bookEls[id]; };
+const bookEl = computed(() => (desk.value ? bookEls[note.value?.id] ?? null : phoneBook.value));
+// the book that goes to sleep keeps the size it had (measured before the switch), so waking it lays nothing out again
+watch(() => note.value?.id, (_, was) => {
+  const el = was && root.value?.querySelector(`.nb-books > .nb-bookpage:not(.asleep)`);
+  if (el) { const r = el.getBoundingClientRect(); if (r.width && r.height) bookSize[was] = { w: Math.round(r.width), h: Math.round(r.height) }; }
+}, { flush: "pre" });
+// (review) a book opens with its bars shown, at rest from the first frame: the last book's "bars hidden" doesn't carry
+// over (it made the next book's bar drop in from above while its page slid in)
+watch(() => win.nitem, (id) => { if (id) bookChrome.value = true; }, { flush: "sync" });
 function openFind(replace = false) {
   if (!note.value || shut(note.value)) return;
+  if (note.value.type === "book") return bookEl.value?.openPanel("search");
   const sel = (plainWriting() ? area.value.value.slice(area.value.selectionStart, area.value.selectionEnd) : String(window.getSelection() ?? "")).trim();
   if (sel && !sel.includes("\n") && sel.length < 80) findStart.value = sel;
   findReplacing.value = replace && canReplace.value;
@@ -2051,6 +2133,8 @@ function onDrop(e) { if (hasPictures(e.dataTransfer)) { e.preventDefault(); inse
 // It starts with the server's nickname (Settings › Account), which goes to the top; then the folders. With a note open
 // it's where that note lives, and when it was last edited; otherwise the folder (or Pinned) being looked at.
 const folderPath = (id) => chainUp(id).map((x) => ({ id: x, name: folderName(x) }));
+// a book's line in its bar: its kind and size ("EPUB · 240 KB")
+const bookLine = (n) => { const b = bookOf(n?.body); return b?.kind ? `${KINDS[b.kind].badge} · ${sizeText(b.size)}` : ""; };
 const hereEdited = computed(() => (note.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value).replace(/^Just/, "just")}` : ""));
 const here = computed(() => {
   const top = { id: null, name: whereName.value, top: true };
@@ -2580,11 +2664,11 @@ function zoneItems(el) {
     ].filter(Boolean);
     // short enough to open by the pointer: the note's everyday actions, the rest under "More for this note"
     const all = noteItems(n, true), pick = (l) => all.find((x) => x?.label === l);
-    const rest = all.filter((x) => x && x !== "-" && !x.head && !["Details", "Copy note", "Find in note", "Delete note", "Move to", "Pin to the top", "Unpin"].includes(x.label));
+    const rest = all.filter((x) => x && x !== "-" && !x.head && !x.kill && !["Details", "Copy note", "Find in note", "Move to", "Pin to the top", "Unpin"].includes(x.label));
     return groups(
       [null, top],
       [null, [pick("Find in note"), pick("Details"), pick("Copy note"), pick("Pin to the top") ?? pick("Unpin"), pick("Move to"), rest.length && { label: "More for this note", icon: "more", items: rest }]],
-      [null, [pick("Delete note")]],
+      [null, [all.find((x) => x?.kill)]],
     );
   }
   return appItems();
@@ -2687,12 +2771,17 @@ function onKey(e) {
       <span class="nb-top-hole" aria-hidden="true" />
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
       <div class="nb-tabwrap" @pointerenter="tabsPointer(true)" @pointerleave="tabsPointer(false)">
-      <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" :style="tabHold ? { width: tabHold.w + 'px', flex: 'none' } : null" role="tablist" aria-label="Open notes">
-        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
+      <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" :style="tabHold ? { width: tabHold.w + 'px', flex: 'none' } : null" role="tablist" aria-label="Open notes">
+        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
-          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem" @click="open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
+          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem && !outside" @click="outside = null; open(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
           <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
+        </div>
+        <!-- (review) books opened from outside: their own tabs, marked as not in Notes yet -->
+        <div v-for="o in outs" :key="o.id" :data-tab="o.id" class="nb-tab nb-tab-out" :class="{ on: outside?.id === o.id }" @auxclick.prevent="$event.button === 1 && closeOut(o)">
+          <button role="tab" class="nb-tab-b" :aria-selected="outside?.id === o.id" :data-tip="`${outName(o)} · not in Notes yet`" @click="showOut(o)"><Icon name="book" :size="13" /><bdi>{{ outName(o) }}</bdi></button>
+          <button class="ib nb-tab-x" :aria-label="`Close ${outName(o)}`" data-tip="Close" @click="closeOut(o)"><Icon name="close" :size="13" /></button>
         </div>
       </TransitionGroup></Transition>
         <!-- (review) + and ▾ sit outside the strip that scrolls, so they stay in view however many tabs there are -->
@@ -2942,6 +3031,7 @@ function onKey(e) {
         <h3 v-if="list.length && (tileFolders.length || xTop)" class="nb-tsec"><Icon name="file" :size="13" />{{ xTop ? "Notes not in a folder" : "Notes" }}</h3>
         <div v-for="n in list.slice(0, tilesShown)" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :dir="textDir(titleOf(n))" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
+            <BookCover v-if="n.type === 'book' && !shut(n)" :cover="bookOf(n.body)?.cover" :kind="bookOf(n.body)?.kind" size="tile" />
             <span class="nb-tile-n"><bdi>{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span class="nb-tile-b">{{ n.thin || shut(n) ? "" : snippet(n) }}</span>
             <span class="n-meta"><bdi class="n-when">{{ ago(n.at, nowAt) }}</bdi><template v-if="q && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template>
@@ -2998,7 +3088,7 @@ function onKey(e) {
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
     <Transition :name="push" :css="stack" :duration="pushMs()" @enter="groundTop" @after-enter="groundGone" @before-leave="barGo" @after-leave="barGone" @leave-cancelled="barGone">
-    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
+    <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note', 'nb-book': note?.type === 'book', 'bk-immersive': note?.type === 'book' && stack && !bookChrome }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
              @touchstart.passive="pullStart($event, 'note'); peekStart($event)" @touchmove="peeking || peek ? peekMove($event) : null; !peeking && pullMove($event)" @touchend="pullEnd(); peekEnd()" @touchcancel="pullEnd(); peekEnd()">
       <div v-if="stack" class="nb-peekground" aria-hidden="true" />
       <div v-if="stack && note" class="nb-pull nb-pull-note" :class="{ spin: pull.held && pull.at === 'note' }" :style="pull.at === 'note' ? pullStyle : { opacity: 0 }" aria-hidden="true"><Icon name="refresh" :size="18" /></div>
@@ -3011,7 +3101,7 @@ function onKey(e) {
           <!-- a phone: where the note is and when it changed, in its own bar (the title stays clean) -->
           <div v-if="!desk" class="nb-nwhere">
             <span class="nb-nwhere-f"><Icon v-if="lockOf(note).value !== 'none'" name="lock" :size="12" aria-label="Locked" /><Icon v-else-if="note.enc" name="shield" :size="12" aria-label="Encrypted" /><Icon v-if="!note.link && !noServer() && !offlineOf(note).value" name="cloud" :size="12" aria-label="Online only" /><bdi dir="auto">{{ pathName(note.folder) ?? "No folder" }}</bdi></span>
-            <span class="nb-nwhere-s" :class="noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
+            <span class="nb-nwhere-s" :class="noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="note.type === 'book'">{{ bookLine(note) }}</template><template v-else-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
           </div>
           <!-- (R) a computer: the open note's place in the note bar, under the tabs -->
           <!-- where you are: the server's nickname (a click goes to the top), then the folders; with a note open, its own place and when it changed -->
@@ -3027,10 +3117,12 @@ function onKey(e) {
             
           </nav>
           <span v-if="note.link" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
+          <!-- (R) a book isn't written in: its bar says what it is, not when it was saved -->
+          <span v-else-if="desk && note.type === 'book'" class="nb-state nb-bookstate"><span class="nb-state-t">{{ bookLine(note) }}</span></span>
           <span v-else-if="noteStateKey === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else-if="desk && !blankNote(note)" class="nb-state" :class="noteStateKey" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
           <!-- a computer: when the note changed, in its own bar beside its saved state (R: not in the app's top bar) -->
-          <span v-if="desk && hereEdited && !hereNoEdit && noteStateKey === 'saved'" class="nb-edited">{{ hereEdited }}</span>
+          <span v-if="desk && hereEdited && !hereNoEdit && noteStateKey === 'saved' && note.type !== 'book'" class="nb-edited">{{ hereEdited }}</span>
           <template v-if="desk">
             <span v-if="lockOf(note).value !== 'none'" class="nb-chip"><Icon name="lock" :size="12" />Locked</span>
             <span v-else-if="note.enc" class="nb-chip"><Icon name="shield" :size="12" />Encrypted</span>
@@ -3040,17 +3132,18 @@ function onKey(e) {
           <span class="grow" />
           <button v-if="desk && note.type === 'plain' && !preview && !note.link" class="ib" aria-label="Add a picture" data-tip="Add a picture" @click="picker.click()"><Icon name="image" :size="18" /></button>
           <button v-if="source" class="btn tonal sm" @click="source = false">Back to the note</button>
-          <button v-if="desk && !shut(note) && !note.sealed" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
-          <button v-if="!source && !shut(note) && !(stack && barFold >= 3)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
+          <button v-if="desk && !shut(note) && !note.sealed && note.type !== 'book'" class="ib nb-copybtn" :class="{ done: copiedId === note.id }" :aria-label="copiedId === note.id ? 'Copied' : 'Copy note'" :data-tip="copiedId === note.id ? 'Copied' : desk ? `Copy note · ${MOD}+Shift+C` : 'Copy note'" @click="copyNote(note)"><Transition name="nb-swap" mode="out-in"><Icon :key="copiedId === note.id ? 'c' : 'p'" :name="copiedId === note.id ? 'check' : 'copy'" :size="18" /></Transition></button>
+          <button v-if="!source && !shut(note) && note.type !== 'book' && !(stack && barFold >= 3)" class="ib nb-viewbtn" :class="{ on: viewing }" :aria-pressed="viewing" :aria-label="viewing ? 'Viewing. Edit this note' : 'View this note'" :data-tip="`${viewing ? 'Edit' : 'View'} · ${MOD}+E`" @click="setViewing(!viewing)"><Icon :name="viewing ? 'edit' : 'eye'" :size="18" /></button>
           <button v-if="!source && !(stack && barFold >= 2)" class="ib nb-pinbtn" :class="{ on: note.pinned }" :aria-pressed="!!note.pinned" :aria-label="note.pinned ? 'Pinned. Unpin this note' : 'Pin this note to the top'" :data-tip="note.pinned ? 'Unpin' : 'Pin to the top'" @click="editNote(note.id, { pinned: !note.pinned }, { touch: false })"><Icon name="pin" :size="18" /></button>
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
-          <button v-if="!shut(note) && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom && heads.length ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
+          <button v-if="note.type === 'book' && !shut(note)" class="ib nb-olbtn" aria-label="Contents" data-tip="Contents" @click="bookEl?.openPanel('contents')"><Icon name="toc" :size="18" /></button>
+          <button v-if="!shut(note) && note.type !== 'book' && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom && heads.length ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
           <button v-if="stack && !solo" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span v-if="recentCount" class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
         </div>
         </Teleport>
-        <Transition :css="false" @enter="findIn" @leave="findOut"><FindBar v-if="findOpen && !shut(note)" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
+        <Transition :css="false" @enter="findIn" @leave="findOut"><FindBar v-if="findOpen && !shut(note) && note.type !== 'book'" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
                  @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" @undo="onFindUndo" /></Transition>
         <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
           <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
@@ -3063,6 +3156,14 @@ function onKey(e) {
         <div v-else-if="note.link && note.thin" class="n-empty nb-thin"><Icon :name="linked.state[note.id] === 'reading' ? 'linkfile' : 'info'" :size="28" />
           <p><b>{{ note.link.name }}</b></p><p>{{ linked.state[note.id] === "reading" ? "Opening it…" : linked.why[note.id] || "It opens from where it's kept." }}</p>
           <button v-if="linked.state[note.id] === 'failed'" class="btn tonal sm" @click="openLinked(note.id, { again: true })">Try again</button></div>
+        <!-- (R) a book: the reader, in the note's place -->
+        <template v-else-if="note.type === 'book' && !note.sealed && desk"><!-- the book's page: in the live books below --></template>
+        <div v-else-if="note.type === 'book' && !note.sealed" :key="'bk' + note.id" class="nb-bookpage">
+          <BookReader v-if="bookOf(note.body)?.kind" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)" @cant="bookCant">
+            <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(note.id)">Close</button></template>
+          </BookReader>
+          <div v-else class="n-empty nb-thin"><Icon name="info" :size="28" /><p><b>This book can't be read here.</b></p></div>
+        </div>
         <div v-else-if="note.thin" class="n-empty nb-thin"><Icon name="cloud" :size="28" /><p><b>{{ nameOf(note) }}</b> isn't kept on this device.</p><p>It opens when the server can be reached. To have it here without a connection, turn on Keep offline for it or its folder.</p></div>
         <div v-else :key="note.id" class="nb-page">
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" :readonly="viewing" :tabindex="viewing ? -1 : undefined" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"
@@ -3075,6 +3176,15 @@ function onKey(e) {
                     @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="save({ body: $event.target.value }); mdSoon(); mdLinkLook()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
           <textarea v-if="!(note.type === 'plain' && !preview) && source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
           <NoteEditor v-else-if="!(note.type === 'plain' && !preview)" :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @ready="nextTick(onReady)" />
+        </div>
+        <!-- (review) a computer: each book open in a tab stays open, so going back to its tab shows the page at once. The one
+             shown is in its place; the others wait off the screen at the size they had, so nothing is laid out again -->
+        <div v-if="liveBooks.length" class="nb-books">
+          <div v-for="b in liveBooks" :key="'bk' + b.id" class="nb-bookpage" :class="{ asleep: b.id !== note.id }" :style="b.id !== note.id && bookSize[b.id] ? { width: bookSize[b.id].w + 'px', height: bookSize[b.id].h + 'px' } : null" :aria-hidden="b.id !== note.id ? 'true' : null" :inert="b.id !== note.id || null">
+            <BookReader :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)" @cant="bookCant">
+              <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(b)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(b.id)">Close</button></template>
+            </BookReader>
+          </div>
         </div>
       </template>
       <template v-else>
@@ -3130,6 +3240,7 @@ function onKey(e) {
     <Transition name="nb-files"><VersionHistory v-if="versionsOf" :id="versionsOf" @close="versionsOf = null" /></Transition>
     <Transition name="nb-files"><SaveShared v-if="shared" :item="shared" :folder="inFolder ?? null" @close="shared = null" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :mode="palette" :notes="palNotes" :folders="palFolders" :commands="palCommands" @close="palette = null" @note="(id) => { const n = noteById(id); if (n?.folder && !tree) pick(n.folder).then(() => open(id)); else open(id); }" @folder="pick" @run="palRun" />
+    <Transition name="nb-files"><OutsideBook v-if="outside" :key="outside.id" :file="outside.file" :kind="outside.kind" :folders="outsideFolders" :saving="outsideSaving" :tabbed="desk" @close="closeOut()" @save="saveOutside" /></Transition>
     <Transition name="nb-files"><FileBrowser v-if="browsing" :folder="inFolder" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>
     <div v-if="warmEd" class="nb-warm" aria-hidden="true" inert><NoteEditor id="warm" body="<p>Warm</p>" :readonly="true" @ready="warmDone" /></div>
   </div>

@@ -11,7 +11,12 @@ import crypto from "node:crypto";
 import { bodyJson } from "./net.js";
 import { canNest } from "./folders.js";
 
-export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000 };
+export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000,
+  // (R) books: up to 500 MB each (a locked one is a little bigger: core/rangeFile.js), all of them together up to
+  // NOTES_BOOKS_GB (20 GB unless set)
+  book: 500_000_000, books: (Number(process.env.NOTES_BOOKS_GB) || 20) * 1_000_000_000 };
+// (R) a locked book is kept in pieces of 1 MiB, each 28 bytes longer (core/rangeFile.js SEALED_PIECE, SEAL_EXTRA)
+const sealedSize = (n) => n + Math.ceil(n / (1024 * 1024)) * 28;
 // The settings' shapes, as src/lib/settings.js has them (test/settings.test.js keeps the two alike). Anything else is dropped.
 // prefs (PUT /api/notebook/prefs): only these, plain values, a few KB at most; anything else is dropped
 const plain = (v) => v === null || ["string", "number", "boolean"].includes(typeof v) && (typeof v !== "string" || v.length <= 200) && (typeof v !== "number" || Number.isFinite(v));
@@ -73,6 +78,16 @@ export const KEEP_DELETED = 30 * DAY;
 // kept first. Up to KEEP_VERSIONS, none older than VERSION_AGE. A locked note's versions stay locked (kept as given).
 export const SESSION = 10 * 60_000, KEEP_VERSIONS = 50, VERSION_AGE = 180 * DAY;
 // The pictures a text uses. The same as src/lib/notebook.js (the server ships without src; test/notebook.test.js keeps them alike).
+// (R) The books a text names (src/lib/books.js bookIds; test/books.test.js keeps them alike).
+export const bookIds = (md) => [...new Set([...md.matchAll(/note-book:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g)].map((m) => m[1]))];
+// Is it a book Notes reads (src/lib/books.js sniff, the kinds it opens), by its first bytes? Not one: refused.
+export function isBook(b) {
+  const a = (at, n) => b.subarray(at, at + n).toString("latin1");
+  if (a(0, 5) === "%PDF-" || a(0, 4) === "PK\x03\x04" || a(0, 4) === "XTCH" || a(0, 4) === "XTC\0" || a(0, 6) === "Rar!\x1a\x07") return true;
+  if (b.subarray(0, 6).toString("hex") === "377abcaf271c") return true;
+  if (b.length >= 68 && ["BOOKMOBI", "TEXtREAd"].includes(a(60, 8))) return true;
+  return /<FictionBook[\s>]/.test(b.subarray(0, 4096).toString("utf8"));
+}
 export const pictureIds = (md) => [...new Set([...md.matchAll(/note-image:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g)].map((m) => m[1]))];
 
 // What a picture really is, by its first bytes, not by what the sender calls it. SVG isn't one: it can run script.
@@ -91,10 +106,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   function book(user) {
     if (books.has(user)) return books.get(user);
     const dir = dirOf(user), file = path.join(dir, "index.json");
-    let db = { folders: {}, notes: {}, pictures: {}, settings: {}, prefs: {}, vault: null, locks: {}, trash: { notes: {}, folders: {} } };
+    let db = { folders: {}, notes: {}, pictures: {}, books: {}, settings: {}, prefs: {}, vault: null, locks: {}, trash: { notes: {}, folders: {} } };
     // A list that can't be read is an error, not an empty one: saving over it would lose every note.
     if (fs.existsSync(file)) db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) };
-    db.trash ??= { notes: {}, folders: {} }; db.trash.notes ??= {}; db.trash.folders ??= {};
+    db.books ??= {}; db.trash ??= { notes: {}, folders: {} }; db.trash.notes ??= {}; db.trash.folders ??= {};
     const b = {
       dir, db,
       text: (id) => { try { return fs.readFileSync(path.join(dir, "n", id + ".md"), "utf8"); } catch { return ""; } },
@@ -120,6 +135,13 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (used.has(id)) { if (p.free) { delete p.free; changed = true; } continue; }
       if (!p.free) { p.free = now(); changed = true; }
       else if (now() - p.free > DAY) { fs.rmSync(path.join(b.dir, "p", id), { force: true }); delete b.db.pictures[id]; changed = true; }
+    }
+    // (R) a book file in no note (nor in Recently deleted) goes a day later too
+    const books = new Set([...Object.values(b.db.notes), ...Object.values(b.db.trash.notes)].flatMap((n) => n.books ?? []));
+    for (const [id, f] of Object.entries(b.db.books)) {
+      if (books.has(id)) { if (f.free) { delete f.free; changed = true; } continue; }
+      if (!f.free) { f.free = now(); changed = true; }
+      else if (now() - f.free > DAY) { fs.rmSync(path.join(b.dir, "b", id), { force: true }); delete b.db.books[id]; changed = true; }
     }
     return changed;
   }
@@ -209,17 +231,21 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (!old && Object.keys(b.db.notes).length >= LIMITS.notes) return reply(409, { error: "too-many" });
       // enc: the title and text are locked on the device (src/core/vault.js): the server keeps what it's given and can't read it
       const enc = n.enc === 1 || n.enc === 2 ? n.enc : 0;
-      const next = { title: enc ? "" : String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: ["plain", "rich"].includes(n.type) ? n.type : "rich", folder: folderIn(b, n.folder),
+      const next = { title: enc ? "" : String(n.title ?? "").replace(/\s+/g, " ").trim().slice(0, 200), type: ["plain", "rich", "book"].includes(n.type) ? n.type : "rich", folder: folderIn(b, n.folder),
         pinned: !!n.pinned, at: time(n.at), created: old?.created ?? time(n.created), set: pickFrom(SETTINGS.note, n.set), enc,
         lock: enc === 2 && b64(n.lock, 400) ? n.lock : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by) };
       const missing = () => (enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)) : []) : pictureIds(n.body)).filter((p) => !Object.hasOwn(b.db.pictures, p));
+      // (R) the book files it names (a locked note's are named beside it), and those not here yet
+      const books = enc ? (Array.isArray(n.books) ? n.books.filter((p) => ID.test(p)).slice(0, 4) : []) : bookIds(n.body);
+      const missingBooks = () => books.filter((p) => !Object.hasOwn(b.db.books, p));
       if ((old?.rev ?? 0) !== (Number(base) || 0)) {
         // the very same change again (its answer got lost on the way): nothing to settle
-        if (old && ["title", "type", "folder", "pinned", "enc"].every((k) => (old[k] ?? 0) === (next[k] ?? 0)) && JSON.stringify(old.set ?? {}) === JSON.stringify(next.set) && b.text(n.id) === n.body) return reply(200, { rev: old.rev, missing: missing() });
+        if (old && ["title", "type", "folder", "pinned", "enc"].every((k) => (old[k] ?? 0) === (next[k] ?? 0)) && JSON.stringify(old.set ?? {}) === JSON.stringify(next.set) && b.text(n.id) === n.body) return reply(200, { rev: old.rev, missing: missing(), missingBooks: missingBooks() });
         return reply(409, { error: "changed", note: b.full(n.id) });
       }
       // (a locked note's pictures are named beside it: its text can't be read here)
       next.pictures = enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)).slice(0, 500) : []) : pictureIds(n.body);
+      next.books = books;
       next.rev = (old?.rev ?? 0) + 1;
       if (old) keepVersion(b, n.id, old, next, n.body, keep === true);
       b.write(`n/${n.id}.md`, n.body);
@@ -227,7 +253,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (b.db.trash.notes[n.id]) { delete b.db.trash.notes[n.id]; fs.rmSync(path.join(b.dir, "t", n.id + ".md"), { force: true }); }
       tidy(b); b.save();
       told(user, { from, id: n.id });
-      reply(200, { rev: next.rev, missing: missing() });
+      reply(200, { rev: next.rev, missing: missing(), missingBooks: missingBooks() });
     }),
     // (R, Round B) a note's earlier versions, newest first (without their words), and one version with its words
     "GET /api/notebook/versions": (req, res, url, send) => {
@@ -389,10 +415,65 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         "content-security-policy": "default-src 'none'; sandbox", "access-control-allow-origin": "*" });
       fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
     },
+    // (R) A book's file, sent once (a book never changes), straight to the disk as it comes (up to 500 MB). The device names
+    // it (a random id). size: its size before locking; enc=1: locked on the device in pieces (core/rangeFile.js).
+    "POST /api/notebook/book": async (req, res, url, send) => {
+      const id = url.searchParams.get("id") ?? "", enc = url.searchParams.get("enc") === "1", size = Number(url.searchParams.get("size"));
+      if (!sameOrigin(req)) return send(res, 403, { error: "not-from-app" });
+      if (!ID.test(id) || !Number.isInteger(size) || size <= 0) return send(res, 400, { error: "bad-request" });
+      if (size > LIMITS.book) return send(res, 413, { error: "too-big" });
+      const b = book(req.user.id);
+      if (Object.hasOwn(b.db.books, id)) { for await (const _ of req) { /* already here */ } return send(res, 200, { ok: true }); }
+      const want = enc ? sealedSize(size) : size;
+      if (Object.values(b.db.books).reduce((s, f) => s + f.stored, 0) + want > LIMITS.books) return send(res, 413, { error: "books-full" });
+      const to = path.join(b.dir, "b", id), tmp = to + ".tmp";
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      const out = fs.createWriteStream(tmp, { mode: 0o600 });
+      let n = 0, head = Buffer.alloc(0), bad = null;
+      try {
+        for await (const d of req) {
+          n += d.length;
+          if (n > want) { bad = 413; break; }
+          if (head.length < 4096) { head = Buffer.concat([head, d]).subarray(0, 4096); if (!enc && head.length >= Math.min(4096, want) && !isBook(head)) { bad = 415; break; } }
+          if (!out.write(d)) await new Promise((ok) => out.once("drain", ok));
+        }
+        await new Promise((ok, no) => out.end((e) => (e ? no(e) : ok())));
+      } catch { bad ??= 500; out.destroy(); }
+      if (!bad && n !== want) bad = 400;
+      if (!bad && !enc && !isBook(head)) bad = 415;
+      if (bad) { fs.rmSync(tmp, { force: true }); req.resume(); return send(res, bad, { error: bad === 413 ? "too-big" : bad === 415 ? "not-a-book" : "bad-request" }); }
+      fs.renameSync(tmp, to);
+      b.db.books[id] = { size, stored: n, enc };
+      tidy(b); b.save();
+      send(res, 200, { ok: true });
+    },
+    // A book's file, the whole of it or the part asked for (Range: bytes=a-b), so a big book opens without all of it
+    "GET /api/notebook/book": (req, res, url, send) => {
+      const id = url.searchParams.get("id") ?? "", b = book(req.user.id);
+      const file = path.join(b.dir, "b", id);
+      if (!ID.test(id) || !Object.hasOwn(b.db.books, id) || !fs.existsSync(file)) return send(res, 404, { error: "not-found" });
+      sendRange(req, res, file, { "cache-control": "private, max-age=31536000, immutable", "x-book-size": String(b.db.books[id].size), "access-control-expose-headers": "x-book-size, content-range" });
+    },
   };
   Object.defineProperty(routes, "removeUser", { value: (id) => { books.delete(id); fs.rmSync(dirOf(id), { recursive: true, force: true }); } });
   Object.defineProperty(routes, "tidy", { value: tidyAll });
   // (R, Round B) for Claude access (claude.js): a person's notebook, to read only
   Object.defineProperty(routes, "readBook", { value: (user) => { const b = book(user); return { db: b.db, text: b.text }; } });
   return routes;
+}
+
+// A file, the whole of it or one range (Range: bytes=a-b, bytes=a-, bytes=-n): 206 with Content-Range, 416 outside it
+export function sendRange(req, res, file, headers = {}) {
+  let size;
+  try { size = fs.statSync(file).size; } catch { res.writeHead(404, { "content-type": "application/json" }); return res.end('{"error":"not-found"}'); }
+  const base = { "content-type": "application/octet-stream", "accept-ranges": "bytes", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", ...headers };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? "").trim());
+  if (!m || (!m[1] && !m[2])) {
+    res.writeHead(200, { ...base, "content-length": size });
+    return fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+  }
+  let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2])), end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
+  if (start >= size || start > end) { res.writeHead(416, { ...base, "content-range": `bytes */${size}` }); return res.end(); }
+  res.writeHead(206, { ...base, "content-length": end - start + 1, "content-range": `bytes ${start}-${end}/${size}` });
+  fs.createReadStream(file, { start, end }).on("error", () => res.destroy()).pipe(res);
 }

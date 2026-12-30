@@ -30,7 +30,7 @@ const looksHtml = (s) => /^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|hr|div|img)\
 export function plainText(md) {
   if (looksHtml(String(md ?? ""))) return htmlText(md);
   return String(md ?? "")
-    .replace(/^\s*(```|~~~).*$/gm, "")
+    .replace(/^\s*(```|~~~).*$/gm, "").replace(/^note-book:\S*$/gm, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s?)+/gm, "").replace(/^\s*(?:[-*_]\s*){3,}$/gm, "")
     .replace(/(\*\*|__|~~|`)/g, "").replace(/(^|[^\w*])[*_](\S(?:.*?\S)?)[*_](?![\w*])/g, "$1$2")

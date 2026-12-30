@@ -21,6 +21,7 @@ html.phone .toasts { top: auto; bottom: calc(var(--sb) + 14px); inset-inline: 10
   background: color-mix(in srgb, var(--pop) 94%, var(--acc) 6%); box-shadow: 0 12px 32px -12px #0006; }
 .toast .t-ic { color: var(--acc); }
 .toast.warn .t-ic { color: var(--warn-fg, var(--acc)); }
+.toast.error .t-ic { color: var(--down-fg); }
 .toast .t-txt { flex: 1; min-width: 0; display: grid; gap: 2px; font-size: var(--fs-small); }
 .toast .t-txt span { color: var(--tx2); }
 .toast .t-act, .toast .t-x { flex: none; }

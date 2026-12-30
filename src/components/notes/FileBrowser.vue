@@ -100,7 +100,8 @@ async function pickLinkFolder() {
 // this device
 async function pickCopy() {
   const { ACCEPT } = await import("../../lib/docFiles.js");
-  const ids = await importFiles(await pickFiles(ACCEPT), { folder: props.folder });
+  const { BOOK_ACCEPT } = await import("../../lib/books.js");
+  const ids = await importFiles(await pickFiles(ACCEPT + "," + BOOK_ACCEPT), { folder: props.folder });
   if (ids.length) emit("open", ids[0]);
 }
 async function pickLink() {
@@ -133,7 +134,7 @@ async function pickLink() {
         <div v-if="!at && tab === 'device'" class="fb-ways">
           <section class="fb-way" aria-labelledby="fb-copy">
             <header><Icon name="copy" :size="18" /><span><b id="fb-copy">Copy into Notes</b><small>New notes of their own, on all your devices. The files stay as they were.</small></span></header>
-            <button class="fb-act" :disabled="!!copying" @click="pickCopy"><Icon name="file" :size="18" /><span><b>Copy files</b><small>One or more documents</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+            <button class="fb-act" :disabled="!!copying" @click="pickCopy"><Icon name="file" :size="18" /><span><b>Copy files</b><small>One or more documents or books</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
             <button class="fb-act" :disabled="!!copying" @click="pickCopyFolder"><Icon name="folder" :size="18" /><span><b>Copy a folder</b><small>With the folders in it. An Obsidian folder keeps its links and pictures.</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
           </section>
           <section class="fb-way" :class="{ off: !canLinkHere() }" aria-labelledby="fb-link">
@@ -145,7 +146,7 @@ async function pickLink() {
             <p v-else class="fb-off">Linking needs the desktop or Android app. A browser can only copy files in.</p>
           </section>
         </div>
-        <p v-if="!at && tab === 'device'" class="muted fb-how">Notes opens Markdown, text, web pages, Word (.docx), OpenDocument (.odt) and RTF. PDF and old Word (.doc) files open to read only.</p>
+        <p v-if="!at && tab === 'device'" class="muted fb-how">Notes opens Markdown, text, web pages, Word (.docx), OpenDocument (.odt) and RTF. PDF, old Word (.doc) and books (EPUB, Kindle, FB2, comics, Xteink and more) open to read.</p>
         <!-- the places -->
         <template v-if="!at && tab === 'server'">
           <ul v-if="roots.server.length" class="fb-list">

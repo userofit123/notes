@@ -6,10 +6,11 @@ export const notebookPrefix = (account = read("notes:accounts")?.active ?? "here
 const nameNow = () => notebookPrefix() + (localStorage.getItem("notes:user") ?? "local");
 
 // versions: a note's earlier versions on a device with no server (stores/notebook.js, Version history)
-const STORES = ["notes", "folders", "pictures", "versions"];
+// books: (R) book files kept on this device (core/books.js)
+const STORES = ["notes", "folders", "pictures", "versions", "books"];
 const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 function open(name) {
-  const r = indexedDB.open(name, 2);
+  const r = indexedDB.open(name, 3);
   r.onupgradeneeded = () => STORES.forEach((s) => { if (!r.result.objectStoreNames?.contains?.(s)) r.result.createObjectStore(s, { keyPath: "id" }); });
   return ask(r);
 }

@@ -8,6 +8,8 @@ import Icon from "../Icon.vue";
 import { ago } from "../../lib/when.js";
 import { nameOf, snippet, textDir } from "../../lib/notebook.js";
 import { longPress } from "../../core/menu.js";
+import BookCover from "./BookCover.vue";
+import { bookOf } from "../../lib/books.js";
 const props = defineProps({ n: Object, ver: Number, on: Boolean, pinSec: Boolean, showPath: Boolean, query: String, desk: Boolean, stack: Boolean, nowAt: Number, fx: Object });
 const hold = longPress((e) => props.fx.menu(e, props.n));
 // (audit P-M1) a phone: the row follows a sideways swipe; past a third of its width it pins (right) or deletes (left).
@@ -27,6 +29,8 @@ function sEnd() {
   if (Math.abs(d) > w / 3) { haptic(); if (d > 0) { dx.value = 0; props.fx.pin?.(props.n); } else { dx.value = -w; setTimeout(() => props.fx.del?.(props.n), 160); } }
   else dx.value = 0;
 }
+// (R) a book: its cover beside its name
+const book = computed(() => (props.n?.type === "book" && !props.n.sealed ? bookOf(props.n.body) : null));
 // (audit P-M5) a note with a checklist shows how far along it is: "2 of 5"
 const progress = computed(() => {
   const b = props.n?.sealed ? "" : String(props.n?.body ?? "");
@@ -48,7 +52,8 @@ function found(text) {
   <li :class="{ 'in-pinned': pinSec, swiped: dx !== 0 }" :style="dx ? { '--dx': dx + 'px' } : null" @contextmenu="fx.menu($event, n)" v-bind="hold" @touchstart.passive="sStart" @touchmove="sMove" @touchend="sEnd" @touchcancel="sEnd">
     <span v-if="stack && dx" class="n-swipe" :class="dx > 0 ? 'pin' : 'del'" aria-hidden="true"><Icon :name="dx > 0 ? 'pin' : n.link ? 'unlink' : 'trash'" :size="20" /><span>{{ dx > 0 ? (n.pinned ? "Unpin" : "Pin") : n.link ? "Unlink" : "Delete" }}</span></span>
     <span v-if="fx.selecting?.()" class="n-pick" :class="{ on: fx.picked?.(n) }" aria-hidden="true"><Icon v-if="fx.picked?.(n)" name="check" :size="14" /></span>
-    <button class="n-item unread" :class="{ on: on || fx.picked?.(n), swiping, picking: fx.selecting?.() }" :aria-pressed="fx.selecting?.() ? !!fx.picked?.(n) : undefined" :dir="textDir(fx.title(n))" :aria-current="on ? 'true' : undefined" :draggable="desk" @dragstart="fx.drag($event, n)" @click="fx.click($event, n.id)" @auxclick.prevent="$event.button === 1 && fx.tab(n.id)">
+    <button class="n-item unread" :class="{ on: on || fx.picked?.(n), swiping, picking: fx.selecting?.(), 'n-book': !!book }" :aria-pressed="fx.selecting?.() ? !!fx.picked?.(n) : undefined" :dir="textDir(fx.title(n))" :aria-current="on ? 'true' : undefined" :draggable="desk" @dragstart="fx.drag($event, n)" @click="fx.click($event, n.id)" @auxclick.prevent="$event.button === 1 && fx.tab(n.id)">
+      <BookCover v-if="book" :cover="book.cover" :kind="book.kind" size="row" />
       <span class="n-title"><bdi><template v-if="query"><template v-for="(p, i) in found(fx.title(n))" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template></template><template v-else>{{ fx.title(n) }}</template></bdi></span>
       <span v-if="!n.thin && !fx.shut(n) && snippet(n) && snippet(n) !== nameOf(n)" class="n-sum"><template v-if="query"><template v-for="(p, i) in found(snippet(n))" :key="i"><mark v-if="p.m">{{ p.t }}</mark><template v-else>{{ p.t }}</template></template></template><template v-else>{{ snippet(n) }}</template></span>
       <span class="n-meta"><Icon v-if="n.pinned && !pinSec" name="pin" :size="13" class="nb-pinmark" aria-label="Pinned" /><bdi class="n-when">{{ ago(n.at, nowAt) }}</bdi><span v-if="progress" class="n-prog" :class="{ all: progress.done === progress.all }" :aria-label="`${progress.done} of ${progress.all} ticked`"><Icon name="checklist" :size="12" />{{ progress.done }} of {{ progress.all }}</span><template v-if="showPath && fx.path(n.folder)"><span aria-hidden="true">·</span><bdi>{{ fx.path(n.folder) }}</bdi></template><span v-if="n.missing" class="nb-missing">File missing</span>

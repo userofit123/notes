@@ -23,6 +23,27 @@ function fromAddress() {
   give(item);
 }
 fromAddress();
+// (R) "Open with" Notes in an installed web app on a computer: the files come through the launch queue
+// (vite.config.js: file_handlers) and open in the reader, not added until "Save to Notes"
+if (typeof window !== "undefined" && "launchQueue" in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    const files = [];
+    for (const h of params?.files ?? []) { try { files.push(await h.getFile()); } catch { /* gone */ } }
+    if (files.length) give({ kind: "open", files });
+    if (new URLSearchParams(location.search).has("open")) history.replaceState(history.state, "", location.pathname + location.hash);
+  });
+}
+// the desktop app: a file opened with Notes (at start, or while it runs) comes over from its main process
+if (typeof window !== "undefined" && window.notesApp?.onOpenFile) {
+  window.notesApp.onOpenFile(({ name, bytes }) => give({ kind: "open", files: [new File([bytes], name)] }));
+}
+// The Android app: a file opened with Notes is in the app's own cache; the plugin gives its name and where to read it
+export async function fileFromApp(item) {
+  if (item instanceof Blob) return item;
+  const r = await fetch(cap?.convertFileSrc ? cap.convertFileSrc(item.path) : item.path);
+  if (!r.ok) throw new Error("couldn't be read");
+  return new File([await r.blob()], item.name || "Book", { type: item.type || "" });
+}
 const p = plugin();
 if (p) {
   p.pending?.().then((r) => give(r?.item)).catch(() => {});

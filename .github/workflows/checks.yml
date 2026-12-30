@@ -1,6 +1,7 @@
 name: Checks
 # The tests, the web app build, a first look at the app in a
-# browser (e2e/smoke.cjs), and the Android app compiled. About 10 minutes of Linux runner time.
+# browser (e2e/smoke.cjs), the Android app compiled, the Linux packages' file types, and Open with on an Android
+# emulator (e2e/android-open.cjs). About 30 minutes of Linux runner time.
 # The desktop installers are built by CI and Release.
 # Runs when asked for (Actions › Checks › Run workflow). To run it on every push, add under "on:":
 #   push: { branches: [main] }
@@ -33,6 +34,16 @@ jobs:
           NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
       - if: failure()
         run: cat server.log || true
+  desktop-types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - name: The Linux packages' file types (one glob per extension, every book type)
+        run: cd desktop && npm ci --ignore-scripts && node ../e2e/linux-types.cjs
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -48,3 +59,75 @@ jobs:
         run: cd android && npm ci && npm run sync
       - name: Compile the debug build
         run: cd android/android && chmod +x gradlew && ./gradlew assembleDebug
+      # (review) "Open with" Notes on Android: the built app's own manifest offers Notes for every book kind it reads,
+      # and for plain files and zips (an Xteink file from a file manager comes as application/octet-stream)
+      - name: Check the built app's "Open with" types
+        run: |
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          APK="$(ls android/android/app/build/outputs/apk/debug/*.apk | head -1)"
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          missing=0
+          for t in application/pdf application/epub+zip application/x-mobipocket-ebook application/vnd.amazon.ebook \
+                   application/vnd.amazon.mobi8-ebook application/x-fictionbook+xml application/x-zip-compressed-fb2 \
+                   application/vnd.comicbook+zip application/vnd.comicbook-rar application/x-cb7 application/vnd.palm \
+                   application/x-palm-database chemical/x-pdb application/x-xtc application/x-xtch application/x-htmlz application/x-txtz \
+                   application/octet-stream application/zip; do
+            n=$(grep -c "\"$t\"" manifest.txt || true)
+            if [ "$n" -lt 2 ]; then echo "missing for Open with and Send: $t ($n)"; missing=1; else echo "ok $t ($n)"; fi
+          done
+          grep -q 'android.intent.action.VIEW' manifest.txt || { echo "no VIEW"; missing=1; }
+          exit $missing
+  # (review) "Open with Notes" and Send on a real Android system: an emulator on GitHub's machine, the debug app, the sample
+  # books in Downloads; e2e/android-open.cjs opens each with Notes, saves it to Notes and checks it's there and opens
+  android-open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with: { distribution: temurin, java-version: 17, cache: gradle }
+      - run: npm ci && npm run build:android
+      - name: The debug app
+        run: cd android && npm ci && npm run sync && cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: An Android emulator (API 34)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$SDK/sdkmanager" --licenses > /dev/null 2>&1 || true
+          # (a download can break off: tried again, up to three times)
+          for t in 1 2 3; do "$SDK/sdkmanager" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > sdk.log 2>&1 && [ -x "$ANDROID_HOME/emulator/emulator" ] && break; tail -3 sdk.log; sleep 10; done
+          [ -x "$ANDROID_HOME/emulator/emulator" ] || { echo "the emulator didn't download"; tail -30 sdk.log; exit 1; }
+          ls -l /dev/kvm || true
+          # (the emulator looked for the phone where avdmanager hadn't put it: both now use one folder, and it is checked)
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$SDK/avdmanager" create avd --force -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6 2>&1 | tail -5
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -qx t || { echo "the emulator's phone wasn't made"; ls -la "$ANDROID_AVD_HOME" ~/.android ~/.config/.android 2>/dev/null; exit 1; }
+          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -accel on -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU=$!
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          # (it hung here for 45 minutes once, with nothing said: now it gives up after 6 minutes and shows why)
+          timeout 360 adb wait-for-device || { echo "the emulator didn't come up"; kill -0 $EMU 2>/dev/null || echo "(the emulator had stopped)"; tail -60 emulator.log; exit 1; }
+          for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 3; done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] || { echo "Android didn't finish starting"; tail -60 emulator.log; exit 1; }
+          adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: The app and the sample books on it
+        run: |
+          adb install -r -g android/android/app/build/outputs/apk/debug/app-debug.apk
+          mkdir samples && node e2e/book-samples.cjs samples && printf 'not a book' > "samples/Not a book.pdb"
+          # (a fresh phone's storage comes up a little after it starts: wait for it, and name each file in full)
+          adb shell 'for i in $(seq 60); do [ -d /sdcard/Android ] && break; sleep 2; done; mkdir -p /sdcard/Download'
+          for f in samples/*; do adb push "$f" "/sdcard/Download/$(basename "$f")" > /dev/null; done
+          adb shell content call --uri content://media --method scan_volume --arg external_primary || true
+          sleep 5
+          adb shell content query --uri content://media/external/file --projection _id:_display_name --where "relative_path='Download/'" || true
+      - name: Open with Notes, Send to Notes, Save to Notes
+        run: npm i --no-save playwright-core@1 && node e2e/android-open.cjs
+      - if: failure()
+        run: |
+          "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE "notes|chromium|AndroidRuntime" | tail -200 || true
+          tail -50 emulator.log || true
