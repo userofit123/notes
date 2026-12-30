@@ -50,11 +50,11 @@ export let server = createNotebook(data);
 export const restartServer = () => (server = createNotebook(data));
 export const asked = [];
 export const net = { down: false };
-globalThis.fetch = async (url, { method = "GET", body } = {}) => {
+globalThis.fetch = async (url, { method = "GET", body, headers = {} } = {}) => {
   if (net.down) throw new TypeError("Failed to fetch");
   const u = new URL(url, "http://x/"), buf = body instanceof Blob ? Buffer.from(await body.arrayBuffer()) : Buffer.from(body ?? "");
   asked.push(`${method} ${u.pathname}`);
-  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { user: { id: "me" }, headers: { "content-type": "application/json" } });
+  const req = Object.assign(Readable.from(buf.length ? [buf] : []), { user: { id: "me" }, headers: { "content-type": "application/json", ...Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) } });
   const route = server[`${method} ${u.pathname}`];
   if (!route) return { ok: false, status: 404, json: async () => ({ error: "not-found" }), headers: new Map() };
   // (a route answers through send(), or writes to the answer itself, as a picture does)
@@ -65,9 +65,17 @@ globalThis.fetch = async (url, { method = "GET", body } = {}) => {
     res.writeHead = (status, h = {}) => { head.status = status; for (const [k, v] of Object.entries(h)) head.headers.set(k.toLowerCase(), v); };
     Promise.resolve(route(req, res, u, (r, status, d) => { out = { status, data: d }; done(null); })).catch(() => done(null));
   });
-  if (!out && raw) return { ok: raw.status < 400, status: raw.status, headers: raw.headers, blob: async () => new Blob([raw.body], { type: raw.headers.get("content-type") ?? "" }), json: async () => JSON.parse(raw.body) };
+  if (!out && raw) return { ok: raw.status < 400, status: raw.status, headers: raw.headers, blob: async () => new Blob([raw.body], { type: raw.headers.get("content-type") ?? "" }), arrayBuffer: async () => raw.body.buffer.slice(raw.body.byteOffset, raw.body.byteOffset + raw.body.length), json: async () => JSON.parse(raw.body) };
   return { ok: out.status < 400, status: out.status, json: async () => out.data, headers: new Map() };
 };
+// (a book's file goes with an XMLHttpRequest, for how far it has got)
+globalThis.XMLHttpRequest ??= class {
+  upload = {};
+  open(method, url) { this.method = method; this.url = url; }
+  setRequestHeader() {}
+  send(body) { fetch(this.url, { method: this.method, body }).then((r) => { this.status = r.status; this.onload?.(); }, () => this.onerror?.()); }
+};
+globalThis.location ??= new URL("http://x/");
 export const onServer = async () => (await (await fetch("api/notebook")).json());
 export async function serverNote(id) {
   const r = await fetch("api/notebook/read", { method: "POST", body: JSON.stringify({ ids: [id] }) });
@@ -123,8 +131,8 @@ export async function restoreDevice(device) {
   const unblob = (v) => (v && typeof v === "object" ? ("__blob" in v ? new Blob([Buffer.from(v.__blob, "base64")], { type: v.type }) : Array.isArray(v) ? v.map(unblob) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unblob(x)]))) : v);
   for (const [name, stores] of Object.entries(device.idb)) {
     await new Promise((ok, no) => {
-      const r = indexedDB.open(name, 2);
-      r.onupgradeneeded = () => { for (const s of ["notes", "folders", "pictures", "versions"]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: "id" }); };
+      const r = indexedDB.open(name, 3);
+      r.onupgradeneeded = () => { for (const s of ["notes", "folders", "pictures", "versions", "books"]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: "id" }); };
       r.onsuccess = () => { const t = r.result.transaction(Object.keys(stores), "readwrite"); for (const [s, list] of Object.entries(stores)) for (const x of list) t.objectStore(s).put(unblob(x)); t.oncomplete = () => { r.result.close(); ok(); }; t.onerror = () => no(t.error); };
       r.onerror = () => no(r.error);
     });

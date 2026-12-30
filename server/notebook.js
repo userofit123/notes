@@ -15,7 +15,9 @@ import { canNest } from "./folders.js";
 // folder-names: a folder's name kept encrypted (enc: 1); trash-seal: a deleted note encrypted where it waits.
 // key-chain: the vault keeps the notes' earlier keys (old), locked with the current one, so a device may give the notes
 // a new key when the password changes (security audit M-6). A server without it would drop them.
-export const CAPS = ["folder-names", "trash-seal", "key-chain", "version-seal"];
+// book-seal: a book's file locked on the device may take the place of the same file sent before its note was encrypted, or
+// of one locked with the notes' earlier key (rekey=1).
+export const CAPS = ["folder-names", "trash-seal", "key-chain", "version-seal", "book-seal"];
 export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000,
   // (R) books: up to 500 MB each (a locked one is a little bigger: core/rangeFile.js), all of them together up to
   // NOTES_BOOKS_GB (20 GB unless set)
@@ -531,10 +533,13 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (!sameOrigin(req)) return send(res, 403, { error: "not-from-app" });
       if (!ID.test(id) || !Number.isInteger(size) || size <= 0) return send(res, 400, { error: "bad-request" });
       if (size > LIMITS.book) return send(res, 413, { error: "too-big" });
-      const b = book(req.user.id);
-      if (Object.hasOwn(b.db.books, id)) { for await (const _ of req) { /* already here */ } return send(res, 200, { ok: true }); }
+      const b = book(req.user.id), had = Object.hasOwn(b.db.books, id) ? b.db.books[id] : null;
+      // sent twice: a book never changes, except that a locked copy (the same size) may take the place of one sent before
+      // its note was encrypted, or of one locked with the notes' earlier key (rekey=1, M-6)
+      const replaces = !!had && enc && had.size === size && (!had.enc || url.searchParams.get("rekey") === "1");
+      if (had && !replaces) { for await (const _ of req) { /* already here */ } return send(res, 200, { ok: true }); }
       const want = enc ? sealedSize(size) : size;
-      if (Object.values(b.db.books).reduce((s, f) => s + f.stored, 0) + want > LIMITS.books) return send(res, 413, { error: "books-full" });
+      if (Object.values(b.db.books).reduce((s, f) => s + f.stored, 0) - (had?.stored ?? 0) + want > LIMITS.books) return send(res, 413, { error: "books-full" });
       const to = path.join(b.dir, "b", id), tmp = to + ".tmp";
       fs.mkdirSync(path.dirname(to), { recursive: true });
       const out = fs.createWriteStream(tmp, { mode: 0o600 });
@@ -544,7 +549,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
           n += d.length;
           if (n > want) { bad = 413; break; }
           if (head.length < 4096) { head = Buffer.concat([head, d]).subarray(0, 4096); if (!enc && head.length >= Math.min(4096, want) && !isBook(head)) { bad = 415; break; } }
-          if (!out.write(d)) await new Promise((ok) => out.once("drain", ok));
+          if (!out.write(d)) await new Promise((ok) => out.once("drain", () => ok(undefined)));
         }
         await new Promise((ok, no) => out.end((e) => (e ? no(e) : ok())));
       } catch { bad ??= 500; out.destroy(); }
@@ -552,7 +557,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (!bad && !enc && !isBook(head)) bad = 415;
       if (bad) { fs.rmSync(tmp, { force: true }); req.resume(); return send(res, bad, { error: bad === 413 ? "too-big" : bad === 415 ? "not-a-book" : "bad-request" }); }
       fs.renameSync(tmp, to);
-      b.db.books[id] = { size, stored: n, enc };
+      b.db.books[id] = { ...(had ?? {}), size, stored: n, enc };
       tidy(b); b.save();
       send(res, 200, { ok: true });
     },
@@ -561,7 +566,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const id = url.searchParams.get("id") ?? "", b = book(req.user.id);
       const file = path.join(b.dir, "b", id);
       if (!ID.test(id) || !Object.hasOwn(b.db.books, id) || !fs.existsSync(file)) return send(res, 404, { error: "not-found" });
-      sendRange(req, res, file, { "cache-control": "private, max-age=31536000, immutable", "x-book-size": String(b.db.books[id].size), "access-control-expose-headers": "x-book-size, content-range" });
+      // (not kept as it is: a locked copy may take its place, book-seal)
+      sendRange(req, res, file, { "cache-control": "private, no-cache", "x-book-size": String(b.db.books[id].size),
+        // (locked on the device or not: one sent before its note was encrypted is still as it came, until it's sent again)
+        "x-book-enc": b.db.books[id].enc ? "1" : "0", "access-control-expose-headers": "x-book-size, x-book-enc, content-range" });
     },
   };
   Object.defineProperty(routes, "removeUser", { value: (id) => { books.delete(id); fs.rmSync(dirOf(id), { recursive: true, force: true }); } });

@@ -9,7 +9,7 @@ import { bookIds, bookOf, bookBody, titleFromName, sniff, zipKind, cantSay, MAX_
 import { RangeFile, urlReader, sealPieces } from "../core/rangeFile.js";
 import { seal as sealBytes } from "../core/crypto.js";
 import { ACCOUNT, DEVICE_KEYS, cleanAccount, effective, chainOf } from "../lib/settings.js";
-import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck, checkGen, remembers, openNotesText, openNotesFile } from "../core/vault.js";
+import { vault, sealWith, openWith, sealFile, openFile, loadKey, watchAway, bioCheck, checkGen, remembers, openNotesText, openNotesFile, oldKeys } from "../core/vault.js";
 import { toast } from "./notes.js";
 import { logError } from "../core/errorLog.js";
 // (a write to this device's database that failed: not a reason to stop, but kept in Settings > About > Problems, BP-8)
@@ -151,6 +151,7 @@ function encryptLeftOvers() {
   for (const n of notebook.notes) if (!n.gone && !n.sealed && !n.thin && !n.link && n.rev && !n.dirty && !n.enc && encOf(n) === 1) { n.dirty = true; keep(n); n0++; }
   for (const f of notebook.folders) if (!f.gone && !f.dirty && !f.enc && !f.sealedName && folderSealed(f)) { f.dirty = true; keepFolder(f); n0++; }
   if (n0) { notebook.state = "saving"; later(200); }
+  sealBooks();
 }
 // Locked again: notes with a password of their own are shut (their words leave the page); the rest stay readable.
 addEventListener("notes:relock", () => {
@@ -641,6 +642,8 @@ async function rekeyNotes() {
   const ids = notebook.notes.filter((n) => !n.gone && !n.link && n.rev && encOf(n) === 1).map((n) => n.id);
   if (notebook.caps.includes("version-seal")) for (const t of (await call("notebook/trash").catch(() => null))?.notes ?? []) if (t.enc === 1) ids.push(t.id);
   for (const id of ids) await sealVersions(id);
+  // and the book files of encrypted notes
+  await sealBooks(true);
   // (the pass is done: the notes it marked are kept as waiting to be sent; a stop before here starts it again)
   localStorage.removeItem(REKEY());
 }
@@ -890,9 +893,12 @@ export async function bookFile(n) {
   const here = await db.get("books", b.file).catch(() => null);
   if (here?.blob) return new File([here.blob], name, { type });
   if (noServer()) return null;
-  const enc = n.enc || encOf(n), key = enc ? keyOf(n, enc) : null;
+  const enc = n.enc || encOf(n);
+  let key = enc ? await bookKeys(n, enc) : null;
   if (enc && !key) return null;
-  const f = new RangeFile({ size: b.size, name, type, key, read: urlReader(new URL(api("notebook/book?id=" + b.file), location.href).href, () => (token() ? { authorization: "Bearer " + token() } : {})) });
+  // (a file sent before its note was encrypted is still as it came on the server, until it's locked: sealBooks)
+  if (key && notebook.caps.includes("book-seal") && (await bookOnServer(b.file))?.enc === "0") key = null;
+  const f = new RangeFile({ size: b.size, name, type, key, read: bookReader(b.file) });
   // (review) its file gone from the server: say so plainly, never a blank page (a first byte is read to know)
   try { await f.slice(0, Math.min(1, b.size || 1)).bytes(); }
   catch (e) {
@@ -901,6 +907,47 @@ export async function bookFile(n) {
   // kept here once it's opened, when the note is kept on this device (never one with a password of its own, unlocked)
   if (keptHere(n) && enc !== 2) keepBook(b.file, f, b.kind);
   return f;
+}
+const bookReader = (fileId) => urlReader(new URL(api("notebook/book?id=" + fileId), location.href).href, () => (token() ? { authorization: "Bearer " + token() } : {}));
+// The keys a book's file may be locked with: the note's own, or the notes' key and, after a new Notes password, the
+// earlier ones (M-6: a file not locked again yet still opens)
+async function bookKeys(n, enc) {
+  const key = keyOf(n, enc);
+  return key && enc === 1 ? [key, ...(await oldKeys(notebook.vault).catch(() => []))] : key;
+}
+// What the server has of a book's file: { enc: "1" locked on a device, "0" as it came, null an older server } (null: not there)
+async function bookOnServer(fileId) {
+  const res = await fetch(api("notebook/book?id=" + fileId), { headers: { ...(token() ? { authorization: "Bearer " + token() } : {}), range: "bytes=0-0" }, cache: "no-store" }).catch(() => null);
+  if (!res?.ok) return null;
+  return { enc: res.headers.get("x-book-enc") ?? null };
+}
+// The book files of encrypted notes, on the server locked with the notes' current key (or the note's own): one sent
+// before its note was encrypted, as it came, is locked now; after a new Notes password (rekey, M-6), one locked with an
+// earlier key is locked again with the new one. One at a time; each is looked at once while the app is open.
+const booksSealed = new Set();
+let booksRun = Promise.resolve();
+const sealBooks = (rekey = false) => (booksRun = booksRun.then(() => sealBooksNow(rekey)));
+async function sealBooksNow(rekey) {
+  if (noServer() || !notebook.caps.includes("book-seal")) return;
+  if (rekey) booksSealed.clear();
+  // (only a note that is on the server encrypted already: a device that reads it as it was reads its file as it was)
+  for (const n of notebook.notes.filter((x) => !x.gone && !x.sealed && !x.link && x.rev && x.enc > 0 && encOf(x) === x.enc && (rekey || !x.dirty))) {
+    const b = bookOf(n.body), enc = n.enc, key = keyOf(n, enc);
+    if (!b || !key || booksSealed.has(b.file)) continue;
+    try {
+      const there = await bookOnServer(b.file);
+      if (!there?.enc) continue; // not there yet (it goes locked after its note: sendBook), or an older server
+      let plain = null;
+      if (there.enc === "0") plain = (await db.get("books", b.file).catch(() => null))?.blob ?? (await new RangeFile({ size: b.size, read: bookReader(b.file) }).blob());
+      else if (enc === 1) {
+        const f = new RangeFile({ size: b.size, key: await bookKeys(n, enc), read: bookReader(b.file) });
+        await f.slice(0, 1).bytes();
+        if (f.sealedKey !== key) plain = (await db.get("books", b.file).catch(() => null))?.blob ?? (await f.blob());
+      }
+      if (plain && plain.size === b.size) await call(`notebook/book?id=${b.file}&size=${b.size}&enc=1&rekey=1`, { method: "POST", body: await sealPieces(sealBytes, key, plain) });
+      booksSealed.add(b.file);
+    } catch (e) { noted("A book's file couldn't be locked on the server yet (tried again later)")(e); }
+  }
 }
 // Is the book's file on this device?
 export async function bookHere(n) { const b = bookOf(n?.body); return !!(b && (await ensureNotebook(), await db.get("books", b.file).catch(() => null))?.blob); }

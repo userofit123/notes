@@ -148,6 +148,7 @@ async function openPdf(file) {
     const { width, height } = en.contentRect;
     if (Math.abs(width - fitW) < 2 && Math.abs(height - fitH) < 2) return;
     fitW = width; fitH = height;
+    // eslint-disable-next-line no-self-assign -- (on purpose: pdf.js works the page size out again for the new width)
     if (viewer.pagesCount && /^page-/.test(String(viewer.currentScaleValue))) viewer.currentScaleValue = viewer.currentScaleValue;
   });
   fitObs.observe(box);

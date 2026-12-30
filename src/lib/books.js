@@ -120,9 +120,11 @@ export function cantSay(r) {
 
 // ---- a book note's words ----
 const PIC = new RegExp(`note-image:(${UUID})`);
+// (one match, with a pattern of its own: LINE's place in a text, kept between uses of a "g" pattern, made bookIds miss
+// the next note's book after this one ran; that note then went to the server naming no book, and the file went)
+const FIRST = new RegExp(LINE.source);
 export function bookOf(body) {
-  LINE.lastIndex = 0;
-  const m = LINE.exec(String(body ?? ""));
+  const m = FIRST.exec(String(body ?? ""));
   if (!m) return null;
   const author = /^by (.+)$/m.exec(String(body))?.[1]?.trim() ?? "";
   return { file: m[1], kind: KINDS[m[2]] ? m[2] : null, size: Number(m[3]) || 0, cover: PIC.exec(String(body))?.[1] ?? null, author };

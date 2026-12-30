@@ -6,6 +6,8 @@
 // for the same bytes again.
 // sealed: the file is locked (a book in an encrypted folder): kept as pieces of SEALED_PIECE bytes, each locked on its
 // own (12 bytes of IV, the piece, 16 bytes of tag), so a piece can be read and opened without the rest.
+// key: the key it's locked with, or a list of keys to try, the current one first (the notes' earlier keys, after the
+// Notes password was changed: M-6); the first that opens a piece is used for the rest (sealedKey says which).
 import { open as openSealed } from "./crypto.js";
 
 export const BLOCK = 512 * 1024, CACHE = 96;
@@ -23,6 +25,7 @@ export class RangeFile {
     this.end = view?.end ?? size;
   }
   get size() { return this.end - this.start; }
+  get sealedKey() { return this.src.read.key?.() ?? null; }
   slice(a = 0, b = this.size, type = "") {
     const n = this.size;
     const s = Math.min(n, Math.max(0, a < 0 ? n + a : a)), e = Math.min(n, Math.max(s, b < 0 ? n + b : b));
@@ -78,19 +81,26 @@ export async function readRange(src, start, end) {
 
 // A locked file's plain bytes [start, end), read from the locked pieces
 function sealedReader(read, key, size) {
+  const keys = Array.isArray(key) ? key.filter(Boolean) : [key];
+  let found = keys.length === 1 ? keys[0] : null;
+  const openWith = async (bytes) => {
+    if (found) return openSealed(found, bytes);
+    for (const k of keys) { try { const out = await openSealed(k, bytes); found = k; return out; } catch { /* another key's */ } }
+    throw new Error("This book's file couldn't be opened with the notes' keys");
+  };
   const pieces = new Map();
   const piece = async (i) => {
     if (pieces.has(i)) return pieces.get(i);
     const p = (async () => {
       const plain = Math.min(SEALED_PIECE, size - i * SEALED_PIECE);
       const at = i * (SEALED_PIECE + SEAL_EXTRA);
-      return openSealed(key, await read(at, at + plain + SEAL_EXTRA));
+      return openWith(await read(at, at + plain + SEAL_EXTRA));
     })();
     pieces.set(i, p);
     while (pieces.size > 8) pieces.delete(pieces.keys().next().value);
     try { return await p; } catch (e) { pieces.delete(i); throw e; }
   };
-  return async (start, end) => {
+  const reader = async (start, end) => {
     const out = new Uint8Array(end - start);
     for (let i = Math.floor(start / SEALED_PIECE); i * SEALED_PIECE < end; i++) {
       const b = await piece(i), ps = i * SEALED_PIECE;
@@ -99,6 +109,7 @@ function sealedReader(read, key, size) {
     }
     return out;
   };
+  return Object.assign(reader, { key: () => found });
 }
 
 // A whole blob, locked piece by piece the way sealedReader reads it (seal: crypto.js seal)
