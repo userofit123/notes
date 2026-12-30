@@ -53,3 +53,15 @@ test("M-6: a new password on another device makes this device forget the key it 
   await S.syncNotebook();
   assert.equal(V.vault.key, null, "forgotten here: the new password is asked for");
 });
+
+test("L-12: text bound to a note opens only as that note (another note's in its place doesn't), and older text still opens", async () => {
+  const C = await src("core/crypto.js");
+  const key = await C.keyFrom(C.newKeyBytes());
+  const te = new TextEncoder();
+  // bound text, as the next release writes it
+  const bound = "n2:" + C.b64(await C.seal(key, te.encode("words of note A"), "notes:note-a"));
+  assert.equal(await C.openText(key, bound, "note-a"), "words of note A");
+  await assert.rejects(C.openText(key, bound, "note-b"), "put in another note's place, it doesn't open");
+  // text from before stays readable
+  assert.equal(await C.openText(key, C.b64(await C.seal(key, te.encode("old words")))), "old words");
+});

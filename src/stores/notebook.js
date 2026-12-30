@@ -73,7 +73,7 @@ export function isShut(n) {
 async function unsealed(n) {
   const key = keyOf(n, n.enc);
   if (!key) return null;
-  try { const { t, b } = JSON.parse(await openWith(key, n.cipher ?? n.body)); return { title: String(t ?? ""), body: String(b ?? "") }; } catch { return null; }
+  try { const { t, b } = JSON.parse(await openWith(key, n.cipher ?? n.body, n.id)); return { title: String(t ?? ""), body: String(b ?? "") }; } catch { return null; }
 }
 // After the Notes password (or a lock's own) is given: the notes that were waiting for it are read.
 export async function unsealAll() {
@@ -211,7 +211,7 @@ function keep(n) {
     // one with a password of its own is kept locked here too (its words only ever on the page, while it's unlocked)
     if (own) {
       const key = keyOf(n, 2);
-      if (key) { n.cipher = await sealWith(key, JSON.stringify({ t: n.title, b: n.body })); n.enc = 2; }
+      if (key) { n.cipher = await sealWith(key, JSON.stringify({ t: n.title, b: n.body }), n.id); n.enc = 2; }
       Object.assign(v, { title: "", body: "", base: null, cipher: n.cipher, enc: 2, sealed: true, pics });
     } else if (rest) {
       Object.assign(v, { title: "", body: "", base: null, rest: await sealWith(rest, JSON.stringify({ t: v.title, b: v.body, base: v.base })), sealed: true, pics });
@@ -509,7 +509,7 @@ async function sealTrash() {
       if (res?.ok && !res.headers.get("content-type")?.startsWith("application/octet-stream")) await call("notebook/picture?id=" + id + "&enc=1", { method: "POST", body: await sealFile(vault.key, await res.blob()) });
     }
     const name = n.folderName && !n.folderNameEnc && notebook.caps.includes("folder-names") ? await sealWith(vault.key, n.folderName) : undefined;
-    await call("notebook/trash/seal", { method: "POST", body: { id: n.id, body: await sealWith(vault.key, JSON.stringify({ t: title, b: body })), pictures: pics, ...(name ? { folderName: name } : {}), from: page } });
+    await call("notebook/trash/seal", { method: "POST", body: { id: n.id, body: await sealWith(vault.key, JSON.stringify({ t: title, b: body }), n.id), pictures: pics, ...(name ? { folderName: name } : {}), from: page } });
   }
 }
 // (R) a deleted note's words (Recently deleted's preview); a folder's: what was in it, by name (they stay where they are)
@@ -755,7 +755,7 @@ async function sendNote(n) {
       // a linked note's words are its file's (src/core/linked.js): the server only keeps where the file is
       if (n.link) out = { ...out, body: "", enc: 0 };
       if (enc) {
-        const cipher = enc === 2 && (!key || n.sealed) ? n.cipher : await sealWith(key, JSON.stringify({ t: sent.title ?? "", b: sent.body ?? "" }));
+        const cipher = enc === 2 && (!key || n.sealed) ? n.cipher : await sealWith(key, JSON.stringify({ t: sent.title ?? "", b: sent.body ?? "" }), n.id);
         if (enc === 2) n.cipher = cipher;
         out = { ...out, title: "", body: cipher, pictures: pics, lock: enc === 2 && lockOf(n).owner === n.id ? n.lock ?? null : null };
       }

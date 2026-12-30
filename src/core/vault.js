@@ -109,8 +109,8 @@ export const keyBytes = () => lastRaw;
 export function lockKeyAway() { lastRaw = null; }
 
 // ---- text and files, with the notes' key or a lock's own ----
-export const sealWith = (key, text) => sealText(key, text);
-export const openWith = (key, s) => openText(key, s);
+export const sealWith = (key, text, ad = null) => sealText(key, text, ad);
+export const openWith = (key, s, ad = null) => openText(key, s, ad);
 export async function sealFile(key, blob) { return new Blob([await seal(key, new Uint8Array(await blob.arrayBuffer()))], { type: "application/octet-stream" }); }
 export async function openFile(key, blob, type = "image/webp") { return new Blob([await open(key, new Uint8Array(await blob.arrayBuffer()))], { type }); }
 
