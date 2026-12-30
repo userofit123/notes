@@ -260,7 +260,7 @@ const ctx = async (opts) => {
     // a long press on an empty place opens the app's menu (a row keeps its own)
     await p.goBack().catch(() => {}); await calm(700); // (a page that changes its own address: goBack sees no load, and the checks after it look at the page)
     const lh = await p.locator(".n-lhead").boundingBox();
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: lh.x + lh.width * 0.55, y: lh.y + lh.height / 2 }] }); await calm(750);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: lh.x + lh.width * 0.55, y: lh.y + lh.height / 2 }] }); await sleep(750); // (on purpose: a long press, held this long)
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await calm(400);
     const held = (await p.locator(".ctx [role^=menuitem]").allInnerTexts()).map((t) => t.split("\n")[0]);
     check(`${tag}: a long press on an empty place opens the app's menu`, held.includes("New note") && held.includes("Settings"), held);
@@ -1415,7 +1415,7 @@ const ctx = async (opts) => {
     if (phone) {
       await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
       const r = await p.locator(".n-nav .n-src.nb-fold", { hasText: "Travel" }).first().boundingBox(); const cdp = await c.newCDPSession(p);
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: r.x + 60, y: r.y + r.height / 2 }] }); await calm(750); await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await calm(600);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: r.x + 60, y: r.y + r.height / 2 }] }); await sleep(750); /* (on purpose: a long press, held this long) */ await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await calm(600);
       await p.locator(".ctx button", { hasText: /^Move to/ }).first().tap(); await calm(800);
       await p.locator(".ask-catch .pf, .ask .pf").first().tap(); await calm(900);
     } else {
@@ -1562,30 +1562,39 @@ const ctx = async (opts) => {
     p.on("pageerror", (e) => errs.push(`spelling close: ${e.message}`));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");
     await p.evaluate(() => localStorage.setItem("notes:spelling", JSON.stringify({ on: true, langs: ["en-US"], words: [] })));
-    await p.reload(); await p.waitForSelector(".nb"); await sleep(1200);
+    await p.reload(); await p.waitForSelector(".nb"); await calm(1200);
     const cdp = await c.newCDPSession(p);
     const open = () => p.locator(".nb-spellpop").isVisible().catch(() => false);
     const res = {};
     for (const kind of ["rich", "Markdown"]) {
       const title = kind === "rich" ? "Long note" : "Shopping list";
-      const toNote = async () => { if (await p.locator(".nb > .n-read").isVisible().catch(() => false) && (await p.locator(".nb > .n-read .nb-title").inputValue().catch(() => "")) === title) return; await p.locator(".n-list .n-item", { hasText: title }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900); };
+      const toNote = async () => { if (await p.locator(".nb > .n-read").isVisible().catch(() => false) && (await p.locator(".nb > .n-read .nb-title").inputValue().catch(() => "")) === title) return; await p.locator(".n-list .n-item", { hasText: title }).first().tap({ timeout: 3000 }).catch(missed()); await calm(900); };
       await toNote();
-      if (kind === "rich") { await p.locator(".n-read .nb-body p").first().tap({ timeout: 3000 }).catch(() => {}); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample", { delay: 15 }); }
-      else { await p.locator("textarea.nb-plain").tap({ timeout: 3000 }).catch(() => {}); await p.keyboard.press("Control+End"); await p.keyboard.type("\nhelo sample\n", { delay: 15 }); }
-      await p.locator(kind === "rich" ? ".nb-body" : "textarea.nb-plain").evaluate((e) => e.blur()); await sleep(1800);
+      if (kind === "rich") { await p.locator(".n-read .nb-body p").first().tap({ timeout: 3000 }).catch(missed()); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample", { delay: 15 }); }
+      else { await p.locator("textarea.nb-plain").tap({ timeout: 3000 }).catch(missed()); await p.keyboard.press("Control+End"); await p.keyboard.type("\nhelo sample\n", { delay: 15 }); }
+      await p.locator(kind === "rich" ? ".nb-body" : "textarea.nb-plain").evaluate((e) => e.blur()); await calm(1800);
       const word = kind === "rich" ? p.locator(".nb-body .nb-miss", { hasText: "helo" }).first() : p.locator(".nb-plainmarks mark", { hasText: "helo" }).first();
-      const pop = async () => { await toNote(); await word.scrollIntoViewIfNeeded().catch(() => {}); await sleep(300); const bb = await word.boundingBox().catch(() => null); if (!bb) return false;
-        if (kind === "rich") await word.tap().catch(() => {}); else { await p.locator("textarea.nb-plain").tap({ position: { x: bb.x - (await p.locator("textarea.nb-plain").boundingBox()).x + 6, y: bb.y - (await p.locator("textarea.nb-plain").boundingBox()).y + bb.height / 2 } }).catch(() => {}); }
-        await sleep(900); return open(); };
+      // (BP-18) waits for the marked word and then for the corrections to show, not for a time. A word just typed in isn't
+      // marked while the caret is in it (lib/spellMarks.js): after the typing step the caret moves on (rich) or the note is
+      // left (Markdown), as a person does, where the fixed waits used to tap the old mark just before it went
+      const pop = async () => { await toNote();
+        if (!(await word.count())) { if (kind === "rich") { await p.keyboard.press("ArrowDown"); await calm(600); } else { await p.locator("textarea.nb-plain").evaluate((e) => e.blur()); await calm(1800); } }
+        for (let t = 0; t < 3; t++) {
+          await word.waitFor({ state: "visible", timeout: 4000 }).then(() => word.scrollIntoViewIfNeeded(), () => null); await calm(300);
+          const bb = await word.boundingBox().catch(() => null); if (!bb) continue;
+          if (kind === "rich") await word.tap().catch(missed()); else { await p.locator("textarea.nb-plain").tap({ position: { x: bb.x - (await p.locator("textarea.nb-plain").boundingBox()).x + 6, y: bb.y - (await p.locator("textarea.nb-plain").boundingBox()).y + bb.height / 2 } }).catch(missed()); }
+          if (await p.locator(".nb-spellpop").waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) { await calm(300); return open(); }
+        }
+        return false; };
       const r = {};
-      if (await pop()) { await p.touchscreen.tap(195, 800); await sleep(500); r["tap outside"] = !(await open()); } else r["tap outside"] = "didn't open";
-      if (await pop()) { await p.evaluate(() => window.notesBack?.()); await sleep(700); r["Back"] = !(await open()); r["Back closes the popup first, the note stays"] = await p.locator(".nb > .n-read").isVisible().catch(() => false); } else r["Back"] = "didn't open";
-      if (await pop()) { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 700 }] }); for (let k = 1; k <= 5; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 700 - k * 30 }] }); await sleep(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(500); r["a finger scrolling"] = !(await open()); } else r["a finger scrolling"] = "didn't open";
-      if (await pop()) { await p.keyboard.type("x"); await sleep(400); r["typing"] = !(await open()); await p.keyboard.press("Backspace"); } else r["typing"] = "didn't open";
-      if (await pop()) { await p.setViewportSize({ width: 390, height: 470 }); await sleep(800); r["stays when the keyboard comes up"] = await open(); await p.setViewportSize({ width: 390, height: 844 }); await sleep(500); await p.touchscreen.tap(195, 800); await sleep(500); } else r["stays when the keyboard comes up"] = "didn't open";
-      if (await pop()) { await p.evaluate(() => window.notesBack?.()); await sleep(500); await p.evaluate(() => window.notesBack?.()); await sleep(900); r["leaving the note"] = !(await open()); } else r["leaving the note"] = "didn't open";
+      if (await pop()) { await p.touchscreen.tap(195, 800); await calm(500); r["tap outside"] = !(await open()); } else r["tap outside"] = "didn't open";
+      if (await pop()) { await p.evaluate(() => window.notesBack?.()); await calm(700); r["Back"] = !(await open()); r["Back closes the popup first, the note stays"] = await p.locator(".nb > .n-read").isVisible().catch(() => false); } else r["Back"] = "didn't open";
+      if (await pop()) { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 700 }] }); for (let k = 1; k <= 5; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 700 - k * 30 }] }); await sleep(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await calm(500); r["a finger scrolling"] = !(await open()); } else r["a finger scrolling"] = "didn't open";
+      if (await pop()) { await p.keyboard.type("x"); await calm(400); r["typing"] = !(await open()); await p.keyboard.press("Backspace"); } else r["typing"] = "didn't open";
+      if (await pop()) { await p.setViewportSize({ width: 390, height: 470 }); await calm(800); r["stays when the keyboard comes up"] = await open(); await p.setViewportSize({ width: 390, height: 844 }); await calm(500); await p.touchscreen.tap(195, 800); await calm(500); } else r["stays when the keyboard comes up"] = "didn't open";
+      if (await pop()) { await p.evaluate(() => window.notesBack?.()); await calm(500); await p.evaluate(() => window.notesBack?.()); await calm(900); r["leaving the note"] = !(await open()); } else r["leaving the note"] = "didn't open";
       res[kind] = r;
-      for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await sleep(1200); }
+      for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await calm(1200); }
     }
     const bad = Object.fromEntries(Object.entries(res).map(([k, r]) => [k, Object.fromEntries(Object.entries(r).filter(([, v]) => v !== true))]).filter(([, r]) => Object.keys(r).length));
     check("390: the spelling corrections close on a tap outside, Back, scrolling, typing and leaving the note, and stay when the keyboard comes up (rich and Markdown)", !Object.keys(bad).length, bad);
@@ -1597,10 +1606,10 @@ const ctx = async (opts) => {
   {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push("back blink: " + e.message));
-    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
     const cdp = await c.newCDPSession(p); const res = {};
     for (const how of ["Back", "swipe"]) {
-      await p.locator(".n-list .n-item").nth(1).tap(); await sleep(1200);
+      await p.locator(".n-list .n-item").nth(1).tap(); await calm(1200);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
       const rec = p.evaluate(() => new Promise((res) => { const fr = [], t0 = performance.now();
         const eff = (e) => { let o = 1; for (let x = e; x && !x.classList?.contains("nb"); x = x.parentElement) o *= +getComputedStyle(x).opacity; return o; };
@@ -1610,7 +1619,7 @@ const ctx = async (opts) => {
         requestAnimationFrame(step); }));
       if (how === "Back") await p.locator('.n-rbar [aria-label="Back"]:visible, .n-rbar .nb-backonly:visible').first().tap();
       else { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 4, y: 400 }] }); for (let x = 4; x <= 330; x += 18) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: 400 }] }); await sleep(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }
-      const fr = await rec; await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await sleep(800);
+      const fr = await rec; await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await calm(800);
       // every frame the list shows in: each row fully there and in its own place (no fade, no slide)
       const shown = fr.filter((f) => f.length), end = shown.at(-1) ?? [];
       const bad = shown.filter((f) => f.some(([o, x], i) => o < 0.99 || Math.abs(x - (end[i]?.[1] ?? x)) > 1)).length;
@@ -1625,11 +1634,11 @@ const ctx = async (opts) => {
   {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push("bar: " + e.message));
-    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
     const where = () => p.evaluate(() => { const bar = [...document.querySelectorAll(".nb > .n-read > .n-rbar, .nb > .n-list > .nb-pullbody > .n-lhead")].find((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden");
       if (!bar) return null; const r = (s) => { const e = bar.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
       const b = bar.getBoundingClientRect(); return { which: bar.classList.contains("n-rbar") ? "note" : "list", h: Math.round(b.height), folders: r(".nb-side-btn"), open: r(".nb-recent"), more: (() => { const bs = [...bar.querySelectorAll("button")].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden"); const e = bs.at(-1); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; })() }; });
-    const list = await where(); await p.locator(".n-list .n-item").nth(1).tap(); await sleep(1200); const read = await where();
+    const list = await where(); await p.locator(".n-list .n-item").nth(1).tap(); await calm(1200); const read = await where();
     const same = list && read && ["h", "folders", "open", "more"].every((k) => JSON.stringify(list[k]) === JSON.stringify(read[k]));
     // the bar's change: within the first frames after the tap on Back
     const rec = p.evaluate(() => new Promise((res) => { const fr = [], t0 = performance.now();
@@ -1647,18 +1656,18 @@ const ctx = async (opts) => {
   {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push("slash: " + e.message));
-    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
     const res = {};
     for (const how of ["Back", "a tap outside"]) {
-      await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap(); await sleep(1000);
-      await p.locator(".n-read .ProseMirror p").first().tap(); await sleep(400); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(600);
+      await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap(); await calm(1000);
+      await p.locator(".n-read .ProseMirror p").first().tap(); await calm(400); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await calm(600);
       const opened = await p.locator(".nb-slash:visible").count();
       if (how === "Back") await p.evaluate(() => window.notesBack?.()); else await p.touchscreen.tap(20, 90);
-      await sleep(600);
+      await calm(600);
       const r = { opened: !!opened, closed: !(await p.locator(".nb-slash:visible").count()), "note still open": await p.locator(".nb > .n-read").isVisible() };
       if (!r.opened || !r.closed || !r["note still open"]) res[how] = r;
       await p.keyboard.press("Backspace"); await p.keyboard.press("Backspace");
-      for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await sleep(1000); }
+      for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await calm(1000); }
     }
     check("390: the \"/\" list in a note closes on Back and on a tap outside, and the note stays open", !Object.keys(res).length, res);
     await c.close();
@@ -1669,18 +1678,18 @@ const ctx = async (opts) => {
   for (const W of [1024, 1920]) {
     const c = await b.newContext({ viewport: { width: W, height: 860 } });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`tabs ${W}: ` + e.message));
-    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
-    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(() => {}); await sleep(700);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
+    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(missed()); await calm(700);
     const rows = p.locator(".n-list .n-item"); const n = Math.min(9, await rows.count());
     for (let i = 0; i < n; i++) { await rows.nth(i).click(); await sleep(200); }
-    await sleep(900);
+    await calm(900);
     const res = {};
     for (const which of ["first", "last"]) {
       const ids = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.dataset.tab));
       if (ids.length < 2) { res[which] = "fewer than 2 tabs shown"; continue; }
       const target = which === "first" ? ids[0] : ids[ids.length - 1];
       const xb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"] .nb-tab-x`).boundingBox(), tb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"]`).boundingBox();
-      await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await sleep(400);
+      await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await calm(400);
       const rec = p.evaluate((target) => new Promise((res) => { const fr = [], t0 = performance.now();
         const r = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === "none") return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.width)]; };
         const step = () => { const sr = document.querySelector(".nb-top .nb-tabs")?.getBoundingClientRect();
@@ -1703,7 +1712,7 @@ const ctx = async (opts) => {
         if (f.fixed !== f0.fixed) bad["+ or ▾ moved"] = (bad["+ or ▾ moved"] ?? 0) + 1;
       }
       if (Object.keys(bad).length) res[which] = bad;
-      await p.mouse.move(W - 200, 600); await sleep(700);
+      await p.mouse.move(W - 200, 600); await calm(700);
     }
     check(`${W}: closing the first or the last tab changes nothing else (widths, titles, places, +, ▾), the pointer staying on the row`, !Object.keys(res).length, res);
     await c.close();
@@ -1713,14 +1722,14 @@ const ctx = async (opts) => {
   // slide to make room, never jumping
   for (const W of [1440, 1920]) {
     const c = await b.newContext({ viewport: { width: W, height: 860 } }); const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`tabs leave ${W}: ` + e.message));
-    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
-    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(() => {}); await sleep(700);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
+    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(missed()); await calm(700);
     const rows = p.locator(".n-list .n-item"); const n = Math.min(16, await rows.count());
     for (let i = 0; i < n; i++) { await rows.nth(i).click(); await sleep(160); }
-    await sleep(1000);
+    await calm(1000);
     const first = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => getComputedStyle(e).display !== "none")[0]?.dataset.tab);
     const xb = await p.locator(`.nb-top .nb-tab[data-tab="${first}"] .nb-tab-x`).boundingBox();
-    await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await sleep(300); await p.mouse.down(); await p.mouse.up(); await sleep(900);
+    await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await calm(300); await p.mouse.down(); await p.mouse.up(); await calm(900);
     const fr = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
       const step = () => { out.push({ t: performance.now() - t0, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.tab, Math.round(r.left), Math.round(r.right), +getComputedStyle(e).opacity]; }) });
         if (performance.now() - t0 < 1000) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
@@ -1752,8 +1761,8 @@ const ctx = async (opts) => {
     for (const [W, rate] of [[360, 1], [390, 4], [390, 6]]) {
       const c = await b.newContext({ viewport: { width: W, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
       p.on("pageerror", (e) => errs.push(`back bar ${W}: ` + e.message));
-      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await sleep(1200);
-      await p.locator(".n-items .n-item").nth(2).tap(); await sleep(1400);
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+      await p.locator(".n-items .n-item").nth(2).tap(); await calm(1400);
       const cdp = await c.newCDPSession(p); if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
       const fr = p.evaluate(() => new Promise((res) => { const out = []; const read = document.querySelector(".nb > .n-read"), body = read?.querySelector(":scope > .nb-page");
         const vis = (e) => !!e && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && +getComputedStyle(e).opacity > 0.05;
@@ -1779,34 +1788,34 @@ const ctx = async (opts) => {
       const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`slash scroll ${name}: ` + e.message));
       await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");
       await p.evaluate(() => localStorage.setItem("notes:spelling", JSON.stringify({ on: true, langs: ["en-US"], words: [] })));
-      await p.reload(); await p.waitForSelector(".n-items > li"); await sleep(1200);
+      await p.reload(); await p.waitForSelector(".n-items > li"); await calm(1200);
       const nn = p.locator(".nb-newbtn button", { hasText: "New note" }).first();
       if (await nn.count() && await nn.isVisible()) await nn.click(); else await p.locator("[aria-label^='New note']:visible").first().click();
-      await sleep(900); await p.locator(".nb-title").fill("Scroll test"); await p.locator(".nb-body").click(); await sleep(200);
+      await calm(900); await p.locator(".nb-title").fill("Scroll test"); await p.locator(".nb-body").click(); await sleep(200);
       for (let i = 0; i < 30; i++) { await p.keyboard.type(`line ${i}`); await p.keyboard.press("Enter"); }
       const at = () => p.evaluate(() => { const s = document.querySelector(".nb-slash"), sel = getSelection(), r = sel.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null; return s ? { gap: Math.round(s.getBoundingClientRect().top - (r?.bottom ?? 0)) } : null; });
       const scroll = (dy) => p.evaluate((dy) => { let e = document.querySelector(".nb-body"); while (e && !(e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; (e ?? document.scrollingElement).scrollBy(0, dy); }, dy);
-      for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowUp"); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(500);
-      const a0 = await at(); await scroll(-60); await sleep(400); const a1 = await at();
+      for (let i = 0; i < 12; i++) await p.keyboard.press("ArrowUp"); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await calm(500);
+      const a0 = await at(); await scroll(-60); await calm(400); const a1 = await at();
       // (a scroll the page makes itself, as the caret does, moves it with its line; once the line is gone it closes)
       out[`${name} scroll by the page`] = !a0 ? "didn't open" : !a1 ? "closed" : Math.abs(a1.gap - a0.gap) <= 8 ? "on its line" : `${Math.abs(a1.gap - a0.gap)}px off its line`;
-      await scroll(-900); await sleep(400); out[`${name} line out of sight`] = (await at()) ? "still open" : "closed";
+      await scroll(-900); await calm(400); out[`${name} line out of sight`] = (await at()) ? "still open" : "closed";
       // (review) a turn of the wheel (or a finger) right after a key closes it too: what closes it is the scroll you make
-      await p.keyboard.press("Escape"); await sleep(200); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(250);
+      await p.keyboard.press("Escape"); await sleep(200); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await calm(250);
       const b0 = await at(); const mid = await p.locator(".nb-body").boundingBox();
       if (name === "1440") { await p.keyboard.press("ArrowDown"); await p.mouse.move(mid.x + mid.width / 2, mid.y + 120); await p.mouse.wheel(0, -120); }
       else { const cdp = await c.newCDPSession(p); await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 400 }] }); for (let k = 1; k <= 4; k++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 400 + k * 30 }] }); await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }
-      await sleep(400);
+      await calm(400);
       out[`${name} wheel or finger right after a key`] = !b0 ? "didn't open" : (await at()) ? "still open" : "closed";
-      await p.keyboard.press("Escape"); await sleep(200); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/", { delay: 30 }); await sleep(500);
-      await p.keyboard.type("he", { delay: 60 }); await sleep(400);
+      await p.keyboard.press("Escape"); await sleep(200); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/", { delay: 30 }); await calm(500);
+      await p.keyboard.type("he", { delay: 60 }); await calm(400);
       out[`${name} typing`] = (await at()) ? "stays open" : "closed";
       if (name === "1440") {
         await p.keyboard.press("Escape"); await sleep(200);
         await p.keyboard.press("Control+End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample"); await sleep(200);
-        await p.locator(".nb-body").evaluate((e) => e.blur()); await sleep(1800);
-        const w = p.locator(".nb-body .nb-miss", { hasText: "helo" }).first(); await w.scrollIntoViewIfNeeded().catch(() => {}); await w.click().catch(() => {}); await sleep(900);
-        const opened = await p.locator(".nb-spellpop").isVisible().catch(() => false); await p.keyboard.press("Escape"); await sleep(500);
+        await p.locator(".nb-body").evaluate((e) => e.blur()); await calm(1800);
+        const w = p.locator(".nb-body .nb-miss", { hasText: "helo" }).first(); await w.scrollIntoViewIfNeeded().catch(() => {}); await w.click().catch(missed()); await calm(900);
+        const opened = await p.locator(".nb-spellpop").isVisible().catch(() => false); await p.keyboard.press("Escape"); await calm(500);
         out["1440 spelling, Escape"] = !opened ? "didn't open" : (await p.locator(".nb-spellpop").isVisible().catch(() => false)) ? "stays" : "closes";
       }
       await c.close();
