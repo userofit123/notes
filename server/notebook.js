@@ -238,7 +238,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       }
       reply(200, { notes });
     }),
-    "PUT /api/notebook/note": change((b, { note: n, base, from, keep, sealsVersions }, reply, user) => {
+    "PUT /api/notebook/note": change((b, { note: n, base, from, keep, sealsVersions, sameWords }, reply, user) => {
       if (!n || !ID.test(n.id) || typeof n.body !== "string") return reply(400, { error: "bad-request" });
       if (n.body.length > LIMITS.text) return reply(413, { error: "too-big" });
       const old = Object.hasOwn(b.db.notes, n.id) ? b.db.notes[n.id] : null;
@@ -263,7 +263,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       // (a locked note's pictures are named beside it: its text can't be read here)
       next.pictures = enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)).slice(0, 500) : []) : pictureIds(n.body);
       next.rev = (old?.rev ?? 0) + 1;
-      if (old) keepVersion(b, n.id, old, next, n.body, keep === true);
+      // (sameWords: an encrypted note sent again with its words as they were, only locked again (a new key, M-6) or moved:
+      // its encrypted text always looks new, but it's no new version; review of hard1)
+      if (old && !(sameWords === true && keep !== true && enc && old.enc === enc)) keepVersion(b, n.id, old, next, n.body, keep === true);
       b.write(`n/${n.id}.md`, n.body);
       b.db.notes[n.id] = next;
       if (b.db.trash.notes[n.id]) { delete b.db.trash.notes[n.id]; fs.rmSync(path.join(b.dir, "t", n.id + ".md"), { force: true }); }

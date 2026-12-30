@@ -36,9 +36,29 @@ const differs = (n, sent) => FIELDS.some((k) => !sameVal(n[k], sent[k]));
 // lock is Notes itself, core/vault.js). { value: "none" | "app" | "own", owner (whose password, for "own"), rec }
 export function lockOf(n, folders = notebook.folders) {
   if (n?.set && Object.hasOwn(n.set, "lock")) return { value: n.set.lock, owner: n.id, rec: n.lock ?? null };
+  if (folders === notebook.folders) { const l = folderLocks.value.get(n?.folder ?? null); return l ? { ...l } : { value: "none" }; }
   for (const f of chainOf(n?.folder ?? null, folders)) if (f.set && Object.hasOwn(f.set, "lock")) return { value: f.set.lock, owner: f.id, rec: f.lock ?? null, folder: f };
   return { value: "none" };
 }
+// (layout audit L-18) Each folder's lock (the nearest set on it or above it, as lockOf finds it), worked out once for all
+// the folders and kept until one of them changes. Looked up from scratch, the folders were walked again for every
+// folder and every note, so with hundreds of folders the sidebar drawn again held up a sheet's first frames.
+const folderLocks = computed(() => {
+  const m = new Map();
+  for (const f of notebook.folders) if (f && !f.gone) m.set(f.id, f);
+  const out = new Map();
+  for (const f of m.values()) {
+    let got = null;
+    const seen = new Set();
+    // ("lock" in: so Vue knows to work it out again when a lock is set or taken off)
+    for (let x = f; x && !seen.has(x.id); x = x.parent ? m.get(x.parent) : null) {
+      seen.add(x.id);
+      if (x.set && "lock" in x.set && Object.hasOwn(x.set, "lock")) { got = { value: x.set.lock, owner: x.id, rec: x.lock ?? null, folder: x }; break; }
+    }
+    if (got) out.set(f.id, got);
+  }
+  return out;
+});
 // A note whose words are locked with a password of its own (its folder's or its own): never written readable anywhere
 // on this device, localStorage included (security audit M-2)
 const ownLocked = (n, folders = notebook.folders) => n?.enc === 2 || (lockOf(n, folders).value === "own" && !!lockOf(n, folders).rec);
@@ -155,15 +175,16 @@ export function ensureNotebook() {
     db = await openNotebookDb();
     let read = true;
     const [notes, folders] = await Promise.all([db.all("notes"), db.all("folders")]).catch(() => { read = false; return [[], []]; });
-    for (const n of notes) { fromDb(n); keptAs.set(n.id, n.thin ? "thin" : "full"); }
+    for (const n of notes) { fromDb(n); keptAs.set(n.id, n.thin ? "thin" : "full"); if (!(n.dirty && n.tab && n.tab !== page)) saw(n.id, n.at); }
     // typed in the last moment before the page closed, when the database had no time left (see leave())
     // (one with a password of its own isn't put in readable: it waits for its key, unsealAll; only older versions kept those here)
     const last = readLast();
     if (last && !ownLocked(last, folders)) {
       const i = notes.findIndex((n) => n.id === last.id);
-      if (i < 0 || last.at >= notes[i].at) { if (i < 0) notes.push(last); else notes[i] = last; await db.put("notes", last).then(() => dropLast(last.id)).catch(noted("The last words typed couldn't be moved into the device's database (they stay kept beside it)")); }
+      if (i < 0 || last.at >= notes[i].at) { if (i < 0) notes.push(last); else notes[i] = last; saw(last.id, last.at); await db.put("notes", last).then(() => dropLast(last.id)).catch(noted("The last words typed couldn't be moved into the device's database (they stay kept beside it)")); }
       else dropLast(last.id);
     }
+    await claimLeft(notes);
     const kept = JSON.parse(localStorage.getItem(SETTINGS()) ?? "null");
     if (kept) Object.assign(notebook, { settings: cleanAccount(kept.settings), settingsDirty: !!kept.dirty, vault: kept.vault ?? null, caps: Array.isArray(kept.caps) ? kept.caps : [] });
     // the notes' key, if this device keeps it (core/vault.js); Notes starts locked when it's set to
@@ -202,6 +223,13 @@ let writes = Promise.resolve();
 export function setNoteHere(n, key, v) { setDevice("note", n.id, key, v); keep(n); }
 // What this device keeps of a note: its words ("full") or only what the list needs ("thin")
 const keptAs = new Map(); // note id → "full" | "thin", as last written here
+// note id → the newest edit time of a copy this page has had: read from the database when it opened, or written there.
+// A dirty copy in the database that's no newer is this page's own (from before a restart, or before a conflict was
+// settled, when the note took the other device's older time): never taken back in as another tab's edit, which made a
+// conflict copy every round (review of hard1).
+const seenAt = new Map();
+const hadIt = (cur) => (cur.at ?? 0) <= (seenAt.get(cur.id) ?? 0);
+const saw = (id, at) => { if ((at ?? 0) > (seenAt.get(id) ?? 0)) seenAt.set(id, at ?? 0); };
 // A note as written to the database: its base (the server's copy it started from) without its words when they are
 // the note's own, which they usually are; read back by fromDb (best-practice audit P-H6: every note was kept twice)
 const thinHere = (n) => !!n.link || !(keptHere(n) || n.thin) || !!n.thin;
@@ -220,7 +248,7 @@ function keep(n) {
   waiting.delete(n.id);
   // a note this device doesn't keep: only what the list needs (its name stays, its text goes)
   // (a linked note: its file is the copy; this device keeps only where it is)
-  const v = toDb(n);
+  const v = toDb(n); saw(v.id, v.at);
   if (v.dirty) v.tab = page; // (which page kept this unsent edit: another page takes it over once this one is closed, S-2)
   keptAs.set(n.id, v.thin ? "thin" : "full");
   // (decided now, with the words as they are now; a locked record keeps which pictures it shows, so they aren't let go
@@ -239,7 +267,9 @@ function keep(n) {
     // that isn't changed itself never goes over it; this page takes that edit in instead, and sends it, S-2)
     if (!v.dirty && !v.gone) {
       const cur = await db.get("notes", v.id).catch(() => null);
-      if (cur?.dirty && !cur.gone && cur.tab !== page && (cur.at ?? 0) > (v.at ?? 0) && !sameNote(cur, v)) { takeIn(n, cur); return; }
+      // (this page's own older copy, from before a restart or a settled conflict, is written over: left, it came back at
+      // the next start and made another conflict copy, review of hard1)
+      if (cur?.dirty && !cur.gone && cur.tab !== page && (cur.at ?? 0) > (v.at ?? 0) && !sameNote(cur, v) && !hadIt(cur)) { takeIn(n, cur); return; }
     }
     return db.put("notes", v);
   }).then(() => {
@@ -253,7 +283,7 @@ const sameNote = (a, b) => FIELDS.every((k) => sameVal(a[k], b[k]));
 // (only an edit made after what this page has: a dirty copy this page itself left in the database, in an earlier
 // session or before a conflict was settled, is older or the same, and is never taken back in)
 function takeIn(n, cur) {
-  if (n.dirty || n.sealed || cur.sealed || cur.tab === page || (cur.at ?? 0) <= (n.at ?? 0)) return;
+  if (n.dirty || n.sealed || cur.sealed || cur.tab === page || (cur.at ?? 0) <= (n.at ?? 0) || hadIt(cur)) return;
   const got = fromDb({ ...cur });
   // (with the version it started from, so the server settles it with anything newer instead of it going over that)
   Object.assign(n, { ...Object.fromEntries(FIELDS.map((k) => [k, got[k] ?? (k === "set" ? {} : null)])), at: got.at, by: got.by ?? n.by, rev: got.rev ?? n.rev, base: got.base ?? n.base, dirty: true });
@@ -267,7 +297,7 @@ function keepAll(list) {
   for (const n of list) {
     if ((encOf(n) === 2 && !n.sealed) || atRest(n)) { keep(n); continue; }
     clearTimeout(waiting.get(n.id)); waiting.delete(n.id);
-    const v = toDb(n);
+    const v = toDb(n); saw(v.id, v.at);
     keptAs.set(n.id, v.thin ? "thin" : "full");
     plainOnes.push(v);
   }
@@ -276,7 +306,8 @@ function keepAll(list) {
     // (never over another tab's unsent edit: S-2)
     const unsent = new Map((await db.all("notes").catch(() => [])).filter((x) => x.dirty && !x.gone).map((x) => [x.id, x]));
     const go = plainOnes.filter((v) => !unsent.has(v.id) || v.dirty);
-    for (const v of plainOnes.filter((v) => unsent.has(v.id) && !v.dirty)) { const n = noteById(v.id); if (n) takeIn(n, unsent.get(v.id)); }
+    // (this page's own older copy is written over, as in keep())
+    for (const v of plainOnes.filter((v) => unsent.has(v.id) && !v.dirty)) { const cur = unsent.get(v.id); if (hadIt(cur)) { go.push(v); continue; } const n = noteById(v.id); if (n) takeIn(n, cur); }
     return db.putMany("notes", go);
   }).catch((e) => { notebook.state = "failed"; logError("Notes from the server couldn't be kept on this device", e); });
   return writes;
@@ -914,10 +945,12 @@ async function sendNote(n) {
         if (enc === 2) n.cipher = cipher;
         out = { ...out, title: "", body: cipher, pictures: pics, lock: enc === 2 && lockOf(n).owner === n.id ? n.lock ?? null : null };
       }
+      // (its words as the server has them, only locked again or moved: no new version of it, review of hard1)
+      const sameWords = !!enc && n.enc === enc && !!n.base && !n.keepWas && n.base.title === sent.title && n.base.body === sent.body;
       n.enc = enc;
       // keep: a version is going back in (Version history): what the server has now is kept as a version first
       // (sealsVersions: turning encryption on, the server first asks for the note's readable versions encrypted, below)
-      const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page, sealsVersions: true, ...(n.keepWas ? { keep: true } : {}) } });
+      const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page, sealsVersions: true, ...(sameWords ? { sameWords: true } : {}), ...(n.keepWas ? { keep: true } : {}) } });
       // (the folder it was sent to was deleted on another device: the server put it in none, and so does this device, S-16)
       // (not a folder this device still has, waiting to go out: its notes go now, and again once it's there)
       if (r.folder !== undefined && (r.folder ?? null) !== (sent.folder ?? null) && !n.link && !notebook.folders.some((f) => f.id === sent.folder && !f.gone)) {
@@ -1018,6 +1051,7 @@ async function pull() {
   let at = new Map(toRaw(notebook.notes).map((n, i) => [n.id, i]));
   const noteAt = (id) => (at.has(id) ? toRaw(notebook.notes)[at.get(id)] : null);
   let want = notes.filter((n) => { const have = noteAt(n.id); return !have || (!have.dirty && (have.rev !== n.rev || stray.has(n.id) || (have.thin && !have.link))); }).map((n) => n.id);
+  const staleIds = []; // (their versions are locked again with the current key too, below)
   while (want.length) {
     const got = (await call("notebook/read", { method: "POST", body: { ids: want.slice(0, 200) } })).notes;
     if (!got.length) break;
@@ -1034,7 +1068,7 @@ async function pull() {
       }
       // (stale: on the server with the notes' earlier key: sent again with the current one, M-6)
       const next = { set: {}, ...n, base: n.sealed ? null : copyOf(n), dirty: stale, thin: !!n.link && !stale };
-      if (stale) { notebook.state = "saving"; later(300); }
+      if (stale) { notebook.state = "saving"; later(300); staleIds.push(n.id); }
       const have = at.has(n.id) ? notebook.notes[at.get(n.id)] : null;
       if (have?.dirty) continue;
       if (have?.link && next.link) { next.body = have.body; next.thin = have.thin; } // its words are its file's, read here
@@ -1051,6 +1085,7 @@ async function pull() {
     const done = new Set(got.map((n) => n.id));
     want = want.filter((id) => !done.has(id));
   }
+  for (const id of staleIds) await sealVersions(id).catch(noted("A note's versions couldn't be locked with the new key yet (tried again later)"));
   encryptLeftOvers();
   resumeRekey();
 }
@@ -1068,14 +1103,36 @@ async function adoptOrphans() {
   const locks = globalThis.navigator?.locks;
   if (!db || !locks?.query || noServer()) return;
   try {
-    const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
-    const left = (await db.all("notes")).filter((x) => x.dirty && !x.gone && x.tab && x.tab !== page && !held.has(TAB_LOCK + x.tab));
-    for (const cur of left) {
-      const n = noteById(cur.id);
-      if (n) { if ((cur.at ?? 0) > (n.at ?? 0) && !sameNote(cur, n)) takeIn(n, cur); }
-      else if (!notebook.notes.some((x) => x.id === cur.id) && !cur.sealed) { notebook.notes.push({ set: {}, ...fromDb({ ...cur }), dirty: true }); notebook.state = "saving"; later(100); }
-    }
+    await locks.request(CLAIM(), async () => {
+      const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
+      const left = (await db.all("notes")).filter((x) => x.dirty && !x.gone && x.tab && x.tab !== page && !held.has(TAB_LOCK + x.tab));
+      for (const cur of left) {
+        const n = noteById(cur.id);
+        if (n) { if ((cur.at ?? 0) > (n.at ?? 0) && !sameNote(cur, n) && !hadIt(cur)) { await db.put("notes", { ...cur, tab: page }); takeIn(n, cur); } }
+        else if (!notebook.notes.some((x) => x.id === cur.id) && !cur.sealed) { await db.put("notes", { ...cur, tab: page }); notebook.notes.push({ set: {}, ...fromDb({ ...cur }), dirty: true }); notebook.state = "saving"; later(100); }
+      }
+    });
   } catch (e) { logError("Edits from another window couldn't be read", e); }
+}
+// (S-2) An unsent edit that another page of Notes on this device left is sent by one page only: while that page is
+// open, by it; once it's closed, by the page that claims it (its tab set to this page), under a lock, so two pages
+// never both send it and make two conflict copies (review of hard1). Called with the notes read as this page opens.
+const CLAIM = () => "notes-claim:" + (db?.name ?? "");
+async function claimLeft(list) {
+  const theirs = list.filter((n) => n.dirty && !n.gone && n.tab && n.tab !== page);
+  const locks = globalThis.navigator?.locks;
+  if (!theirs.length) return;
+  if (!locks?.query || noServer()) { for (const n of theirs) saw(n.id, n.at); return; } // (as before: this page sends them)
+  await locks.request(CLAIM(), async () => {
+    const held = new Set(((await locks.query()).held ?? []).map((l) => l.name));
+    for (const n of theirs) {
+      const cur = await db.get("notes", n.id).catch(() => null);
+      // (its page is open: that page sends it; this one shows it and leaves it alone)
+      if (cur?.dirty && cur.tab && cur.tab !== page && held.has(TAB_LOCK + cur.tab)) { n.dirty = false; continue; }
+      if (cur?.dirty && !cur.gone) await db.put("notes", { ...cur, tab: page });
+      saw(n.id, n.at);
+    }
+  }).catch((e) => { for (const n of theirs) saw(n.id, n.at); logError("Edits from another window couldn't be read", e); });
 }
 
 export const liveNotes = () => notebook.notes.filter((n) => !n.gone).sort(byEdited);

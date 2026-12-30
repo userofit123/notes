@@ -10,6 +10,11 @@ const src = (p) => import(new URL(`file://${path.join(root, "src", p)}`).href);
 const device = step.startsWith("B") ? "B" : step.startsWith("C") ? "C" : "A";
 const file = path.join(dir, device + ".json");
 if (fs.existsSync(file)) await L.restoreDevice(JSON.parse(fs.readFileSync(file, "utf8")));
+// the clock, moved on by hand between sittings (the server keeps a version of a note changed a sitting later); kept for the next step
+const CLOCK = path.join(dir, "clock");
+let shift = fs.existsSync(CLOCK) ? Number(fs.readFileSync(CLOCK, "utf8")) : 0;
+const realNow = Date.now; Date.now = () => realNow() + shift;
+L.restartServer(); // (its clock is this one)
 const S = await L.loadStore();
 const Lk = await src("core/locks.js"), A = await src("core/ask.js"), V = await src("core/vault.js");
 async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await L.settle(10); if (!A.asking.open) throw new Error("no question"); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
@@ -17,7 +22,7 @@ async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await 
 async function unlock(pw) { await L.settle(50); if (V.vault.key) return; const u = Lk.needKey(); await type(pw); await u; }
 const sync = async (n = 3) => { for (let i = 0; i < n; i++) { await S.syncNotebook(); await L.settle(200); } };
 const out = (k, v) => { const f = path.join(dir, "out.json"); const o = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {}; o[k] = v; fs.writeFileSync(f, JSON.stringify(o)); };
-const save = async () => fs.writeFileSync(file, JSON.stringify(await L.dumpDevice()));
+const save = async () => { fs.writeFileSync(file, JSON.stringify(await L.dumpDevice())); fs.writeFileSync(CLOCK, String(shift)); };
 // a crash: the device's copy as it is at that moment, then the process ends, nothing else written
 let crashAt = null;
 const real = globalThis.fetch;
@@ -44,6 +49,32 @@ if (step === "A-setup") {
   const made = Lk.setUpPassword(); await type("first password one"); for (let i = 0; i < 200 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await made;
   await sync(); S.deleteNote(gone); await sync();
   fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify({ notes: S.liveNotes().map((n) => ({ id: n.id, title: n.title, body: n.body })), thin, gone, picture: /note-image:([0-9a-f-]{36})/.exec(pic)?.[1] ?? pic }));
+  await save();
+} else if (step === "A-versions") {
+  // (review of hard1) two more sittings on two notes: each keeps two versions; then a while later, the password change
+  await sync(1); await unlock("first password one");
+  const e = JSON.parse(fs.readFileSync(path.join(dir, "expected.json"), "utf8"));
+  for (const k of [1, 2]) {
+    shift += 20 * 60_000;
+    for (const t of ["Note 1", "Note 3"]) { const n = e.notes.find((x) => x.title === t); S.editNote(n.id, { body: `${n.body} (sitting ${k})` }); n.body = `${n.body} (sitting ${k})`; }
+    await sync();
+  }
+  shift += 20 * 60_000;
+  fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify(e));
+  await save();
+} else if (step === "A-change-crash") {
+  // the password changed; it stops at the CRASH_K-th request after the new record reached the server
+  await sync(1);
+  await unlock("first password one");
+  let k = 0, armed = false;
+  crashAt = Object.assign((w) => armed && ++k === Number(process.env.CRASH_K), { after: (w) => { if (w === "PUT /api/notebook/vault") armed = true; return false; } });
+  const c = Lk.changePassword();
+  await type("first password one");
+  await type("second password two");
+  for (let i = 0; i < 300 && !Lk.shown.code; i++) await L.settle(10);
+  (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await c;
+  await sync(6);
+  out("noCrash", true);
   await save();
 } else if (step === "B-setup") {
   // the second device: unlocks, doesn't remember the key, then goes offline and edits a note

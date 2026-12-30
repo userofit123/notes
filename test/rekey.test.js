@@ -28,6 +28,7 @@ const opens = async (key, s, ad) => { try { await C.openText(key, s, ad); return
 
 test("M-6: a new password, two crashes on the way, and a device that was offline: every note is there, readable, and on the server only with the new key", async () => {
   run("A-setup");
+  run("A-versions");
   run("B-setup");
   const before = index().vault;
   run("A-change");
@@ -62,4 +63,14 @@ test("M-6: a new password, two crashes on the way, and a device that was offline
   await C.open(key, pic); // (throws if not with the new key)
   await assert.rejects(C.open(oldKey, pic), "the picture, not with the old key");
   assert.ok(!Object.values(db.notes).some((n) => / \(conflict copy/.test(n.title ?? "")), "no conflict copies");
+  // (review of hard1) versions: the two of each note kept, no more (sending a note again only for its key keeps none),
+  // and each with the new key only, though Notes stopped twice on the way
+  for (const title of ["Note 1", "Note 3"]) {
+    const n = e.notes.find((x) => x.title === title), list = JSON.parse(fs.readFileSync(path.join(me, "v", n.id, "list.json"), "utf8"));
+    assert.equal(list.length, 2, `${title}: its two versions, and no copy made by the new key`);
+    for (const ver of list) {
+      const body = fs.readFileSync(path.join(me, "v", n.id, `${ver.at}.md`), "utf8");
+      assert.ok(await opens(key, body, n.id) && !(await opens(oldKey, body, n.id)), `${title}: a version with the new key only`);
+    }
+  }
 });

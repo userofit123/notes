@@ -85,7 +85,7 @@ test("S-16: a note moved offline into a folder another device deleted ends up wh
 
 test("S-2: an edit made offline in another tab that was then closed isn't written over, and goes to the server", async () => {
   // (Web Locks, as browsers have it: the other tab's lock is gone because the tab was closed)
-  globalThis.navigator.locks ??= { request: () => Promise.resolve(), query: async () => ({ held: [] }) };
+  globalThis.navigator.locks ??= { request: async (name, fn) => (typeof fn === "function" ? fn() : undefined), query: async () => ({ held: [] }) };
   const id = S.newNote({}); S.editNote(id, { title: "Shared", body: "base words" });
   await S.syncNotebook();
   await settle(400);
