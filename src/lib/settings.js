@@ -28,7 +28,11 @@ export function chainOf(id, folders) {
 // (R) Every setting is the device's own (src/core/deviceSets.js); only these two stay with the notes on the server,
 // because they say how the notes are kept there. The server never calls useLocal, so it reads what it stores.
 export const SYNCED = ["encrypt", "lock"];
-export const DEVICE_KEYS = ["offline", "type", "sort", "color", "autolock", "template", "doneLast"];
+// (R, decision 18) dir: the order's direction, "down" (newest first, or A to Z: as before) or "up" (oldest first, Z to A)
+export const DEVICE_KEYS = ["offline", "type", "sort", "dir", "color", "autolock", "template", "doneLast"];
+export const DIRS = ["down", "up"];
+// the two directions in words, for the order in use
+export const dirLabels = (sort) => (sort === "name" ? { down: "A to Z", up: "Z to A" } : { down: "Newest first", up: "Oldest first" });
 let localOf = null;
 export const useLocal = (fn) => { localOf = fn; };
 const layer = (kind, id, set) => (localOf ? { ...Object.fromEntries(Object.entries(set ?? {}).filter(([k]) => !DEVICE_KEYS.includes(k))), ...(localOf(kind, id) ?? {}) } : set ?? {});

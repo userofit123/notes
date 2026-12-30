@@ -1,4 +1,5 @@
 <script setup>
+import { DIRS, dirLabels } from "../../lib/settings.js";
 import Icon from "../Icon.vue";
 import { ref } from "vue";
 import { noServer } from "../../core/server.js";
@@ -47,6 +48,12 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
         <span class="lbl"><b>Sort notes by</b></span>
         <div class="seg" role="radiogroup" aria-label="Sort notes by">
           <button v-for="(l, v) in SORTS" :key="v" role="radio" :class="{ on: accountNow.sort === v }" :aria-checked="accountNow.sort === v" @click="saveSettings({ sort: v })">{{ l }}</button>
+        </div>
+      </div>
+      <div class="srow">
+        <span class="lbl"><b>Order</b></span>
+        <div class="seg" role="radiogroup" aria-label="Order">
+          <button v-for="d in DIRS" :key="d" role="radio" :class="{ on: (accountNow.dir ?? 'down') === d }" :aria-checked="(accountNow.dir ?? 'down') === d" @click="saveSettings({ dir: d })">{{ dirLabels(accountNow.sort)[d] }}</button>
         </div>
       </div>
       <div class="srow">

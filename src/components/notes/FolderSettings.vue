@@ -5,7 +5,7 @@ import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
 import { notebook, saveFolder, templateNotes } from "../../stores/notebook.js";
-import { effective, ownSet } from "../../lib/settings.js";
+import { effective, ownSet, DIRS, dirLabels } from "../../lib/settings.js";
 import { ancestors, canNest } from "../../lib/folders.js";
 import FolderSecurity from "./FolderSecurity.vue";
 import PickButton from "../app/PickButton.vue";
@@ -43,7 +43,10 @@ const SORTS = { edited: "Last edited", created: "Created", name: "Name" };
 // (R) the template its new notes start from: one of the notes in the Templates folder, or a blank note
 const tplName = (id) => (id ? notebook.notes.find((n) => n.id === id && !n.gone)?.title || "A template" : "A blank note");
 const CHOICES = { offline: [[true, "On"], [false, "Off"]], type: Object.entries(TYPES), sort: Object.entries(SORTS), get template() { return [["", "A blank note"], ...templateNotes().map((t) => [t.id, t.title || "Untitled"])]; } };
-const SHOW = { offline: onOff, type: (v) => TYPES[v], sort: (v) => SORTS[v], template: tplName };
+// (R, decision 18) the order's direction, in words for the order this folder uses
+const sortHere = () => effective("sort", { folder: f.value.id, folders: notebook.folders, account: notebook.settings }).value;
+Object.defineProperty(CHOICES, "dir", { get: () => DIRS.map((d) => [d, dirLabels(sortHere())[d]]), enumerable: true });
+const SHOW = { offline: onOff, type: (v) => TYPES[v], sort: (v) => SORTS[v], dir: (v) => dirLabels(sortHere())[v === "up" ? "up" : "down"], template: tplName };
 const valueOf = (k) => (own(k) === null ? sameLabel(k, SHOW[k]).replace(/^Default · /, "Same as your settings · ") : SHOW[k](own(k)));
 const choose = (e, k) => openMenu(e, [
   { label: sameLabel(k, SHOW[k]).replace(/^Default · /, "Same as your settings · "), icon: own(k) === null ? "check" : "blank", run: () => setKey(k, null) },
@@ -91,6 +94,9 @@ const choose = (e, k) => openMenu(e, [
             </button>
             <button type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'sort')">
               <span class="lbl"><b>Sort notes by</b><small class="nb-pickv">{{ valueOf("sort") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
+            </button>
+            <button type="button" class="srow nb-pickrow" aria-haspopup="menu" @click="choose($event, 'dir')">
+              <span class="lbl"><b>Order</b><small class="nb-pickv">{{ valueOf("dir") }}</small></span><Icon name="chevron" :size="16" class="nb-pickc" />
             </button>
           </div>
         </section>

@@ -2110,3 +2110,16 @@ html.phone :is(.set, .fb, .rd, .vh, .nb-qscope) :is(.ib, .btn.sm, .seg > button,
 @media (hover: hover) and (pointer: fine) { .nb-pic-ask:hover { background: color-mix(in srgb, var(--tx) 7%, transparent); border-color: color-mix(in srgb, var(--tx2) 70%, transparent); } }
 .nb-pic-ask:active { transform: scale(.985); }
 .nb-pic-ask:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+/* (R, decision 18) rename in place: the box sits over the name, its text exactly where the name's was (5px in: a 1px
+   border and 4px of room), in the name's own font; nothing under it moves */
+.nb .nb-rename { position: fixed; z-index: 70; box-sizing: border-box; margin: 0; padding: 0 4px; border: 1px solid var(--acc); border-radius: var(--r-xs, 6px);
+  background: var(--bg-elev, var(--bg)); color: var(--tx); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent), 0 2px 10px rgb(0 0 0 / .12);
+  animation: nb-rename-in var(--d-s, 120ms) var(--ease-out) both; }
+.nb .nb-rename::selection { background: color-mix(in srgb, var(--acc) 30%, transparent); }
+@keyframes nb-rename-in { from { box-shadow: 0 0 0 0 transparent, 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .nb .nb-rename { animation: none; } }
+html.no-motion .nb .nb-rename { animation: none; }
+/* the open folder's name says it can be renamed: a text cursor and a faint box on hover, nothing that moves it */
+.nb .nb-canrn { cursor: text; border-radius: var(--r-xs, 6px); transition: background-color var(--d-s, 120ms) var(--ease-out); }
+@media (hover: hover) { .nb .nb-canrn:hover { background: var(--hover); box-shadow: 0 0 0 3px var(--hover); } }
+.nb .nb-canrn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }

@@ -111,6 +111,7 @@ const P = {
   inbox: "M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5a3 3 0 0 0 6 0h5",
   checkall: "M2 12.5l4.5 4.5L16 7.5M12 15.5l1.5 1.5L23 7.5",
   copy: "M10 9h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM5 15a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1", // two sheets: copy
+  duplicate: "M10 9h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM5 15a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1M14.5 12v5M12 14.5h5", // two sheets, a plus on the front one: make a copy (Duplicate)
   mail: "M4 6h16v12H4zM4 7l8 6 8-6",
   lock: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
   finger: "M12 11v4M8.5 9.5a3.5 3.5 0 0 1 7 0V14a7 7 0 0 1-1 3.5M5.5 9a6.5 6.5 0 0 1 13 0v4M8.5 13v1a10 10 0 0 0 1.3 5M12 19.5V20",

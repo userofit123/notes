@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from "vue";
 import { importFiles } from "../../core/importFiles.js";
-import { makeBackup, putBack } from "../../core/backup.js";
+import { makeBackup, putBack, exportMarkdown } from "../../core/backup.js";
 import { saveFile, readFile } from "../../lib/saveFile.js";
 import Icon from "../Icon.vue";
 
@@ -24,6 +24,20 @@ async function backup() {
       say("backup", `Saved ${r.notes} ${r.notes === 1 ? "note" : "notes"}.${left.length ? ` ${left.join("; ")}.` : ""}`, left.length > 0);
     }
   } catch { say("backup", "Couldn't make the backup. Try again.", true); }
+  finally { busy.value = ""; }
+}
+
+// (R, decision 18) every note as a Markdown file, folders as folders, in one .zip
+async function exportMd() {
+  busy.value = "md"; say("md", "");
+  try {
+    const r = await exportMarkdown();
+    const day = new Date().toISOString().slice(0, 10);
+    if (await saveFile(`notes-markdown-${day}.zip`, r.blob, "application/zip")) {
+      const left = [r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.books && `${r.books} ${r.books === 1 ? "book isn't" : "books aren't"} in it (${r.books === 1 ? "it has" : "they have"} ${r.books === 1 ? "its" : "their"} own ${r.books === 1 ? "file" : "files"})`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
+      say("md", `Saved ${r.notes} ${r.notes === 1 ? "note" : "notes"} as Markdown files.${left.length ? ` ${left.join("; ")}.` : ""}`, false);
+    }
+  } catch { say("md", "Couldn't make the files. Try again.", true); }
   finally { busy.value = ""; }
 }
 
@@ -69,6 +83,15 @@ async function addFiles(e) {
       </div>
       <p v-if="msg.backup?.text" :class="msg.backup.bad ? 'err' : 'muted set-note'" role="status">{{ msg.backup.text }}</p>
       <p v-if="msg.restore?.text" :class="msg.restore.bad ? 'err' : 'muted set-note'" role="status">{{ msg.restore.text }}</p>
+    </section>
+
+    <section class="set-sec" aria-labelledby="bk-md">
+      <h3 id="bk-md">Markdown files</h3>
+      <p class="muted set-note">Every note as a Markdown file any app can open, with your folders as folders and the pictures beside them, in one .zip. To move your notes back into Notes later, use a backup.</p>
+      <div class="set-acts">
+        <button class="btn tonal sm" :disabled="!!busy" @click="exportMd"><Icon name="download" :size="15" />{{ busy === "md" ? "Making the files…" : "Export as Markdown files" }}</button>
+      </div>
+      <p v-if="msg.md?.text" :class="msg.md.bad ? 'err' : 'muted set-note'" role="status">{{ msg.md.text }}</p>
     </section>
 
     <section class="set-sec" aria-labelledby="bk-in">

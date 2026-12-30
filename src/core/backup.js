@@ -86,3 +86,69 @@ export async function putBack(b) {
   }
   return { added, same, badPictures };
 }
+
+// (R, decision 18) Every note as a Markdown file, in a .zip with the folders as folders: files any app can read, not a
+// backup to put back. Pictures go in a "pictures" folder beside them, and links between notes lead to the other file.
+// Books (their own files) and notes this device can't read now are left out and counted, as in a backup.
+// { blob, notes, unread, locked, books, missed }
+const SAFE = (s, max = 80) => String(s ?? "").replace(/\p{Cc}+/gu, " ").replace(/[/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, max).trim();
+export async function exportMarkdown({ unlock = needKey } = {}) {
+  await ensureNotebook();
+  if (!noServer()) await syncNotebook().catch(() => {});
+  if (notebook.vault && !vault.key && liveNotes().some((n) => n.sealed && (n.enc === 1 || n.rest))) await unlock("Some of your notes are encrypted. Unlock them, so the export has them too.").catch(() => false);
+  const [{ default: JSZip }, { htmlToMarkdown, isHtml }] = await Promise.all([import("jszip"), import("../lib/noteFormat.js")]);
+  const all = liveNotes();
+  const books = all.filter((n) => n.type === "book");
+  const unread = all.filter((n) => n.type !== "book" && n.thin && !n.link);
+  const locked = all.filter((n) => n.type !== "book" && !(n.thin && !n.link) && (n.sealed || isShut(n)));
+  const skip = new Set([...books, ...unread, ...locked]);
+  const notes = all.filter((n) => !skip.has(n));
+  // each folder's path, its name made safe for a file system, and two same-named folders side by side kept apart
+  const folders = notebook.folders.filter((f) => !f.gone), byId = new Map(folders.map((f) => [f.id, f]));
+  const dirOf = new Map(), taken = new Map();
+  const unique = (dir, name, ext = "") => {
+    const used = taken.get(dir) ?? new Set(); taken.set(dir, used);
+    let out = name, i = 2;
+    while (used.has((out + ext).toLowerCase())) out = `${name} (${i++})`;
+    used.add((out + ext).toLowerCase());
+    return out + ext;
+  };
+  const dir = (id, depth = 0) => {
+    if (!id || !byId.has(id) || depth > 20) return "";
+    if (dirOf.has(id)) return dirOf.get(id);
+    const f = byId.get(id), up = dir(f.parent ?? null, depth + 1);
+    const d = up + unique(up, SAFE(f.name) || "Folder") + "/";
+    dirOf.set(id, d);
+    return d;
+  };
+  const pathOf = new Map();
+  for (const n of notes) { const d = dir(n.folder); pathOf.set(n.id, d + unique(d, SAFE(n.title, 100) || "Untitled", ".md")); }
+  const zip = new JSZip();
+  // (the file's way back to the top, for its pictures and links: "../" for each folder it's in)
+  // (the way from one file to another: up out of the folders they don't share, then down; each part spelt for a link)
+  const enc = (parts) => parts.map(encodeURIComponent).join("/");
+  const relTo = (from, to) => {
+    const a = from.split("/").slice(0, -1), z = to.split("/");
+    let i = 0; while (i < a.length && i < z.length - 1 && a[i] === z[i]) i++;
+    return "../".repeat(a.length - i) + enc(z.slice(i));
+  };
+  const pics = new Map();
+  let missed = 0;
+  for (const id of new Set(notes.flatMap((n) => pictureIds(n.body)))) {
+    try {
+      const blob = await pictureBlob(id); if (!blob) throw new Error("gone");
+      const ext = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[blob.type] ?? "png";
+      zip.file(`pictures/${id}.${ext}`, blob); pics.set(id, `pictures/${id}.${ext}`);
+    } catch { missed++; }
+  }
+  for (const n of notes) {
+    const p = pathOf.get(n.id);
+    let md = n.type === "rich" && isHtml(n.body) ? htmlToMarkdown(n.body) : String(n.body ?? "");
+    md = md.replace(/note-image:([0-9a-f-]{36})/g, (m, id) => (pics.has(id) ? relTo(p, pics.get(id)) : m))
+      .replace(/\(#note=([0-9a-f-]{36})\)/gi, (m, id) => (pathOf.has(id) ? `(${relTo(p, pathOf.get(id))})` : m));
+    const title = String(n.title ?? "").trim();
+    zip.file(p, (title ? `# ${title}\n\n` : "") + md.replace(/\s+$/, "") + "\n", { date: new Date(Number(n.at) || Date.now()) });
+  }
+  const blob = await zip.generateAsync({ type: "blob", mimeType: "application/zip", compression: "DEFLATE" });
+  return { blob, notes: notes.length, unread: unread.length, locked: locked.length, books: books.length, missed };
+}

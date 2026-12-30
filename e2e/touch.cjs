@@ -2351,6 +2351,113 @@ const ctx = async (opts) => {
       check(`1440 ${rate}x: the tabs follow the sidebar's slide live, hiding and showing it, with + right after the last tab`, Object.values(out).every((o) => o["frames the tabs changed after the room stopped"] === 0 && o["most a tab ran past the row"] <= 1 && /→/.test(o["tabs shown"]) && Math.abs(o["+ gap at the end"]) <= 6), out);
       await c.close();
     }
+    {
+    const JSZip = require("jszip");
+    // ---- (R, decision 18) Duplicate, Export as Markdown files, sort direction, rename in place ----
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 18: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(900);
+      const work = { id: crypto.randomUUID(), name: "Sorting " + Math.random().toString(36).slice(2, 6) };
+      await p.request.put(URL + "api/notebook/folder", { data: { id: work.id, name: work.name, parent: null } });
+      const now = Date.now(), ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+      for (const [i, t] of ["Order alpha", "Order beta", "Order gamma"].entries())
+        await p.request.put(URL + "api/notebook/note", { data: { note: { id: ids[i], title: t, body: `<p>${t} words</p>${i === 0 ? `<p><a href="#note=${ids[1]}">to beta</a></p>` : ""}`, type: "rich", folder: work.id, pinned: false, at: now - (3 - i) * 60_000, created: now - (3 - i) * 60_000 }, base: null } });
+      await p.reload(); await p.waitForSelector(".nb .n-item"); await calm(900);
+      await p.locator(".n-nav .n-box", { hasText: work.name }).first().click({ timeout: 3000 }).catch(missed()); await calm(900);
+      const order = () => p.evaluate(() => [...document.querySelectorAll(".n-items .n-item .n-title")].map((e) => e.textContent.trim()).filter((t) => /^Order /.test(t)));
+      // sort direction
+      const o1 = await order();
+      await p.locator(".nb-lhead-d .nb-sortbtn").click({ timeout: 3000 }).catch(missed()); await calm(400);
+      const items = await p.evaluate(() => [...document.querySelectorAll(".ctx [role=menuitem]")].map((e) => e.textContent.trim()));
+      await p.locator(".ctx [role=menuitem]", { hasText: "Oldest first" }).first().click({ timeout: 2000 }).catch(missed()); await calm(700);
+      const o2 = await order();
+      await p.locator(".nb-lhead-d .nb-sortbtn").click({ timeout: 3000 }).catch(missed()); await calm(400);
+      await p.locator(".ctx [role=menuitem]", { hasText: /^Name$/ }).first().click({ timeout: 2000 }).catch(missed()); await calm(600);
+      await p.locator(".nb-lhead-d .nb-sortbtn").click({ timeout: 3000 }).catch(missed()); await calm(400);
+      const items2 = await p.evaluate(() => [...document.querySelectorAll(".ctx [role=menuitem]")].map((e) => e.textContent.trim()));
+      const zOn = await p.evaluate(() => [...document.querySelectorAll(".ctx [role=menuitem]")].find((e) => /Z to A/.test(e.textContent))?.querySelector("svg") ? true : false);
+      await p.keyboard.press("Escape"); await calm(300);
+      const o3 = await order();
+      check(`1440: the order can go either way: Newest or Oldest first (A to Z or Z to A by name), pinned notes still on top`, o1.join() === "Order gamma,Order beta,Order alpha" && o2.join() === "Order alpha,Order beta,Order gamma" && items.includes("Oldest first") && items2.includes("Z to A") && o3.join() === "Order gamma,Order beta,Order alpha", { o1, o2, o3, items, items2 });
+      // back to the usual order for the rest
+      await p.locator(".nb-lhead-d .nb-sortbtn").click({ timeout: 3000 }).catch(missed()); await calm(300); await p.locator(".ctx [role=menuitem]", { hasText: "A to Z" }).first().click({ timeout: 2000 }).catch(missed()); await calm(300);
+      await p.locator(".nb-lhead-d .nb-sortbtn").click({ timeout: 3000 }).catch(missed()); await calm(300); await p.locator(".ctx [role=menuitem]", { hasText: "Last edited" }).first().click({ timeout: 2000 }).catch(missed()); await calm(500);
+
+      // rename in place: the open folder's name, clicked; the box sits over the name; nothing else moves
+      const look = () => p.evaluate(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)].join(","); };
+        return { name: r(".nb-lhead-d .nb-lname"), add: r(".nb-lhead-d .nb-ladd"), fold: r(".nb-lhead-d .nb-lfold"), sort: r(".nb-lhead-d .nb-sortbtn"), first: r(".n-items .n-item"), side: r(".n-nav .n-box.on"), tabs: r(".nb-top .nb-tabwrap") }; });
+      const before = await look();
+      const nameBox = await p.evaluate(() => { const e = document.querySelector(".nb-lhead-d .nb-lname"); const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return { l: b.left, cy: b.top + b.height / 2, fs: cs.fontSize, fw: cs.fontWeight }; });
+      await p.locator(".nb-lhead-d .nb-lname").click({ timeout: 3000 }).catch(missed()); await calm(400);
+      const inp = await p.evaluate(() => { const i = document.querySelector(".nb-rename"); if (!i) return null; const b = i.getBoundingClientRect(), cs = getComputedStyle(i); return { l: b.left + 5, cy: b.top + b.height / 2, fs: cs.fontSize, fw: cs.fontWeight, v: i.value, sel: i.selectionEnd - i.selectionStart, focus: document.activeElement === i }; });
+      const during = await look();
+      await p.keyboard.press("Escape"); await calm(300);
+      const keptName = (await (await p.request.get(URL + "api/notebook")).json()).folders.find((f) => f.id === work.id)?.name;
+      await p.locator(".nb-lhead-d .nb-lname").click({ timeout: 3000 }).catch(missed()); await calm(300);
+      await p.keyboard.type(work.name + " renamed"); await p.keyboard.press("Enter"); await calm(900);
+      const after = await look();
+      const sideName = await p.evaluate(() => document.querySelector(".n-nav .n-box.on .n-bn")?.textContent.trim());
+      const head = await p.evaluate(() => document.querySelector(".nb-lhead-d .nb-lname")?.textContent.trim());
+      const same = (a, z) => Object.keys(a).filter((k) => k !== "name").every((k) => a[k] === z[k]);
+      check(`1440: a click on the open folder's name edits it in place (box over the name, same font, all selected); Esc keeps the old name, Enter the new; nothing around moves`,
+        !!inp && Math.abs(inp.l - nameBox.l) <= 1.5 && Math.abs(inp.cy - nameBox.cy) <= 1.5 && inp.fs === nameBox.fs && inp.fw === nameBox.fw && inp.v === work.name && inp.sel === work.name.length && inp.focus
+        && keptName === work.name && sideName === work.name + " renamed" && head === work.name + " renamed" && same(before, during) && same(before, after), { inp, nameBox, keptName, sideName, head, before, during, after });
+      // a note, by Rename in its menu and by F2: the box over its name in the row
+      const row = p.locator(".n-items .n-item", { hasText: "Order beta" }).first();
+      await row.click({ button: "right", timeout: 3000 }).catch(missed()); await calm(400);
+      await p.locator(".ctx [role=menuitem]", { hasText: /^Rename/ }).first().click({ timeout: 2000 }).catch(missed()); await calm(400);
+      const nIn = await p.evaluate(() => { const i = document.querySelector(".nb-rename"), t = [...document.querySelectorAll(".n-items .n-item .n-title bdi")].find((e) => e.textContent.trim() === "Order beta"); if (!i || !t) return null; const a = i.getBoundingClientRect(), z = t.getBoundingClientRect(); return { dx: Math.round(a.left + 5 - z.left), dy: Math.round(a.top + a.height / 2 - (z.top + z.height / 2)), v: i.value }; });
+      await p.keyboard.press("Control+A"); await p.keyboard.type("Order beta two"); await p.keyboard.press("Enter"); await calm(700);
+      const renamed = await p.evaluate(() => [...document.querySelectorAll(".n-items .n-item .n-title")].some((e) => e.textContent.trim() === "Order beta two"));
+      await p.locator(".n-items .n-item", { hasText: "Order gamma" }).first().focus({ timeout: 3000 }).catch(missed()); await p.keyboard.press("F2"); await calm(300);
+      const f2 = await p.evaluate(() => document.querySelector(".nb-rename")?.value);
+      await p.keyboard.press("Escape"); await calm(200);
+      check(`1440: a note renamed in place from its menu (box over its name in the row), and F2 on a row does the same`, !!nIn && Math.abs(nIn.dx) <= 2 && Math.abs(nIn.dy) <= 2 && nIn.v === "Order beta" && renamed && f2 === "Order gamma", { nIn, renamed, f2 });
+
+      // Duplicate: same words, "(copy)", same folder, opened in a tab of its own
+      await p.locator(".n-items .n-item").filter({ has: p.locator(".n-title", { hasText: /^\s*Order alpha\s*$/ }) }).first().click({ button: "right", timeout: 3000 }).catch(missed()); await calm(400);
+      await p.locator(".ctx [role=menuitem]", { hasText: "Duplicate" }).first().click({ timeout: 2000 }).catch(missed()); await calm(1200);
+      let copy = null;
+      // (the server's own copy, as another device would read it)
+      const onServer = async () => { const ids = (await (await p.request.get(URL + "api/notebook")).json()).notes.map((n) => n.id); return (await (await p.request.post(URL + "api/notebook/read", { data: { ids } })).json()).notes ?? []; };
+      for (let i = 0; i < 30 && !copy; i++) { copy = (await onServer()).find((n) => n.title === "Order alpha (copy)" && n.folder === work.id); if (!copy) await calm(200); }
+      const opened = await p.evaluate(() => document.querySelector(".nb-title")?.value);
+      const tabs = await p.evaluate(() => [...document.querySelectorAll(".nb-top .nb-tab:not(.tab-off)")].map((e) => e.textContent.trim()));
+      check(`1440: Duplicate makes "(copy)" with the same words in the same folder and opens it in a tab of its own`, !!copy && copy.folder === work.id && /Order alpha words/.test(copy.body ?? "") && opened === "Order alpha (copy)" && tabs.some((t) => /Order alpha \(copy\)/.test(t)), { work: work.id, copy: copy && { folder: copy.folder, body: (copy.body ?? "").slice(0, 80) }, opened, tabs });
+
+      // Export as Markdown files: a .zip, folders as folders, a link between notes leads to the other file
+      await p.keyboard.press("Control+Comma"); await calm(800);
+      await p.locator(".set button", { hasText: /^Backup/ }).first().click({ timeout: 3000 }).catch(missed()); await calm(700);
+      const dl = p.waitForEvent("download", { timeout: 15000 }).catch(() => null);
+      await p.locator(".set button", { hasText: "Export as Markdown files" }).first().click({ timeout: 3000 }).catch(missed());
+      const d = await dl; let names = [], alpha = "", said = "";
+      if (d) { const zip = await JSZip.loadAsync(require("fs").readFileSync(await d.path())); names = Object.keys(zip.files); const a = names.find((n) => /Order alpha\.md$/.test(n)); alpha = a ? await zip.file(a).async("string") : ""; }
+      await calm(400); said = await p.evaluate(() => [...document.querySelectorAll(".set [role=status]")].map((e) => e.textContent.trim()).join(" | "));
+      check(`1440: Export as Markdown files saves a .zip: each note a .md file in its folder's folder, starting with its name, and a link to another note leads to that file`,
+        !!d && /\.zip$/.test(d.suggestedFilename()) && names.some((n) => n === work.name + " renamed/Order alpha.md") && alpha.startsWith("# Order alpha\n") && /\]\(Order%20beta%20two\.md\)/.test(alpha) && /Saved \d+ notes as Markdown files/.test(said), { file: d?.suggestedFilename(), names: names.filter((n) => n.startsWith(work.name)), alpha: alpha.slice(0, 200), said });
+      // back to the folder's old name, for the checks after this
+      await p.evaluate(() => document.querySelector(".set-catch")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      await c.close();
+    }
+    // a phone: the open folder's name in the top bar, tapped, is edited in place too
+    {
+      const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 18 phone: " + e.message));
+      const pf = "Trips " + Math.random().toString(36).slice(2, 6);
+      await p.request.put(URL + "api/notebook/folder", { data: { id: crypto.randomUUID(), name: pf, parent: null } });
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(900);
+      await p.locator(".nb-side-btn:visible").first().tap().catch(missed()); await calm(700);
+      await p.locator(".n-nav .n-box", { hasText: pf }).first().tap().catch(missed()); await calm(1000);
+      const h = await p.evaluate((pf) => { const e = [...document.querySelectorAll("[data-rn^='f:']")].find((x) => x.getClientRects().length && x.textContent.trim() === pf && !x.closest(".n-nav")); if (!e) return null; const b = e.getBoundingClientRect(); return { l: b.left, cy: b.top + b.height / 2, fs: getComputedStyle(e).fontSize }; }, pf);
+      if (h) await p.locator("h2.nb-canrn", { hasText: pf }).first().tap().catch(missed()); await calm(400);
+      const inp = await p.evaluate(() => { const i = document.querySelector(".nb-rename"); if (!i) return null; const b = i.getBoundingClientRect(); return { l: b.left + 5, cy: b.top + b.height / 2, fs: getComputedStyle(i).fontSize, v: i.value, r: b.right }; });
+      await p.locator(".nb-rename").fill(pf + " 2", { timeout: 3000 }).catch(missed()); await p.locator(".nb-rename").press("Enter", { timeout: 3000 }).catch(missed()); await calm(700);
+      const now = await p.evaluate(() => [...document.querySelectorAll("h2.nb-canrn")].find((e) => e.getClientRects().length)?.textContent.trim());
+      check("390: tapping the open folder's name in the top bar edits it in place, in its own place and size, inside the screen", !!h && !!inp && Math.abs(inp.l - h.l) <= 1.5 && Math.abs(inp.cy - h.cy) <= 1.5 && inp.fs === h.fs && inp.r <= 390 && now === pf + " 2", { h, inp, now });
+      await c.close();
+    }
+    }
     // 5. a confirm over a window that keeps Tab inside it (Recently deleted > Empty): Tab and Shift+Tab go round the
     // confirm's own buttons, and Escape gives the focus back to the window
     {
