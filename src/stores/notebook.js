@@ -1,3 +1,4 @@
+import { clockOf } from "../lib/when.js";
 import { deviceName } from "../core/device.js";
 import { computed, reactive, toRaw } from "vue";
 import { dev, deviceOnly, withoutDevice, takeOver, tookOver, setDevice } from "../core/deviceSets.js";
@@ -485,7 +486,7 @@ const pad = (v) => String(v).padStart(2, "0");
 export const todayName = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export function fillTemplate(text, { title = "" } = {}) {
   const d = new Date();
-  const vals = { date: todayName(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, weekday: d.toLocaleDateString(undefined, { weekday: "long" }), title };
+  const vals = { date: todayName(d), time: clockOf(d), weekday: d.toLocaleDateString(undefined, { weekday: "long" }), title };
   return String(text ?? "").replace(/\{\{\s*(date|time|weekday|title)\s*\}\}/gi, (m, k) => vals[k.toLowerCase()] ?? m);
 }
 // A new note from a template, in this folder: the template's kind, title (without the word "template") and text

@@ -64,7 +64,7 @@
 .ask-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 /* on a phone: two big buttons side by side, each a full finger tall */
 html.phone .ask-btns .btn { height: var(--ph-btn-lg); flex: 1; justify-content: center; }
-.btn.filled.danger { background: var(--down); color: #fff; }
+.btn.filled.danger { background: var(--down-solid); color: #fff; }
 /* design 4.10: the scrim fades, the box grows from 96% from the centre; it leaves faster than it came */
 .ask-enter-active { transition: opacity var(--dur-2) var(--ease-out); }
 .ask-enter-active .ask { transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }

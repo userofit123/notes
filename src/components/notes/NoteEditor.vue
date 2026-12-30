@@ -1,4 +1,5 @@
 <script setup>
+import { EASE, motionMs } from "../../core/motion.js";
 import { popupRules } from "../../core/popups.js";
 import { TextSelection } from "@tiptap/pm/state";
 import { keyboard } from "../../core/keyboard.js";
@@ -25,6 +26,7 @@ import { MathMarks } from "../../lib/mathMarks.js";
 import { TagMarks } from "../../lib/tagMarks.js";
 import { SpellMarks, spellKey } from "../../lib/spellMarks.js";
 import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../core/spell.js";
+import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
 
 // A rich note: a full document, as it looks, with a toolbar of its own (fonts, sizes, colours, highlight, underline,
 // alignment, lists, tables…). It's kept as HTML; one from before that is Markdown is read as Markdown. Typing Markdown
@@ -32,8 +34,33 @@ import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../co
 // shows a Markdown note's preview (readonly, Markdown in): nothing in a note is ever put in the page as raw HTML, only
 // what the editor's pieces make of it.
 // pictures: false for a linked file's note (its file keeps no pictures of Notes')
-const props = defineProps({ id: String, body: { type: String, default: "" }, readonly: Boolean, viewing: Boolean, label: { type: String, default: "Note" }, pictures: { type: Boolean, default: true } });
-const emit = defineEmits(["change", "ready"]);
+const props = defineProps({ id: String, body: { type: String, default: "" }, readonly: Boolean, viewing: Boolean, tickable: Boolean, label: { type: String, default: "Note" }, pictures: { type: Boolean, default: true } });
+const emit = defineEmits(["change", "ready", "tick"]);
+// (audit E-6) a checklist can be ticked while reading (View, a Markdown note's preview), as in Obsidian's reading view:
+// a rich note's box changes in the note; a Markdown note's "[ ]" changes in its text (NotesApp), nothing else in it.
+// Not in a note that can't change (a read-only file, a locked one)
+// (review 2) the box that was tapped is found by its place on the page, not by the item the editor's box was made for:
+// the editor reuses a box for another item once the items move (ticked items go to the bottom), so that item was stale
+// and a second tap did nothing or changed another line
+let tickLi = null;
+function readTick(_node, checked) {
+  const ed = editor.value; if (!ed || !props.tickable || !tickLi) return false;
+  let at = -1, k = -1, i = 0, node = null;
+  ed.state.doc.descendants((n, pos) => { if (at >= 0) return false; if (n.type.name === "taskItem" && ed.view.nodeDOM(pos) === tickLi) { at = pos; node = n; } return true; });
+  if (at < 0) return false;
+  // which box it is, counted among the boxes in the same state (ticked or not): a preview shows ticked items at the bottom
+  // of their list, so its order isn't the text's, but within each state the order is the same
+  const was = !!node.attrs.checked;
+  ed.state.doc.descendants((n, pos) => { if (pos >= at) return false; if (n.type.name === "taskItem" && !!n.attrs.checked === was) i++; return true; });
+  k = i;
+  if (at < 0) return false;
+  // a Markdown preview: only the text changes (NotesApp), and the preview is drawn again from it
+  if (!doc) { emit("tick", k, checked, props.id); return false; }
+  touched = true;
+  ed.view.dispatch(ed.state.tr.setNodeMarkup(at, undefined, { ...node.attrs, checked }));
+  send();
+  return true;
+}
 
 // (R) a code block with its language list and Copy (CodeBlockView.vue)
 const CodedBlock = CodeBlock.extend({ addNodeView() { return VueNodeViewRenderer(CodeBlockView); } });
@@ -102,6 +129,18 @@ async function insert(files, at = null) {
   }
 }
 const MARKDOWN = /^(#{1,6} |[-*+] |\d+\. |> |```|\|.+\|\s*$)|\*\*\S[^*]*\*\*|\[[^\]]+\]\(\S+\)/m;
+// (audit E-12) pasted plain text is read as Markdown only when it plainly is: a code fence, a table, a link or bold, two
+// or more Markdown lines, or one line that is all Markdown. One line like "- Dana" in a letter, or "# 5 floor" in an
+// address, no longer turns the whole paste into a list or a heading
+const BLOCK = /^(#{1,6} |[-*+] |\d+\. |> )/;
+function looksMarkdown(text) {
+  if (!MARKDOWN.test(text)) return false;
+  if (/^```/m.test(text) || /\*\*\S[^*]*\*\*|\[[^\]]+\]\(\S+\)/.test(text)) return true;
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.filter((l) => /^\|.+\|\s*$/.test(l)).length >= 2) return true;
+  const marked = lines.filter((l) => BLOCK.test(l)).length;
+  return marked >= 2 || (lines.length === 1 && marked === 1);
+}
 
 // Above useEditor, which takes the editor down when leaving: what is still waiting is read out of it first.
 onBeforeUnmount(() => { if (timer) send(); });
@@ -218,7 +257,7 @@ function glideItems() {
   for (const li of list.children) {
     const was = b.at.get(li.textContent); if (was == null) continue;
     const dy = was - li.getBoundingClientRect().top;
-    if (Math.abs(dy) > 1) li.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.32, .72, 0, 1)" });
+    if (Math.abs(dy) > 1) li.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: motionMs(260), easing: EASE.drawer });
   }
 }
 const toolsShown = computed(() => !phone.value || (editing.value && keyboard.open));
@@ -227,7 +266,7 @@ const editor = useEditor({
   onFocus: () => { clearTimeout(blurT); editing.value = true; },
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
   onBlur: () => { flush(); clearTimeout(blurT); blurT = setTimeout(() => { if (!document.querySelector(".menu-catch") && !document.activeElement?.closest?.(".nb-tools")) editing.value = false; }, 250); },
-  extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
+  extensions: [...(doc ? documentFormatting({ picture: Shown, codeBlock: CodedBlock }) : formatting({ picture: Shown, codeBlock: CodedBlock })).map((x) => (x.name === "taskItem" ? x.configure({ nested: true, onReadOnlyChecked: readTick }) : x)), Placeholder.configure({ placeholder: doc ? "Write something, or type / to add a heading, list, table…" : "Write something…" }), FindReplace,
     DoneLast.configure({ on: () => !!accountNow.value.doneLast }), TextDirection, NearCaret, MathMarks, TagMarks, SpellMarks.configure({ ver: () => spelling.ver * 2 + (ownChecker() ? 1 : 0) }),
     ...(doc && !props.readonly ? [SlashMenu.configure({ items: slashItems, render: slashRender }), NoteLinks.configure({ items: linkItems, render: linkRender })] : [])],
   content: props.body, contentType: kindOf(props.body),
@@ -248,7 +287,7 @@ const editor = useEditor({
     handlePaste(view, e) {
       const files = pictures(e.clipboardData?.files), text = e.clipboardData?.getData("text/plain") ?? "";
       if (files.length && !text) { insert(files); return true; }
-      if (text && !e.clipboardData.getData("text/html") && MARKDOWN.test(text) && !editor.value.isActive("codeBlock")) return editor.value.commands.insertContent(text, { contentType: "markdown" });
+      if (text && !e.clipboardData.getData("text/html") && looksMarkdown(text) && !editor.value.isActive("codeBlock")) return editor.value.commands.insertContent(text, { contentType: "markdown" });
       return false;
     },
     handleDrop(view, e, slice, moved) {
@@ -275,11 +314,18 @@ const editor = useEditor({
       const href = safeLink(a.getAttribute("href"));
       if (!href) return false;
       if (props.readonly || props.viewing || e.ctrlKey || e.metaKey) { e.preventDefault(); openLink(href); return true; }
+      // (audit E-13) the caret goes into the tapped link first, so Change link and Remove link act on that link (on a phone
+      // the tap hadn't moved it yet: Change added a new link where the caret was, Remove did nothing)
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
       linkMenu(e, href, a.getBoundingClientRect());
       return false;
     },
   },
-  onCreate: ({ editor: ed }) => { known = now(ed); emit("ready"); },
+  onCreate: ({ editor: ed }) => {
+    known = now(ed); emit("ready");
+    // (review 2) before the box's own handler: which item's box it is (see readTick)
+    ed.view.dom.addEventListener("change", (e) => { tickLi = e.target?.closest?.("li[data-checked]") ?? null; }, true);
+  },
   // a long text takes a moment to write out: not on every key then
   onTransaction: ({ editor: ed }) => { const f = findKey.getState(ed.state); if (f) findInfo.value = { count: f.matches.length, current: f.matches.length ? f.current + 1 : 0 }; },
   // (R: slow typing in a long note) a long note is written out (to HTML or Markdown) once typing pauses, not on each key
@@ -331,6 +377,12 @@ addEventListener("scroll", spellFollow, true); addEventListener("resize", spellF
 onBeforeUnmount(() => { window.visualViewport?.removeEventListener("resize", spellFollow); window.visualViewport?.removeEventListener("scroll", spellFollow); removeEventListener("scroll", spellFollow, true); removeEventListener("resize", spellFollow); });
 async function spellOpen(view, d) {
   const word = d.spec.word ?? view.state.doc.textBetween(d.from, d.to);
+  if (sheetSpelling()) {
+    const a = view.coordsAtPos(d.from), z = view.coordsAtPos(d.to);
+    const put = (s) => { const ed = editor.value; if (ed && ed.state.doc.textBetween(d.from, d.to) === word) ed.chain().focus().insertContentAt({ from: d.from, to: d.to }, s).run(); };
+    spellSheet(word, { left: a.left, right: z.right, top: a.top, bottom: a.bottom, width: z.right - a.left, height: a.bottom - a.top }, { use: put, after: () => editor.value?.commands.focus() });
+    return;
+  }
   spellPop.value = { word, from: d.from, to: d.to, list: null, ...spellWhere(view, d.from, d.to) };
   for (const ms of [150, 350, 600]) setTimeout(spellFollow, ms); // the keyboard takes a moment to come up
   const list = await suggestions(word).catch(() => []);
@@ -356,7 +408,7 @@ async function spellItemsAt(x, y) {
   const d = spellKey.getState(ed.state)?.find(at, at).find((x) => x.from <= at && at <= x.to); if (!d) return [];
   const word = d.spec.word, list = await suggestions(word).catch(() => []);
   const put = (s) => () => { if (ed.state.doc.textBetween(d.from, d.to) === word) ed.chain().focus().insertContentAt({ from: d.from, to: d.to }, s).run(); };
-  return [...(list.length ? list.slice(0, 4).map((s) => ({ label: s, icon: "spell", run: put(s) })) : [{ note: true, label: "No suggestions" }]),
+  return [...(list.length ? list.slice(0, 4).map((s) => ({ label: s, icon: "spell", run: put(s) })) : [{ note: "No suggestions" }]),
     { label: `Add “${word}” to your words`, icon: "plus", run: () => addWord(word) }, { label: "Ignore", icon: "blank", run: () => ignoreWord(word) }];
 }
 addEventListener("pagehide", flush, true);
@@ -573,7 +625,7 @@ const insertMenu = (e) => pick(e, groups(
   ["Add", [
     { label: "Quote", icon: "quote", checked: !!ed()?.isActive("blockquote"), run: go((c) => c.toggleBlockquote()) },
     { label: "Code block", icon: "codeblock", checked: !!ed()?.isActive("codeBlock"), run: go((c) => c.toggleCodeBlock()) },
-    { label: inTable() ? "Table" : "Table…", icon: "table", items: inTable() ? null : [2, 3, 4].map((n) => ({ label: `${n} columns`, icon: "table", run: go((c) => c.insertTable({ rows: 3, cols: n, withHeaderRow: true })) })), run: inTable() ? (() => tableMenu({ currentTarget: e.currentTarget, preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0 })) : undefined },
+    { label: "Table", icon: "table", items: inTable() ? tableItems() : [2, 3, 4].map((n) => ({ label: `${n} columns`, icon: "table", run: go((c) => c.insertTable({ rows: 3, cols: n, withHeaderRow: true })) })) },
     { label: "Line across", icon: "hr", run: go((c) => c.setHorizontalRule()) },
     { label: "Link…", icon: "link", run: changeLink },
     props.pictures && { label: "Picture…", icon: "image", run: () => picker.value.click() },
@@ -597,7 +649,9 @@ const why = (icon, offIf) => ((icon === "undo" || icon === "redo") && !editor.va
 function picked(e) { insert(pictures(e.target.files)); e.target.value = ""; }
 // At once: Tiptap's own focus() waits a frame, and what is typed in that moment would still go to the title.
 // where: "start" (a new note's body), or "end" (a journal note: you open it to write at its end)
-function focus(where = "start") { const ed = editor.value; if (!ed) return false; ed.commands.focus(where === "end" ? "end" : "start", { scrollIntoView: where === "end" }); return ed.view.hasFocus(); }
+// (audit F-1) the editor's own focus waits a frame; the next key (typed right after Enter in the title) would still go to
+// the title. The selection is set now and the note takes the keys now; the editor's own focus then only confirms it
+function focus(where = "start") { const ed = editor.value; if (!ed) return false; ed.commands.focus(where === "end" ? "end" : "start", { scrollIntoView: where === "end" }); if (!ed.view.hasFocus()) ed.view.focus(); return ed.view.hasFocus(); }
 // the find bar's handles (NotesApp's FindBar): find as you type, step, replace one or all (not while only viewing)
 const find = (q, o) => editor.value?.commands.setFind(q, o);
 const findStep = (d) => editor.value?.commands.findStep(d);
@@ -626,7 +680,10 @@ async function pasteHere(plain = false) {
     if (!plain && navigator.clipboard.read) {
       for (const item of await navigator.clipboard.read()) if (item.types.includes("text/html")) { const html = await (await item.getType("text/html")).text(); ed.chain().focus().insertContent(html).run(); return true; }
     }
-    const t = await navigator.clipboard.readText(); if (t) ed.chain().focus().insertContent(t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]).replace(/\n/g, "<br>")).run();
+    // (audit E-5) plain text goes in as text (one paragraph per line), never through HTML: "Tom & Jerry <3" came out as
+    // "Tom &amp; Jerry &lt;3"
+    const t = await navigator.clipboard.readText();
+    if (t) { const lines = t.replace(/\r\n?/g, "\n").split("\n"); ed.chain().focus().insertContent(lines.length === 1 ? { type: "text", text: t } : lines.map((l) => ({ type: "paragraph", content: l ? [{ type: "text", text: l }] : [] }))).run(); }
     return true;
   } catch { return false; }
 }

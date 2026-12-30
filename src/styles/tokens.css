@@ -31,11 +31,16 @@
   /* status: up (answering, ok), soon (a warning), down (not answering, an error). The plain colour is for dots,
      rings and fills; the -fg one is for text on --bg/--s1 (4.5:1, darker in light mode, lighter in dark). */
   --up: #30a46c; --soon: #e5a23d; --down: #e5484d;
+  --hl: #ffe36b; /* a highlight with no colour of its own (the editor writes the same colour into a note) */
+  /* (audit A-3) a filled danger button: white text on it reads at 6:1 in both themes (on --down it was 3.9:1) */
+  --down-solid: #c4262c;
   --up-fg: #1d7a4c; --soon-fg: #a35d00; --down-fg: #c4262c;
   --ok: var(--up); --warn: var(--soon); --danger: var(--down);
   --ok-fg: var(--up-fg); --warn-fg: var(--soon-fg); --danger-fg: var(--down-fg);
   /* the dim layer behind dialogs and folders */
   --scrim: color-mix(in srgb, #000 38%, transparent);
+  /* (audit C-9) two dims: --scrim behind sheets, drawers and dialogs; --scrim-soft behind a finder at the top */
+  --scrim-soft: color-mix(in srgb, #000 18%, transparent);
   /* keyboard focus: a ring in the accent, with a soft halo under it so it reads on any wallpaper */
   --focus-ring: 2px solid var(--acc);
   --focus-halo: 0 0 0 4px color-mix(in srgb, var(--bg) 70%, transparent);
@@ -57,6 +62,8 @@
      Hover and colour changes: plain `ease` at --d-hover. Nothing on screen uses ease-in; never `transition: all`. */
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  /* rows and panes moving to a new place on screen: in and out gently, no steep middle (motion.js EASE.inOut2) */
+  --ease-move: cubic-bezier(.4, 0, .2, 1);
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
   --ease-settle: cubic-bezier(.34, 1.18, .64, 1);
   --ease: var(--ease-out);     /* old name, kept working */
@@ -81,6 +88,7 @@ html[data-mode="dark"] {
   --fw-regular: 420;
   --up-fg: #5fd49a; --soon-fg: #f5b95f; --down-fg: #ff7a7e;
   --scrim: color-mix(in srgb, #000 55%, transparent);
+  --scrim-soft: color-mix(in srgb, #000 32%, transparent);
 }
 
 /* the page backdrop. --wall is the picture itself, so the phone's frosted glass can draw a blurred copy of it
@@ -190,8 +198,9 @@ html[data-bg="photo"][data-mode="dark"] { --wall: linear-gradient(rgb(0 0 0 / ca
    In JS (Web Animations, FLIP) use core/motion.js: motionMs(ms) and moves(). */
 :root {
   --motion-scale: 1; --move: 12px; --zoom: .96;
-  --dur-1: calc(120ms * var(--motion-scale)); --dur-2: calc(200ms * var(--motion-scale));
-  --dur-3: calc(320ms * var(--motion-scale)); --dur-4: calc(480ms * var(--motion-scale));
+  /* (audit C-2) one scale: these are the --d-* steps under their other names (200ms and 220ms did the same jobs) */
+  --dur-1: var(--d-hover); --dur-2: var(--d-m);
+  --dur-3: var(--d-l); --dur-4: calc(480ms * var(--motion-scale));
 }
 html[data-motion="lively"] { --motion-scale: 1.15; --move: 16px; --zoom: .94; }
 html[data-motion="calm"] { --motion-scale: .6; --move: 4px; --zoom: .99; }

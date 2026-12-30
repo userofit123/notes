@@ -52,7 +52,8 @@ export const FindReplace = Extension.create({
         const st = findKey.getState(state);
         const m = st?.matches[st.current];
         if (!m) return false;
-        if (dispatch) dispatch(tr.insertText(text, m.from, m.to));
+        // (audit E-4) the next match is the one after the new words: with "cat" → "cats", the "cat" inside "cats" isn't it
+        if (dispatch) dispatch(tr.insertText(text, m.from, m.to).setMeta(findKey, { after: m.from + text.length }));
         return true;
       },
       replaceAll: (text) => ({ state, tr, dispatch }) => {
@@ -84,6 +85,7 @@ export const FindReplace = Extension.create({
             const from = tr.selection.from, i = ms.findIndex((m) => m.to > from);
             return make(tr.doc, meta.query, meta.caseSensitive, i < 0 ? 0 : i);
           }
+          if (meta && "after" in meta) { const ms = matchesIn(tr.doc, old.query, { caseSensitive: old.caseSensitive }); const i = ms.findIndex((m) => m.from >= meta.after); return make(tr.doc, old.query, old.caseSensitive, i < 0 ? 0 : i); }
           if (meta && "current" in meta) return make(tr.doc, old.query, old.caseSensitive, meta.current);
           if (tr.docChanged && old.query) return make(tr.doc, old.query, old.caseSensitive, old.current);
           return old;

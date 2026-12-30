@@ -18,7 +18,7 @@ onMounted(() => { if (vault.bio.on) go("bio"); else field.value?.focus(); });
 </script>
 
 <template>
-  <div class="lock-scr" role="dialog" aria-modal="true" aria-labelledby="lock-t">
+  <div v-trap class="lock-scr" role="dialog" aria-modal="true" aria-labelledby="lock-t">
     <form class="lock-card glass-pop" @submit.prevent="go()">
       <Logo :size="52" />
       <h1 id="lock-t">Notes is locked</h1>

@@ -9,6 +9,12 @@ import { LANGUAGES } from "../../lib/noteFormat.js";
 
 const props = defineProps(nodeViewProps);
 const lang = computed(() => props.node.attrs.language ?? "");
+// (audit E-14) whether the note can be written in now: View turns it off after the block is drawn, and the editor's own
+// flag isn't watched, so the language list stayed (and a pick changed the note)
+const editable = ref(props.editor.isEditable);
+const onEd = () => { editable.value = props.editor.isEditable; };
+props.editor.on("update", onEd); props.editor.on("transaction", onEd); props.editor.on("focus", onEd);
+onBeforeUnmount(() => { props.editor.off("update", onEd); props.editor.off("transaction", onEd); props.editor.off("focus", onEd); });
 const known = computed(() => (lang.value && !(lang.value in LANGUAGES) ? { [lang.value]: lang.value, ...LANGUAGES } : LANGUAGES));
 // (R, Round B) a diagram (mermaid) or a formula (math, latex) is drawn under its code while you write, and alone in
 // View mode (notes.css hides the code then); a mistake shows in plain words instead of the picture
@@ -34,7 +40,7 @@ async function copy() {
 <template>
   <NodeViewWrapper class="nb-code" :class="{ drawn: kind }" :data-lang="lang || null">
     <div class="nb-code-bar" contenteditable="false">
-      <select v-if="editor.isEditable" class="nb-code-lang" :value="lang" aria-label="Language" @change="updateAttributes({ language: $event.target.value || null })" @mousedown.stop>
+      <select v-if="editable" class="nb-code-lang" :value="lang" aria-label="Language" @change="updateAttributes({ language: $event.target.value || null })" @mousedown.stop>
         <option v-for="(name, k) in known" :key="k" :value="k">{{ name }}</option>
       </select>
       <span v-else class="nb-code-lang ro">{{ known[lang] ?? "Code" }}</span>

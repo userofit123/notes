@@ -13,7 +13,7 @@ const download = () => saveFile("notes-recovery-code.txt", `Notes recovery code\
 
 <template>
   <div v-if="shown.code" class="ask-catch">
-    <div class="ask glass-pop rc" role="alertdialog" aria-modal="true" aria-labelledby="rc-t" aria-describedby="rc-d">
+    <div v-trap class="ask glass-pop rc" role="alertdialog" aria-modal="true" aria-labelledby="rc-t" aria-describedby="rc-d">
       <h2 id="rc-t"><Icon name="key" :size="18" />Save your recovery code</h2>
       <p id="rc-d" class="muted">If you forget your Notes password, this code is the only way to open your encrypted notes. It's shown once.</p>
       <code class="rc-code" dir="ltr">{{ shown.code }}</code>

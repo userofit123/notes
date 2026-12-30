@@ -59,7 +59,7 @@ async function peekForget() { const x = peek.value?.x; if (!x || x.live) return;
 
 async function restore(x) {
   busy.value = x.id;
-  try { await restoreTrash(x); items.value = items.value.filter((y) => y !== x); toast(x.kind === "folder" ? `“${nameOf(x)}” is back` : "The note is back", { message: x.kind === "folder" ? "With the folders and notes that were in it." : x.folderName ? `In ${x.folderName}.` : "In All notes.", key: "trash", life: 3500 }); }
+  try { await restoreTrash(x); items.value = items.value.filter((y) => y !== x); toast(x.kind === "folder" ? `“${nameOf(x)}” is back` : "The note is back", { message: x.kind === "folder" ? "With the folders and notes that were in it." : x.folderName ? `In ${x.folderName}.` : "In All notes.", key: "trash" }); }
   catch (e) { toast("Couldn't put it back", { message: e?.data?.error === "too-many" ? "There's no room for more on the server." : "Try again when the server can be reached.", level: "warn" }); }
   busy.value = null;
 }
@@ -79,7 +79,7 @@ async function emptyAll() {
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop rd" role="dialog" aria-modal="true" aria-labelledby="rd-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
+    <section v-trap ref="box" class="set glass-pop rd" role="dialog" aria-modal="true" aria-labelledby="rd-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <h2 id="rd-t">Recently deleted</h2>
         <button class="ib sm" aria-label="Close" @click="emit('close')"><Icon name="close" :size="18" /></button>
@@ -102,7 +102,7 @@ async function emptyAll() {
       </div>
       <Transition name="rd-peek">
         <div v-if="peek" class="rd-peekcatch" @pointerdown.self="closePeek">
-          <section ref="peekBox" class="rd-peek" role="dialog" aria-modal="true" aria-labelledby="rd-pt" tabindex="-1" @keydown.esc.stop="closePeek">
+          <section v-trap ref="peekBox" class="rd-peek" role="dialog" aria-modal="true" aria-labelledby="rd-pt" tabindex="-1" @keydown.esc.stop="closePeek">
             <header class="rd-ph">
               <button v-if="peek.from" class="ib sm" aria-label="Back" @click="closePeek"><Icon name="chevron" :size="16" class="flip" /></button>
               <span class="rd-ic"><Icon :name="peek.x.kind === 'folder' ? 'folder' : peek.locked ? 'lock' : 'file'" :size="16" /></span>
@@ -154,8 +154,7 @@ async function emptyAll() {
 .rd-empty p { margin: 0; }
 .rd-empty b { color: var(--tx); }
 .rd-wait { display: grid; gap: 10px; }
-.rd-wait i { display: block; height: 52px; border-radius: var(--r-md); background: color-mix(in srgb, var(--tx) 6%, transparent); animation: rd-pulse 1.2s ease-in-out infinite alternate; }
-@keyframes rd-pulse { to { opacity: .5; } }
+.rd-wait i { display: block; height: 52px; border-radius: var(--r-md); background: color-mix(in srgb, var(--tx) 6%, transparent); animation: pulse 1.2s ease-in-out infinite; /* (audit C-28) one waiting pulse */ }
 .rd-foot { display: flex; justify-content: flex-end; padding: 10px 16px calc(10px + var(--sb, 0px)); border-top: 1px solid var(--ol); }
 .rd-row { cursor: pointer; transition: background-color var(--d-hover, 120ms) ease; }
 @media (hover: hover) { .rd-row:hover { background: var(--hover); } }
@@ -181,8 +180,8 @@ async function emptyAll() {
 .rd-kid:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
 .rd-pf { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px calc(10px + var(--sb, 0px)); border-top: 1px solid var(--ol); }
 .rd-pf .btn { gap: 6px; }
-.rd-peek-enter-active { transition: opacity 160ms var(--ease-out); } .rd-peek-enter-active .rd-peek { transition: transform 200ms cubic-bezier(.23,1,.32,1), opacity 160ms var(--ease-out); }
-.rd-peek-leave-active { transition: opacity 120ms var(--ease-out); } .rd-peek-leave-active .rd-peek { transition: transform 120ms var(--ease-out), opacity 120ms var(--ease-out); }
+.rd-peek-enter-active { transition: opacity calc(160ms * var(--motion-scale, 1)) var(--ease-out); } .rd-peek-enter-active .rd-peek { transition: transform calc(200ms * var(--motion-scale, 1)) cubic-bezier(.23,1,.32,1), opacity calc(160ms * var(--motion-scale, 1)) var(--ease-out); }
+.rd-peek-leave-active { transition: opacity calc(120ms * var(--motion-scale, 1)) var(--ease-out); } .rd-peek-leave-active .rd-peek { transition: transform calc(120ms * var(--motion-scale, 1)) var(--ease-out), opacity calc(120ms * var(--motion-scale, 1)) var(--ease-out); }
 .rd-peek-enter-from, .rd-peek-leave-to { opacity: 0; } .rd-peek-enter-from .rd-peek, .rd-peek-leave-to .rd-peek { transform: scale(.97); opacity: 0; }
 /* (review) on a computer the preview is the Recently deleted window itself, turned to the note: one card, not a card
    inside a card. It fills the window edge to edge and keeps its corners */

@@ -31,7 +31,7 @@ function place() {
   if (!a || !el) return;
   // the phone's bar under the app, or the on-screen keyboard, covers the bottom of the screen: the room ends on its top edge
   const seen = visualViewport ? visualViewport.offsetTop + visualViewport.height : innerHeight;
-  const floor = Math.min(seen, document.querySelector(".m-nav")?.getBoundingClientRect().top ?? seen);
+  const floor = seen; // (audit C-26) the bottom bar it once measured is gone
   const below = floor - a.bottom - 14, above = a.top - 14;
   const kept = el.scrollTop; // without the room limit for a moment it may not scroll: where its list was is put back after
   el.style.removeProperty("--fp-room");

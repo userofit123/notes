@@ -107,16 +107,16 @@ export async function installUpdate() {
     if (r?.ok) return;
     self.state = "ready";
     // the password prompt closed: nothing happened, the update is still ready
-    if (r?.cancelled) { toast("The update wasn't installed", { message: "The password prompt was closed. Choose Restart to try again." }); return; }
+    if (r?.cancelled) { toast("The update wasn't installed", { level: "tip", message: "The password prompt was closed. Choose Restart to try again." }); return; }
     // Linux, after a real failure only: the system's software installer opened with the update, and why
-    if (r?.handed) { toast("Install the update in your software installer", { message: `Notes couldn't install it itself (${r.error || "the system refused"}), so it opened in your software installer. Choose Install there, then open Notes again.`, life: 20000 }); return; }
-    if (r && r.ok === false) toast("The update couldn't be installed", { message: `${r.error} You can also install it from the release page.`, action: update.url ? { label: "Release page", run: openRelease } : null, level: "warn", life: 15000 });
+    if (r?.handed) { toast("Install the update in your software installer", { level: "warn", message: `Notes couldn't install it itself (${r.error || "the system refused"}), so it opened in your software installer. Choose Install there, then open Notes again.`, life: 20000 }); return; }
+    if (r && r.ok === false) toast("The update couldn't be installed", { level: "error", message: `${r.error} You can also install it from the release page.`, action: update.url ? { label: "Release page", run: openRelease } : null, life: 15000 });
     return;
   }
   try { await droid().install({ path: staged }); }
   catch (e) {
-    if (/allow/.test(String(e?.message ?? e))) toast("Allow Notes to install its updates", { message: "Turn on \"Allow from this source\", come back, then choose Install again.", life: 15000 });
-    else toast("The update couldn't be installed", { message: "Try again in Settings, under About." });
+    if (/allow/.test(String(e?.message ?? e))) toast("Allow Notes to install its updates", { level: "warn", message: "Turn on \"Allow from this source\", come back, then choose Install again.", life: 15000 });
+    else toast("The update couldn't be installed", { level: "error", message: "Try again in Settings, under About." });
   }
 }
 // Look now (Settings' "Check now", and on start): downloads by itself when it can.

@@ -10,8 +10,13 @@ import Icon from "../Icon.vue";
 // Only in the apps (a browser has the newest the server has). bar: shown as the bottom bar.
 const props = defineProps({ bar: Boolean });
 const emit = defineEmits(["settings"]);
-const show = computed(() => appBehind() || ["downloading", "ready", "installing", "failed"].includes(self.state));
 const v = computed(() => self.version || update.latest);
+// (audit C-18a) every notice can be closed: this one stays closed for this version on this device (the next version shows
+// again; Settings › About still has it)
+const SHUT = "notes:update-closed";
+const shut = ref(localStorage.getItem(SHUT));
+const close = () => { shut.value = String(v.value ?? ""); localStorage.setItem(SHUT, shut.value); };
+const show = computed(() => (appBehind() || ["downloading", "ready", "installing", "failed"].includes(self.state)) && !(shut.value && shut.value === String(v.value ?? "") && self.state !== "installing"));
 const text = computed(() => {
   if (self.state === "ready") return `Notes ${v.value} is ready`;
   if (self.state === "installing") return `Installing Notes ${v.value}…`;
@@ -41,6 +46,7 @@ onBeforeUnmount(() => { ro?.disconnect(); if (props.bar) setH(0); });
     <button v-else-if="self.can && self.state !== 'downloading' && self.state !== 'installing'" class="btn tonal sm" @click="getUpdate">{{ self.state === "failed" ? "Try again" : "Download" }}</button>
     <button v-else-if="!self.can" class="btn tonal sm" @click="openRelease">Get it</button>
     <button class="ib sm" aria-label="Update settings" data-tip="Update settings" @click="emit('settings')"><Icon name="settings" :size="15" /></button>
+    <button class="ib sm" aria-label="Close" data-tip="Close" @click="close"><Icon name="close" :size="15" /></button>
   </div>
 </template>
 

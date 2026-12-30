@@ -1,4 +1,5 @@
 <script setup>
+import { EASE, motionMs } from "../../core/motion.js";
 import { vSheet } from "../../lib/sheetSwipe.js";
 import { ref, computed, watch, nextTick } from "vue";
 import { useBack } from "../../core/back.js";
@@ -55,7 +56,7 @@ watch(() => menu.open && menu.at, async (on) => {
   pos.value = place(size(el.value), menu.x, menu.y, menu.anchor);
   // The menu itself takes the focus, so the arrow keys work at once and no row looks picked until one is hovered or
   // reached by key (focusing the first row made the browser mark it as keyboard-focused).
-  el.value.focus({ preventScroll: true });
+  if (!menu.keep) el.value.focus({ preventScroll: true });
 });
 
 // On a phone there's no room beside the menu: the submenu takes the menu's place, with Back at its top. Its rows
@@ -73,7 +74,7 @@ function stay(r, was) {
 function glideHeight(h0) {
   const e = el.value; if (!e || !h0 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const h1 = e.offsetHeight; if (Math.abs(h1 - h0) < 2) return;
-  e.animate([{ height: `${h0}px`, overflow: "hidden" }, { height: `${h1}px`, overflow: "hidden" }], { duration: 240, easing: "cubic-bezier(.32, .72, 0, 1)" });
+  e.animate([{ height: `${h0}px`, overflow: "hidden" }, { height: `${h1}px`, overflow: "hidden" }], { duration: motionMs(240), easing: EASE.drawer });
 }
 async function backOut(k) {
   const h0 = phone() ? el.value?.offsetHeight : 0;
@@ -125,6 +126,9 @@ watch(() => menu.at, () => (armed = false));
 // the click, not as the finger goes down), so nothing behind it is pressed, opened or scrolled. The tap must also
 // start outside: the finger that opened the menu with a hold, lifting, isn't one.
 let downOutside = false;
+// (audit C-22) a finger tapping outside a menu (a phone's sheet) only closes it: the tap doesn't also land on what's
+// under it (the browser's click for that tap is called off), so it can't open something else there
+let shutByTouch = false;
 watch(() => menu.open, () => (downOutside = false));
 // (D-14) a press outside starts the menu's fade at once (the press itself), as Escape does; the click that follows
 // lands on the fading catch, not on what's behind it
@@ -209,7 +213,7 @@ useBack(() => menu.open, closeMenu);
 
 <template>
   <Transition name="menu">
-    <div v-if="menu.open" class="menu-catch" @pointerdown="downOutside = true; $event.target === $event.currentTarget && $event.button === 0 && closeMenu()" @click="clickOutside" @contextmenu.prevent="outsideMenu">
+    <div v-if="menu.open" class="menu-catch" @pointerdown="downOutside = true; $event.target === $event.currentTarget && $event.button === 0 && (shutByTouch = $event.pointerType === 'touch', closeMenu())" @touchend="shutByTouch && ($event.preventDefault(), shutByTouch = false)" @click="clickOutside" @contextmenu.prevent="outsideMenu">
       <div ref="el" :key="menu.at" class="ctx glass-pop" :class="slide && 'ctx-slide-' + slide" :style="{ left: pos.left + 'px', top: pos.top + 'px', '--menu-origin': pos.origin }"
            role="menu" tabindex="-1" aria-orientation="vertical" v-sheet="{ close: closeMenu, handOff: true }" @pointerdown.stop="armed = true" @keydown="keys($event, false)">
         <template v-for="(it, n) in inPlace ? [{ label: 'Back', back: true }, '-', ...sub.items] : menu.items" :key="(inPlace ? 's' : '') + n">

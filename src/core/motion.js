@@ -12,7 +12,9 @@ export const moves = () => { const l = motionLevel(); return l === "normal" || l
 export const movePx = (px = 12) => ({ lively: px * 4 / 3, normal: px, calm: px / 3, off: 0 })[motionLevel()] ?? px;
 export const EASE = { out: "cubic-bezier(.23, 1, .32, 1)", inOut: "cubic-bezier(.77, 0, .175, 1)", drawer: "cubic-bezier(.32, .72, 0, 1)",
   // one motion, no slowing down part way: eases in and out, no long tail
-  day: "cubic-bezier(.4, 0, .2, 1)", settle: "cubic-bezier(.34, 1.18, .64, 1)" };
+  day: "cubic-bezier(.4, 0, .2, 1)", settle: "cubic-bezier(.34, 1.18, .64, 1)",
+  // a pane or a panel moving across the screen in one piece (sidebar, panes): eases in and out, gently
+  inOut2: "cubic-bezier(.4, 0, .2, 1)" };
 // element.animate() that respects the level: no animation at all when off (returns null; run what comes after at once).
 export function animate(el, frames, opts) {
   const ms = motionMs(opts?.duration ?? 200);

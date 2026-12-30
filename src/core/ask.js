@@ -36,6 +36,8 @@ export function askPassword({ title, text = "", yes = "Unlock", twice = false, c
 }
 // The window's main button, for a password: checked first, and the window stays open with the reason when it's wrong.
 export async function submit() {
+  // (audit CS-9) Enter with nothing typed does nothing, as the greyed button says (it closed the box without a word)
+  if (asking.input !== null && !asking.password && !String(asking.input).trim()) return;
   if (!asking.password) return answer(true);
   if (asking.busy) return;
   if (asking.twice && asking.input !== asking.input2) { asking.error = "The two passwords aren't the same."; return; }

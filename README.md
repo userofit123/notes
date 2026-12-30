@@ -11,7 +11,7 @@ a web app you can install from the browser, desktop apps for Linux, Windows and 
 - **A full document editor, or Markdown:** a rich note has fonts, sizes, colours, highlight, underline, sub- and
   superscript, alignment, lists, checklists, indents, tables, quotes, code, links and pictures. A Markdown note is plain
   text with a preview. Switch a note between the two at any time.
-- **Folders and subfolders,** with colours: one level of subfolders, shown down the side or as tiles in a file-browser
+- **Folders and subfolders,** with colours: folders inside folders (up to 8 levels), shown down the side or as tiles in a file-browser
   view, with the path to where you are.
 - **Several notes open:** tabs, a second note beside the first, and a note in a window of its own (desktop app).
 - **Settings in layers:** the account sets the defaults (keep offline, encrypt, lock, new note type, sort); a folder,

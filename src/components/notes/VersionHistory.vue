@@ -1,4 +1,5 @@
 <script setup>
+import { clockOf } from "../../lib/when.js";
 // (R, Round B) Version history: a note's earlier versions, newest first (one per sitting: stores/notebook.js), each with
 // when and on which kind of device. Pick one to read it as it was; "Put this version back" makes it the note's words,
 // and what was there becomes a version too, so nothing is lost. A window over the app (a sheet on a phone).
@@ -51,7 +52,7 @@ async function choose(v) {
 const day = (t) => { const d = new Date(t), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
   const same = (a, b) => a.toDateString() === b.toDateString();
   return same(d, now) ? "Today" : same(d, y) ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" }); };
-const clock = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const clock = clockOf;
 // (audit D-L18) versions saved in the same minute read apart: their seconds show
 const sameMin = (a, b) => Math.floor(a / 60000) === Math.floor(b / 60000);
 const clockIn = (t, all) => (all.some((o) => o.at !== t && sameMin(o.at, t)) ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }) : clock(t));
@@ -67,19 +68,19 @@ async function putBack() {
   if (!(await ask("Put this version back?", `The note goes back to how it was ${day(pick.value.at).toLowerCase() === "today" ? "today" : "on " + day(pick.value.at)} at ${clock(pick.value.at)}. What's there now is kept as a version, so you can come back to it.`, "Put it back", { danger: false }))) return;
   busy.value = true;
   restoreVersion(n, s);
-  toast("This version is back", { message: "What was there is in Version history.", key: "version", life: 3500 });
+  toast("This version is back", { message: "What was there is in Version history.", key: "version" });
   busy.value = false; emit("close");
 }
 async function copy() {
   const s = shown.value; if (!s || s.shut) return;
   const text = [s.title, plainText(s.body)].filter(Boolean).join("\n\n");
-  try { await navigator.clipboard.writeText(text); toast("Copied", { key: "version", life: 1800 }); } catch { toast("Couldn't copy it", { level: "warn" }); }
+  try { await navigator.clipboard.writeText(text); toast("Copied", { key: "version" }); } catch { toast("Couldn't copy it", { level: "warn" }); }
 }
 </script>
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop vh" :class="{ picked: !!pick }" role="dialog" aria-modal="true" aria-labelledby="vh-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
+    <section v-trap ref="box" class="set glass-pop vh" :class="{ picked: !!pick }" role="dialog" aria-modal="true" aria-labelledby="vh-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <button v-if="phone && pick" class="ib sm vh-back" aria-label="Back to the versions" @click="pick = null"><Icon name="chevron" :size="18" /></button>
         <h2 id="vh-t">{{ phone && pick ? `${day(pick.at)}, ${clock(pick.at)}` : "Version history" }}</h2>
@@ -142,7 +143,7 @@ async function copy() {
 .vh-row.on b { color: var(--acc); }
 .vh-show { min-height: 0; overflow-y: auto; padding: 8px 24px 24px; }
 .vh-meta { margin: 0 0 4px; color: var(--tx3, var(--tx2)); font-size: var(--fs-label); }
-.vh-title { margin: 0 0 8px; font-size: 1.35rem; font-weight: 650; overflow-wrap: anywhere; }
+.vh-title { margin: 0 0 8px; font-size: 1.35rem; font-weight: var(--fw-bold); overflow-wrap: anywhere; }
 .vh-read .nb-body { padding: 0; }
 .vh-empty { display: grid; justify-items: center; gap: 4px; padding: 40px 16px; color: var(--tx2); text-align: center; }
 .vh-empty p { margin: 0; max-width: 320px; }

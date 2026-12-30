@@ -137,6 +137,9 @@ const P = {
   arrowdown: "M12 5v14M6.5 13.5L12 19l5.5-5.5",
   arrowup: "M12 19V5M6.5 10.5L12 5l5.5 5.5",
   plug: "M9 3v5M15 3v5M6.5 8h11v3a5.5 5.5 0 0 1-11 0zM12 16.5V21",
+  // (audit C-18b) a notice's level: a warning and a failure, each with its own sign
+  warn: "M10.3 3.9 2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z M12 9v4.5 M12 17h.01",
+  error: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M15 9l-6 6 M9 9l6 6",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01",
   alert: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.5h.01",
   chevronl: "M15 6l-6 6 6 6",
@@ -176,6 +179,10 @@ defineProps({ name: String, size: { type: Number, default: 20 } });
     <rect x="12.94" y="4.5" width="6.56" height="6.56" rx="1.15" opacity=".7" />
     <rect x="4.5" y="12.94" width="6.56" height="6.56" rx="1.15" opacity=".7" />
     <rect x="12.94" y="12.94" width="6.56" height="6.56" rx="1.15" />
+  </svg>
+  <!-- (audit C-8) "More": three filled dots, as heavy as the line icons beside it (a dot drawn as a stroke looked faded) -->
+  <svg v-else-if="name === 'more'" :width="size" :height="size" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="icon">
+    <circle cx="12" cy="6" r="1.65" /><circle cx="12" cy="12" r="1.65" /><circle cx="12" cy="18" r="1.65" />
   </svg>
   <svg v-else :width="size" :height="size" viewBox="0 0 24 24" fill="none" stroke="currentColor"
        stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">

@@ -21,11 +21,7 @@
 @media (hover: hover) and (pointer: fine) { .ctx button.danger:hover { background: color-mix(in srgb, var(--down) 12%, transparent); } }
 .ctx .ctx-noic { width: 17px; height: 17px; }
 .ctx .ctx-sw { width: 17px; height: 17px; flex: none; border-radius: 50%; background: var(--sw); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tx) 18%, transparent); }
-/* phones: rows big enough for a finger */
-html.phone .ctx button { min-height: 44px; }
-/* phones: the menu is centred across the screen (ContextMenu.vue placePhone), as wide as its longest row, at least a
-   comfortable width and never closer than 16px to either edge. A submenu takes its place, its rows sliding in. */
-html.phone .ctx { min-width: min(272px, calc(100vw - 32px)); max-width: min(400px, calc(100vw - 32px)); }
+/* phones: a submenu takes the sheet's place, its rows sliding in */
 html.phone .ctx.ctx-slide-in > *, html.phone .ctx.ctx-slide-out > * { animation: ctx-slide var(--dur-1) var(--ease-out); }
 html.phone .ctx.ctx-slide-out > * { --ctx-from: -14px; }
 html.phone[dir=rtl] .ctx.ctx-slide-in > * { --ctx-from: -14px; }
@@ -55,12 +51,14 @@ html.phone .menu-enter-from.menu-catch, html.phone .menu-leave-to.menu-catch { b
 
 /* ---- phones: every menu is a bottom sheet across the screen, with a grabber; swipe it down to close ---- */
 html.phone .ctx { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; min-width: 0; max-width: none;
-  max-height: calc(100dvh - var(--st, 0px) - 48px); padding: 22px 10px calc(var(--sb, 0px) + 10px);
-  border-radius: 22px 22px 0 0; transform-origin: 50% 100%; animation: sheet-in var(--dur-3) var(--ease-drawer); touch-action: pan-y; }
+  /* (audit L-8) never more than 85% of the screen, so there's always dimmed page above it to tap; it scrolls inside */
+  max-height: min(calc(100dvh - var(--st, 0px) - 48px), 85dvh); padding: 22px 10px calc(var(--sb, 0px) + 10px);
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0; transform-origin: 50% 100%; animation: sheet-in var(--dur-3) var(--ease-drawer); touch-action: pan-y; }
 html.phone .ctx::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px;
   background: color-mix(in srgb, var(--tx) 22%, transparent); }
 html.phone .ctx.dragging { animation: none; transition: none; }
-html.phone .ctx button { min-height: 50px; padding: 0 14px; gap: 14px; border-radius: 12px; font-size: 16px; }
+/* (audit C-27, C-15) one phone row everywhere: 48px, the row's text size, corners from the Corners setting */
+html.phone .ctx button { min-height: 48px; padding: 0 14px; gap: 14px; border-radius: var(--r-sm); font-size: var(--fs-row); }
 html.phone .ctx button .icon { width: 20px; height: 20px; }
 html.phone .ctx .ctx-head { padding: 12px 14px 4px; }
 html.phone .ctx hr { margin: 6px 8px; }
