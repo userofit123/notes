@@ -48,10 +48,12 @@ const active = (e) => !e.visible || e.visible();
 const activeCount = () => stack.filter(active).length;
 // Make sure every step on screen has a history entry to pop (one may have been spent while its app was hidden).
 const ensureTokens = () => run(() => { while (tokens < activeCount()) { try { history.pushState({ notes: ++seq }, ""); tokens++; } catch { return; } } });
-function push(close, visible, last, { low = false, esc = true } = {}) {
+function push(close, visible, last, { low = false, esc = true, quiet = false } = {}) {
   const entry = { close, visible, last, low, esc };
   stack.push(entry);
   addEntry();
+  // (R) something new on screen (a sheet, a menu, a page, the sidebar): a small popup that belongs to what was there closes
+  if (!quiet && typeof window !== "undefined") window.dispatchEvent(new Event("notes:popups"));
   return entry;
 }
 function drop(entry) {
@@ -186,11 +188,11 @@ export function useBackTrail(key, snap, restore, { low = false, max = 40 } = {})
 // While open() is true, Escape / Back runs close(). open() may give a level (1, 2...): going down a level
 // with Back adds a new step for the level below, so each Back goes up one level.
 // last: this step comes after every other one on screen, however old they are (the phone's "close the app").
-export function useBack(open, close, { last = false } = {}) {
+export function useBack(open, close, { last = false, quiet = false } = {}) {
   const visible = inject(SCOPE, null);
   let entry = null;
   const stop = watch(open, (on) => {
-    if (on && !entry) entry = push(() => { entry = null; close(); }, visible, last);
+    if (on && !entry) entry = push(() => { entry = null; close(); }, visible, last, { quiet });
     else if (!on && entry) { drop(entry); entry = null; }
   }, { immediate: true });
   // Its app came back to the front: it needs a history entry again for Back to have something to pop.

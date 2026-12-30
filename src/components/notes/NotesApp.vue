@@ -7,6 +7,7 @@ import { phone } from "../../core/device.js";
 import { isAndroidApp, isWeb, MOD } from "../../core/platform.js";
 import { lazy } from "../../core/stale.js";
 import { useBack } from "../../core/back.js";
+import { popupRules, leaveScreen } from "../../core/popups.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { ask, askText, askChoice } from "../../core/ask.js";
 import { longPress, openMenu, groups, menu, justOpened } from "../../core/menu.js";
@@ -351,7 +352,15 @@ const peeking = ref(false), peekQuiet = ref(false), peekHold = ref(false);
 // task that takes the leaving page away, so no frame shows both bars, or neither
 const barHold = ref(0);
 // only for the Back and open slides: a swipe's end swaps the bars itself (peekEnd)
-function barGo(el) { if (push.value === "n-none") return; el.dataset.barHold = "1"; barHold.value++; }
+// (R: only the note moves) a note sliding in over the list, or away off it, carries its own ground under its page, as in
+// a swipe, so the list under it never shows through the note: the ground starts under the bar, which stays put
+function groundTop(el) {
+  const g = el?.querySelector?.(":scope > .nb-peekground"), bar = el?.querySelector?.(":scope > .n-rbar"); if (!g || !bar) return;
+  g.style.top = `${Math.round(bar.getBoundingClientRect().bottom)}px`;
+  const t = getComputedStyle(document.body, "::before"); g.style.setProperty("--peek-tex", t.display === "none" ? "0" : t.opacity);
+}
+const groundGone = (el) => { const g = el?.querySelector?.(":scope > .nb-peekground"); if (g && !peekEls) g.style.top = ""; };
+function barGo(el) { groundTop(el); if (push.value === "n-none") return; el.dataset.barHold = "1"; barHold.value++; }
 function barGone(el) { if (el.dataset.barHold !== "1") return; delete el.dataset.barHold; barHold.value = Math.max(0, barHold.value - 1); }
 let peek = null;
 const NOSWIPE = "pre, table, .nb-tools, input:focus, textarea:focus, select, .nb-drawn, .ctx, [data-noswipe], .tableWrapper, .nb-find";
@@ -403,12 +412,14 @@ function peekFind() {
 function peekPaint(p, rtl = document.documentElement.dir === "rtl") {
   const el = root.value; if (!el) return;
   peekEls ??= peekFind(); if (!peekEls) return;
-  const W = el.clientWidth, s = rtl ? -1 : 1, x = `${s * p * W}px 0`, lx = `${s * -25 * (1 - p)}% 0`, clamp = (v) => String(Math.max(0, Math.min(1, v)));
+  const W = el.clientWidth, s = rtl ? -1 : 1, x = `${s * p * W}px 0`, clamp = (v) => String(Math.max(0, Math.min(1, v)));
   for (const e of peekEls.read) e.style.translate = x;
-  for (const e of peekEls.list) { e.style.translate = lx; e.style.opacity = String(0.35 + 0.65 * p); }
-  // (R) the top bar never fades: the note's stays solid while the finger moves the page, and the list's waits unseen
-  // in the same place, to take over in one frame when the note is gone (or never, when it springs back)
-  if (peekEls.lhead) peekEls.lhead.style.visibility = "hidden";
+  // (R; layout audit L-1) the list under it stays put, full width and solid: only the note moves
+  // (R) the top bar never fades, and it changes with the move, not after: it shows what letting go now would give, the
+  // list's once the note is a third of the way out (letting go there closes it), the note's again if the finger goes back
+  const toList = p >= 1 / 3;
+  if (peekEls.lhead) peekEls.lhead.style.visibility = toList ? "" : "hidden";
+  if (peekEls.rbar) peekEls.rbar.style.visibility = toList ? "hidden" : "";
   for (const e of peekEls.fabs) e.style.opacity = clamp((p - 0.4) * 1.7);
   const g = peekEls.ground;
   if (g) { g.style[rtl ? "right" : "left"] = `${p * W}px`; g.style.setProperty("--peek-sh", `${Math.round((1 - p) * 22)}%`); }
@@ -750,6 +761,10 @@ const navRows = computed(() => folderRows(true));
 // Motion for rows coming and going (a search, a folder opened in the tree): FLIP, short; none for very long lists,
 // where measuring every row would cost more than it shows
 const boxKey = computed(() => (win.nbox?.kind ?? "all") + ":" + (win.nbox?.id ?? ""));
+// (layout audit L-1) the phone list's own arrival plays when what it holds changes in view (another folder, up a level),
+// on the render that brings the new rows; not when the list comes back into view from a note
+const listIn = ref(false); let listInT = 0;
+watch(boxKey, () => { if (!stack.value || note.value) return; listIn.value = true; clearTimeout(listInT); listInT = setTimeout(() => { listIn.value = false; }, 600); });
 // which way a folder change goes (M-6): into a folder inside ("in"), back up to one around it ("out"), or another ("swap")
 const fdir = ref("swap");
 watch(() => win.nbox?.id ?? null, (now, was) => {
@@ -1213,31 +1228,50 @@ function tabDrop(e, t) {
   e.preventDefault();
   const list = tabs.value.filter((x) => x !== from);
   const at = list.indexOf(t) + (over?.before ? 0 : 1);
+  // (R) the tabs that change places slide there, each as one piece
+  tabsBefore = tabPlaces();
   list.splice(at, 0, from); win.tabs = list;
 }
 let nextInTab = false;
 function newTabNote() { nextInTab = true; Promise.resolve(add()).finally(() => { nextInTab = false; }); }
 function stepTab(by) { const l = tabs.value; if (l.length < 2) return; const i = Math.max(0, l.indexOf(win.nitem)); open(l[(i + by + l.length) % l.length]); }
 const tabEls = () => [...document.querySelectorAll(".nb-top .nb-tab[data-tab]:not(.nb-tab-leave-active)")];
+// (review) where each tab is now: only the tabs that are drawn (a tab waiting in ▾ has no place: measured, it would seem
+// to stand at the window's left edge, and fly in from there)
+const tabPlaces = () => new Map(tabEls().filter((el) => el.getClientRects().length && getComputedStyle(el).display !== "none").map((el) => [el.dataset.tab, el.getBoundingClientRect().left]));
 let tabsBefore = null;
 // (the tabs are drawn again after the list of tabs changes: then each one that moved slides from where it was)
 watch(() => tabs.value.join(), () => {
   const before = tabsBefore; tabsBefore = null;
   if (!before || still()) return;
-  // (measured in the frame's own first step, before it's drawn, once the closed tab is out of the row)
-  requestAnimationFrame(() => { for (const el of tabEls()) { const x = before.get(el.dataset.tab); if (x == null) continue; const dx = x - el.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) {
-    // (it stands where it was from the first frame: an animation can start a frame late)
+  // (review) measured and set right after the change, before any frame is drawn: the closed tab is already out of the
+  // row (it leaves out of the flow), so no frame shows the tabs in their new places before they slide there
+  for (const el of tabEls()) { const x = before.get(el.dataset.tab); if (x == null || !el.getClientRects().length || getComputedStyle(el).display === "none") continue; const dx = x - el.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) {
     el.style.transform = `translateX(${dx}px)`;
     el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" }).finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; });
-  } } });
+  } }
 }, { flush: "post" });
 function closeTab(id) {
   // (R) the other tabs just slide from where they are to their new place, each as one piece (nothing inside moves)
-  tabsBefore = new Map(tabEls().map((el) => [el.dataset.tab, el.getBoundingClientRect().left]));
+  tabsBefore = tabPlaces();
   const i = tabs.value.indexOf(id);
+  if (desk.value) holdTabs();
   win.tabs = tabs.value.filter((t) => t !== id);
   dropEmpty(id);
-  if (win.nitem === id) { win.nitem = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; }
+  if (win.nitem === id) {
+    // the tab that takes over is the one to its right, or, when that one waits in ▾ (the row holds), the one to its left
+    let next = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null;
+    if (next && tabHold.value && !tabHold.value.shown.has(next) && i > 0 && tabHold.value.shown.has(win.tabs[i - 1])) next = win.tabs[i - 1];
+    win.nitem = next; if (!win.nitem && win.nlevel === 2) win.nlevel = 1;
+  }
+  // the open tab is one of those shown (a close can hand the open note to a tab that waited in ▾: then the row lets go)
+  if (tabHold.value) {
+    // (the only tab shown has closed: the one that takes over shows in its place, and the row still holds)
+    if (win.nitem && !tabHold.value.shown.has(win.nitem) && ![...tabHold.value.shown].some((t) => t !== id && win.tabs.includes(t))) tabHold.value.shown.add(win.nitem);
+    else if (win.nitem && !tabHold.value.shown.has(win.nitem)) return letTabs();
+    holdEnds = performance.now() + PANE_MS + 60; clearTimeout(tabHoldT);
+    if (!tabPointer) tabHoldT = setTimeout(letTabs, PANE_MS + 60);
+  }
 }
 // (audit P-M2) choose several notes (from a note's menu: Select), then pin, move or delete them together
 const selecting = ref(false), sel = ref(new Set());
@@ -1594,9 +1628,9 @@ function mdUse(word) {
 }
 function mdAdd() { const p = mdPop.value; mdPop.value = null; if (p) addWord(p.word); area.value?.focus({ preventScroll: true }); }
 function mdIgnore() { const p = mdPop.value; mdPop.value = null; if (p) ignoreWord(p.word); area.value?.focus({ preventScroll: true }); }
-const mdAway = (e) => { if (mdPop.value && !e.target.closest?.(".nb-spellpop")) mdPop.value = null; };
-addEventListener("pointerdown", mdAway, true);
-onUnmounted(() => removeEventListener("pointerdown", mdAway, true));
+popupRules(() => !!mdPop.value, () => { mdPop.value = null; }, ".nb-spellpop");
+// leaving a screen (another note or tab, the list, the sidebar, a sheet): a small popup that was open on it closes
+watch(() => [win.nitem, lvl.value, drawer.value, openNotesOn.value, searching.value, trashOpen.value, browsing.value, !!versionsOf.value], () => leaveScreen());
 // ---- (R, Round B) [[ in a Markdown note: the notes to link to, by the cursor; the pick goes in as [name](#note=<id>) ----
 const mdLink = ref(null); // { items, at, from, to, left, top, bottom, max }
 function mdLinkLook() {
@@ -1627,6 +1661,7 @@ function mdLinkKey(e) {
   else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); mdLinkUse(p.items[p.at]); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); mdLink.value = null; }
 }
+popupRules(() => !!mdLink.value, () => { mdLink.value = null; }, ".nb-linkpick, textarea.nb-plain", { typing: false });
 const mdLinkBlur = () => setTimeout(() => { if (document.activeElement !== area.value) mdLink.value = null; }, 150);
 watch(() => win.nitem, () => { mdLink.value = null; });
 const source = ref(false); // a rich note's Markdown, to read and copy
@@ -2049,7 +2084,7 @@ const tabWin = computed(() => {
   lastStart = st;
   return { s: st, k: en - st + 1, over: true };
 });
-const tabsOver = computed(() => tabWin.value.over);
+const tabsOver = computed(() => (tabHold.value ? tabHold.value.over : tabWin.value.over));
 let tabsRo = null;
 // ▾ shows only while the tabs don't all fit. A tab on its way out doesn't count (it's still in the strip for a
 // moment while it fades), and the strip is measured again once the move has ended.
@@ -2069,7 +2104,33 @@ function tabsFit() {
   // a tab whose title is cut shows it whole when the mouse rests on it
   nextTick(() => { for (const b of t.querySelectorAll(".nb-tab-b")) { const c = b.firstElementChild ?? b; if (c.scrollWidth > c.clientWidth + 1) b.dataset.tip = b.textContent.trim(); else delete b.dataset.tip; } });
 }
-const tabShown = (i) => i >= tabWin.value.s && i < tabWin.value.s + tabWin.value.k;
+// (R "keeping their width and state and just sliding over") while a tab closes, and for as long as the pointer stays on
+// the row, the row holds: the strip keeps its width and the same tabs stay shown, so the ones to the right slide over
+// as whole pieces and nothing else changes (+ and ▾ stay put). When the pointer leaves (or right after the slide, for
+// a close from the keyboard or a menu), the row lets go: tabs that now fit fade in where they belong, + and ▾ slide over.
+const tabHold = ref(null);
+let tabPointer = false, tabHoldT = 0;
+function holdTabs() {
+  const t = document.querySelector(".nb-top .nb-tabs"); if (!t || tabHold.value) return;
+  tabHold.value = { w: t.getBoundingClientRect().width, shown: new Set(tabs.value.filter((_, i) => tabShown(i))), over: tabWin.value.over };
+}
+function letTabs() {
+  clearTimeout(tabHoldT);
+  if (!tabHold.value) return;
+  const ends = [".nb-top .nb-tab-new", ".nb-top .nb-tab-list"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().left]);
+  const was = new Set(tabEls().filter((e) => getComputedStyle(e).display !== "none").map((e) => e.dataset.tab));
+  tabHold.value = null;
+  nextTick(() => requestAnimationFrame(() => {
+    if (still()) return;
+    for (const [q, x] of ends) { const e = document.querySelector(q); if (!e || x == null) continue; const dx = x - e.getBoundingClientRect().left;
+      if (Math.abs(dx) > 0.5) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: PANE_MS, easing: "cubic-bezier(.23,1,.32,1)" }); }
+    for (const e of tabEls()) if (!was.has(e.dataset.tab) && getComputedStyle(e).display !== "none") e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
+  }));
+}
+function tabsPointer(on) { tabPointer = on; if (!on && tabHold.value) { clearTimeout(tabHoldT); tabHoldT = setTimeout(letTabs, Math.max(0, holdEnds - performance.now())); } }
+let holdEnds = 0;
+addEventListener("resize", () => letTabs());
+const tabShown = (i) => (tabHold.value ? tabHold.value.shown.has(tabs.value[i]) : i >= tabWin.value.s && i < tabWin.value.s + tabWin.value.k);
 let tabsFitT = 0;
 // ▾ coming or going changes the strip's width: keep the open tab in view
 watch(tabsOver, () => nextTick(() => document.querySelector(".nb-top .nb-tabs .nb-tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" })));
@@ -2400,6 +2461,8 @@ async function openDq() {
   if (r) dqFrom.value = `${Math.round(Math.min(Math.max(r.left + r.width / 2 - left, 0), w))}px 0`;
   dqShow.value = true; await nextTick(); topSearchEl.value?.focus(); topSearchEl.value?.select();
 }
+// switching to another tab or note (Ctrl+Tab, a click on a tab) moves on from the search too
+watch(() => win.nitem, () => { if (dqShow.value) closeDq(false); });
 function closeDq(back = true) { dqShow.value = false; dqOpen.value = false; dq.value = ""; if (back) dqBtn.value?.focus({ preventScroll: true }); }
 const dqTagList = computed(() => { const out = []; const walk = (xs) => xs.forEach((t) => { out.push(t); walk(t.kids); }); walk(tagTop.value); return out; });
 const dqRows = computed(() => {
@@ -2594,7 +2657,7 @@ function onKey(e) {
 </script>
 
 <template>
-  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, peek: peeking || peekHold, 'bar-hold': barHold > 0, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
+  <div ref="root" class="panes nb" :class="{ 'nb-anim': gliding, peek: peeking || peekHold, 'bar-hold': barHold > 0, 'list-in': listIn, stack, 'm-push': stack, 'is-phone': phone, desk, float, tree, 'side-off': desk && !shows(0), reading: !!note, browse, solo: !!solo, split: !!beside }" :style="listStyle" tabindex="-1" @keydown="onKey">
     <!-- a computer: one bar across the top, which is also the window's title bar (its buttons sit at its end) -->
     <button v-if="desk" ref="topSideBtn" class="ib nb-top-side" :aria-label="shows(0) ? 'Hide the sidebar' : 'Show the sidebar'" :aria-expanded="shows(0)" :data-tip="`Sidebar · ${MOD}+\\`" @click="toggleSide"><Icon name="sidebar" :size="20" /></button>
     <div v-if="desk" id="nb-notebar" class="nb-notebar"></div>
@@ -2603,8 +2666,8 @@ function onKey(e) {
            read in page order, so a control that comes before this bar can't take a click from it; this comes after -->
       <span class="nb-top-hole" aria-hidden="true" />
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
-      <div class="nb-tabwrap">
-      <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
+      <div class="nb-tabwrap" @pointerenter="tabsPointer(true)" @pointerleave="tabsPointer(false)">
+      <Transition name="nb-strip"><TransitionGroup v-if="tabs.length && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" :style="tabHold ? { width: tabHold.w + 'px', flex: 'none' } : null" role="tablist" aria-label="Open notes">
         <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), on: t === win.nitem, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
@@ -2774,7 +2837,7 @@ function onKey(e) {
     </nav>
     </Transition>
 
-    <Transition :name="push" :css="stack" :duration="pushMs()" @before-leave="barGo" @after-leave="barGone" @leave-cancelled="barGone">
+    <Transition :name="push" :css="stack" :duration="pushMs()" @enter="groundTop" @after-enter="groundGone" @before-leave="barGo" @after-leave="barGone" @leave-cancelled="barGone">
     <section v-show="desk || shows(1)" ref="listEl" class="n-list" :class="[paneClass(1), { dropping, gone: desk && !shows(1) }]" :inert="desk && !shows(1) ? true : undefined" :aria-label="boxName"
              @touchstart.passive="pullStart" @touchmove="pullMove" @touchend="pullEnd" @touchcancel="pullEnd"
              @dragover="hasFiles($event) && ($event.preventDefault(), (dropping = true))" @dragleave.self="dropping = false" @drop="onListDrop" @dblclick="listDbl">
@@ -2914,7 +2977,7 @@ function onKey(e) {
     <div v-if="desk && shows(1)" class="nb-resize" role="separator" aria-orientation="vertical" aria-label="Width of the list of notes. Arrow keys change it; a double click puts it back." tabindex="0"
          @pointerdown="sizeStart" @pointermove="sizeMove" @pointerup="sizeEnd" @keydown="sizeKey" @dblclick="sizeReset" />
 
-    <Transition :name="push" :css="stack" :duration="pushMs()" @before-leave="barGo" @after-leave="barGone" @leave-cancelled="barGone">
+    <Transition :name="push" :css="stack" :duration="pushMs()" @enter="groundTop" @after-enter="groundGone" @before-leave="barGo" @after-leave="barGone" @leave-cancelled="barGone">
     <section v-show="shows(2)" ref="readEl" class="n-read" :class="[paneClass(2), { 'has-outline': showOutline, 'nb-pulling': !!noteShift, 'nb-pull-ease': pullEase && pull.at === 'note' }]" :style="noteShift" :aria-label="note ? nameOf(note) : 'Note'" @scroll.passive="trackHead"
              @touchstart.passive="pullStart($event, 'note'); peekStart($event)" @touchmove="peeking || peek ? peekMove($event) : null; !peeking && pullMove($event)" @touchend="pullEnd(); peekEnd()" @touchcancel="pullEnd(); peekEnd()">
       <div v-if="stack" class="nb-peekground" aria-hidden="true" />

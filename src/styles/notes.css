@@ -761,12 +761,14 @@ html.phone .ask-catch { background: color-mix(in srgb, #000 45%, transparent); }
    does); another folder from the sidebar comes in in place */
 @keyframes nb-fold-in { from { opacity: 0; transform: translateX(24%); } }
 @keyframes nb-fold-out { from { opacity: 0; transform: translateX(-12%); } }
-.nb.stack .n-list .n-items { animation: nb-list-in var(--d-m) var(--ease-out); }
-.nb.stack .n-list .n-items[data-fdir="in"] { animation: nb-fold-in var(--d-l) var(--ease-drawer); }
-.nb.stack .n-list .n-items[data-fdir="out"] { animation: nb-fold-out var(--d-l) var(--ease-drawer); }
-:root[dir=rtl] .nb.stack .n-list .n-items[data-fdir="in"] { animation-name: nb-fold-in-rtl; }
+/* (layout audit L-1) only when the list's contents change (list-in, set for that moment by NotesApp), never when the
+   list comes back into view: coming back from a note it is simply there, as it was */
+.nb.stack.list-in .n-list .n-items { animation: nb-list-in var(--d-m) var(--ease-out); }
+.nb.stack.list-in .n-list .n-items[data-fdir="in"] { animation: nb-fold-in var(--d-l) var(--ease-drawer); }
+.nb.stack.list-in .n-list .n-items[data-fdir="out"] { animation: nb-fold-out var(--d-l) var(--ease-drawer); }
+:root[dir=rtl] .nb.stack.list-in .n-list .n-items[data-fdir="in"] { animation-name: nb-fold-in-rtl; }
 @keyframes nb-fold-in-rtl { from { opacity: 0; transform: translateX(-24%); } }
-@media (prefers-reduced-motion: reduce) { .nb.stack .n-list .n-items, .nb.stack .n-list .n-items[data-fdir] { animation-name: nb-fade-in; } }
+@media (prefers-reduced-motion: reduce) { .nb.stack.list-in .n-list .n-items, .nb.stack.list-in .n-list .n-items[data-fdir] { animation-name: nb-fade-in; } }
 /* M-7: the phone's List and Tiles cross-fade into each other */
 html.vt-fade::view-transition-old(root) { animation: nb-vt-out calc(160ms * var(--motion-scale, 1)) var(--ease-out) both; }
 html.vt-fade::view-transition-new(root) { animation: nb-vt-in calc(240ms * var(--motion-scale, 1)) var(--ease-out) both; }
@@ -1742,6 +1744,12 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
 .nb.stack.peek > .n-read > .nb-peekground { display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--wall, var(--bg)); background-attachment: fixed;
   box-shadow: -10px 0 24px -6px color-mix(in srgb, #000 var(--peek-sh, 0%), transparent); }
 :root[dir=rtl] .nb.stack.peek > .n-read > .nb-peekground { box-shadow: 10px 0 24px -6px color-mix(in srgb, #000 var(--peek-sh, 0%), transparent); }
+/* the same ground under a note sliding in over the list or away off it (its top set when the move starts, NotesApp
+   groundTop); it moves and fades with the note's page */
+.nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-leave-active):is(.n-read) > .nb-peekground { display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: var(--wall, var(--bg)); background-attachment: fixed; box-shadow: -10px 0 24px -6px color-mix(in srgb, #000 18%, transparent); }
+:root[dir=rtl] .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-leave-active):is(.n-read) > .nb-peekground { box-shadow: 10px 0 24px -6px color-mix(in srgb, #000 18%, transparent); }
+.nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-leave-active):is(.n-read) > .nb-peekground::after,
 .nb.stack.peek > .n-read > .nb-peekground::after { content: ""; position: absolute; inset: 0; background-image: var(--texi, none); background-size: var(--texs, auto); background-attachment: fixed; background-position: 0 0; opacity: var(--peek-tex, 0); }
 .nb.stack.peek > .n-read > *, .nb.stack.peek > .n-list > *, .nb.stack.peek > .n-list > .nb-pullbody > *, .nb.stack.peek > .n-list > .nb-pullbody > .n-lhead > * { transition: none; }
 /* the list's own buttons are under the note while it's on the screen, and come in with the list */
@@ -1765,7 +1773,9 @@ html.phone .seg:not(.wrap) > button { height: 38px !important; min-height: 0 !im
 @container ntop (max-width: 540px) { .nb.desk .nb-top .nb-tab { min-width: 120px; } }
 /* (coordinator) a tab is as wide as its title, 136 to 220px; tabs don't stretch to fill the row */
 .nb.desk .nb-top .nb-tab, .nb.desk .nb-top.many .nb-tab { flex: 0 0 auto; width: auto; min-width: 128px; max-width: 220px; }
-.nb.desk .nb-top .nb-tab.on .nb-tab-b > bdi { font-weight: inherit; }
+/* (R "keeping their width and state") the open tab is marked by its ground only: a heavier title made it wider, so a
+   tab grew or shrank when it became the open one (on a click, or when the open tab closed) */
+.nb.desk .nb-top .nb-tab.on .nb-tab-b, .nb.desk .nb-top .nb-tab.on .nb-tab-b > bdi { font-weight: inherit; }
 
 /* (R) the hole in the top bar's drag area over the sidebar button (only there once the sidebar is closed) */
 .nb-top-hole { display: none; }
@@ -1870,7 +1880,7 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 .nb .nb-trow .nb-tacts .ib > svg, .nb .nb-trow .n-more > svg, .nb .n-src .n-more > svg, .nb .n-src .nb-twist > svg { margin: 0 !important; grid-area: 1 / 1; }
 /* (R) a closed tab goes at once and the others slide over (closeTab moves them, each whole): no other tab motion */
 .nb.desk .nb-top .nb-tab-move { transition: none !important; }
-.nb.desk .nb-top .nb-tab-leave-active { transition: none !important; opacity: 0; }
+.nb.desk .nb-top .nb-tab-leave-active { transition: none !important; opacity: 0; position: absolute; pointer-events: none; } /* (out of the row at once: the others slide from where they were) */
 /* (R) the computer's sidebar foot: one row of icon buttons (Files, Recently deleted, Theme, Settings), each named on
    hover and on keyboard focus. The same size as the top row's buttons, spread evenly, Settings at the end; the row has
    the same space below it as above, so a highlight never touches the window's edge */
@@ -1910,13 +1920,13 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 .nb.stack > .m-push-fwd-enter-active:is(.n-read) > :not(.n-rbar),
 .nb.stack > .m-push-fwd-enter-active:is(.n-list) > :not(.nb-pullbody),
 .nb.stack > .m-push-fwd-enter-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-in var(--dur-3) var(--ease-drawer) both; }
-.nb.stack > .m-push-fwd-leave-active:is(.n-read) > :not(.n-rbar),
-.nb.stack > .m-push-fwd-leave-active:is(.n-list) > :not(.nb-pullbody),
-.nb.stack > .m-push-fwd-leave-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-away var(--dur-3) var(--ease-drawer) both; }
-.nb.stack > .m-push-back-enter-active:is(.n-read) > :not(.n-rbar),
-.nb.stack > .m-push-back-enter-active:is(.n-list) > :not(.nb-pullbody),
-.nb.stack > .m-push-back-enter-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-back-in calc(var(--dur-3) * .8) var(--ease-drawer) both; }
-.nb.stack > .m-push-back-leave-active:is(.n-read) > :not(.n-rbar),
+/* (R "only the note should do this"; layout audit L-1) the list under a note neither moves nor fades: the note slides in
+   over it and away off it, and the list is simply there, full width and solid */
+.nb.stack > .m-push-fwd-leave-active:is(.n-read) > :not(.n-rbar) { animation: m-push-away var(--dur-3) var(--ease-drawer) both; }
+.nb.stack > .m-push-back-enter-active:is(.n-read) > :not(.n-rbar) { animation: m-push-back-in calc(var(--dur-3) * .8) var(--ease-drawer) both; }
+/* the note goes as a swipe takes it: whole and solid on its own ground, so its words and the list's are never both seen */
+.nb.stack > .m-push-back-leave-active:is(.n-read) > :not(.n-rbar) { animation: m-push-slide-off var(--dur-3) var(--ease-drawer) both; }
+@keyframes m-push-slide-off { to { transform: translateX(var(--push-in, 100%)); } }
 .nb.stack > .m-push-back-leave-active:is(.n-list) > :not(.nb-pullbody),
 .nb.stack > .m-push-back-leave-active:is(.n-list) > .nb-pullbody > :not(.n-lhead) { animation: m-push-back-out var(--dur-3) var(--ease-drawer) both; }
 @keyframes m-push-back-in { from { transform: translateX(var(--push-away, -25%)); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -1926,13 +1936,17 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
    (the page's enter and leave take the same time, NotesApp pushMs) */
 .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-read) > .n-rbar,
 .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: none; }
-.nb.stack.bar-hold > :not(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
-.nb.stack.bar-hold > :not(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { visibility: hidden; }
+/* (R "the top bar only changes after the note is opened or closed, this should happen at the same time") the bars swap
+   in the frame the page starts to move: the one coming shows at once, in the same place; the one going is gone */
+.nb.stack.bar-hold > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
+.nb.stack.bar-hold > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { visibility: hidden; }
 .nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
 .nb.stack > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: none; opacity: 1; }
 @keyframes m-bar-in { from { opacity: 0; } }
 @keyframes m-bar-out { to { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .nb.stack > * > * { --push-in: 0; --push-away: 0; } }
+@media (prefers-reduced-motion: reduce) { .nb.stack > * > * { --push-in: 0; --push-away: 0; }
+  .nb.stack > .m-push-back-leave-active:is(.n-read) > :not(.n-rbar) { animation-name: nb-fade-out; } }
+@keyframes nb-fade-out { to { opacity: 0; } }
 /* (R) a folder tile next to a taller one (a two-line name) keeps its name and count together, in the middle of the
    tile, with the same gap as every other tile; the tile grows, its lines don't spread apart */
 .nb-tile.fold { align-content: center; }
@@ -1946,3 +1960,14 @@ html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag;
 .nb.stack .n-nav.nb-drawer:not(.moving):not(.frosting):not(.dragging) { transition: background-color 180ms var(--ease-out); }
 /* (R) the open-notes button on a list page is the same button as in a note's bar: same size, same place */
 .nb .n-lhead .nb-recent { flex: none; width: 44px; height: 44px; margin-inline-end: -8px; }
+
+/* (R "why does the sidebar button and context menu change positions?") a phone's top bar is one layout, on every page:
+   the same height, the same 4px at each end, every button 44px with no margin of its own, so a button that's in both the
+   list's bar and a note's (Folders, Open notes, ⋮) is in the same place, pixel for pixel */
+.nb.is-phone .n-rbar { padding-inline: 4px; column-gap: 0; gap: 0; }
+.nb.is-phone .n-lhead { padding-inline: 0; }
+.nb.is-phone .n-lhead > .n-ltitle { padding-inline: 4px; column-gap: 0; gap: 0; min-height: calc(var(--nb-bar) - 1px); } /* (+ its 1px line: the note's bar's height) */
+.nb.is-phone .n-rbar > :is(.ib, .nb-backonly) { margin: 0; }
+.nb.is-phone .n-lhead > .n-ltitle > :is(.ib, .nb-side-btn, .nb-listmore, .nb-recent) { flex: none; width: 44px; height: 44px; margin: 0; }
+.nb.is-phone .n-lhead > .n-ltitle > :is(h2, .nb-pick) { flex: 1 1 auto; min-width: 0; margin-inline: 8px 4px; }
+.nb.is-phone .n-lhead > :is(.n-search, .nb-qscope) { margin-inline: 12px; }

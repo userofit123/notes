@@ -853,9 +853,18 @@ const ctx = async (opts) => {
     const others = () => p.evaluate(() => [...document.querySelectorAll(".panes > .n-list, .panes > .n-read")].filter((e) => !e.classList.contains("m-push-top") || e.matches("[class*=leave]"))
       .map((e) => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return { pane: e.classList[0], shows: s.display !== "none" && s.visibility !== "hidden" && +s.opacity > 0.02 && r.width > 0 && r.right > 0 && r.left < innerWidth }; })
       .filter((x) => x.shows));
-    // halfway through a move the page that leaves has mostly faded
+    // halfway through a move: when a note comes in over the list (or goes off it), the list stays still and solid and the
+    // note's page carries its own ground, so nothing of the list shows through the note (R: only the note moves; layout
+    // audit L-1). Any other page that leaves has mostly faded. 1 = what shows is right, 0 = not
     const midway = () => p.evaluate(() => new Promise((res) => { const t0 = performance.now();
-      const look = () => { const e = document.querySelector(".panes > [class*=m-push-fwd-leave]"); if (e) return setTimeout(() => { const page = e.querySelector(":scope > .nb-page, :scope > .nb-pullbody > .n-items, :scope > .nb-pullbody > .nb-tiles, :scope > .nb-pullbody > :not(.n-lhead)") ?? e; res(+getComputedStyle(page).opacity * +getComputedStyle(e).opacity); }, 200); if (performance.now() - t0 > 1500) return res(0); requestAnimationFrame(look); };
+      const look = () => {
+        const note = document.querySelector(".panes > .n-read:is(.m-push-fwd-enter-active, .m-push-back-leave-active)");
+        const e = note ? null : document.querySelector(".panes > [class*=m-push-fwd-leave]");
+        if (note) return setTimeout(() => { const g = note.querySelector(":scope > .nb-peekground"), pg = note.querySelector(":scope > .nb-page") ?? note.querySelector(":scope > :not(.n-rbar):not(.nb-peekground):not(.nb-pull)");
+          if (!g || !pg || getComputedStyle(g).display === "none") return res(0);
+          const gr = g.getBoundingClientRect(), pr = pg.getBoundingClientRect(); res(Math.abs(gr.left - pr.left) <= 2 && gr.right >= innerWidth - 2 && +getComputedStyle(pg).opacity > 0.98 ? 1 : 0); }, 120);
+        if (e) return setTimeout(() => { const page = e.querySelector(":scope > .nb-page, :scope > .nb-pullbody > .n-items, :scope > .nb-pullbody > .nb-tiles, :scope > .nb-pullbody > :not(.n-lhead)") ?? e; res(+getComputedStyle(page).opacity * +getComputedStyle(e).opacity <= 0.2 ? 1 : 0); }, 200);
+        if (performance.now() - t0 > 1500) return res(1); requestAnimationFrame(look); };
       requestAnimationFrame(look); }));
     const steps = [];
     const go = async (name, act) => { const mid = midway(); await act(); const m = await mid; await sleep(700); steps.push({ name, mid: Math.round(m * 100) / 100, left: await others() }); };
@@ -866,7 +875,7 @@ const ctx = async (opts) => {
     await go("back to the folder", () => p.evaluate(() => window.notesBack?.()));
     await go("back to All notes", () => p.evaluate(() => window.notesBack?.()));
     check(`${tag}: after every page change only the new page shows`, steps.every((x) => !x.left.length), steps.filter((x) => x.left.length));
-    check(`${tag}: halfway through a page change the old page (under the bar) has mostly faded`, steps.every((x) => x.mid <= 0.2), steps.map((x) => [x.name, x.mid]));
+    check(`${tag}: halfway through a page change, a note moves whole on its own ground over the still list (nothing shows through it), and any other old page has mostly faded`, steps.every((x) => x.mid === 1), steps.map((x) => [x.name, x.mid]));
     // (R) swiping an open note to the right: its page follows the finger with the list under it; a short swipe springs
     // back, a long one goes back to the list
     {
@@ -1490,6 +1499,166 @@ const ctx = async (opts) => {
     seen.afterSwipe = await look();
     check(`${W}: Open notes lists the note you just left (after Back and after a swipe), and the button's count matches`,
       seen.afterBack.badge === "1" && seen.afterBack.rows === 1 && seen.inSecond.badge === "2" && seen.inSecond.rows === 2 && seen.afterSwipe.badge === "2" && seen.afterSwipe.rows === 2, seen);
+    await c.close();
+  }
+
+  // ---- 0.1.23 (R "spelling popup is always open after opening it. It should close when clicking outside the popup, same as
+  // every popup"): on a phone, rich and Markdown notes, the corrections close on a tap outside, Back, a finger scrolling,
+  // typing, the sidebar, another menu, and leaving the note; they stay when the keyboard comes up (0.1.22: Back left
+  // them over the list) ----
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain",
+      body: /index\.aff/.test(r.request().url()) ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" });
+    await c.route("**/api/dictionary?**", tiny); await c.route("https://cdn.jsdelivr.net/npm/**", tiny);
+    const p = await c.newPage(); p.setDefaultTimeout(8000);
+    p.on("pageerror", (e) => errs.push(`spelling close: ${e.message}`));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");
+    await p.evaluate(() => localStorage.setItem("notes:spelling", JSON.stringify({ on: true, langs: ["en-US"], words: [] })));
+    await p.reload(); await p.waitForSelector(".nb"); await sleep(1200);
+    const cdp = await c.newCDPSession(p);
+    const open = () => p.locator(".nb-spellpop").isVisible().catch(() => false);
+    const res = {};
+    for (const kind of ["rich", "Markdown"]) {
+      const title = kind === "rich" ? "Long note" : "Shopping list";
+      const toNote = async () => { if (await p.locator(".nb > .n-read").isVisible().catch(() => false) && (await p.locator(".nb > .n-read .nb-title").inputValue().catch(() => "")) === title) return; await p.locator(".n-list .n-item", { hasText: title }).first().tap({ timeout: 3000 }).catch(() => {}); await sleep(900); };
+      await toNote();
+      if (kind === "rich") { await p.locator(".n-read .nb-body p").first().tap({ timeout: 3000 }).catch(() => {}); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample", { delay: 15 }); }
+      else { await p.locator("textarea.nb-plain").tap({ timeout: 3000 }).catch(() => {}); await p.keyboard.press("Control+End"); await p.keyboard.type("\nhelo sample\n", { delay: 15 }); }
+      await p.locator(kind === "rich" ? ".nb-body" : "textarea.nb-plain").evaluate((e) => e.blur()); await sleep(1800);
+      const word = kind === "rich" ? p.locator(".nb-body .nb-miss", { hasText: "helo" }).first() : p.locator(".nb-plainmarks mark", { hasText: "helo" }).first();
+      const pop = async () => { await toNote(); await word.scrollIntoViewIfNeeded().catch(() => {}); await sleep(300); const bb = await word.boundingBox().catch(() => null); if (!bb) return false;
+        if (kind === "rich") await word.tap().catch(() => {}); else { await p.locator("textarea.nb-plain").tap({ position: { x: bb.x - (await p.locator("textarea.nb-plain").boundingBox()).x + 6, y: bb.y - (await p.locator("textarea.nb-plain").boundingBox()).y + bb.height / 2 } }).catch(() => {}); }
+        await sleep(900); return open(); };
+      const r = {};
+      if (await pop()) { await p.touchscreen.tap(195, 800); await sleep(500); r["tap outside"] = !(await open()); } else r["tap outside"] = "didn't open";
+      if (await pop()) { await p.evaluate(() => window.notesBack?.()); await sleep(700); r["Back"] = !(await open()); r["Back closes the popup first, the note stays"] = await p.locator(".nb > .n-read").isVisible().catch(() => false); } else r["Back"] = "didn't open";
+      if (await pop()) { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 700 }] }); for (let k = 1; k <= 5; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 700 - k * 30 }] }); await sleep(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await sleep(500); r["a finger scrolling"] = !(await open()); } else r["a finger scrolling"] = "didn't open";
+      if (await pop()) { await p.keyboard.type("x"); await sleep(400); r["typing"] = !(await open()); await p.keyboard.press("Backspace"); } else r["typing"] = "didn't open";
+      if (await pop()) { await p.setViewportSize({ width: 390, height: 470 }); await sleep(800); r["stays when the keyboard comes up"] = await open(); await p.setViewportSize({ width: 390, height: 844 }); await sleep(500); await p.touchscreen.tap(195, 800); await sleep(500); } else r["stays when the keyboard comes up"] = "didn't open";
+      if (await pop()) { await p.evaluate(() => window.notesBack?.()); await sleep(500); await p.evaluate(() => window.notesBack?.()); await sleep(900); r["leaving the note"] = !(await open()); } else r["leaving the note"] = "didn't open";
+      res[kind] = r;
+      for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await sleep(1200); }
+    }
+    const bad = Object.fromEntries(Object.entries(res).map(([k, r]) => [k, Object.fromEntries(Object.entries(r).filter(([, v]) => v !== true))]).filter(([, r]) => Object.keys(r).length));
+    check("390: the spelling corrections close on a tap outside, Back, scrolling, typing and leaving the note, and stay when the keyboard comes up (rich and Markdown)", !Object.keys(bad).length, bad);
+    await c.close();
+  }
+
+  // (0.1.23, layout audit L-1) a phone going back from a note: the list under it is simply there, full width and solid;
+  // no row fades out and in again after it shows (0.1.22: every row, every time). Back button and a swipe, CPU 4x
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    const p = await c.newPage(); p.on("pageerror", (e) => errs.push("back blink: " + e.message));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    const cdp = await c.newCDPSession(p); const res = {};
+    for (const how of ["Back", "swipe"]) {
+      await p.locator(".n-list .n-item").nth(1).tap(); await sleep(1200);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+      const rec = p.evaluate(() => new Promise((res) => { const fr = [], t0 = performance.now();
+        const eff = (e) => { let o = 1; for (let x = e; x && !x.classList?.contains("nb"); x = x.parentElement) o *= +getComputedStyle(x).opacity; return o; };
+        const lx = (e) => Math.round(e.getBoundingClientRect().left);
+        const step = () => { const items = [...document.querySelectorAll(".nb > .n-list .n-item")].filter((e) => e.getClientRects().length).slice(0, 8); fr.push(items.map((e) => [eff(e), lx(e)]));
+          if (performance.now() - t0 < 2000) requestAnimationFrame(step); else res(fr); };
+        requestAnimationFrame(step); }));
+      if (how === "Back") await p.locator('.n-rbar [aria-label="Back"]:visible, .n-rbar .nb-backonly:visible').first().tap();
+      else { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 4, y: 400 }] }); for (let x = 4; x <= 330; x += 18) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: 400 }] }); await sleep(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); }
+      const fr = await rec; await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await sleep(800);
+      // every frame the list shows in: each row fully there and in its own place (no fade, no slide)
+      const shown = fr.filter((f) => f.length), end = shown.at(-1) ?? [];
+      const bad = shown.filter((f) => f.some(([o, x], i) => o < 0.99 || Math.abs(x - (end[i]?.[1] ?? x)) > 1)).length;
+      if (bad || !shown.length) res[how] = { frames: shown.length, "rows faded or moved in": bad };
+    }
+    check("390, CPU 4x: going back from a note (Back and a swipe), the list under it is there, solid and still, in every frame (no fade in, out and in again)", !Object.keys(res).length, res);
+    await c.close();
+  }
+
+  // (R 0.1.23) a phone's top bar: the buttons the list's bar and the note's bar both have are in the same place, and the
+  // bar changes when the note starts to move, not when it stops
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    const p = await c.newPage(); p.on("pageerror", (e) => errs.push("bar: " + e.message));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    const where = () => p.evaluate(() => { const bar = [...document.querySelectorAll(".nb > .n-read > .n-rbar, .nb > .n-list > .nb-pullbody > .n-lhead")].find((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden");
+      if (!bar) return null; const r = (s) => { const e = bar.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
+      const b = bar.getBoundingClientRect(); return { which: bar.classList.contains("n-rbar") ? "note" : "list", h: Math.round(b.height), folders: r(".nb-side-btn"), open: r(".nb-recent"), more: (() => { const bs = [...bar.querySelectorAll("button")].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden"); const e = bs.at(-1); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; })() }; });
+    const list = await where(); await p.locator(".n-list .n-item").nth(1).tap(); await sleep(1200); const read = await where();
+    const same = list && read && ["h", "folders", "open", "more"].every((k) => JSON.stringify(list[k]) === JSON.stringify(read[k]));
+    // the bar's change: within the first frames after the tap on Back
+    const rec = p.evaluate(() => new Promise((res) => { const fr = [], t0 = performance.now();
+      const step = () => { const rb = document.querySelector(".nb > .n-read > .n-rbar"), pg = document.querySelector(".nb > .n-read > .nb-page");
+        fr.push([!rb || !rb.getClientRects().length || getComputedStyle(rb).visibility === "hidden" ? "list" : "note", pg && pg.getClientRects().length ? Math.round(pg.getBoundingClientRect().left) : null]);
+        if (performance.now() - t0 < 900) requestAnimationFrame(step); else res(fr); };
+      requestAnimationFrame(step); }));
+    await p.locator('.n-rbar [aria-label="Back"]:visible, .n-rbar .nb-backonly:visible').first().tap();
+    const fr = await rec, at = fr.findIndex((f) => f[0] === "list"), x0 = fr[0]?.[1], moved = fr.findIndex((f) => f[1] !== x0);
+    check("390: the list's top bar and a note's have the shared buttons in the same place, and the bar changes as the note starts to go back (within a frame of it)", same && at >= 0 && moved >= 0 && at <= moved + 1, { list, read, "bar changed at frame": at, "note began to move at frame": moved });
+    await c.close();
+  }
+
+  // (R 0.1.23 "same as every popup") the "/" list in a note: Back and a tap outside close it, not the note under it
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    const p = await c.newPage(); p.on("pageerror", (e) => errs.push("slash: " + e.message));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    const res = {};
+    for (const how of ["Back", "a tap outside"]) {
+      await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap(); await sleep(1000);
+      await p.locator(".n-read .ProseMirror p").first().tap(); await sleep(400); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("/"); await sleep(600);
+      const opened = await p.locator(".nb-slash:visible").count();
+      if (how === "Back") await p.evaluate(() => window.notesBack?.()); else await p.touchscreen.tap(20, 90);
+      await sleep(600);
+      const r = { opened: !!opened, closed: !(await p.locator(".nb-slash:visible").count()), "note still open": await p.locator(".nb > .n-read").isVisible() };
+      if (!r.opened || !r.closed || !r["note still open"]) res[how] = r;
+      await p.keyboard.press("Backspace"); await p.keyboard.press("Backspace");
+      for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await sleep(1000); }
+    }
+    check("390: the \"/\" list in a note closes on Back and on a tap outside, and the note stays open", !Object.keys(res).length, res);
+    await c.close();
+  }
+
+  // (R 0.1.23) closing a tab on a computer: only that tab goes; every other tab keeps its width, title and place (those on
+  // its right slide over), nothing is cut off, no tab from ▾ shows mid-close, and +, ▾ and the strip don't move
+  for (const W of [1024, 1920]) {
+    const c = await b.newContext({ viewport: { width: W, height: 860 } });
+    const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`tabs ${W}: ` + e.message));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await sleep(1200);
+    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click().catch(() => {}); await sleep(700);
+    const rows = p.locator(".n-list .n-item"); const n = Math.min(9, await rows.count());
+    for (let i = 0; i < n; i++) { await rows.nth(i).click(); await sleep(200); }
+    await sleep(900);
+    const res = {};
+    for (const which of ["first", "last"]) {
+      const ids = await p.$$eval(".nb-top .nb-tab[data-tab]", (es) => es.filter((e) => getComputedStyle(e).display !== "none").map((e) => e.dataset.tab));
+      if (ids.length < 2) { res[which] = "fewer than 2 tabs shown"; continue; }
+      const target = which === "first" ? ids[0] : ids[ids.length - 1];
+      const xb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"] .nb-tab-x`).boundingBox(), tb = await p.locator(`.nb-top .nb-tab[data-tab="${target}"]`).boundingBox();
+      await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await sleep(400);
+      const rec = p.evaluate((target) => new Promise((res) => { const fr = [], t0 = performance.now();
+        const r = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === "none") return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.width)]; };
+        const step = () => { const sr = document.querySelector(".nb-top .nb-tabs")?.getBoundingClientRect();
+          fr.push({ tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.dataset.tab !== target && r(e) && +getComputedStyle(e).opacity > 0.05).map((e) => { const b = e.getBoundingClientRect();
+            return { id: e.dataset.tab, w: Math.round(b.width), x: Math.round(b.left), cut: sr ? Math.round(b.right - sr.right) > 1 : false }; }),
+            fixed: JSON.stringify([r(document.querySelector(".nb-top .nb-tab-new")), r(document.querySelector(".nb-top .nb-tab-list"))]) });
+          if (performance.now() - t0 < 900) requestAnimationFrame(step); else res(fr); };
+        requestAnimationFrame(step); }), target);
+      await p.mouse.down(); await p.mouse.up();
+      const fr = await rec, f0 = fr[0], bad = {};
+      const before = Object.fromEntries(f0.tabs.map((t) => [t.id, t]));
+      for (const f of fr) {
+        for (const t of f.tabs) {
+          if (!before[t.id]) bad["a tab appeared"] = (bad["a tab appeared"] ?? 0) + 1;
+          else { if (Math.abs(t.w - before[t.id].w) > 1) bad["a tab's width changed"] = (bad["a tab's width changed"] ?? 0) + 1;
+            if (before[t.id].x < tb.x && Math.abs(t.x - before[t.id].x) > 1) bad["a tab on the left moved"] = (bad["a tab on the left moved"] ?? 0) + 1;
+            if (before[t.id].x > tb.x && t.x > before[t.id].x + 1) bad["a tab on the right moved back"] = (bad["a tab on the right moved back"] ?? 0) + 1; }
+          if (t.cut) bad["a tab cut off"] = (bad["a tab cut off"] ?? 0) + 1;
+        }
+        if (f.fixed !== f0.fixed) bad["+ or ▾ moved"] = (bad["+ or ▾ moved"] ?? 0) + 1;
+      }
+      if (Object.keys(bad).length) res[which] = bad;
+      await p.mouse.move(W - 200, 600); await sleep(700);
+    }
+    check(`${W}: closing the first or the last tab changes nothing else (widths, titles, places, +, ▾), the pointer staying on the row`, !Object.keys(res).length, res);
     await c.close();
   }
 

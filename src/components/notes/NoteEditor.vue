@@ -1,4 +1,5 @@
 <script setup>
+import { popupRules } from "../../core/popups.js";
 import { TextSelection } from "@tiptap/pm/state";
 import { keyboard } from "../../core/keyboard.js";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
@@ -325,9 +326,11 @@ function spellUse(s) {
 }
 function spellAdd() { const p = spellPop.value; spellPop.value = null; if (p) addWord(p.word); editor.value?.commands.focus(); }
 function spellIgnore() { const p = spellPop.value; spellPop.value = null; if (p) ignoreWord(p.word); editor.value?.commands.focus(); }
-const spellAway = (e) => { if (spellPop.value && !e.target.closest?.(".nb-spellpop")) spellPop.value = null; };
-addEventListener("pointerdown", spellAway, true);
-onBeforeUnmount(() => removeEventListener("pointerdown", spellAway, true));
+popupRules(() => !!spellPop.value, () => { spellPop.value = null; }, ".nb-spellpop");
+// the "/" list and the link list: the same rules, but typing (what they follow) keeps them; a tap in the note itself
+// moves the caret, which ends them on its own
+popupRules(() => !!slash.value, () => { slash.value = null; }, ".nb-slash, .ProseMirror", { typing: false });
+popupRules(() => !!linkPick.value, () => { linkPick.value = null; }, ".nb-slash, .ProseMirror", { typing: false });
 // the right-click menu's spelling part, in a browser (the desktop app gives the computer's own): the word under the
 // pointer, if it has the red line, with its corrections
 async function spellItemsAt(x, y) {
