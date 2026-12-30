@@ -2096,3 +2096,17 @@ html.phone :is(.set, .fb, .rd, .vh, .nb-qscope) :is(.ib, .btn.sm, .seg > button,
 @media (hover: hover) and (pointer: fine) { .nb.desk .nb-top .nb-tab:not(.on):not(.dragging):hover { background: var(--hover); color: var(--tx); } }
 /* (R) the preview tab (the one a single click in the list reuses): its title in italics, nothing else about it changes */
 .nb.desk .nb-top .nb-tab.preview .nb-tab-b bdi { font-style: italic; }
+/* (R, decision 7) a picture from another site waits to be asked for: its place is a clear picture-shaped box (an image
+   icon, where it's from, "Tap to show"), as wide as a picture would be, so it's plain where a picture is */
+.nb-pic.ask { display: block; width: min(100%, 420px); }
+.nb-pic.ask img { display: none !important; }
+.nb-pic-ask { display: grid; justify-items: center; align-content: center; gap: 4px; width: 100%; aspect-ratio: 16 / 9; max-height: 240px; padding: 16px; border: 1px dashed color-mix(in srgb, var(--tx2) 45%, transparent);
+  border-radius: var(--r-md); background: color-mix(in srgb, var(--tx) 4%, transparent); color: var(--tx2); font: inherit; font-size: var(--fs-small); text-align: center; cursor: pointer;
+  transition: background-color var(--d-hover, 120ms) ease, border-color var(--d-hover, 120ms) ease, transform var(--d-press, 100ms) var(--ease-out); }
+.nb-pic-ask svg { color: var(--tx2); margin-bottom: 2px; }
+.nb-pic-ask b { color: var(--tx); font-weight: var(--fw-medium); }
+.nb-pic-ask small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nb-pic-ask span { margin-top: 6px; padding: 4px 12px; border-radius: 999px; background: color-mix(in srgb, var(--acc) 12%, transparent); color: var(--acc); font-weight: var(--fw-medium); }
+@media (hover: hover) and (pointer: fine) { .nb-pic-ask:hover { background: color-mix(in srgb, var(--tx) 7%, transparent); border-color: color-mix(in srgb, var(--tx2) 70%, transparent); } }
+.nb-pic-ask:active { transform: scale(.985); }
+.nb-pic-ask:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }

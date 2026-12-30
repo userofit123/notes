@@ -10,6 +10,8 @@ const device = step[0], file = path.join(dir, device + ".json");
 if (fs.existsSync(file)) await L.restoreDevice(JSON.parse(fs.readFileSync(file, "utf8")));
 const S = await L.loadStore();
 const Lk = await src("core/locks.js"), A = await src("core/ask.js"), V = await src("core/vault.js");
+// (R, decision 1) after the recovery code, Notes asks "Encrypt all your notes now?": these tests say yes
+const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.open && /Encrypt all/.test(A.asking.title)); i++) { if (await Promise.race([made.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) return made; } if (A.asking.open) A.answer(true); return made; };
 const opts = JSON.parse(fs.readFileSync(path.join(dir, "opts.json"), "utf8"));
 async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await L.settle(10); if (!A.asking.open) throw new Error("no question"); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
 async function unlock() { await L.settle(50); if (!opts.encrypted || V.vault.key || !S.notebook.vault) return; const u = Lk.needKey(); await type("a shared password"); await u; }
@@ -23,7 +25,7 @@ const [, what, arg] = step.split("-");
 if (what === "setup") {
   await sync(1);
   if (device === "A") {
-    if (opts.encrypted) { const made = Lk.setUpPassword(); await type("a shared password"); for (let i = 0; i < 300 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await made; }
+    if (opts.encrypted) { const made = Lk.setUpPassword(); await type("a shared password"); for (let i = 0; i < 300 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await encryptAll(A, made); }
     const id = S.newNote({}); S.editNote(id, { title: "Shared note", body: "start" });
   }
   await unlock(); await sync();

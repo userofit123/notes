@@ -1,7 +1,7 @@
 import { ownSet } from "../lib/settings.js";
 import { reactive } from "vue";
 import { askPassword, ask } from "./ask.js";
-import { notebook, saveVault, saveFolder, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey } from "../stores/notebook.js";
+import { notebook, saveVault, saveFolder, saveSettings, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey } from "../stores/notebook.js";
 import { vault, createVault, useVault, newRecovery, newKey, recoveryCode, keepGen, unlockVault, checkPassword, rewrap, makeOwnLock, openOwnLock, bioUnlock, bioEnroll, bioCheck, relockAll } from "./vault.js";
 import { noServer } from "./server.js";
 import { toast } from "../stores/notes.js";
@@ -16,10 +16,10 @@ const showCode = (code) => new Promise((ok) => Object.assign(shown, { code, done
 export function codeSaved() { const done = shown.done; Object.assign(shown, { code: "", done: null }); done?.(); }
 const fingerprint = () => (vault.bio.on ? { label: "Use fingerprint", run: () => bioUnlock(notebook.vault) } : null);
 
-// Make the Notes password: the notes' key is made with it, and folders set to encrypt (all of them, by default) go to
-// the server locked from now on.
+// Make the Notes password: the notes' key is made with it; then Notes asks whether to encrypt them all (R), and folders
+// set to encrypt go to the server locked from now on.
 export async function setUpPassword() {
-  const pw = await askPassword({ title: "Make a Notes password", text: "It encrypts your notes before they reach the server, and unlocks Notes and the folders you lock. Use one you'll remember: without it or the recovery code, encrypted notes can't be read.", yes: "Make password", twice: true });
+  const pw = await askPassword({ title: "Make a Notes password", text: "It encrypts your notes before they reach the server, and unlocks Notes and the folders you lock. Use one you'll remember: without it or the recovery code, encrypted notes can't be read.", yes: "Make password", twice: true, min: 4 });
   if (!pw) return false;
   try {
     const made = await createVault(pw);
@@ -27,6 +27,12 @@ export async function setUpPassword() {
     await showCode(made.code);
     await saveVault(made.record);
     await useVault(made);
+    // (R, decision 1) making the password doesn't encrypt anything by itself: once the recovery code is saved, Notes asks.
+    // A folder that was set to encrypt on its own still is
+    if (!noServer()) {
+      const all = await ask("Encrypt all your notes now?", "They're encrypted on this device before they reach the server, so the server only keeps scrambled copies. You can change this any time in Settings, under Security.", "Encrypt them", { danger: false, no: "Not now" });
+      saveSettings({ encrypt: all });
+    }
     relocked((n) => encOf(n) === 1);
     return true;
   } catch (e) {
@@ -64,7 +70,7 @@ export async function changePassword() {
   const old = await askPassword({ title: "Change the Notes password", text: "First, your current password.", yes: "Next", check: async (p) => (await unlockVault(notebook.vault, p)) || "That password isn't right." });
   if (old === null) return;
   await unsealAll();
-  const pw = await askPassword({ title: "A new Notes password", text: "Your notes are then encrypted again with a new key, and you get a new recovery code: the old one stops working.", yes: "Next", twice: true });
+  const pw = await askPassword({ title: "A new Notes password", text: "Your notes are then encrypted again with a new key, and you get a new recovery code: the old one stops working.", yes: "Next", twice: true, min: 4 });
   if (!pw) return;
   try {
     await newPassword(pw);
@@ -79,7 +85,7 @@ export async function useRecoveryCode() {
   if (code === null) return;
   await unsealAll();
   // (a code that has been used may be known to someone else: a new one replaces it, M-6)
-  const pw = await askPassword({ title: "A new Notes password", text: "Then a new recovery code: the one you just used stops working.", yes: "Next", twice: true });
+  const pw = await askPassword({ title: "A new Notes password", text: "Then a new recovery code: the one you just used stops working.", yes: "Next", twice: true, min: 4 });
   if (!pw) return;
   try {
     if (!noServer() && !notebook.caps.includes("key-chain")) {

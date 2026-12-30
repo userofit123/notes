@@ -3,11 +3,11 @@ import { reactive } from "vue";
 // "Are you sure?" windows: ask(title, text, yes) gives true or false.
 // askText(title, text, yes, { value, placeholder }) asks for a short text (a name): it gives the text, or null.
 export const asking = reactive({ open: false, title: "", text: "", yes: "", danger: true, input: null, placeholder: "", resolve: null,
-  password: false, twice: false, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" });
-const plainAsk = { password: false, twice: false, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" };
-export function ask(title, text, yes = "OK", { danger = true } = {}) {
+  password: false, twice: false, min: 8, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" });
+const plainAsk = { no: "", password: false, twice: false, min: 8, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" };
+export function ask(title, text, yes = "OK", { danger = true, no = "" } = {}) {
   asking.resolve?.(false);
-  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger, input: null, resolve }));
+  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, no, danger, input: null, resolve }));
 }
 export function askText(title, text, yes = "OK", { value = "", placeholder = "" } = {}) {
   asking.resolve?.(false);
@@ -29,9 +29,10 @@ export function answer(v) {
 // A password: askPassword({ title, text, yes, twice (type it again, for a new one), check(pw) → true, or the reason it
 // isn't right (the window stays open and says so), alt: { label, run() → true } (another way, like a fingerprint) }).
 // Gives the password, or null.
-export function askPassword({ title, text = "", yes = "Unlock", twice = false, check = null, alt = null, placeholder = "Password" }) {
+// (R, decision 8) a new Notes password needs at least 4 characters (min), and a bar under it hints how strong it is
+export function askPassword({ title, text = "", yes = "Unlock", twice = false, min = 8, check = null, alt = null, placeholder = "Password" }) {
   asking.resolve?.(false);
-  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger: false, input: "", placeholder, password: true, twice, check, alt,
+  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger: false, input: "", placeholder, password: true, twice, min, check, alt,
     resolve: (ok) => resolve(ok === "alt" ? "" : ok ? asking.input : null) }));
 }
 // The window's main button, for a password: checked first, and the window stays open with the reason when it's wrong.
@@ -41,7 +42,7 @@ export async function submit() {
   if (!asking.password) return answer(true);
   if (asking.busy) return;
   if (asking.twice && asking.input !== asking.input2) { asking.error = "The two passwords aren't the same."; return; }
-  if (asking.twice && asking.input.length < 8) { asking.error = "Use at least 8 characters."; return; }
+  if (asking.twice && asking.input.length < asking.min) { asking.error = `Use at least ${asking.min} characters.`; return; }
   if (asking.check) {
     asking.busy = true; asking.error = "";
     const r = await asking.check(asking.input).catch(() => "That didn't work. Try again.");
@@ -57,3 +58,15 @@ export async function useAlt() {
   asking.busy = false;
   if (ok) answer("alt"); else asking.error = "That didn't work. Use your password.";
 }
+
+// How strong a new password looks, 0 to 4, as a hint only (no rules beyond the shortest length): longer, and with more
+// kinds of letter (small, capital, digits, others), is stronger; a run of the same letter or a common one is weak
+const COMMON = /^(password|passw0rd|1234+5*6*7*8*9*0*|qwerty|abc123|letmein|admin|welcome|iloveyou|0000+|1111+)$/i;
+export function strength(pw) {
+  const s = String(pw ?? ""); if (!s) return 0;
+  if (COMMON.test(s) || /^(.)\1+$/.test(s)) return 1;
+  const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z\d]/].filter((r) => r.test(s)).length;
+  const n = s.length + (kinds - 1) * 3;
+  return n < 8 ? 1 : n < 12 ? 2 : n < 16 ? 3 : 4;
+}
+export const STRENGTH = ["", "Weak", "Fair", "Good", "Strong"];

@@ -17,6 +17,8 @@ const realNow = Date.now; Date.now = () => realNow() + shift;
 L.restartServer(); // (its clock is this one)
 const S = await L.loadStore();
 const Lk = await src("core/locks.js"), A = await src("core/ask.js"), V = await src("core/vault.js");
+// (R, decision 1) after the recovery code, Notes asks "Encrypt all your notes now?": these tests say yes
+const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.open && /Encrypt all/.test(A.asking.title)); i++) { if (await Promise.race([made.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) return made; } if (A.asking.open) A.answer(true); return made; };
 async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await L.settle(10); if (!A.asking.open) throw new Error("no question"); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
 // (a device that remembers the key has nothing to ask: it's given only where it's asked for)
 async function unlock(pw) { await L.settle(50); if (V.vault.key) return; const u = Lk.needKey(); await type(pw); await u; }
@@ -46,7 +48,7 @@ if (step === "A-setup") {
   const withPic = S.newNote({ folder: work }); S.editNote(withPic, { title: "With a picture", body: `![dot](${pic})` });
   const gone = S.newNote({ folder: work }); S.editNote(gone, { title: "Deleted", body: "In Recently deleted." });
   await sync();
-  const made = Lk.setUpPassword(); await type("first password one"); for (let i = 0; i < 200 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await made;
+  const made = Lk.setUpPassword(); await type("first password one"); for (let i = 0; i < 200 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await encryptAll(A, made);
   await sync(); S.deleteNote(gone); await sync();
   fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify({ notes: S.liveNotes().map((n) => ({ id: n.id, title: n.title, body: n.body })), thin, gone, picture: /note-image:([0-9a-f-]{36})/.exec(pic)?.[1] ?? pic }));
   await save();

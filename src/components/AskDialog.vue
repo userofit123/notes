@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, nextTick } from "vue";
-import { asking, answer, submit, useAlt } from "../core/ask.js";
+import { asking, answer, submit, useAlt, strength, STRENGTH } from "../core/ask.js";
 import Icon from "./Icon.vue";
 import SelectBox from "./fields/SelectBox.vue";
 import { useBack } from "../core/back.js";
@@ -29,6 +29,11 @@ watch(() => asking.open && asking.title, async (open) => {
         <p v-if="asking.text" id="ask-d" class="muted">{{ asking.text }}</p>
         <input v-if="asking.input !== null" ref="input" v-model="asking.input" class="ask-in" :type="asking.password ? 'password' : 'text'" :placeholder="asking.placeholder" :aria-label="asking.password ? asking.placeholder : asking.title"
                :autocomplete="asking.password ? (asking.twice ? 'new-password' : 'current-password') : 'off'" :aria-invalid="!!asking.error" @input="asking.error = ''" @keydown.enter.prevent="asking.twice && !asking.input2 ? $refs.again?.focus() : submit()" />
+        <!-- (R, decision 8) how strong the new password looks: a hint, nothing more -->
+        <div v-if="asking.twice" class="ask-strength" :data-s="strength(asking.input)" aria-live="polite">
+          <span class="ask-bar" aria-hidden="true"><i v-for="k in 4" :key="k" :class="{ on: strength(asking.input) >= k }" /></span>
+          <small>{{ asking.input ? STRENGTH[strength(asking.input)] : `At least ${asking.min} characters` }}<template v-if="asking.input && asking.input.length < asking.min"> · at least {{ asking.min }} characters</template></small>
+        </div>
         <input v-if="asking.twice" ref="again" v-model="asking.input2" class="ask-in" type="password" placeholder="The same again" aria-label="The same password again" autocomplete="new-password" @input="asking.error = ''" @keydown.enter.prevent="submit()" />
         <div v-if="asking.choices" class="ask-choices" role="radiogroup" :aria-label="asking.title">
           <label v-for="c in asking.choices" :key="c.value" class="ask-choice" :class="{ on: asking.choice === c.value }">
@@ -41,7 +46,7 @@ watch(() => asking.open && asking.title, async (open) => {
         <p v-if="asking.error" class="ask-err" role="alert">{{ asking.error }}</p>
         <button v-if="asking.alt" type="button" class="btn tonal ask-alt" :disabled="asking.busy" @click="useAlt"><Icon name="finger" :size="17" />{{ asking.alt.label }}</button>
         <div class="ask-btns">
-          <button class="btn ghost" @click="answer(false)">Cancel</button>
+          <button class="btn ghost" @click="answer(false)">{{ asking.no || "Cancel" }}</button>
           <button ref="yes" class="btn filled" :class="{ danger: asking.danger && (!asking.choices || asking.choice !== 'move') }" :disabled="(asking.input !== null && !asking.input.trim()) || asking.busy" @click="submit()">{{ asking.busy ? "Checking…" : asking.yes }}</button>
         </div>
       </div>

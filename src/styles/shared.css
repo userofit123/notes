@@ -183,3 +183,12 @@ html.phone :is(.set, .ctx, .fb, .nb-detpop-box) .seg { display: grid; grid-auto-
 html.phone :is(.set, .ctx, .fb, .nb-detpop-box) .seg:has(> button:nth-child(6)) { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); --seg-max: 20px; }
 html.phone :is(.set, .ctx, .fb, .nb-detpop-box) .seg > button { min-width: 0; padding-inline: 6px; }
 @media (orientation: landscape) { html.phone :is(.set, .ctx, .fb, .nb-detpop-box) .seg { width: min(100%, 420px); } }
+/* (R, decision 8) a new password's strength: four short bars that fill as it gets stronger, and a word */
+.ask-strength { display: flex; align-items: center; gap: 10px; margin-top: -2px; }
+.ask-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; flex: 1; max-width: 160px; }
+.ask-bar i { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--tx) 12%, transparent); transition: background-color var(--d-m, 180ms) var(--ease-out); }
+.ask-strength[data-s="1"] .ask-bar i.on { background: var(--down, #d33); }
+.ask-strength[data-s="2"] .ask-bar i.on { background: var(--warn, #d90); }
+.ask-strength[data-s="3"] .ask-bar i.on, .ask-strength[data-s="4"] .ask-bar i.on { background: var(--up, #2a8); }
+.ask-strength small { color: var(--tx2); font-size: var(--fs-label); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .ask-bar i { transition: none; } }

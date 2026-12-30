@@ -122,6 +122,8 @@ test("S-11: links between notes still lead somewhere after a backup is put back"
 test("S-9: turning encryption on also locks the pictures already on the server", async () => {
   const L = await import(new URL(`file://${path.join(root, "src/core/locks.js")}`).href);
   const A = await import(new URL(`file://${path.join(root, "src/core/ask.js")}`).href);
+// (R, decision 1) after the recovery code, Notes asks "Encrypt all your notes now?": these tests say yes
+const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.open && /Encrypt all/.test(A.asking.title)); i++) { if (await Promise.race([made.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) return made; } if (A.asking.open) A.answer(true); return made; };
   // a note with a picture, written by another device (this one never had the picture)
   const pid = "11111111-2222-4333-8444-555555555555", nid = crypto.randomUUID();
   const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a3bc0000000049454e44ae426082", "hex");
@@ -132,7 +134,7 @@ test("S-9: turning encryption on also locks the pictures already on the server",
   for (let i = 0; i < 50 && !A.asking.open; i++) await settle(10);
   A.asking.input = A.asking.input2 = "a good password"; await A.submit();
   for (let i = 0; i < 100 && !L.shown.code; i++) await settle(10);
-  (L.codeSaved ?? (() => (L.shown.code = "")))(); await made;
+  (L.codeSaved ?? (() => (L.shown.code = "")))(); await encryptAll(A, made);
   await S.syncNotebook(); await S.syncNotebook(); await S.syncNotebook();
   const file = fs.readFileSync(path.join(data, "notebook", "me", "p", pid));
   assert.notEqual(file.subarray(0, 4).toString("hex"), "89504e47", "the picture on the server is locked now");

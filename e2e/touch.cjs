@@ -2224,6 +2224,26 @@ const ctx = async (opts) => {
       check(`1440 ${rate}x: switching the sidebar's view (every pair, both ways), it stays in view: its content never fades out, and its left edge and the view switch don't move`, !Object.keys(bad).length, bad);
       await c.close();
     }
+    // (R, decision 7) a picture from another site isn't fetched by itself: its place shows a clear picture-shaped box
+    // (where it's from, Tap to show), and a tap fetches and shows it; nothing else on the page moves for it
+    for (const [W, ph] of [[1440, false], [390, true]]) {
+      const c = await b.newContext({ viewport: { width: W, height: ph ? 844 : 900 }, isMobile: ph, hasTouch: ph }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("ui3 outside picture: " + e.message));
+      let asked = 0; await p.route("https://pictures.example.org/**", (r) => { asked++; r.fulfill({ status: 200, contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#8ac"/></svg>' }); });
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(900);
+      const now = Date.now();
+      await p.request.put(URL + "api/notebook/note", { data: { note: { id: crypto.randomUUID(), title: "Web picture " + W, body: '<p>Before</p><p><img src="https://pictures.example.org/a.svg" alt="A web picture"></p><p>After</p>', type: "rich", folder: null, pinned: false, at: now + 90000, created: now }, base: null } });
+      await p.reload(); await p.waitForSelector(".nb .n-item"); await calm(900);
+      const row = p.locator(".n-items .n-item", { hasText: "Web picture " + W }).first(); if (ph) await row.tap(); else await row.click(); await calm(1200);
+      const box = await p.evaluate(() => { const b = document.querySelector(".nb-pic-ask"); if (!b) return null; const r = b.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), text: b.innerText.replace(/\s+/g, " ").trim() }; });
+      const before = asked;
+      const after = await p.evaluate(() => { const ps = [...document.querySelectorAll(".nb-body p")].map((e) => Math.round(e.getBoundingClientRect().top)); return ps; });
+      if (ph) await p.locator(".nb-pic-ask").first().tap().catch(missed()); else await p.locator(".nb-pic-ask").first().click().catch(missed());
+      await calm(900);
+      const shown = await p.evaluate(() => { const i = document.querySelector(".nb-pic img"); return !!i && i.complete && i.naturalWidth > 0 && getComputedStyle(i).display !== "none"; });
+      check(`${W}: a picture from another site waits in a clear box (where it's from, Tap to show) and isn't fetched until tapped`, !!box && box.w >= 200 && box.h >= 100 && /pictures\.example\.org/.test(box.text) && /Tap to show/.test(box.text) && before === 0 && asked >= 1 && shown, { box, "fetched before the tap": before, "fetched after": asked, shown, paragraphs: after.length });
+      await c.close();
+    }
     // (R, decisions 12 and 13) where you are starts at the folder (the server shows only once a second one is added; a
     // note in no folder starts at All notes); the sidebar's heading over the folders says Folders, and Settings' section
     // for them Notes and folders

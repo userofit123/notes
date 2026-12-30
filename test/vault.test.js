@@ -7,6 +7,8 @@ import { loadStore, onServer, settle } from "./lib-store.js";
 const S = await loadStore();
 const src = (p) => import(new URL(`file://${path.join(path.resolve(import.meta.dirname, ".."), "src", p)}`).href);
 const L = await src("core/locks.js"), V = await src("core/vault.js"), A = await src("core/ask.js");
+// (R, decision 1) after the recovery code, Notes asks "Encrypt all your notes now?": these tests say yes
+const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.open && /Encrypt all/.test(A.asking.title)); i++) { if (await Promise.race([made.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) return made; } if (A.asking.open) A.answer(true); return made; };
 await S.ensureNotebook();
 await S.syncNotebook();
 const PW = "a good password";
@@ -25,7 +27,7 @@ test("CS-1: nothing is kept until the recovery code is saved, so closing Notes b
   assert.equal(S.notebook.vault, null);
   const code = (firstCode = L.shown.code);
   saved();
-  assert.equal(await made, true);
+  assert.equal(await encryptAll(A, made), true);
   const rec = (await onServer()).vault;
   assert.ok(rec, "saved once Done is pressed");
   assert.equal(await V.unlockVault(rec, code, { recovery: true }), true, "and the code shown opens it");

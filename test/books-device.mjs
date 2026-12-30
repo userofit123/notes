@@ -17,6 +17,8 @@ const realNow = Date.now; Date.now = () => realNow() + shift;
 L.restartServer();
 const S = await L.loadStore();
 const Lk = await src("core/locks.js"), A = await src("core/ask.js"), V = await src("core/vault.js"), Bk = await src("lib/books.js");
+// (R, decision 1) after the recovery code, Notes asks "Encrypt all your notes now?": these tests say yes
+const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.open && /Encrypt all/.test(A.asking.title)); i++) { if (await Promise.race([made.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) return made; } if (A.asking.open) A.answer(true); return made; };
 async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await L.settle(10); if (!A.asking.open) throw new Error("no question"); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
 async function unlock(pw) { await L.settle(50); if (V.vault.key) return; const u = Lk.needKey(); await type(pw); await u; }
 const sync = async (n = 3) => { for (let i = 0; i < n; i++) { await S.syncNotebook(); await L.settle(300); } };
@@ -60,7 +62,7 @@ if (step === "A-setup") {
     S.editNote(got.id, { title }); want[title] = await hash(bytes);
   }
   await sync(); await L.settle(1500); await sync();
-  const made = Lk.setUpPassword(); await type("first password one"); for (let i = 0; i < 200 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await made;
+  const made = Lk.setUpPassword(); await type("first password one"); for (let i = 0; i < 200 && !Lk.shown.code; i++) await L.settle(10); (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await encryptAll(A, made);
   await sync(); await L.settle(1500);
   const late = pdf("Late one", 1.5), got = await S.addBook(new File([late], "Late one.pdf", { type: "application/pdf" }), { folder: shelf });
   S.editNote(got.id, { title: "Late one" }); want["Late one"] = await hash(late);

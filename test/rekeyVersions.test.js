@@ -12,6 +12,8 @@ restartServer(); // (its clock is this one: a version is kept a sitting later)
 const S = await loadStore();
 const src = (p) => import(new URL(`file://${path.join(path.resolve(import.meta.dirname, ".."), "src", p)}`).href);
 const L = await src("core/locks.js"), A = await src("core/ask.js"), C = await src("core/crypto.js");
+// (R, decision 1) after the recovery code, Notes asks "Encrypt all your notes now?": these tests say yes
+const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.open && /Encrypt all/.test(A.asking.title)); i++) { if (await Promise.race([made.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) return made; } if (A.asking.open) A.answer(true); return made; };
 async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await settle(10); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
 const sync = async (n = 3) => { for (let i = 0; i < n; i++) { await S.syncNotebook(); await settle(150); } };
 const codeDone = async () => { for (let i = 0; i < 300 && !L.shown.code; i++) await settle(10); (L.codeSaved ?? (() => (L.shown.code = "")))(); };
@@ -22,7 +24,7 @@ const opens = async (key, s, ad) => { try { return JSON.parse(await C.openText(k
 
 test("after three password changes, every version (of a note and of a deleted one) opens with the newest key alone, and none was added", async () => {
   await S.ensureNotebook(); await sync(1);
-  const made = L.setUpPassword(); await type("password number 0"); await codeDone(); await made; await sync();
+  const made = L.setUpPassword(); await type("password number 0"); await codeDone(); await encryptAll(A, made); await sync();
   const keep = S.addNote({ title: "Plan", body: "first words" }), drop = S.addNote({ title: "Draft", body: "draft one" });
   await sync();
   for (const [a, b] of [["second words", "draft two"], ["third words", "draft three"]]) { shift += 20 * 60_000; S.editNote(keep, { body: a }); S.editNote(drop, { body: b }); await sync(); }

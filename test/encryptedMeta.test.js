@@ -9,6 +9,8 @@ import { data, loadStore, onServer, settle } from "./lib-store.js";
 const S = await loadStore();
 const src = (p) => import(new URL(`file://${path.join(path.resolve(import.meta.dirname, ".."), "src", p)}`).href);
 const L = await src("core/locks.js"), A = await src("core/ask.js");
+// (R, decision 1) after the recovery code, Notes asks "Encrypt all your notes now?": these tests say yes
+const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.open && /Encrypt all/.test(A.asking.title)); i++) { if (await Promise.race([made.then(() => true), new Promise((r) => setTimeout(() => r(false), 10))])) return made; } if (A.asking.open) A.answer(true); return made; };
 await S.ensureNotebook();
 await S.syncNotebook();
 async function type(pw) { for (let i = 0; i < 50 && !A.asking.open; i++) await settle(10); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
@@ -27,7 +29,7 @@ const made = L.setUpPassword();
 await type("a good password");
 await waitFor(() => !!L.shown.code);
 (L.codeSaved ?? (() => (L.shown.code = "")))();
-await made;
+await encryptAll(A, made);
 await S.syncNotebook(); await S.syncNotebook(); await S.syncNotebook();
 
 test("M-7: an encrypted folder's name isn't readable on the server, and still reads as itself here", async () => {
