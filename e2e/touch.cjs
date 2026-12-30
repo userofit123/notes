@@ -1675,15 +1675,26 @@ const ctx = async (opts) => {
     const xb = await p.locator(`.nb-top .nb-tab[data-tab="${first}"] .nb-tab-x`).boundingBox();
     await p.mouse.move(xb.x + xb.width / 2, xb.y + xb.height / 2); await sleep(300); await p.mouse.down(); await p.mouse.up(); await sleep(900);
     const fr = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
-      const step = () => { out.push([...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.tab, Math.round(r.left), Math.round(r.right), +getComputedStyle(e).opacity]; }));
+      const step = () => { out.push({ t: performance.now() - t0, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.getClientRects().length && getComputedStyle(e).display !== "none").map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.tab, Math.round(r.left), Math.round(r.right), +getComputedStyle(e).opacity]; }) });
         if (performance.now() - t0 < 1000) requestAnimationFrame(step); else res(out); }; requestAnimationFrame(step); }));
     await sleep(40); await p.mouse.move(300, 600, { steps: 2 });
-    const f = await fr, before = new Set(f[0].map((t) => t[0])), last = new Map(); let jump = 0;
-    for (const x of f) for (const [id, l] of x) { if (!before.has(id)) continue; const pv = last.get(id); if (pv != null) jump = Math.max(jump, Math.abs(l - pv)); last.set(id, l); }
-    const came = f.at(-1).filter((t) => !before.has(t[0])).length;
+    // (a jump is a move done in one frame: measured by time, not pixels, so a slower computer's longer frames don't count
+    // as one) each tab already shown that moves takes at least 100 ms to get to its new place, and no frame covers more
+    // than 70% of its way
+    const f = await fr, before = new Set(f[0].tabs.map((t) => t[0])), path = new Map();
+    for (const x of f) for (const [id, l] of x.tabs) { if (!before.has(id)) continue; if (!path.has(id)) path.set(id, []); path.get(id).push([x.t, l]); }
+    let jump = 0, quick = 0;
+    for (const pts of path.values()) {
+      const way = Math.abs(pts.at(-1)[1] - pts[0][1]); if (way < 20) continue;
+      let step = 0; for (let i = 1; i < pts.length; i++) step = Math.max(step, Math.abs(pts[i][1] - pts[i - 1][1]));
+      jump = Math.max(jump, Math.round(100 * step / way));
+      const go = pts.findIndex((q) => Math.abs(q[1] - pts[0][1]) > 1), end = pts.findIndex((q) => Math.abs(q[1] - pts.at(-1)[1]) <= 1);
+      if (go >= 0 && end >= 0 && pts[end][0] - pts[Math.max(go - 1, 0)][0] < 100) quick++;
+    }
+    const came = f.at(-1).tabs.filter((t) => !before.has(t[0])).length;
     // (review) and no two tabs drawn over each other in any frame
-    let over = 0; for (const x of f) { const v = x.filter((t) => t[3] > 0.05); for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (Math.min(v[i][2], v[j][2]) - Math.max(v[i][1], v[j][1]) > 1) over++; }
-    check(`${W}: after the pointer leaves the tab row, a tab coming back makes the others slide over, not jump, and never shows over another`, came >= 1 && jump <= 60 && !over, { "tabs that came back": came, "biggest one-frame move of a tab already shown": jump, "frames with two tabs over each other": over });
+    let over = 0; for (const x of f) { const v = x.tabs.filter((t) => t[3] > 0.05); for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) if (Math.min(v[i][2], v[j][2]) - Math.max(v[i][1], v[j][1]) > 1) over++; }
+    check(`${W}: after the pointer leaves the tab row, a tab coming back makes the others slide over, not jump, and never shows over another`, came >= 1 && jump <= 70 && !quick && !over, { "tabs that came back": came, "biggest one-frame share of a tab's way, %": jump, "tabs that got there in under 100 ms": quick, "frames with two tabs over each other": over });
     await c.close();
   }
 
