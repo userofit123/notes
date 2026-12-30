@@ -50,7 +50,9 @@ async function frames(p, name, act, cpu = 1) {
   if (cpu > 1) await cdp?.send("Emulation.setCPUThrottlingRate", { rate: cpu }).catch(() => {});
   await p.evaluate(() => { window.__old = document.getAnimations(); });
   await act();
-  await p.waitForTimeout(150 * cpu);
+  // (the clock is stopped, so an animation that starts late still waits at its first frame: wait until no more start)
+  const fresh = () => p.evaluate(() => document.getAnimations().filter((a) => !window.__old.includes(a)).length);
+  for (let n = -1, same = 0, t = 0; t < 2500 * cpu && same < 4; t += 100) { await p.waitForTimeout(100); const m = await fresh(); same = m === n && m > 0 ? same + 1 : 0; n = m; }
   const info = await p.evaluate(() => {
     window.__seen = document.getAnimations().filter((a) => !window.__old.includes(a));
     for (const a of window.__seen) a.pause();
