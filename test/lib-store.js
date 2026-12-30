@@ -39,6 +39,10 @@ globalThis.document = { visibilityState: "visible", addEventListener: (t, fn) =>
 export function hidePage() { document.visibilityState = "hidden"; for (const fn of docListeners.get("visibilitychange") ?? []) fn(); for (const fn of listeners.get("pagehide") ?? []) fn(); document.visibilityState = "visible"; }
 globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {} });
 globalThis.navigator ??= { userAgent: "node" };
+// (Node 26 gives navigator Web Locks shared by the whole process; here two copies of the store in one process stand
+// for two starts of the app, one after the other, never two tabs open together: so none, as on Node 22. A test that
+// needs them puts in its own.)
+Object.defineProperty(globalThis.navigator, "locks", { value: undefined, writable: true, configurable: true });
 // (a picture read as a data: address, as the browser's FileReader does)
 globalThis.FileReader ??= class { readAsDataURL(b) { b.arrayBuffer().then((a) => { this.result = `data:${b.type || "application/octet-stream"};base64,${Buffer.from(a).toString("base64")}`; this.onload?.(); }, (e) => { this.error = e; this.onerror?.(); }); } };
 globalThis.innerWidth ??= 1280; globalThis.innerHeight ??= 800;
