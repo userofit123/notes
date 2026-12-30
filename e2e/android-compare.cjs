@@ -29,7 +29,7 @@ const press = (loc) => loc.first().evaluate((e) => e.click());
 let n = 0;
 // the whole screen, bars and all (the status bar in demo mode: a fixed time, full battery)
 const snap = (name) => { fs.writeFileSync(path.join(out, `${String(++n).padStart(3, "0")}-${name}.png`), execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 64 << 20 })); };
-const demo = () => { sh("settings put global sysui_demo_allowed 1"); for (const c of ["enter", "clock -e hhmm 1200", "battery -e level 100 -e plugged false", "network -e wifi show -e level 4 -e mobile hide", "notifications -e visible false"]) sh(`am broadcast -a com.android.systemui.demo -e command ${c}`); };
+const demo = () => { sh("settings put global sysui_demo_allowed 1"); for (const c of ["enter", "clock -e hhmm 1200", "battery -e level 100 -e plugged false", "network -e wifi hide -e mobile hide -e airplane hide -e nosim hide", "notifications -e visible false", "status -e volume hide -e bluetooth hide -e location hide -e alarm hide -e sync hide -e tty hide -e eri hide -e mute hide -e speakerphone hide"]) sh(`am broadcast -a com.android.systemui.demo -e command ${c}`); };
 let dev;
 async function page() {
   const p = await (await dev.webView({ pkg: APP }, { timeout: 30000 })).page();
@@ -86,7 +86,7 @@ async function look() {
       sh(`pm clear ${APP}`); sh(`pm grant ${APP} android.permission.POST_NOTIFICATIONS`); // (a fresh start each time)
       let p = await start();
       await setLook(p, mode, "normal"); await p.reload(); await sleep(3000); p = await page();
-      snap(`${tag}-first-start`);
+      await sleep(2500); snap(`${tag}-first-start`);
       await firstStart(p); await quiet(p); snap(`${tag}-empty-list`);
       await newNote(p, "Shopping list", "Apples and pears, and bread.");
       await p.evaluate(() => document.activeElement?.blur()); await quiet(p); snap(`${tag}-note`);

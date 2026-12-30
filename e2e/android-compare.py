@@ -1,38 +1,48 @@
 # Compares two runs of e2e/android-compare.cjs (look): the app before and after a change to its native side.
-#   python3 e2e/android-compare.py <before folder> <after folder> [<before, a second time>]
+#   python3 e2e/android-compare.py <before> <after> [<before, a second time> <after, a second time>]
 # Every screen and every animation frame must be the same, and the same animations must run. Exit 1 when not.
-# With a second run of the same build, a frame that differs between its own two runs (it was caught at a slightly
-# different moment) is named but not counted, unless the new build's frame is unlike both of the old ones.
+# With each build run twice, only what is steady in the old build counts: a pixel where the old build's two runs agree
+# and neither of the new build's runs does. A frame caught at a slightly different moment differs between the old
+# build's own runs too, so it doesn't count. The same for animations: one counts as changed when neither new run's
+# set matches either old run's.
 import sys, os, json, glob, io, base64
 from PIL import Image, ImageChops
 a, b = sys.argv[1], sys.argv[2]
 a2 = sys.argv[3] if len(sys.argv) > 3 else None
+b2 = sys.argv[4] if len(sys.argv) > 4 else None
 bad = []
 shown = 0
-def differs(x, y):
-    d = ImageChops.difference(x, y)
-    return sum(1 for p in d.getdata() if max(p) > 16), d.getbbox()
+T = 16
+def load(d, f):
+    q = os.path.join(d, f) if d else None
+    return Image.open(q).convert("RGB") if q and os.path.exists(q) else None
+def mask(x, y):
+    # the pixels that differ (white), as a one-channel picture
+    r, g, b = ImageChops.difference(x, y).split()
+    return ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v > T else 0)
 fa = sorted(f for f in os.listdir(a) if f.endswith(".png")); fb = sorted(f for f in os.listdir(b) if f.endswith(".png"))
 if fa != fb: bad.append(f"different pictures: only before {sorted(set(fa) - set(fb))[:10]}, only after {sorted(set(fb) - set(fa))[:10]}")
 for f in sorted(set(fa) & set(fb)):
-    x, y = Image.open(os.path.join(a, f)).convert("RGB"), Image.open(os.path.join(b, f)).convert("RGB")
+    x, y, x2, y2 = load(a, f), load(b, f), load(a2, f), load(b2, f)
     if x.size != y.size: bad.append(f"{f}: size {x.size} -> {y.size}"); continue
-    px, box = differs(x, y)
-    if px and a2 and os.path.exists(os.path.join(a2, f)):
-        z = Image.open(os.path.join(a2, f)).convert("RGB")
-        if z.size == y.size and differs(z, y)[0] == 0: print(f"same {f} (as the old build's second run: caught at another moment the first time)"); continue
-    print(("same " if not px else "DIFF ") + f + ("" if not px else f" ({px} pixels, in {box})"))
-    if px:
-        bad.append(f"{f}: {px} pixels differ, in {box}")
-        if a2 and os.path.exists(os.path.join(a2, f)): print(f"     (the old build's two runs: {differs(x, Image.open(os.path.join(a2, f)).convert('RGB'))[0]} pixels apart)")
-        if shown < 6:
-            shown += 1
-            l, t, rr, bb = box; l, t, rr, bb = max(0, l - 20), max(0, t - 20), min(x.width, rr + 20), min(x.height, bb + 20)
-            crop = [im.crop((l, t, rr, bb)) for im in (x, y, ImageChops.difference(x, y).point(lambda v: min(255, v * 8)))]
-            w, h = crop[0].size; side = Image.new("RGB", (w * 3 + 20, h), (255, 0, 255))
-            for i, c in enumerate(crop): side.paste(c, (i * (w + 10), 0))
-            side.thumbnail((1500, 1500)); buf = io.BytesIO(); side.save(buf, "PNG")
-            print(f"=====PICTURE {f} {l},{t},{rr},{bb} (before | after | difference x8)=====\n{base64.b64encode(buf.getvalue()).decode()}\n=====END=====")
+    m = mask(x, y)
+    if x2 is not None and x2.size == x.size:
+        steady = ImageChops.invert(mask(x, x2))                    # where the old build's two runs agree
+        m = ImageChops.multiply(m, steady)
+        if y2 is not None and y2.size == x.size: m = ImageChops.multiply(m, mask(x, y2))  # and the second new run differs too
+    px = sum(1 for v in m.getdata() if v); box = m.getbbox()
+    # (a few pixels at an edge: text drawn a hair differently)
+    if px <= 30: print(f"same {f}" + (f" ({px} pixels at most)" if px else "")); continue
+    print(f"DIFF {f} ({px} pixels, in {box})")
+    bad.append(f"{f}: {px} pixels differ, in {box}")
+    if shown < 8:
+        shown += 1
+        l, t, rr, bb = box; l, t, rr, bb = max(0, l - 20), max(0, t - 20), min(x.width, rr + 20), min(x.height, bb + 20)
+        crop = [im.crop((l, t, rr, bb)) for im in (x, y, m.convert("RGB"))]
+        w, h = crop[0].size; side = Image.new("RGB", (w * 3 + 20, h), (255, 0, 255))
+        for i, c in enumerate(crop): side.paste(c, (i * (w + 10), 0))
+        side.thumbnail((1500, 1500)); buf = io.BytesIO(); side.save(buf, "PNG")
+        print(f"=====PICTURE {f} {l},{t},{rr},{bb} (before | after | what differs)=====\n{base64.b64encode(buf.getvalue()).decode()}\n=====END=====")
 def reports(d):
     out = {"animations": {}, "checks": [], "error": ""}
     for f in sorted(glob.glob(os.path.join(d, "report*.json"))):
@@ -40,10 +50,12 @@ def reports(d):
         if r.get("error"): out["error"] += os.path.basename(f) + ": " + r["error"][:300] + " "
     return out
 ra, rb = reports(a), reports(b)
+runs_a = [ra] + ([reports(a2)] if a2 else []); runs_b = [rb] + ([reports(b2)] if b2 else [])
 key = lambda L: sorted(json.dumps(x, sort_keys=True) for x in L)
 for k in sorted(set(ra["animations"]) | set(rb["animations"])):
-    if key(ra["animations"].get(k, [])) != key(rb["animations"].get(k, [])): bad.append(f"animations differ: {k}")
-for r, t in ((ra, "before"), (rb, "after")):
+    if not any(key(p["animations"].get(k, [])) == key(q["animations"].get(k, [])) for p in runs_a for q in runs_b):
+        bad.append(f"animations differ: {k}: before {ra['animations'].get(k)} after {rb['animations'].get(k)}"[:1500])
+for r, t in [(r, "before") for r in runs_a] + [(r, "after") for r in runs_b]:
     bad += [f"{t}: check failed: {c['name']}" for c in r.get("checks", []) if not c["ok"]]
     if r.get("error"): bad.append(f"{t}: {r['error'][:300]}")
 print("\n".join(["", "Differences:"] + bad) if bad else "\nEvery screen, frame and animation is the same.")

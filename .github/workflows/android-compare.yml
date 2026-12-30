@@ -16,7 +16,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -71,17 +71,17 @@ jobs:
           adb shell content call --uri content://media --method scan_volume --arg external_primary || true
           sleep 5
           cd new && npm i --no-save playwright-core@1 && python3 -m pip install --quiet pillow
-      - name: Every screen and animation, the old app, the new one, the old one again
+      - name: Every screen and animation, the old app and the new one, each twice
         run: |
           cd new
-          for r in old new old2; do
+          for r in old new old2 new2; do
             adb uninstall app.notes.android > /dev/null 2>&1 || true
             adb install -r -g ../${r%2}.apk
             for sz in "1080x2400 420" "720x1600 320"; do
               node e2e/android-compare.cjs look ../out/$r $sz || echo "(the $r run's own checks failed at $sz: in the comparison)"
             done
           done
-          python3 e2e/android-compare.py ../out/old ../out/new ../out/old2
+          python3 e2e/android-compare.py ../out/old ../out/new ../out/old2 ../out/new2
       - name: The new app installed over the old, with notes on it
         if: always()
         run: |
