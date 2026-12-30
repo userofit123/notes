@@ -15,7 +15,7 @@ import { canNest } from "./folders.js";
 // folder-names: a folder's name kept encrypted (enc: 1); trash-seal: a deleted note encrypted where it waits.
 // key-chain: the vault keeps the notes' earlier keys (old), locked with the current one, so a device may give the notes
 // a new key when the password changes (security audit M-6). A server without it would drop them.
-export const CAPS = ["folder-names", "trash-seal", "key-chain"];
+export const CAPS = ["folder-names", "trash-seal", "key-chain", "version-seal"];
 export const LIMITS = { text: 1_000_000, notes: 5000, folders: 200, picture: 10_000_000, pictures: 1_000_000_000 };
 // The settings' shapes, as src/lib/settings.js has them (test/settings.test.js keeps the two alike). Anything else is dropped.
 // prefs (PUT /api/notebook/prefs): only these, plain values, a few KB at most; anything else is dropped
@@ -238,7 +238,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       }
       reply(200, { notes });
     }),
-    "PUT /api/notebook/note": change((b, { note: n, base, from, keep }, reply, user) => {
+    "PUT /api/notebook/note": change((b, { note: n, base, from, keep, sealsVersions }, reply, user) => {
       if (!n || !ID.test(n.id) || typeof n.body !== "string") return reply(400, { error: "bad-request" });
       if (n.body.length > LIMITS.text) return reply(413, { error: "too-big" });
       const old = Object.hasOwn(b.db.notes, n.id) ? b.db.notes[n.id] : null;
@@ -257,6 +257,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         if (old && ["title", "type", "folder", "pinned", "enc"].every((k) => (old[k] ?? 0) === (next[k] ?? 0)) && JSON.stringify(old.set ?? {}) === JSON.stringify(next.set) && b.text(n.id) === n.body) return reply(200, { rev: old.rev, missing: missing() });
         return reply(409, { error: "changed", note: b.full(n.id) });
       }
+      // (encrypted from now on: an app that can encrypt the note's readable versions first is asked to, so its history is
+      // kept; with an older one they go, as before, so no readable copy stays: review of hard1)
+      if (old && enc && !old.enc && sealsVersions === true && b.versions(n.id).some((v) => !v.enc)) return reply(409, { error: "versions-readable" });
       // (a locked note's pictures are named beside it: its text can't be read here)
       next.pictures = enc ? (Array.isArray(n.pictures) ? n.pictures.filter((p) => ID.test(p)).slice(0, 500) : []) : pictureIds(n.body);
       next.rev = (old?.rev ?? 0) + 1;
@@ -284,6 +287,20 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const { pictures, ...meta } = v;
       send(res, 200, { ...meta, body });
     },
+    // A version encrypted where it's kept, by the device that has the key (body: its cipher, as a note's): a readable one,
+    // before its note goes encrypted (turning encryption on keeps the history: review of hard1), or one locked with the
+    // notes' earlier key, locked again with the new one (M-6). One with a password of its own is left as it is.
+    "POST /api/notebook/version/seal": change((b, { id, at, body }, reply) => {
+      if (!ID.test(id ?? "") || !(Object.hasOwn(b.db.notes, id) || Object.hasOwn(b.db.trash.notes, id))) return reply(404, { error: "gone" });
+      if (typeof body !== "string" || !body || body.length > LIMITS.text * 2) return reply(400, { error: "bad-request" });
+      const list = b.versions(id), v = Number.isFinite(at) ? list.find((x) => x.at === at) : null;
+      if (!v) return reply(404, { error: "gone" });
+      if (v.enc === 2) return reply(409, { error: "own-lock" });
+      b.write(`v/${id}/${v.at}.md`, body);
+      Object.assign(v, { enc: 1, title: "", size: body.length });
+      b.write(`v/${id}/list.json`, JSON.stringify(list));
+      reply(200, { ok: true });
+    }),
     "POST /api/notebook/delete": change((b, { id, base, from }, reply, user) => {
       const old = typeof id === "string" && Object.hasOwn(b.db.notes, id) ? b.db.notes[id] : null;
       if (!old) return reply(200, { ok: true });

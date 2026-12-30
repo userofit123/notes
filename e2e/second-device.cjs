@@ -38,6 +38,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check("CS-17 a folder: the banner counts that folder's encrypted notes, not every one in Notes", personal === personalRows && personal < all, { banner: personal, rows: personalRows, all });
     await p.locator(".n-nav .n-box", { hasText: "Not encrypted" }).first().click(); await sleep(600);
     check("CS-17 a folder with no encrypted notes shows no banner", (await p.locator(".nb-sealed").count()) === 0, await p.locator(".nb-sealed").textContent().catch(() => null));
+    // (review, 0.1.22 kept it) while searching on a phone the banner stays: a search can't look into encrypted notes
+    { const ph = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
+      ph.on("pageerror", (e) => errs.push("phone: " + e.message));
+      await ph.goto(URL); await ph.waitForSelector(".nb"); await ph.waitForFunction(() => document.querySelectorAll(".n-list .n-item").length > 2, null, { timeout: 10000 }); await sleep(800);
+      const phoneBanner = async () => { const t = await ph.locator(".nb-sealed").textContent().catch(() => ""); return Number(/(\d+) notes are/.exec(t)?.[1] ?? (/A note is/.test(t) ? 1 : 0)); };
+      const before = await phoneBanner();
+      await ph.locator("button[aria-label='Search notes']").tap(); await sleep(400); await ph.locator(".n-search input").fill("note"); await sleep(600);
+      const during = await phoneBanner();
+      check("while searching, the banner still counts the encrypted notes the search can't look into", before > 0 && during === before, { before, during });
+      await ph.context().close(); }
     // the Notes password opens them
     await p.locator(".n-nav .n-box", { hasText: "All notes" }).first().click(); await sleep(500);
     await p.locator(".nb-sealed button", { hasText: "Unlock" }).click();

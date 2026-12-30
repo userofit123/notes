@@ -20,6 +20,9 @@ a web app you can install from the browser, desktop apps for Linux, Windows and 
   note) can choose whether it's kept on the device.
 - **Encryption:** with a Notes password, notes are encrypted on the device before they reach the server, which only keeps
   scrambled copies. On by default once the password is made; a folder can turn it off. A recovery code is shown once.
+  Changing the password (or using the recovery code) gives the notes a new key, and every device asks for the new
+  password. Update Notes on every device first: a device on 0.1.23 or older can't take the new key, and keeps what was
+  written on it until it is updated.
 - **Locks:** lock Notes itself, or any folder or note, with the Notes password, a password of its own, or a fingerprint
   on Android. Locked again when Notes has been away a while.
 - **Every kind of note file:** open Markdown, text, HTML, Word (.docx), OpenDocument (.odt), RTF and PDF files, and
@@ -45,10 +48,11 @@ docker compose up -d --build
 Open `http://<server>:8080` and choose a name and password: the first account is the owner's. Your notes are kept in
 `./data`.
 
-From your own network (this computer, your home or office network, a private VPN) that's all. Opened from anywhere
-else, or through a proxy, a brand-new server also asks for its setup code, so a stranger who finds it first can't make
-it theirs. The server prints the code when it starts: `docker compose logs notes | grep "setup code"`. To choose it
-yourself, set `NOTES_SETUP_CODE`.
+A brand-new server also asks for its setup code, so a stranger who finds it first can't make it theirs. The server
+prints the code when it starts: `docker compose logs notes | grep "setup code"`. To choose it yourself, set
+`NOTES_SETUP_CODE`. In Docker or Podman it's always asked: there every visitor reaches Notes from the container's own
+network, so it can't tell who is at home. Run without a container, Notes asks only visitors from outside your own
+network (this computer, your home or office network, a private VPN) and through a proxy.
 
 Options are in [`docker-compose.yml`](docker-compose.yml), like sign-in through a login proxy (`AUTH_HEADER` with
 `TRUSTED_PROXIES`).

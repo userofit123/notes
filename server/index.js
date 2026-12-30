@@ -25,7 +25,7 @@ try { fs.rmSync(path.join(DATA, "claude.json"), { force: true }); } catch {}
 // Sign-ins, wrong passwords and account changes go to the server's log (docker compose logs notes).
 const authLog = (e) => (e.level === "warn" ? console.warn : console.log)(`Notes: ${e.what}${e.user ? ` (${e.user})` : ""}${e.ip ? ` from ${e.ip}` : ""}`);
 // The names this server answers to with sign-in off (server/hosts.js, security audit H-1): addresses written as
-// numbers, localhost, this computer's own name, and ALLOWED_HOSTS.
+// numbers, localhost, this computer's own name, home-network names (nas, nas.local, .lan, .home.arpa), and ALLOWED_HOSTS.
 const ALLOWED = hostList(process.env.ALLOWED_HOSTS), OWN = ownNames();
 const hostOk = (req) => hostAllowed(req.headers.host, { allowed: ALLOWED, own: OWN });
 const auth = createAuth(DATA, { log: authLog, hostOk, ended: () => closeEnded() });
@@ -177,7 +177,7 @@ function unknownHost(req, res, url) {
 <style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1.25rem;color:#1f2328}code,pre{font:14px ui-monospace,monospace;background:#f2f3f5;border-radius:6px}code{padding:.1em .3em}pre{padding:.75rem 1rem;overflow:auto}
 @media (prefers-color-scheme:dark){body{background:#16171a;color:#e6e6e6}code,pre{background:#26282c}}</style></head><body>
 <h1>Notes doesn't answer to “${n}” yet</h1>
-<p>Sign-in is off on this server, so it only answers to the names it knows: its IP addresses, <code>localhost</code> and the computer's own name. That stops other websites from reaching your notes through your browser.</p>
+<p>Sign-in is off on this server, so it only answers to the names it knows: its IP addresses, <code>localhost</code>, the computer's own name, and home-network names like <code>nas</code> or <code>nas.local</code>. That stops other websites from reaching your notes through your browser.</p>
 <p>To open Notes at this address, add the name to <code>ALLOWED_HOSTS</code> and restart the server.</p>
 <p><b>With Docker:</b> in <code>docker-compose.yml</code>, under <code>environment:</code></p>
 <pre>ALLOWED_HOSTS: "${n}"</pre>
@@ -241,7 +241,7 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
 server.listen(PORT, process.env.LISTEN_HOST || undefined, () => {
   console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`);
   // (sign-in off: which names it answers to, so a name that's missing is easy to see in the log, security audit H-1)
-  if (auth.off) console.log(`Notes: sign-in is off. It answers to IP addresses, localhost${[...OWN].length ? ", " + [...OWN].join(", ") : ""}${[...ALLOWED].length ? ", " + [...ALLOWED].join(", ") : ""}. Reached by another name? Add it to ALLOWED_HOSTS.`);
+  if (auth.off) console.log(`Notes: sign-in is off. It answers to IP addresses, localhost, home-network names (nas, nas.local, .lan, .home.arpa)${[...OWN].length ? ", " + [...OWN].join(", ") : ""}${[...ALLOWED].length ? ", " + [...ALLOWED].join(", ") : ""}. Reached by another name? Add it to ALLOWED_HOSTS.`);
 });
 // Sign-in on, plain http, and open to other computers: passwords would cross the network as plain text.
 if (!TLS && !auth.off && !/^(127\.|::1$|localhost$)/.test(process.env.LISTEN_HOST ?? "") && !process.env.BEHIND_HTTPS_PROXY)

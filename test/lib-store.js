@@ -13,6 +13,10 @@ const { createNotebook } = await import(new URL(`file://${path.join(process.env.
 // Vite fills in import.meta.env in the app; here there is none
 registerHooks({ load: (url, ctx, next) => { const r = next(url, ctx); return url.includes("/src/") && r.source ? { ...r, source: String(r.source).replaceAll("import.meta.env", "({})") } : r; } });
 
+// (keys made here can be read back as bytes, so a device that remembers the notes' key keeps it from one process to the
+// next: dumpDevice / restoreDevice below. In the app they can't be.)
+{ const subtle = globalThis.crypto.subtle, imp = subtle.importKey.bind(subtle); subtle.importKey = (f, k, alg, ext, uses) => imp(f, k, alg, (alg?.name ?? alg) === "AES-GCM" ? true : ext, uses); }
+
 // localStorage, which can be made full (every write throws, as a browser's does at its quota)
 export const kept = new Map();
 export const storage = { full: false };
@@ -98,10 +102,24 @@ export const settle = (ms = 30) => new Promise((r) => setTimeout(r, ms));
 // another process, as an app that was closed (or stopped by a crash) and opened again.
 export async function dumpDevice() {
   const blobs = async (v) => { if (v instanceof Blob) return { __blob: Buffer.from(await v.arrayBuffer()).toString("base64"), type: v.type }; if (Array.isArray(v)) return Promise.all(v.map(blobs)); if (v && typeof v === "object") { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = await blobs(x); return o; } return v; };
-  return { idb: await blobs(await idbDump()), localStorage: Object.fromEntries(kept) };
+  return { idb: await blobs(await idbDump()), localStorage: Object.fromEntries(kept), keys: await keysDump() };
+}
+// the key this device remembers ("Remember on this device"): core/vault.js keeps it in the notes-keys database
+async function keysDb() { return new Promise((ok, no) => { const r = indexedDB.open("notes-keys", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
+async function keysDump() {
+  const db = await keysDb();
+  const all = await new Promise((ok) => { const st = db.transaction("k").objectStore("k"), ks = st.getAllKeys(), vs = st.getAll(); vs.onsuccess = () => ok(ks.result.map((k, i) => [k, vs.result[i]])); });
+  db.close();
+  return Promise.all(all.map(async ([k, v]) => [k, v instanceof CryptoKey ? { __key: Buffer.from(await crypto.subtle.exportKey("raw", v)).toString("base64") } : v]));
 }
 export async function restoreDevice(device) {
   for (const [k, v] of Object.entries(device.localStorage)) kept.set(k, v);
+  if (device.keys?.length) {
+    const vals = await Promise.all(device.keys.map(async ([k, v]) => [k, v?.__key ? await crypto.subtle.importKey("raw", Buffer.from(v.__key, "base64"), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]) : v]));
+    const db = await keysDb();
+    await new Promise((ok, no) => { const t = db.transaction("k", "readwrite"); for (const [k, v] of vals) t.objectStore("k").put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); });
+    db.close();
+  }
   const unblob = (v) => (v && typeof v === "object" ? ("__blob" in v ? new Blob([Buffer.from(v.__blob, "base64")], { type: v.type }) : Array.isArray(v) ? v.map(unblob) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unblob(x)]))) : v);
   for (const [name, stores] of Object.entries(device.idb)) {
     await new Promise((ok, no) => {

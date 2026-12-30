@@ -98,6 +98,28 @@ test("the picture, the kept version and Recently deleted are all still there", a
   for (const id of expected.trash.folders) assert.ok(t.folders.some((f) => f.id === id), "the deleted folder");
 });
 
+test("(review of hard1) the readable versions of notes in a folder locked with the Notes password, set not to encrypt, are kept, encrypted", async () => {
+  const me = path.join(dir, "notebook", "me");
+  const { live, gone } = expected.readableVersions;
+  const want = { [live]: ["Water: paid.", "Water: paid. Power: due."], [gone]: ["Gas: due.", "Gas: paid."] };
+  for (const id of [live, gone]) {
+    const list = JSON.parse(fs.readFileSync(path.join(me, "v", id, "list.json"), "utf8"));
+    assert.equal(list.length, 2, `${id === live ? "the note" : "the deleted note"} keeps both versions`);
+    for (const v of list) {
+      assert.equal(v.enc, 1, "encrypted");
+      const raw = fs.readFileSync(path.join(me, "v", id, `${v.at}.md`), "utf8");
+      assert.ok(!/Water|Gas|Bill/.test(raw) && !v.title, "nothing readable left on the server");
+    }
+  }
+  const n = S.noteById(live);
+  assert.equal((await L.serverNote(live)).enc, 1, "the note itself is encrypted on the server now (M-4)");
+  const bodies = [];
+  for (const v of await S.versionList(n)) bodies.push((await S.versionOf(n, v.at)).body);
+  assert.deepEqual(bodies.sort(), want[live].sort(), "and they open, word for word");
+  const t = JSON.parse(fs.readFileSync(path.join(me, "index.json"), "utf8")).trash.notes[gone];
+  assert.equal(t.enc, 1, "the deleted note is encrypted where it waits (M-7)");
+});
+
 test("the server's files: still readable, a spare copy of the index, nothing readable by other users, Claude access gone", async (t) => {
   const me = path.join(dir, "notebook", "me");
   JSON.parse(fs.readFileSync(path.join(me, "index.json"), "utf8"));

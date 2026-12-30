@@ -32,7 +32,7 @@ test("a note is kept as a Markdown file and read back; a second person never see
   assert.equal(fs.readFileSync(path.join(dir, "notebook/me/n", id(1) + ".md"), "utf8"), "Hello");
   assert.equal((await ask("me", "POST /api/notebook/read", { ids: [id(1)] })).data.notes[0].body, "Hello");
   assert.deepEqual(said[0], ["notebook", { from: "p", id: id(1) }, "me"]);
-  assert.deepEqual((await ask("eve", "GET /api/notebook")).data, { folders: [], notes: [], prefs: {}, settings: {}, vault: null, caps: ["folder-names", "trash-seal", "key-chain"] });
+  assert.deepEqual((await ask("eve", "GET /api/notebook")).data, { folders: [], notes: [], prefs: {}, settings: {}, vault: null, caps: ["folder-names", "trash-seal", "key-chain", "version-seal"] });
   assert.deepEqual((await ask("eve", "POST /api/notebook/read", { ids: [id(1)] })).data.notes, []);
   await ask("eve", "POST /api/notebook/delete", { id: id(1), base: 1 });
   assert.equal((await ask("me", "GET /api/notebook")).data.notes.length, 1);

@@ -8,7 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { bodyJson } from "./net.js";
-import { localAddress, throughProxy } from "./hosts.js";
+import { localAddress, throughProxy, inContainer, thisComputer } from "./hosts.js";
 
 const DAY = 86_400_000;
 const KEEP = 90 * DAY; // a device stays signed in this long after it was last used
@@ -65,7 +65,7 @@ export async function ensurePassword(dir, name, password) {
 export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
   log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m), ended = () => {},
-  setupCode = process.env.NOTES_SETUP_CODE, hostOk = () => true,
+  setupCode = process.env.NOTES_SETUP_CODE, hostOk = () => true, container = inContainer(),
 } = {}) {
   const file = (n) => path.join(dir, n);
   const read = (n, def) => { try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
@@ -225,9 +225,13 @@ export function createAuth(dir, {
   const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // none that look alike (0 and O, 1 and I)
   const newCode = () => Array.from({ length: 12 }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join("").replace(/(.{4})(?=.)/g, "$1-");
   let code = !off && !users.length ? String(setupCode ?? "").trim() || newCode() : null;
-  if (!off && !users.length) say(`Notes: no account yet. Open Notes from your own network to make yours. From anywhere else it asks for this setup code: ${code}`);
+  if (!off && !users.length) say(container
+    ? `Notes: no account yet. In a container Notes can't tell who is on your own network, so making the first account asks for this setup code, from any computer: ${code}`
+    : `Notes: no account yet. Open Notes from your own network to make yours. From anywhere else it asks for this setup code: ${code}`);
   const codeOk = (c) => { const a = norm(c), b = norm(code); return !!code && a.length === b.length && crypto.timingSafeEqual(a, b); };
-  const fromOwnNetwork = (req) => hostOk(req) && (fromProxy(req) ? localAddress(ipOf(req)) : localAddress(req.socket?.remoteAddress) && !throughProxy(req));
+  // (in a container: only the container itself, see hosts.js inContainer)
+  const own = container ? thisComputer : localAddress;
+  const fromOwnNetwork = (req) => hostOk(req) && (fromProxy(req) ? own(ipOf(req)) : own(req.socket?.remoteAddress) && !throughProxy(req));
   const needsCode = (req) => !fromOwnNetwork(req);
 
   // Attempts in progress, per address and per name: a flood sent all at once is turned away, not raced past the count.

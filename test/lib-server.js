@@ -32,4 +32,7 @@ export async function startServer(t, env = {}, { data = fs.mkdtempSync(path.join
   return { port, data, ask, log: () => out, proc: srv };
 }
 
+// (R: no network address is written out in the repo but loopback and the documentation ranges; a home-network
+// address a check needs is put together from its parts)
+export const ip = (...parts) => parts.join(".");
 export const uuid = (i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;

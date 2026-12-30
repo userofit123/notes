@@ -13,7 +13,10 @@ if (fs.existsSync(file)) await L.restoreDevice(JSON.parse(fs.readFileSync(file, 
 const S = await L.loadStore();
 const Lk = await src("core/locks.js"), A = await src("core/ask.js"), V = await src("core/vault.js");
 async function type(pw) { for (let i = 0; i < 300 && !A.asking.open; i++) await L.settle(10); if (!A.asking.open) throw new Error("no question"); A.asking.input = pw; A.asking.input2 = pw; await A.submit(); }
+// (a device that remembers the key has nothing to ask: it's given only where it's asked for)
+async function unlock(pw) { await L.settle(50); if (V.vault.key) return; const u = Lk.needKey(); await type(pw); await u; }
 const sync = async (n = 3) => { for (let i = 0; i < n; i++) { await S.syncNotebook(); await L.settle(200); } };
+const out = (k, v) => { const f = path.join(dir, "out.json"); const o = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {}; o[k] = v; fs.writeFileSync(f, JSON.stringify(o)); };
 const save = async () => fs.writeFileSync(file, JSON.stringify(await L.dumpDevice()));
 // a crash: the device's copy as it is at that moment, then the process ends, nothing else written
 let crashAt = null;
@@ -45,7 +48,7 @@ if (step === "A-setup") {
 } else if (step === "B-setup") {
   // the second device: unlocks, doesn't remember the key, then goes offline and edits a note
   await sync(1);
-  const u = Lk.needKey(); await type("first password one"); await u;
+  await unlock("first password one");
   await V.setRemember(false);
   await sync();
   L.net.down = true;
@@ -56,7 +59,7 @@ if (step === "A-setup") {
 } else if (step === "A-change") {
   // the password changed; the app stops just after the new record reached the server, before anything else
   await sync(1);
-  const u = Lk.needKey(); await type("first password one"); await u;
+  await unlock("first password one");
   crashAt = Object.assign(() => false, { after: (w) => w === "PUT /api/notebook/vault" });
   const c = Lk.changePassword();
   await type("first password one");
@@ -67,20 +70,58 @@ if (step === "A-setup") {
 } else if (step === "A-resume1") {
   // opened again: the new password; it stops again while sending the notes, on the third
   await sync(1);
-  const u = Lk.needKey(); await type("second password two"); await u;
+  await unlock("second password two");
   let puts = 0;
   crashAt = (w) => w === "PUT /api/notebook/note" && ++puts === 3;
   await sync(4);
   throw new Error("didn't stop");
 } else if (step === "A-resume2") {
   await sync(1);
-  const u = Lk.needKey(); await type("second password two"); await u;
+  await unlock("second password two");
   await sync(5);
+  await save();
+} else if (step === "B-remember-setup") {
+  // (review of hard1) a second device that remembers the key ("Remember on this device", as set up)
+  await sync(1);
+  await unlock("first password one");
+  await sync();
+  await save();
+} else if (step === "B-remember-offline") {
+  // opened again with the key it remembers, then offline: an encrypted note edited, a new one written
+  out("remembered", !!V.vault.key);
+  L.net.down = true;
+  const e = JSON.parse(fs.readFileSync(path.join(dir, "expected.json"), "utf8"));
+  S.editNote(e.notes.find((n) => n.title === "Note 2").id, { body: "Words of note 2, changed offline on the second device." });
+  const id = S.newNote({ folder: S.notebook.folders.find((f) => f.name === "Work").id }); S.editNote(id, { title: "Written on B", body: "Written offline on the second device." });
+  out("newOnB", id);
+  await L.settle(500); L.hidePage(); await L.settle(500);
+  await save();
+} else if (step === "A-change-whole") {
+  // the password changed on the first device, all the way through
+  await sync(1);
+  await unlock("first password one");
+  const c = Lk.changePassword();
+  await type("first password one");
+  await type("second password two");
+  for (let i = 0; i < 300 && !Lk.shown.code; i++) await L.settle(10);
+  (Lk.codeSaved ?? (() => (Lk.shown.code = "")))(); await c;
+  await sync(5);
+  await save();
+} else if (step === "B-remember-back") {
+  // back online: it finds the key changed, forgets it and asks; once given, what it wrote goes
+  const N = await src("stores/notes.js");
+  await sync(4);
+  out("forgot", !V.vault.key);
+  out("told", N.notes.toasts.some((t) => /password was changed on another device/.test(t.title)));
+  out("bannerBefore", S.notebook.notes.filter((n) => n.sealed && !n.gone).length);
+  await unlock("second password two");
+  await sync(6);
+  out("state", S.notebook.state);
   await save();
 } else if (step === "B-back") {
   // the second device comes back: its edit was locked on it with the old key
   await sync(1);
-  const u = Lk.needKey(); await type("second password two"); await u;
+  await unlock("second password two");
   await sync(4);
   await save();
 }

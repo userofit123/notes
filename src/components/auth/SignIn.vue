@@ -57,7 +57,7 @@ const date = computed(() => clock.value.toLocaleDateString([], { weekday: "long"
       <label v-if="needsServer" class="fld">Server address<input v-model="server" placeholder="https://notes.example" inputmode="url" autocomplete="url" /></label>
       <label v-if="first && setup.needed" class="fld">Setup code
         <input v-model="setup.code" data-f="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required aria-describedby="code-hint" :aria-invalid="bad('code')" />
-        <small id="code-hint">You're not on the server's own network, so it asks for the code it printed in its log when it started.</small>
+        <small id="code-hint">This new server asks for the code it printed in its log when it started, so nobody else can make it theirs.</small>
       </label>
       <label class="fld">Name<input v-model="name" autocomplete="username" autocapitalize="none" required /></label>
       <label class="fld">Password<input v-model="password" data-f="password" type="password" :autocomplete="first ? 'new-password' : 'current-password'" required

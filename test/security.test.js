@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { startServer, uuid } from "./lib-server.js";
+import { startServer, uuid, ip } from "./lib-server.js";
 const hosts = () => import("../server/hosts.js");
 
 const note = (i, more = {}) => ({ note: { id: uuid(i), title: "planted", body: "x", ...more }, base: 0 });
@@ -77,12 +77,33 @@ test("M-1: a new server can be claimed from the owner's network, but from the in
   const ok = await s.ask("POST", "/api/auth/setup", { headers: outside, body: { name: "Owner", password: "a long secret", code: code.toLowerCase() } });
   assert.equal(ok.status, 200, "the right code (any case)");
   const { localAddress } = await hosts();
-  assert.ok(localAddress("100.101.102.103") && localAddress("192.168.1.5") && localAddress("::1") && !localAddress("203.0.113.7"));
+  assert.ok(localAddress(ip(100, 64, 0, 7)) && localAddress(ip(192, 168, 0, 5)) && localAddress("::1") && !localAddress("203.0.113.7"));
 });
 
 test("M-1: from the owner's own network a new server needs no code, as before", async (t) => {
   const s = await startServer(t, { AUTH: "on" });
   assert.equal((await s.ask("POST", "/api/auth/setup", { body: { name: "Owner", password: "a long secret" } })).status, 200);
+});
+
+test("M-1 (review of hard1): in a container every visitor but the container itself is asked for the setup code, the container's gateway too", async () => {
+  const { createAuth } = await import("../server/auth.js");
+  const status = (auth, remoteAddress) => new Promise((ok) => auth.routes["GET /api/auth/status"]({ headers: {}, socket: { remoteAddress } }, {}, new URL("http://x/"), (_, code, data) => ok(data)));
+  const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "notes-m1c-"));
+  // what Docker's own port proxy, Docker Desktop, rootless Docker and Podman show as every visitor's address
+  const gateways = [ip(172, 17, 0, 1), ip(10, 0, 2, 2), ip(192, 168, 65, 1)];
+  const inBox = createAuth(dir(), { mode: "on", container: true, say: () => {} });
+  for (const a of gateways) assert.equal((await status(inBox, a)).code, true, `${a}: the code is asked`);
+  assert.equal((await status(inBox, "203.0.113.9")).code, true);
+  assert.equal((await status(inBox, "127.0.0.1")).code, undefined, "the container itself: no code");
+  // not in a container: the owner's own network needs none, as before
+  const plain = createAuth(dir(), { mode: "on", container: false, say: () => {} });
+  for (const a of gateways) assert.equal((await status(plain, a)).code, undefined, `${a} at home, not in a container`);
+  // the image says it's a container (Dockerfile: NOTES_IN_CONTAINER=1), and Docker and Podman leave a file that says so
+  const H = await hosts();
+  const was = process.env.NOTES_IN_CONTAINER;
+  try { process.env.NOTES_IN_CONTAINER = "1"; assert.equal(H.inContainer(), true); process.env.NOTES_IN_CONTAINER = "0"; assert.equal(H.inContainer(), false); }
+  finally { if (was === undefined) delete process.env.NOTES_IN_CONTAINER; else process.env.NOTES_IN_CONTAINER = was; }
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "Dockerfile"), "utf8"), /NOTES_IN_CONTAINER=1/);
 });
 
 // a signed-in server: { s, token }

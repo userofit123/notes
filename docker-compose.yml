@@ -15,7 +15,7 @@ services:
       # Or turn sign-in off (only if something else already protects Notes), and list the names it's reached by:
       # AUTH: "off"
       # ALLOWED_HOSTS: "notes.example.com"
-      # A brand-new server opened from outside your network asks for a setup code (printed in the log); or choose it:
+      # A brand-new server asks for a setup code (printed in the log: docker compose logs notes); or choose it:
       # NOTES_SETUP_CODE: "your-own-code"
       # HTTPS (see the README): behind a reverse proxy that does HTTPS, say so:
       # BEHIND_HTTPS_PROXY: "1"

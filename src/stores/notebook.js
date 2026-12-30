@@ -561,6 +561,7 @@ async function sealTrash() {
       if (res?.ok && !res.headers.get("content-type")?.startsWith("application/octet-stream")) await call("notebook/picture?id=" + id + "&enc=1", { method: "POST", body: await sealFile(vault.key, await res.blob()) });
     }
     const name = n.folderName && !n.folderNameEnc && notebook.caps.includes("folder-names") ? await sealWith(vault.key, n.folderName) : undefined;
+    await sealVersions(n.id); // (its versions too, before the readable ones go: review of hard1)
     await call("notebook/trash/seal", { method: "POST", body: { id: n.id, body: await sealWith(vault.key, JSON.stringify({ t: title, b: body }), n.id), pictures: pics, ...(name ? { folderName: name } : {}), from: page } });
   }
 }
@@ -598,8 +599,28 @@ async function rekeyNotes() {
     const got = await openNotesFile(notebook.vault, await res.blob(), "image/webp").catch(() => null);
     if (got?.old) await rekeyPicture(id, got.blob);
   }
+  // versions too, of the notes and of Recently deleted's (review of hard1: the earlier keys go in time, the history stays)
+  const ids = notebook.notes.filter((n) => !n.gone && !n.link && n.rev && encOf(n) === 1).map((n) => n.id);
+  if (notebook.caps.includes("version-seal")) for (const t of (await call("notebook/trash").catch(() => null))?.notes ?? []) if (t.enc === 1) ids.push(t.id);
+  for (const id of ids) await sealVersions(id);
   // (the pass is done: the notes it marked are kept as waiting to be sent; a stop before here starts it again)
   localStorage.removeItem(REKEY());
+}
+// (review of hard1) A note's versions on the server, encrypted there with the notes' current key: the readable ones
+// (before the note itself goes encrypted, so turning encryption on keeps its history) and those locked with one of
+// the earlier keys (M-6). One with a password of its own stays as it is. Done again, it changes nothing.
+async function sealVersions(id) {
+  if (noServer() || !vault.key || !notebook.caps.includes("version-seal")) return;
+  const list = (await call(`notebook/versions?id=${id}`).catch((e) => { if (e.status === 404) return null; throw e; }))?.versions ?? [];
+  for (const v of list) {
+    if (v.enc === 2) continue;
+    const got = await call(`notebook/version?id=${id}&at=${v.at}`).catch((e) => { if (e.status === 404) return null; throw e; });
+    if (!got) continue;
+    let text;
+    if (!got.enc) text = JSON.stringify({ t: got.title ?? "", b: got.body ?? "" });
+    else { const o = await openNotesText(notebook.vault, got.body, id).catch(() => null); if (!o?.old) continue; text = o.text; }
+    await call("notebook/version/seal", { method: "POST", body: { id, at: v.at, body: await sealWith(vault.key, text, id), from: page } });
+  }
 }
 async function rekeyPicture(id, blob) {
   if (noServer() || !vault.key) return;
@@ -780,8 +801,13 @@ export async function syncNotebook() {
   if (running) { again = true; return running; }
   running = (async () => {
     try {
-      await push();
+      // (a note whose copy on the server this device can't open stops the sending: the Notes password may have been
+      // changed on another device. The notebook is read anyway, which finds that out, forgets the old key and asks for
+      // the new password; what waits here goes once it's given, and the rest goes now. Review of hard1.)
+      let locked = null;
+      try { await push(); } catch (e) { if (e?.message !== "locked" || e.status !== 0) throw e; locked = e; }
       await pull();
+      if (locked) { if (vault.key) throw locked; await push(); }
       await sealTrash().catch((e) => logError("Recently deleted couldn't be encrypted", e));
       wait = 0; notebook.away = 0; notebook.syncError = null;
       if (!notebook.notes.some((n) => n.dirty && !n.stuck) && !notebook.folders.some((f) => f.dirty && !f.stuck) && !notebook.settingsDirty) {
@@ -890,7 +916,8 @@ async function sendNote(n) {
       }
       n.enc = enc;
       // keep: a version is going back in (Version history): what the server has now is kept as a version first
-      const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page, ...(n.keepWas ? { keep: true } : {}) } });
+      // (sealsVersions: turning encryption on, the server first asks for the note's readable versions encrypted, below)
+      const r = await call("notebook/note", { method: "PUT", body: { note: out, base: n.rev, from: page, sealsVersions: true, ...(n.keepWas ? { keep: true } : {}) } });
       // (the folder it was sent to was deleted on another device: the server put it in none, and so does this device, S-16)
       // (not a folder this device still has, waiting to go out: its notes go now, and again once it's there)
       if (r.folder !== undefined && (r.folder ?? null) !== (sent.folder ?? null) && !n.link && !notebook.folders.some((f) => f.id === sent.folder && !f.gone)) {
@@ -907,6 +934,9 @@ async function sendNote(n) {
         n.stuck = true;
         break;
       }
+      // (the note goes encrypted from now on, and has readable versions on the server: they're encrypted first, so its
+      // history is kept, review of hard1)
+      if (e.status === 409 && e.data?.error === "versions-readable") { await sealVersions(n.id); continue; }
       if (e.status !== 409) throw e;
       let theirs = e.data?.note;
       if (!theirs) { Object.assign(n, { rev: 0, base: null }); continue; } // deleted there, written in here: it stays
@@ -942,7 +972,10 @@ async function pull() {
   notebook.vault = vault ?? null;
   // (the password was changed, or the recovery code used, on another device: the key kept here is forgotten, M-6)
   // (and this device sends its notes again with the new key once it's given: it may have sent some with the earlier one)
-  if (await checkGen(notebook.vault)) markRekey(notebook.vault?.gen ?? 0);
+  if (await checkGen(notebook.vault)) {
+    markRekey(notebook.vault?.gen ?? 0);
+    toast("The Notes password was changed on another device", { message: "Type the new one to open your encrypted notes. What you wrote here stays on this device and goes as soon as you do.", level: "warn", life: 60_000, key: "key-changed" });
+  }
   keepSettings();
   // (looked up by id, on the plain array, not through Vue's watching: with 1,500 notes a find for each note was a second's
   // freeze on a phone after every save, best-practice audit P-C1)

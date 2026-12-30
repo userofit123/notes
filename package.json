@@ -10,7 +10,7 @@
     "build:android": "vite build --mode android",
     "preview": "vite preview",
     "start": "node server/index.js",
-    "test": "NOTES_IN_CONTAINER=1 node --test test/*.test.js",
+    "test": "NOTES_IN_CONTAINER=0 node --test test/*.test.js",
     "lint": "eslint .",
     "typecheck": "tsc -p jsconfig.json"
   },

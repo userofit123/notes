@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notes-rekey-"));
 fs.mkdirSync(path.join(dir, "server"));
 const run = (step) => {
-  const r = spawnSync(process.execPath, [path.join(import.meta.dirname, "rekey-device.mjs"), step, dir], { env: { ...process.env, NOTES_IN_CONTAINER: "1" }, encoding: "utf8", timeout: 120_000 });
+  const r = spawnSync(process.execPath, [path.join(import.meta.dirname, "rekey-device.mjs"), step, dir], { encoding: "utf8", timeout: 120_000 });
   assert.equal(r.status, 0, `${step}: ${r.stderr.slice(-1500)}`);
 };
 const root = path.resolve(import.meta.dirname, "..");

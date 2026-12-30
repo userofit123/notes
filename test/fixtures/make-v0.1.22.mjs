@@ -32,17 +32,21 @@ const work = S.saveFolder("Work"), projects = S.saveFolder("Projects", undefined
 const plain = S.saveFolder("Not encrypted", undefined, { set: { encrypt: false } });
 const diary = S.saveFolder("Diary");
 const archive = S.saveFolder("Archive");
+// (review of hard1) a folder set not to encrypt, then locked with the Notes password: 0.1.22 kept its notes readable
+const household = S.saveFolder("Household", undefined, { set: { encrypt: false } });
 const note = (folder, title, body, type = "plain", more = {}) => { const id = S.addNote({ title, body, type, folder, ...more }); return id; };
 const picA = await pic();
 const ids = {
   shopping: note(personal, "Shopping list", "- [ ] milk\n- [x] bread\n- [ ] olive oil", "plain", { pinned: true }),
   meeting: note(projects, "Meeting notes", `<h2>Agenda</h2><ul><li><p>Budget</p></li><li><p>Dates</p></li></ul><table><tbody><tr><th><p>Who</p></th><th><p>What</p></th></tr><tr><td><p>A</p></td><td><p>Slides</p></td></tr></tbody></table><p><img src="note-image:${picA}"></p>`, "rich"),
   long: note(work, "Long draft", Array.from({ length: 1500 }, (_, i) => `Line ${i + 1}: the quick brown fox jumps over the lazy dog.`).join("\n")),
-  unicode: note(null, "שלום · Grüße · 你好 🙂", "Mixed scripts: עברית, Deutsch, 中文, emoji 🎉, math $E = mc^2$."),
+  unicode: note(null, "مرحبا · Grüße · 你好 🙂", "Mixed scripts: العربية, Deutsch, 中文, emoji 🎉, math $E = mc^2$."),
   plainOne: note(plain, "Plain on the server", "These words stay unencrypted on the server."),
   diaryOne: note(diary, "Dear diary", "Words under a password of their own."),
   gone: note(null, "Deleted note", "In Recently deleted."),
   inArchive: note(archive, "Archived", "Its folder was deleted."),
+  bills: note(household, "Bills", "Water: paid."),
+  oldBill: note(household, "Old bill", "Gas: due."),
 };
 await sync();
 // the Notes password (everything set to encrypt goes to the server encrypted), then the diary's own password
@@ -54,6 +58,15 @@ await sync();
 shift += 20 * 60_000;
 S.editNote(ids.meeting, { body: S.noteById(ids.meeting).body.replace("Slides", "Slides and handout") });
 await sync();
+// two more sittings on the household notes: each keeps two readable versions (the folder doesn't encrypt)
+for (const [k, words] of [["Water: paid. Power: due.", "Gas: paid."], ["Water: paid. Power: paid.", "Gas: paid, kept."]]) {
+  shift += 20 * 60_000;
+  S.editNote(ids.bills, { body: k }); S.editNote(ids.oldBill, { body: words });
+  await sync();
+}
+// then the folder is locked with the Notes password
+const hlock = L.setLock(S.notebook.folders.find((f) => f.id === household), "folder", "app"); await hlock; await sync();
+S.deleteNote(ids.oldBill); await sync();
 // deleted things: a note, and a folder with a note in it
 S.deleteNote(ids.gone); await sync();
 for (const n of S.liveNotes().filter((x) => x.folder === archive)) S.deleteNote(n.id);
@@ -79,12 +92,14 @@ kept.set("notes:notebook-last:" + Object.keys(await idbDump())[0], JSON.stringif
 const folderPath = (id) => { const out = []; for (let f = S.notebook.folders.find((x) => x.id === id); f; f = S.notebook.folders.find((x) => x.id === f.parent)) out.unshift(f.name); return out.join("/"); };
 const expected = {
   passwords: { notes: "fixture password one", diary: "fixture diary password" },
-  notes: S.liveNotes().map((n) => ({ id: n.id, title: n.title, body: n.body, type: n.type, folder: folderPath(n.folder), pinned: !!n.pinned, lock: n.folder === diary ? "own" : null })),
+  notes: S.liveNotes().map((n) => ({ id: n.id, title: n.title, body: n.body, type: n.type, folder: folderPath(n.folder), pinned: !!n.pinned, lock: n.folder === diary ? "own" : n.folder === household ? "app" : null })),
   folders: S.notebook.folders.filter((f) => !f.gone).map((f) => ({ id: f.id, path: folderPath(f.id) })),
   trash: (() => { const t = JSON.parse(fs.readFileSync(path.join(data, "notebook", "me", "index.json"), "utf8")).trash; return { notes: Object.keys(t.notes), folders: Object.keys(t.folders) }; })(),
   unsent: [ids.shopping, newOne, ids.unicode],
   picture: { id: picA, sha256: crypto.createHash("sha256").update(PNG).digest("hex") },
   versionOf: ids.meeting,
+  // (two readable versions each on the server, in a folder locked with the Notes password but set not to encrypt)
+  readableVersions: { live: ids.bills, gone: ids.oldBill },
 };
 // the device: its notes database (pictures as base64) and localStorage
 const dump = await idbDump();

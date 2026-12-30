@@ -6,6 +6,7 @@
 // to names it knows (hostAllowed): an address written as numbers (a rebinding page always has a name), localhost, this
 // computer's own name, names only a private network can give (nas, nas.local, nas.home.arpa…), and the names set in
 // ALLOWED_HOSTS ("notes.example.com, *.example.org"; "*" turns the check off).
+import fs from "node:fs";
 import os from "node:os";
 import net from "node:net";
 
@@ -54,6 +55,15 @@ for (const [ip, bits] of /** @type {[string, number][]} */ ([["::1", 128], ["fc0
 export function localAddress(addr) {
   const a = plainIp(addr);
   return net.isIPv4(a) ? LOCAL.check(a, "ipv4") : net.isIPv6(a) ? LOCAL.check(a, "ipv6") : false;
+}
+// Notes running in a container (the Notes image sets NOTES_IN_CONTAINER=1; Docker and Podman also leave /.dockerenv or
+// /run/.containerenv). There a visitor's address says nothing about where they are: with Docker Desktop, rootless
+// Docker, Podman or Docker's own port proxy every visitor, from the internet too, arrives from the container's
+// gateway, a private address (review of hard1). So only this container itself counts as the owner's own network.
+export const inContainer = () => process.env.NOTES_IN_CONTAINER === "1" || (process.env.NOTES_IN_CONTAINER !== "0" && (fs.existsSync("/.dockerenv") || fs.existsSync("/run/.containerenv") || !!process.env.container));
+export function thisComputer(addr) {
+  const a = plainIp(addr);
+  return net.isIPv4(a) ? a.startsWith("127.") : a === "::1";
 }
 // A request that came through a proxy says so (a proxy in front means the visitor could be anyone on the internet).
 export const throughProxy = (req) => ["x-forwarded-for", "forwarded", "x-real-ip"].some((h) => req.headers?.[h] !== undefined);
