@@ -100,12 +100,16 @@ jobs:
           (yes || true) | "$SDK/sdkmanager" --licenses > /dev/null 2>&1 || true
           # (a download can break off: tried again, up to three times)
           for t in 1 2 3; do "$SDK/sdkmanager" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > sdk.log 2>&1 && [ -x "$ANDROID_HOME/emulator/emulator" ] && break; tail -3 sdk.log; sleep 10; done
+          [ -x "$ANDROID_HOME/emulator/emulator" ] || { echo "the emulator didn't download"; tail -30 sdk.log; exit 1; }
+          ls -l /dev/kvm || true
           echo no | "$SDK/avdmanager" create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -accel on -gpu swiftshader_indirect > emulator.log 2>&1 &
+          EMU=$!
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          adb wait-for-device
+          # (it hung here for 45 minutes once, with nothing said: now it gives up after 6 minutes and shows why)
+          timeout 360 adb wait-for-device || { echo "the emulator didn't come up"; kill -0 $EMU 2>/dev/null || echo "(the emulator had stopped)"; tail -60 emulator.log; exit 1; }
           for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 3; done
-          adb shell getprop sys.boot_completed
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] || { echo "Android didn't finish starting"; tail -60 emulator.log; exit 1; }
           adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: The app and the sample books on it
