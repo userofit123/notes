@@ -66,7 +66,7 @@ function createWindow() {
     // end, src/components/app/WindowButtons.vue), like the other apps it sits beside.
     frame: false,
     // backgroundThrottling off: a note typed just before hiding the window is still saved and sent on time
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
   });
   if (b.maximized) win.maximize();
   // started with the computer: out of the way (only by the clock when it keeps running there)
@@ -117,15 +117,12 @@ function textMenu(wc) {
   });
 }
 app.on("web-contents-created", (e, wc) => textMenu(wc));
-// The spelling languages: the computer's own, where there's a dictionary for them (Windows and macOS use their own).
+// (R) No Chromium spell checker (spellcheck: false above): on Linux it fetched its dictionaries from Google. Notes checks
+// spelling itself, with the dictionaries it carries (src/core/spell.js).
 app.whenReady().then(() => {
-  if (process.platform === "darwin") return;
-  try {
-    const { session } = require("electron"), have = session.defaultSession.availableSpellCheckerLanguages ?? [];
-    const want = (app.getPreferredSystemLanguages?.() ?? [app.getLocale()]).flatMap((l) => [l, l.split("-")[0]]);
-    const langs = [...new Set(want.map((l) => have.find((h) => h.toLowerCase() === l.toLowerCase())).filter(Boolean))].slice(0, 3);
-    if (langs.length) session.defaultSession.setSpellCheckerLanguages(langs);
-  } catch {}
+  const { session } = require("electron"), s = session.defaultSession;
+  try { s.setSpellCheckerEnabled(false); } catch (e) { console.log("spell", e.message); }
+  try { s.setSpellCheckerLanguages([]); } catch (e) { console.log("spell langs", e.message); }
 });
 
 // A note in a window of its own (its menu's "Open in a new window"): the same page, showing just that note.
@@ -134,7 +131,7 @@ function openNoteWindow(id) {
   const w = new BrowserWindow({
     width: 760, height: 820, minWidth: 380, minHeight: 400, show: false, title: NAME, icon: path.join(__dirname, "icon.png"),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#111218" : "#faf7ff", autoHideMenuBar: true, frame: false,
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
   });
   notesWindows.add(w);
   w.once("ready-to-show", () => w.show());

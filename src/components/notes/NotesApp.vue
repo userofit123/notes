@@ -1818,6 +1818,15 @@ function mdUse(word) {
   if (!p || !a || a.value.slice(p.at, p.at + p.word.length) !== p.word) return;
   a.focus({ preventScroll: true }); a.replace(p.at, p.at + p.word.length, word);
 }
+// the right-click menu's spelling part in a Markdown note: the word under the pointer, if it has the red line
+async function mdSpellItemsAt(x, y) {
+  const a = area.value, m = document.elementFromPoint(x, y)?.closest?.(".nb-mdhost mark.nb-miss"); if (!a || !m) return [];
+  const g = mdSegs.value.find((s) => s.bad && s.at === +m.dataset.at); if (!g) return [];
+  const list = await suggestions(g.t).catch(() => []);
+  const put = (w) => () => { if (a.value.slice(g.at, g.at + g.t.length) === g.t) { a.focus({ preventScroll: true }); a.replace(g.at, g.at + g.t.length, w); } };
+  return [...(list.length ? list.slice(0, 4).map((w) => ({ label: w, icon: "spell", run: put(w) })) : [{ note: "No suggestions" }]),
+    { label: `Add “${g.t}” to your words`, icon: "plus", run: () => addWord(g.t) }, { label: "Ignore", icon: "blank", run: () => ignoreWord(g.t) }];
+}
 function mdAdd() { const p = mdPop.value; mdPop.value = null; if (p) addWord(p.word); area.value?.focus({ preventScroll: true }); }
 function mdIgnore() { const p = mdPop.value; mdPop.value = null; if (p) ignoreWord(p.word); area.value?.focus({ preventScroll: true }); }
 popupRules(() => !!mdPop.value, () => { mdPop.value = null; }, ".nb-spellpop");
@@ -2929,7 +2938,6 @@ function zoneItems(el) {
   }
   return appItems();
 }
-let pendingText = null;
 function openAt(e, el, spell, own) {
   const t = textPart(el, spell, own), z = zoneItems(el);
   const items = t.length ? [...t, "-", ...z] : z;
@@ -2938,21 +2946,21 @@ function openAt(e, el, spell, own) {
 function anyMenu(e) {
   if (e.defaultPrevented || !root.value?.contains(e.target) || e.target.closest?.(".menu-catch, .set-catch, .ask-catch")) return;
   if (e.shiftKey && !window.notesApp && fieldOf(e.target)) return; // a browser's own menu, for its spelling suggestions
-  // the computer app: in text, wait a moment for the app's spelling suggestions for the word under the pointer
-  if (window.notesApp?.ctxOn && fieldOf(e.target)) {
-    const t = e.target, at = { clientX: e.clientX, clientY: e.clientY, kb: e.kb, at: e.at };
-    pendingText = { t, at, timer: setTimeout(() => { const p = pendingText; pendingText = null; if (p) openAt(p.at, p.t); }, 250) };
-    return; // the app sends what it found (onSpell)
-  }
+  // (R) the desktop app too checks spelling with Notes' own dictionaries now (the computer's checker fetched its own
+  // from Google), so its suggestions come from here, in a rich note and in a Markdown note alike
   e.preventDefault();
-  if (ownChecker() && e.target.closest?.(".nb-body") && editor.value?.spellItemsAt) {
+  const own = !ownChecker() ? null : e.target.closest?.(".nb-body") && editor.value?.spellItemsAt ? editor.value.spellItemsAt(e.clientX, e.clientY)
+    : e.target.closest?.(".nb-plain") ? mdSpellItemsAt(e.clientX, e.clientY) : null;
+  if (own) {
     const at = { clientX: e.clientX, clientY: e.clientY, kb: e.kb, at: e.at }, t = e.target;
-    editor.value.spellItemsAt(e.clientX, e.clientY).then((own) => openAt(at, t, null, own), () => openAt(at, t));
+    own.then((items) => openAt(at, t, null, items), () => openAt(at, t));
     return;
   }
   openAt(e, e.target);
 }
-function onSpell(spell) { const p = pendingText; if (!p) return; clearTimeout(p.timer); pendingText = null; openAt(p.at, p.t, spell); }
+// (the desktop app still tells the page about its right-click, so it shows no menu of its own; the spelling part now comes
+// from Notes' own checker, above)
+function onSpell() {}
 // Shift+F10 and the Menu key: the focused thing's menu, by it (or by the cursor in text)
 function menuKey(e) {
   if (!((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") || !root.value?.contains(document.activeElement)) return;

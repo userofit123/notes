@@ -87,29 +87,26 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
   <section class="grp">
     <h3>Spelling</h3>
     <div class="sbox">
-      <div v-if="isDesktopApp" class="srow"><span class="lbl"><b>Your computer's spelling</b><small class="wrap">Misspelt words get your computer's red line, and a right-click on one shows its corrections.</small></span></div>
-      <template v-else>
-        <label class="srow tog"><span class="lbl"><b>Check spelling</b><small class="wrap">Misspelt words get a red line. Tap or right-click one for its corrections.</small></span>
-          <input type="checkbox" v-model="spelling.on" /></label>
-        <div v-if="spelling.on" class="srow col">
-          <span class="lbl"><b>Languages</b><small class="wrap">Pick two or more for notes that mix them. Each is downloaded once, the first time, then works offline.</small></span>
-          <div class="sp-langs" role="group" aria-label="Chosen languages">
-            <button v-for="code in spelling.langs" :key="code" type="button" class="chip sp-lang on" :aria-label="`${LANGS[code].label}: remove`" :disabled="spelling.langs.length === 1" @click="toggleLang(code)">{{ LANGS[code].label }}<Icon v-if="spelling.langs.length > 1" name="close" :size="13" /></button>
-          </div>
-          <label class="sp-find"><Icon name="search" :size="15" /><input v-model="langQ" type="search" placeholder="Find a language" aria-label="Find a language" autocomplete="off" /></label>
-          <button v-if="!langQ.trim() && !allLangs" type="button" class="btn ghost sm sp-all" @click="allLangs = true">Show every language ({{ Object.keys(LANGS).length }})</button>
-          <ul v-if="langQ.trim() || allLangs" class="sp-list" role="listbox" aria-multiselectable="true" aria-label="Every language">
-            <li v-for="l in langRows" :key="l.code" role="option" :aria-selected="spelling.langs.includes(l.code)" class="sp-row" :class="{ on: spelling.langs.includes(l.code) }" @click="toggleLang(l.code)">
-              <span class="sp-check"><Icon v-if="spelling.langs.includes(l.code)" name="check" :size="15" /></span><span class="sp-name">{{ l.label }}<small v-if="l.own" dir="auto">{{ l.own }}</small></span>
-            </li>
-            <li v-if="!langRows.length" class="sp-none">No language by that name</li>
-          </ul>
-          <small v-if="spelling.state === 'loading'" class="muted" role="status">Getting the dictionaries…</small>
-          <small v-else-if="spelling.state === 'failed'" class="sp-err" role="alert">Couldn't open a dictionary for this language. Try choosing it again.</small>
+      <label class="srow tog"><span class="lbl"><b>Check spelling</b><small class="wrap">Misspelt words get a red line. Tap or right-click one for its corrections.</small></span>
+        <input type="checkbox" v-model="spelling.on" /></label>
+      <div v-if="spelling.on" class="srow col">
+        <span class="lbl"><b>Languages</b><small class="wrap">Pick two or more for notes that mix them. They come with Notes and work offline.</small></span>
+        <div class="sp-langs" role="group" aria-label="Chosen languages">
+          <button v-for="code in spelling.langs" :key="code" type="button" class="chip sp-lang on" :aria-label="`${LANGS[code].label}: remove`" :disabled="spelling.langs.length === 1" @click="toggleLang(code)">{{ LANGS[code].label }}<Icon v-if="spelling.langs.length > 1" name="close" :size="13" /></button>
         </div>
-        <div v-if="spelling.on && spelling.words.length" class="srow"><span class="lbl"><b>Your words</b><small class="wrap">{{ spelling.words.length }} {{ spelling.words.length === 1 ? "word" : "words" }} you added, kept on this device.</small></span>
-          <button class="btn ghost sm" @click="clearWords">Forget them</button></div>
-      </template>
+        <label class="sp-find"><Icon name="search" :size="15" /><input v-model="langQ" type="search" placeholder="Find a language" aria-label="Find a language" autocomplete="off" /></label>
+        <button v-if="!langQ.trim() && !allLangs" type="button" class="btn ghost sm sp-all" @click="allLangs = true">Show every language ({{ Object.keys(LANGS).length }})</button>
+        <ul v-if="langQ.trim() || allLangs" class="sp-list" role="listbox" aria-multiselectable="true" aria-label="Every language">
+          <li v-for="l in langRows" :key="l.code" role="option" :aria-selected="spelling.langs.includes(l.code)" class="sp-row" :class="{ on: spelling.langs.includes(l.code) }" @click="toggleLang(l.code)">
+            <span class="sp-check"><Icon v-if="spelling.langs.includes(l.code)" name="check" :size="15" /></span><span class="sp-name">{{ l.label }}<small v-if="l.own" dir="auto">{{ l.own }}</small></span>
+          </li>
+          <li v-if="!langRows.length" class="sp-none">No language by that name</li>
+        </ul>
+        <small v-if="spelling.state === 'loading'" class="muted" role="status">Getting the dictionaries…</small>
+        <small v-else-if="spelling.state === 'failed'" class="sp-err" role="alert">Couldn't open a dictionary for this language. Try choosing it again.</small>
+      </div>
+      <div v-if="spelling.on && spelling.words.length" class="srow"><span class="lbl"><b>Your words</b><small class="wrap">{{ spelling.words.length }} {{ spelling.words.length === 1 ? "word" : "words" }} you added, kept on this device.</small></span>
+        <button class="btn ghost sm" @click="clearWords">Forget them</button></div>
     </div>
   </section>
 </template>

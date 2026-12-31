@@ -1,7 +1,6 @@
 // (R) "In mobile there is no spellcheck, there should be": Notes' own spelling checker, for a phone (the Android app and
-// a phone's browser) and any browser that asks for it. The desktop app keeps the computer's own checker, with its
-// suggestions in Notes' right-click menu (desktop/main.js). Every choice here is this device's own: on or off, the
-// languages, and the words you added.
+// a phone's browser), any browser, and the desktop app (whose computer checker fetched its dictionaries from Google).
+// Every choice here is this device's own: on or off, the languages, and the words you added.
 import { reactive, watch } from "vue";
 
 // (review) every dictionary there is (the Hunspell "dictionary-*" packages, wooorm/dictionaries), not a short list:
@@ -16,7 +15,6 @@ function named(code, inLang = "en") {
 }
 export const LANGS = Object.fromEntries(DICTS.map((d) => { const label = named(d.code), own = named(d.code, tag(d.code)); return [d.code, { label, own: own !== label ? own : "", pkg: d.pkg }]; }));
 const KEY = "notes:spelling";
-const desktopApp = () => typeof window !== "undefined" && !!window.notesApp && !window.notesApp.android;
 // (R) where dictionaries come from: the app itself (scripts/dictionaries.mjs), beside the page, never from outside
 const base = () => new URL("dictionaries/", document.baseURI).href;
 
@@ -48,7 +46,9 @@ watch(() => [spelling.on, spelling.langs.join(), spelling.words.join("\u0001")],
 const ignored = new Set(); // "Ignore": for as long as Notes is open
 
 // Is Notes' own checker the one at work here? (the desktop app uses the computer's)
-export const ownChecker = () => spelling.on && !desktopApp() && spelling.langs.length > 0;
+// (R) the desktop app too: the computer's own checker (Chromium's) fetched its dictionaries from Google on Linux, and
+// Notes asks nothing of any other site, so every device uses these bundled dictionaries
+export const ownChecker = () => spelling.on && spelling.langs.length > 0;
 
 let worker = null, seq = 0;
 const waiting = new Map();

@@ -9,6 +9,11 @@
 // Every request the page makes is looked at; one to another site than the page's own fails the check.
 //   NODE_OPTIONS="--require ./e2e/outnet.cjs" OUTNET_LOG=/tmp/out.log DATA_DIR=... AUTH=off PORT=8099 node server/index.js
 //   OUTNET_LOG=/tmp/out.log NOTES_URL=http://localhost:8099/ node e2e/no-outside.cjs
+// The desktop app as well (R: no Google services), when NOTES_DESKTOP names its program and NOTES_DESKTOP_APP its
+// folder (left out for a packaged app): it starts with a fresh home and every outside request going to the stand-in
+// proxy, keeps notes on this computer, and a misspelt word is written until a dictionary is read. Its own computer
+// checker used to fetch dictionaries from Google (redirector.gvt1.com) on Linux.
+//   NOTES_DESKTOP=desktop/node_modules/electron/dist/electron NOTES_DESKTOP_APP=desktop DISPLAY=:99 node e2e/no-outside.cjs
 const { chromium } = require("playwright");
 const fs = require("fs"), path = require("path"), os = require("os"), crypto = require("crypto"), { execFileSync } = require("child_process");
 const URL_ = (process.env.NOTES_URL ?? "http://localhost:8099/").replace(/\/?$/, "/");
@@ -21,7 +26,7 @@ const BODY = "# Words\n\nThis sentnce has a mistake.\n\n```mermaid\ngraph TD\n  
 
 (async () => {
   const put = (body) => fetch(URL_ + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  await put({ note: { id: crypto.randomUUID(), title: "Outside check", body: BODY, type: "plain", folder: null } });
+  if (!process.env.ONLY_DESKTOP) await put({ note: { id: crypto.randomUUID(), title: "Outside check", body: BODY, type: "plain", folder: null } });
   // every request the browser makes to another site (its workers' too) goes to this stand-in proxy, which notes the
   // site and refuses it: the page's own server is reached directly
   const seen = new Set();
@@ -29,8 +34,8 @@ const BODY = "# Words\n\nThis sentnce has a mistake.\n\n```mermaid\ngraph TD\n  
   const proxy = http.createServer((req, res) => { try { seen.add(new URL(req.url).host); } catch { seen.add(String(req.url)); } res.writeHead(403); res.end(); });
   proxy.on("connect", (req, sock) => { seen.add(String(req.url).replace(/:443$/, "")); sock.end("HTTP/1.1 403 Forbidden\r\n\r\n"); });
   await new Promise((ok) => proxy.listen(0, "127.0.0.1", ok));
-  const b = await chromium.launch({ proxy: { server: `http://127.0.0.1:${proxy.address().port}`, bypass: new URL(URL_).hostname } });
-  for (const kind of ["1440", "390", "Android app 390"]) {
+  const b = process.env.ONLY_DESKTOP ? null : await chromium.launch({ proxy: { server: `http://127.0.0.1:${proxy.address().port}`, bypass: new URL(URL_).hostname } });
+  for (const kind of process.env.ONLY_DESKTOP ? [] : ["1440", "390", "Android app 390"]) {
     const phone = kind !== "1440", app = kind.startsWith("Android");
     const c = await b.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
     if (app) await c.addInitScript(() => { window.Capacitor = { getPlatform: () => "android", isNativePlatform: () => true, Plugins: {} }; });
@@ -88,7 +93,38 @@ const BODY = "# Words\n\nThis sentnce has a mistake.\n\n```mermaid\ngraph TD\n  
     check(`${kind}: the page asks no other site for anything`, outside.size === 0 && seen.size === 0, [...outside, ...seen]);
     await c.close();
   }
-  await b.close(); proxy.close();
+  await b?.close();
+  if (process.env.NOTES_DESKTOP) {
+    const { spawn } = require("child_process");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "outside-home-")), port = 9300 + Math.floor(Math.random() * 90);
+    seen.clear();
+    const args = ["--no-sandbox", `--proxy-server=http://127.0.0.1:${proxy.address().port}`, `--remote-debugging-port=${port}`, ...(process.env.NOTES_DESKTOP_APP ? [path.resolve(process.env.NOTES_DESKTOP_APP)] : [])];
+    const app = spawn(path.resolve(process.env.NOTES_DESKTOP), args, { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config") }, stdio: "ignore" });
+    try {
+      let d = null;
+      for (let i = 0; i < 60 && !d; i++) { await sleep(500); d = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null); }
+      if (!d) throw new Error("the desktop app didn't start");
+      let p = null;
+      for (let i = 0; i < 40 && !p; i++) { p = d.contexts()[0]?.pages().find((x) => x.url().includes("index.html") || x.url().startsWith("http")); if (!p) await sleep(500); }
+      p.on("pageerror", (e) => errs.push(`desktop app: ${e.message}`));
+      await sleep(2500);
+      const here = p.getByRole("button", { name: /On this computer/ });
+      if (await here.count()) { await here.first().click(); await sleep(3000); }
+      await p.waitForSelector(".nb", { timeout: 20000 });
+      await p.getByRole("button", { name: /^New note$/ }).first().click(); await sleep(1500);
+      const area = p.locator(".nb-plain:visible .cm-content, .ProseMirror:visible").first();
+      await area.waitFor({ timeout: 10000 }); await area.click(); await p.keyboard.type("This sentnce has a mistake, anothr wrod. ");
+      let marked = 0;
+      for (let i = 0; i < 60 && !marked; i++) { marked = await p.evaluate(() => document.querySelectorAll(".nb-miss").length); if (!marked) await sleep(500); }
+      // (.nb-miss is Notes' own checker's line, from its own dictionaries: the computer's checker draws none)
+      check("desktop app: a misspelt word is underlined by Notes' own checker", marked > 0, marked);
+      await p.locator("button[aria-label='Settings']:visible").first().click({ timeout: 5000 }).catch(() => {}); await sleep(2000);
+      await sleep(4000);
+      check("desktop app: asks no other site for anything", seen.size === 0, [...seen]);
+      await d.close().catch(() => {});
+    } finally { app.kill(); await sleep(1000); fs.rmSync(home, { recursive: true, force: true }); }
+  }
+  proxy.close();
   // the server too (started with e2e/outnet.cjs): nothing but the update check R asked for (GitHub)
   if (process.env.OUTNET_LOG) {
     const hosts = [...new Set((fs.existsSync(process.env.OUTNET_LOG) ? fs.readFileSync(process.env.OUTNET_LOG, "utf8") : "").split("\n").filter(Boolean))];
