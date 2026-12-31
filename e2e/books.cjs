@@ -161,7 +161,8 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const p = await c.newPage(); watch(p, "1440 tabs");
     await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
     const ids = {};
-    for (const k of ["EPUB", "PDF", "CBZ"]) { await p.locator(".n-list .n-item.n-book", { hasText: k }).first().click(); await ready(p); await sleep(1200); ids[k] = await p.evaluate(() => document.querySelector(".nb-tab.on")?.dataset.tab); }
+    // (R's decision 9) a single click opens one preview tab that the next click reuses: a double click gives each book its own tab
+    for (const k of ["EPUB", "PDF", "CBZ"]) { await p.locator(".n-list .n-item.n-book", { hasText: k }).first().dblclick(); await ready(p); await sleep(1200); ids[k] = await p.evaluate(() => document.querySelector(".nb-tab.on")?.dataset.tab); }
     const blank = {};
     for (const k of ["EPUB", "PDF", "CBZ"]) {
       const fr = p.evaluate(() => new Promise((res) => { const f = []; const t0 = performance.now();

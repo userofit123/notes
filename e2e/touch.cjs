@@ -815,7 +815,7 @@ const ctx = async (opts) => {
       const label = await p.locator(".nb-spanel input").getAttribute("aria-label").catch(() => null);
       const first = await p.locator(".nb-sres-r").first().innerText().catch(() => "");
       await p.keyboard.press("Enter"); await calm(800);
-      check(`${w}: Ctrl+O opens the search for notes and folders, and a note opens by its name`, label === "Search notes and folders" && /Note 1/.test(first) && (await p.locator(".nb-title").inputValue()).startsWith("Note 1"), { label, first });
+      check(`${w}: Ctrl+O opens the search for notes and folders, and a note opens by its name`, label === "Search notes, folders and tags" && /Note 1/.test(first) && (await p.locator(".nb-title").inputValue()).startsWith("Note 1"), { label, first });
       // Ctrl+P: an action by its name; Today's note twice is still one note
       await p.keyboard.press("Control+p"); await calm(300); await p.keyboard.type("today", { delay: 20 }); await sleep(200); await p.keyboard.press("Enter"); await calm(900);
       const today = new Date(); const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -2169,7 +2169,7 @@ const ctx = async (opts) => {
           await q.touchscreen.tap(W - 15, 400); await calm(800);
           await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap({ timeout: 5000 }).catch(missed()); await calm(600); await q.keyboard.type("Work", { delay: 30 }); await calm(800);
           const ps = { placeholder: await q.locator(".nb-psearch input").getAttribute("placeholder"), folder: await q.locator(".n-list .nb-subrow", { hasText: "Work" }).count() };
-          check("390: the phone's search is Search notes and folders, and finds a folder by its name", ps.placeholder === "Search notes and folders" && ps.folder >= 1, ps);
+          check("390: the phone's search is Search notes, folders and tags, and finds a folder by its name", ps.placeholder === "Search notes, folders and tags" && ps.folder >= 1, ps);
           await q.locator(".nb-listmore[aria-label^='Search notes']").first().tap({ timeout: 5000 }).catch(missed()); await calm(600);
           await q.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 5000 }).catch(missed()); await calm(800);
         }
@@ -2238,6 +2238,111 @@ const ctx = async (opts) => {
       }
       check(`1440 ${rate}x: switching the sidebar's view (every pair, both ways), it stays in view: its content never fades out, and its left edge and the view switch don't move`, !Object.keys(bad).length, bad);
       await c.close();
+    }
+    // (review of ui3) closing the open tab on a full row of tabs
+    {
+      const res = {};
+      for (const rate of [1, 4]) for (const N of [6, 12]) {
+        const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+        p.on("pageerror", (e) => errs.push(`tab full ${N}: ` + e.message));
+        await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+        const rows = p.locator(".n-items .n-item"); const n = Math.min(N, await rows.count());
+        for (let i = 0; i < n; i++) { await rows.nth(i).dblclick().catch(missed()); await calm(250); }
+        await calm(600);
+        const info = await p.evaluate(() => ({ shown: document.querySelectorAll(".nb-top .nb-tab:not(.tab-off)").length, all: document.querySelectorAll(".nb-top .nb-tab").length }));
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+        await p.evaluate(() => { window.__t = []; const t0 = performance.now(); const strip = document.querySelector(".nb-top .nb-tabs").getBoundingClientRect();
+          const f = (ts) => { const m = {}; for (const e of document.querySelectorAll(".nb-top .nb-tab[data-tab]")) { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); if (!e.getClientRects().length || cs.display === "none" || e.classList.contains("nb-tab-leave-active")) continue; m[e.dataset.tab.slice(0, 4)] = [Math.round(r.left), +(+cs.opacity).toFixed(2)]; }
+            const add = document.querySelector(".nb-top .nb-tab-new")?.getBoundingClientRect(); const any = document.querySelector(".nb-top .nb-tab")?.getBoundingClientRect(); const hit = any && document.elementFromPoint(strip.left - 12, any.top + any.height / 2);
+            window.__t.push([Math.round(ts), m, add && Math.round(add.left), !!hit?.closest?.(".nb-tab")]); if (performance.now() - t0 < 1200) requestAnimationFrame(f); }; window.__strip = [Math.round(strip.left), Math.round(strip.right)]; requestAnimationFrame(f); });
+        await sleep(60); await p.keyboard.press("Control+w"); await sleep(1300); // on purpose: reading the frames
+        const fr = await p.evaluate(() => window.__t), strip = await p.evaluate(() => window.__strip); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+        // per tab: its biggest step in one frame (by the frame's own time), and frames where a drawn tab is left of the strip
+        const steps = {}, raw = {}; let outside = 0, gaps = 0, held = 0;
+        for (let i = 1; i < fr.length; i++) { const dt = Math.max(16.7, fr[i][0] - fr[i - 1][0]); for (const [k, v] of Object.entries(fr[i][1])) { const was = fr[i - 1][1][k]; if (was && was[1] > 0 && v[1] > 0) { steps[k] = Math.max(steps[k] ?? 0, Math.round(Math.abs(v[0] - was[0]) * 16.7 / dt)); raw[k] = Math.max(raw[k] ?? 0, Math.abs(v[0] - was[0])); } } if (fr[i][3]) outside++; }
+        // the longest a frame was held while a tab moved
+        for (let i = 1; i < fr.length; i++) { const mv = Object.entries(fr[i][1]).some(([k, v]) => fr[i - 1][1][k] && fr[i - 1][1][k][0] !== v[0]); if (mv) held = Math.max(held, fr[i][0] - fr[i - 1][0]); }
+        // the row's left: empty (nothing drawn within 30px of the strip's left) once tabs had been there
+        for (const f of fr.slice(3)) { const xs = Object.values(f[1]).filter((v) => v[1] > 0.5).map((v) => v[0]); if (xs.length && Math.min(...xs) > strip[0] + 30) gaps++; }
+        res[`${rate}x ${N}`] = { ...info, "biggest tab step per frame": Math.max(0, ...Object.values(steps)), "biggest step between two drawn frames": Math.max(0, ...Object.values(raw)), "frames with the row's start empty": gaps, "longest frame while tabs move, ms": held, "frames a tab shows left of the row": outside, frames: fr.length };
+        await c.close();
+      }
+      // (review of ui3) closing the open tab on a full row (6 and 12 tabs, some waiting in ▾), 1x and 4x: the tabs glide as one
+      // piece, no big step and no frame held while they move (55aa0dc: a 66ms frame and a 118-170px step when the next note
+      // opened mid-slide), the tab
+      // back from ▾ slides in with them (the row's start not left empty), and nothing is drawn left of the row
+      check("1440, 6 and 12 tabs, 1x and 4x: closing the open tab on a full row, the tabs glide as one piece (no step over 60px a 60Hz frame, no frame held over 50ms while they move), the one back from ▾ slides in with them, nothing shows left of the row", Object.values(res).every((r) => r["biggest tab step per frame"] <= 60 && r["longest frame while tabs move, ms"] <= 50 && r["frames with the row's start empty"] <= 1 && r["frames a tab shows left of the row"] === 0), res);
+    }
+    // (review of ui3) the find box and the note's title
+    {
+      const longId = uid();
+      await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id: longId, title: "A rather long title for a note about the garden and the plans for spring", body: "First line of the note.\nSecond line.", type: "plain", folder: null, pinned: false, at: Date.now(), created: Date.now() }, base: 0 }) });
+      const res = {};
+      for (const [W, H, ph, name] of [[1024, 768, false, "Long note"], [1440, 900, false, "A rather long title"], [1440, 900, false, "Long note"], [390, 844, true, "Long note"], [360, 760, true, "A rather long title"]]) {
+        const c = await b.newContext(ph ? { viewport: { width: W, height: H }, isMobile: true, hasTouch: true } : { viewport: { width: W, height: H } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+        p.on("pageerror", (e) => errs.push(`find room ${W}: ` + e.message));
+        await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+        const row = p.locator(".n-items .n-item", { hasText: name }).first(); if (ph) await row.tap().catch(missed()); else await row.click().catch(missed()); await calm(1000);
+        const run = async (rate) => {
+          await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+          await p.evaluate(() => { window.__fr = []; const t0 = performance.now(); const f = (ts) => { const t = document.querySelector(".nb > .n-read .nb-title"), bx = document.querySelector(".nb-findbar"), btns = [...document.querySelectorAll(".n-rbar > .ib")].map((e) => Math.round(e.getBoundingClientRect().left)).join(","); const tr = t?.getBoundingClientRect(), br = bx?.getBoundingClientRect();
+            window.__fr.push([ts, tr ? Math.round(tr.top) : null, br ? [Math.round(br.top), Math.round(br.bottom), Math.round(br.left), Math.round(br.right)] : null, btns]); if (performance.now() - t0 < 1200) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+          const fb = p.locator(".nb-findbtn:visible").first(); if (ph) await fb.tap().catch(missed()); else await fb.click().catch(missed()); await sleep(1250); // on purpose: reading the frames
+          const open = await p.evaluate(() => window.__fr);
+          const end = open.at(-1), title = await p.evaluate(() => { const ta = document.querySelector(".nb > .n-read .nb-title"); const r = ta.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom), Math.round(r.left), Math.round(r.right)]; });
+          await p.evaluate(() => { window.__fr = []; const t0 = performance.now(); const f = (ts) => { const t = document.querySelector(".nb > .n-read .nb-title"); window.__fr.push([ts, Math.round(t.getBoundingClientRect().top)]); if (performance.now() - t0 < 900) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+          if (ph) await p.locator(".nb-findbar button[aria-label='Close find']").tap().catch(missed()); else await p.keyboard.press("Escape"); await sleep(950); // on purpose: reading the frames
+          const close = await p.evaluate(() => window.__fr); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+          const step = (fr) => { let m = 0; for (let i = 1; i < fr.length; i++) if (fr[i][1] != null && fr[i - 1][1] != null) m = Math.max(m, Math.abs(fr[i][1] - fr[i - 1][1]) * 16.7 / Math.max(16.7, fr[i][0] - fr[i - 1][0])); return Math.round(m); };
+          return { "title from→to": [open[0][1], end[1]], box: end[2], under: !!end[2] && title[1] > end[2][0] && title[0] < end[2][1] - 0, "biggest step open": step(open), "back to": close.at(-1)[1], "biggest step close": step(close), "bar buttons still": new Set(open.map((f) => f[3])).size === 1 };
+        };
+        res[`${W} ${name.slice(0, 12)}`] = { "1x": await run(1), "4x": await run(4) };
+        await c.close();
+      }
+      // the title is never under the box, the note glides there and back (no step over 20px a frame), the bar's buttons don't
+      // move; where the title's words don't reach the box (a short title at 1440) the note doesn't move at all
+      const ok = Object.entries(res).every(([k, r]) => ["1x", "4x"].every((x) => { const v = r[x], short = k === "1440 Long note";
+        return v["bar buttons still"] && v["back to"] === v["title from→to"][0] && v["biggest step open"] <= 20 && v["biggest step close"] <= 20 && (short ? v["title from→to"][1] === v["title from→to"][0] : !v.under && v["title from→to"][1] >= v.box[1]); }));
+      check("1024, 1440, 390, 360 at 1x and 4x: the find box never covers the note's title: the note glides down from under it and back when it closes, the bar's buttons still; a short title out of its way doesn't move", ok, res);
+    }
+    // (review of ui3) the gap above a section header (Tags) is outside the row: the pointer there tints nothing, a click
+    // there toggles nothing; the header's words and every row around it stay where they were. A checklist's count in a
+    // right-to-left row reads "1 of 2" (it read "of 2 1"). The find button's picture isn't the search button's
+    {
+      const id = uid();
+      await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id, title: "قائمة المشتريات", body: "- [x] خبز\n- [ ] حليب", type: "plain", folder: null, pinned: false, at: Date.now(), created: Date.now() }, base: 0 }) });
+      const out = {};
+      for (const [W, ph] of [[1440, false], [390, true]]) {
+        const c = await b.newContext(ph ? { viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: W, height: 900 } }); const p = await c.newPage();
+        p.on("pageerror", (e) => errs.push(`ui3 send-back ${W}: ` + e.message));
+        await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+        const count = await p.evaluate(() => { const row = [...document.querySelectorAll(".n-items .n-item")].find((e) => e.textContent.includes("قائمة المشتريات")); const t = row?.querySelector(".n-prog bdi, .n-prog"); if (!t) return null;
+          const tw = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let n, xs = {}; while ((n = tw.nextNode())) for (let i = 0; i < n.data.length; i++) if (/[0-9]/.test(n.data[i])) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); xs[n.data[i] + i] = Math.round(r.getBoundingClientRect().left); }
+          return { text: t.textContent.trim(), xs }; });
+        if (ph) { await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap().catch(missed()); await calm(900); }
+        await p.evaluate(() => document.querySelector(".nb .n-nav .nb-tagsec")?.scrollIntoView({ block: "center" })); await calm(400);
+        const geo = await p.evaluate(() => { const sec = document.querySelector(".nb .n-nav .nb-tagsec"); const r = sec.getBoundingClientRect(), lab = sec.querySelector("span")?.getBoundingClientRect();
+          return { top: Math.round(r.top), label: lab && Math.round(lab.top), kids: [...sec.parentElement.children].filter((e) => e !== sec).map((e) => Math.round(e.getBoundingClientRect().top)).join(","), x: Math.round(r.left + 40) }; });
+        // (the old row reached 10px up, 9px on a phone: 2px into that gap, wherever the row's box now starts)
+        const y = geo.label - (ph ? 16 : 11);
+        await p.mouse.move(geo.x, y); await calm(300);
+        const tint = await p.evaluate(() => getComputedStyle(document.querySelector(".nb .nb-tagsec"), "::before").backgroundColor);
+        const was = await p.evaluate(() => document.querySelector(".nb .nb-tagsec").getAttribute("aria-expanded"));
+        await p.mouse.click(geo.x, y - 1); await calm(400);
+        const now = await p.evaluate(() => document.querySelector(".nb .nb-tagsec").getAttribute("aria-expanded"));
+        out[W] = { count, geo, "tint 2px into the gap": tint, "a click in the gap toggled": was !== now };
+        await c.close();
+      }
+      const clear = (t) => /rgba\(0, 0, 0, 0\)|transparent/.test(t);
+      check("1440 and 390: the gap above the Tags header is outside it: no tint and no toggle there", Object.values(out).every((o) => clear(o["tint 2px into the gap"]) && !o["a click in the gap toggled"]), out);
+      // (the words stay where they were: the row's box now starts at the words' own padding, 9px above them on a computer
+      // and 14px on a phone, where it reached 19 and 23px up)
+      check("1440 and 390: the Tags header's box starts just above its words (the gap above is outside it)", out[1440].geo.label - out[1440].geo.top <= 10 && out[390].geo.label - out[390].geo.top <= 15, Object.fromEntries(Object.entries(out).map(([k, o]) => [k, o.geo])));
+      check("a checklist's count in a right-to-left row reads 1 of 2, left to right", Object.values(out).every((o) => o.count && o.count.text === "1 of 2" && Object.values(o.count.xs)[0] < Object.values(o.count.xs)[1]), Object.fromEntries(Object.entries(out).map(([k, o]) => [k, o.count])));
+      const icons = await (async () => { const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+        await p.locator(".n-items .n-item", { hasText: "Long note" }).first().click().catch(missed()); await calm(800);
+        const r = await p.evaluate(() => ({ find: document.querySelector(".nb-findbtn svg path")?.getAttribute("d"), search: document.querySelector(".nb-top-searchbtn svg path")?.getAttribute("d"), label: document.querySelector(".nb-top-searchbtn")?.getAttribute("aria-label") })); await c.close(); return r; })();
+      check("1440: the find button's picture is unlike the search button's and has no minus (it read as zoom out); the search says notes, folders and tags", !!icons.find && icons.find !== icons.search && !/h5"?$/.test(icons.find) && !icons.find.includes("M8 10.5h5") && icons.label === "Search notes, folders and tags", icons);
     }
     // (R, decision 7) a picture from another site isn't fetched by itself: its place shows a clear picture-shaped box
     // (where it's from, Tap to show), and a tap fetches and shows it; nothing else on the page moves for it
@@ -2652,14 +2757,14 @@ const ctx = async (opts) => {
     await p.keyboard.press("Control+p"); await calm(400); const sw = await alpha(".pal-catch"); await p.keyboard.press("Escape"); await calm(400);
     await p.keyboard.press("Control+k"); await calm(400); const sq = await alpha(".nb-spanel-catch"); await p.keyboard.press("Escape"); await calm(300);
     check("1440: the list of actions (Ctrl+P) dims the window behind it, the search panel (Ctrl+K) doesn't", sw != null && sw > 0.05 && sq != null && sq < 0.02, { "actions dim": sw, "search panel dim": sq });
-    // (R) exactly two finders, each named for what it looks in: Ctrl+K and Ctrl+O open the same "Search notes and folders"
+    // (R) exactly two finders, each named for what it looks in: Ctrl+K and Ctrl+O open the same "Search notes, folders and tags"
     // (names and what's in the notes, and folders), Ctrl+F is "Find in this note", and the list of actions finds no notes
     const finders = {};
     for (const k of ["Control+k", "Control+o"]) { await p.keyboard.press(k); await calm(300); finders[k] = { panel: await p.locator(".nb-spanel").count(), label: await p.locator(".nb-spanel input").getAttribute("placeholder").catch(() => null) }; await p.keyboard.type("Work", { delay: 15 }); await calm(300); finders[k].folders = await p.locator(".nb-sres-h", { hasText: "Folders" }).count(); await p.keyboard.press("Escape"); await calm(300); }
     await p.keyboard.press("Control+p"); await calm(300); await p.keyboard.type("Shopping", { delay: 15 }); await calm(200); finders.actions = { notes: await p.locator(".pal-i").count(), placeholder: await p.locator(".pal input").getAttribute("placeholder") }; await p.keyboard.press("Escape"); await calm(300);
     await p.locator(".n-items .n-item").first().click(); await calm(700); await p.keyboard.press("Control+f"); await calm(400);
     finders.find = await p.locator(".nb-findbar input").first().getAttribute("placeholder").catch(() => null); await p.keyboard.press("Escape"); await calm(300);
-    check("1440: two finders: Ctrl+K and Ctrl+O open the same Search notes and folders (folders found too), Ctrl+F is Find in this note, and the actions list finds no notes", Object.entries(finders).every(([k, f]) => k === "actions" ? f.notes === 0 : k === "find" ? f === "Find in this note" : f.panel === 1 && f.label === "Search notes and folders" && f.folders === 1), finders);
+    check("1440: two finders: Ctrl+K and Ctrl+O open the same Search notes, folders and tags (folders found too), Ctrl+F is Find in this note, and the actions list finds no notes", Object.entries(finders).every(([k, f]) => k === "actions" ? f.notes === 0 : k === "find" ? f === "Find in this note" : f.panel === 1 && f.label === "Search notes, folders and tags" && f.folders === 1), finders);
     await c.close();
   }
   // ---- (review of ui2-main, reviewer 3) each failed on c29a3b0 and passes now ----
@@ -2726,7 +2831,8 @@ const ctx = async (opts) => {
     const more = await p.evaluate(() => [...document.querySelectorAll(".nb-findbar button, .nb-findbar input")].map((e) => e.getAttribute("aria-label") || e.textContent.trim()));
     await p.locator(".nb-findbar button[aria-label='Close find']").tap().catch(missed()); await calm(500);
     const gone = !(await p.locator(".nb-findbar").count());
-    check(`${W} phone: the find button opens a one-line box under the bar (44px taps), nothing in the note moves, the match shown isn't under it`, !!g && g.h <= 64 && g.l === 8 && g.r === 8 && g.gap >= 0 && g.gap <= 8 && !g.under && g.taps.every((t) => t >= 44) && g.n === "1 of 80" && still === before, { g, moved: still !== before });
+    // (review of ui3: the note glides down out from under the box, its title never under it; checked frame by frame below)
+    check(`${W} phone: the find button opens a one-line box under the bar (44px taps), the bar doesn't move, the match shown isn't under it`, !!g && g.h <= 64 && g.l === 8 && g.r === 8 && g.gap >= 0 && g.gap <= 8 && !g.under && g.taps.every((t) => t >= 44) && g.n === "1 of 80" && still.split("|")[2] === before.split("|")[2], { g, before, still });
     check(`${W} phone: its first button shows Match case and Replace; × closes it`, more.includes("Match case") && more.includes("Replace with") && gone, { more, gone });
     await c.close();
   }

@@ -1231,6 +1231,7 @@ async function open(id, opts = {}) {
 // link, a new note) gives the note its own tab
 const previewTab = ref(null);
 function openNow(id, { tab = false, preview = false } = {}) {
+  if (desk.value) { browsing.value = false; trashOpen.value = false; } // (review) the note shows, also the one already open
   if (nextInTab) { tab = true; nextInTab = false; preview = false; }
   if (noteById(id)?.link) openLinked(id);
   if (win.nitem && win.nitem !== id && !win.tabs.includes(win.nitem)) dropEmpty(win.nitem);
@@ -1293,19 +1294,28 @@ const slideFrom = (el, dx) => { el.style.transform = `translateX(${dx}px)`;
 // (the tabs are drawn again after the list of tabs changes: then each one that moved slides from where it was)
 watch(() => tabs.value.join(), () => {
   const before = tabsBefore, ends = endsBefore; tabsBefore = null; endsBefore = null;
-  if (!before || still()) return;
+  const go = tabGo; tabGo = null;
+  if (!before || still()) { go?.(); return; }
   // (review) measured and set right after the change, before any frame is drawn: the closed tab is already out of the
   // row (it leaves out of the flow), so no frame shows the tabs in their new places before they slide there
-  const fresh = [], paths = [];
+  const fresh = [], paths = [], moved = new Map();
   for (const el of tabEls()) { if (!el.getClientRects().length || getComputedStyle(el).display === "none") continue; const x = before.get(el.dataset.tab);
     if (x == null) { fresh.push(el); continue; }
-    const r = el.getBoundingClientRect(), dx = x - r.left; if (Math.abs(dx) > 0.5) { slideFrom(el, dx); paths.push([Math.min(x, r.left), Math.max(x, r.left) + r.width]); } }
-  // a tab that comes back from ▾ fades in where it belongs: at once into an empty place, or once the tabs sliding through
-  // its place have gone by, so no two tabs are ever drawn over each other
-  for (const el of fresh) { const r = el.getBoundingClientRect(), crossed = paths.some(([a, z]) => a < r.right - 1 && z > r.left + 1);
-    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), delay: crossed ? motionMs(TAB_MS) : 0, easing: EASE.out, fill: "backwards" }); }
-  for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) slideFrom(e, dx); }
+    const r = el.getBoundingClientRect(), dx = x - r.left; moved.set(el, dx); if (Math.abs(dx) > 0.5) { slideFrom(el, dx); paths.push([Math.min(x, r.left), Math.max(x, r.left) + r.width]); } }
+  // (review) a tab that comes back from ▾ slides in with the tabs beside it, as one piece with them (from beyond the row's
+  // edge, which hides it till it's in): the row is never left with an empty place, and no two tabs are drawn over each
+  // other. Where nothing beside it moves, it fades in where it belongs
+  const drawn = tabEls().filter((el) => el.getClientRects().length && getComputedStyle(el).display !== "none");
+  const shiftOf = (el) => { const i = drawn.indexOf(el); for (const step of [1, -1]) for (let j = i + step; j >= 0 && j < drawn.length; j += step) if (moved.has(drawn[j])) return moved.get(drawn[j]); return 0; };
+  let slid = paths.length > 0;
+  for (const el of fresh) { const dx = shiftOf(el);
+    if (Math.abs(dx) > 0.5) { slideFrom(el, dx); slid = true; } else el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), easing: EASE.out, fill: "backwards" }); }
+  for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) { slideFrom(e, dx); slid = true; } }
+  // (review) the closed tab's neighbour note opens once the slide is over: opening it can hold the page for a moment, and
+  // in the middle of the slide that moment showed as one big step. Nothing sliding: it opens on the next frames
+  if (go) { if (slid) setTimeout(go, motionMs(TAB_MS) + 20); else requestAnimationFrame(() => requestAnimationFrame(go)); }
 }, { flush: "post" });
+let tabGo = null; // the open note's hand-over, waiting for the tabs' slide (closeTab)
 // (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
 function bookCant(why) { toast(why, { level: "error", key: "bookcant" }); }
 function closeBook(id) { if (stack.value) { if (win.nitem === id && lvl.value === 2) win.nlevel = 1; } else closeTab(id); }
@@ -1322,7 +1332,7 @@ function closeTab(id) {
     // it can hold the page for a moment, and the slide (drawn by the screen itself) carries on through that
     const next = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null;
     const go = () => { tabNext.value = null; if (win.nitem !== id) return; win.nitem = next; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; };
-    if (still() || !desk.value) go(); else { tabNext.value = next; requestAnimationFrame(() => requestAnimationFrame(go)); }
+    if (still() || !desk.value) go(); else { tabNext.value = next; tabGo = go; }
   }
 }
 const tabNext = ref(null); // the note a closed tab hands over to, while it waits to open (the row is laid out for it already)
@@ -1643,7 +1653,7 @@ const palCommands = computed(() => {
     { id: "today", label: "Today's note", icon: "calendar", also: "daily journal log", keys: `${MOD}+Shift+D`, run: () => openToday() },
     { id: "template", label: "New note from a template", icon: "template", also: "templates", run: () => fromTemplate() },
     // (R) two finders, each named for what it looks in: the notes and folders, or this note
-    { id: "search", label: "Search notes and folders", icon: "search", keys: `${MOD}+K`, also: "go to switch open find", run: () => openDq() },
+    { id: "search", label: "Search notes, folders and tags", icon: "search", keys: `${MOD}+K`, also: "go to switch open find", run: () => openDq() },
     { id: "findhere", label: "Find in this note", icon: "find", keys: `${MOD}+F`, off: !here, run: () => openFind(false) },
     { id: "find", label: "Find and replace in this note", icon: "find", keys: `${MOD}+H`, off: !here, run: () => openFind(true) },
     { id: "view", label: viewing.value ? "Edit this note" : "View this note", icon: viewing.value ? "edit" : "eye", keys: `${MOD}+E`, off: !here, run: () => setViewing(!viewing.value) },
@@ -1666,7 +1676,8 @@ const palCommands = computed(() => {
 });
 const palRun = (id) => palCommands.value.find((c) => c.id === id)?.run?.();
 // on a computer it's a place in the window: going to a folder or a note leaves it
-watch(() => [win.nbox, win.nitem, view.value], () => { if (desk.value) browsing.value = false; });
+// (review) and Recently deleted, now in the note's place too, makes way the same: a note opened from the list shows
+watch(() => [win.nbox, win.nitem, view.value], () => { if (desk.value) { browsing.value = false; trashOpen.value = false; } });
 // typing a search shows the notes it finds, so Files makes way for them (R: "search isn't working" on the Files page)
 watch(() => q.value.trim(), (v) => { if (v) browsing.value = false; });
 // files dropped on the list: the same
@@ -2254,6 +2265,38 @@ function placeFind() {
   bar.style.setProperty("--find-r", `${Math.max(0, Math.round(bar.getBoundingClientRect().right - btn.getBoundingClientRect().right))}px`);
 }
 addEventListener("resize", () => { if (findOpen.value) placeFind(); });
+// (review) the find box never covers the note's title: where the title (its words) would be under the box, the note
+// glides down just that far while the box is open (room at its top, laid out once, moved as one piece), and back up
+// when it closes. Scrolled down past the title, nothing moves (and on closing the room goes where it can't be seen)
+let findRoom = 0;
+const glidePage = (dy) => { const pg = readEl.value?.querySelector(":scope > .nb-page"); if (pg && dy && motionMs(200)) pg.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: motionMs(220), easing: EASE.out }); };
+function titleUnder(box) {
+  const ta = readEl.value?.querySelector(":scope > .nb-page > .nb-title"); if (!ta || !box) return 0;
+  const t = ta.getBoundingClientRect(); if (t.bottom <= box.top || t.top >= box.bottom) return 0;
+  // the words' own width (a title on one line is short): it's under the box only where its words reach
+  const cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight) || 40, lines = Math.round(ta.scrollHeight / lh);
+  if (lines <= 1) {
+    const c = (titleUnder.c ??= document.createElement("canvas").getContext("2d")); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const w = c.measureText(ta.value || ta.placeholder || "").width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), rtl = ta.matches(":dir(rtl)");
+    const [l, r] = rtl ? [t.right - w, t.right] : [t.left, t.left + w];
+    if (r <= box.left || l >= box.right) return 0;
+  }
+  return Math.max(0, Math.ceil(box.bottom + 8 - t.top));
+}
+watch(findOpen, (on) => {
+  const box = readEl.value; if (!box) return;
+  if (on) return nextTick(() => {
+    const pop = root.value?.querySelector(".nb-findbar"), bar = pop?.offsetParent ?? pop?.parentElement; if (!pop || !bar) return;
+    const b = bar.getBoundingClientRect(), r = pop.getBoundingClientRect(), top = b.bottom + 4;
+    const need = titleUnder({ top, bottom: top + pop.offsetHeight, left: r.left, right: r.right });
+    if (!need) return;
+    findRoom = need; box.style.setProperty("--find-room", `${need}px`); glidePage(-need);
+  });
+  if (!findRoom) return;
+  const room = findRoom, st = box.scrollTop, hidden = Math.min(st, room); findRoom = 0;
+  box.style.setProperty("--find-room", "0px"); box.scrollTop = st - hidden; glidePage(room - hidden);
+});
+watch(() => note.value?.id, () => { findRoom = 0; readEl.value?.style.setProperty("--find-room", "0px"); }, { flush: "sync" });
 watch(barFold, () => { if (findOpen.value) nextTick(placeFind); });
 // where a place in a Markdown note's text is on the page (measured in a copy of its box)
 function taTop(ta, index) {
@@ -2846,7 +2889,7 @@ const appItems = () => {
       { label: here ? `New note in “${here.name}”` : "New note", icon: "noteplus", run: () => add() },
       { label: here ? `${otherKind(inFolder.value).label} in “${here.name}”` : otherKind(inFolder.value).label, icon: otherKind(inFolder.value).icon, run: () => add(otherKind(inFolder.value).type) },
       { label: "Today's note", icon: "calendar", hint: desk.value ? `${MOD}+Shift+D` : undefined, run: () => openToday() }]],
-    [null, [{ label: "Search notes and folders", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? openDq() : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
+    [null, [{ label: "Search notes, folders and tags", icon: "search", hint: desk.value ? `${MOD}+K` : undefined, run: () => (desk.value ? openDq() : (searching.value ? searchEl.value?.focus() : toggleSearch())) },
       desk.value && { label: "All actions…", icon: "command", hint: `${MOD}+P`, run: () => (palette.value = "commands") }]],
     [null, desk.value && [{ label: "View", icon: "panels", items: [["tree", "Tree"], ["panel", "Panels"], ["browse", "Explorer"]].map(([v, l]) => ({ label: l, icon: view.value === v ? "check" : "blank", run: () => switchDesk(v) })) },
       !overlay.value && { label: sideHidden.value ? "Show the sidebar" : "Hide the sidebar", icon: "sidebar", hint: `${MOD}+\\`, run: () => toggleSide() }]],
@@ -3025,11 +3068,11 @@ function onKey(e) {
         <button v-if="tabsOver" class="ib nb-tab-list" :aria-label="`All open notes (${tabs.length})`" data-tip="All open notes" aria-haspopup="menu" @click="tabList"><Icon name="chevron" :size="15" class="nb-down" /></button>
       </div>
       <div class="nb-topfind">
-        <button ref="dqBtn" class="ib nb-top-searchbtn" :class="{ on: dqShow }" aria-label="Search notes and folders" aria-haspopup="dialog" :aria-expanded="dqShow" :data-tip="`Search notes and folders · ${MOD}+K`" @click="openDq"><Icon name="search" :size="18" /></button>
+        <button ref="dqBtn" class="ib nb-top-searchbtn" :class="{ on: dqShow }" aria-label="Search notes, folders and tags" aria-haspopup="dialog" :aria-expanded="dqShow" :data-tip="`Search notes, folders and tags · ${MOD}+K`" @click="openDq"><Icon name="search" :size="18" /></button>
         <Teleport to="body"><Transition name="nb-spanel" :css="false" @enter="spanelIn" @leave="spanelOut">
           <div v-if="dqShow" class="nb-spanel-catch" @mousedown.self="closeDq()">
-            <div v-trap class="nb-spanel glass-pop" role="dialog" aria-label="Search notes and folders" :style="{ transformOrigin: dqFrom }" @mousedown.stop>
-              <label class="n-search nb-spanel-in"><Icon name="search" :size="18" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes and folders" aria-label="Search notes and folders" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" /><kbd aria-hidden="true">Esc</kbd></label>
+            <div v-trap class="nb-spanel glass-pop" role="dialog" aria-label="Search notes, folders and tags" :style="{ transformOrigin: dqFrom }" @mousedown.stop>
+              <label class="n-search nb-spanel-in"><Icon name="search" :size="18" /><input ref="topSearchEl" v-model="dq" type="search" placeholder="Search notes, folders and tags" aria-label="Search notes, folders and tags" role="combobox" aria-autocomplete="list" :aria-expanded="dqOpen" aria-controls="nb-sres" :aria-activedescendant="dqOpen && dqRows[dqAt] ? 'sr-' + dqRows[dqAt].id : undefined" @keydown="dqKey" /><kbd aria-hidden="true">Esc</kbd></label>
               <div v-if="dq.trim()" id="nb-sres" class="nb-sres" role="listbox" aria-label="Found" @mousedown.prevent>
             <template v-if="dqRows.length">
               <template v-for="(r, i) in dqRows" :key="r.k + r.id">
@@ -3229,7 +3272,7 @@ function onKey(e) {
           <button v-if="slim && !browse" class="nb-pick" aria-haspopup="menu" @click="pickMenu"><h2 dir="auto">{{ boxName }}</h2><Icon name="chevron" :size="16" class="nb-down" /></button>
           <h2 v-else dir="auto" :class="{ 'nb-canrn': canRenameHere }" :data-rn="canRenameHere ? 'f:' + inFolder : undefined" :tabindex="canRenameHere ? 0 : undefined" @click="canRenameHere && startRename('f', inFolder, $event.currentTarget)" @keydown.enter.prevent="canRenameHere && startRename('f', inFolder, $event.currentTarget)">{{ boxName }}</h2>
           <button v-if="inFolder && !stack" class="ib sm nb-fmore" :aria-label="`More for ${boxName}`" aria-haspopup="menu" data-tip="Folder" @click="folderMenu($event, folderOf(inFolder), below($event))"><Icon name="more" :size="16" /></button>
-          <button v-if="stack" class="ib nb-listmore" :class="{ on: searching }" aria-label="Search notes and folders" data-tip="Search notes and folders" :aria-expanded="searching" @click="toggleSearch"><Icon name="search" :size="20" /></button>
+          <button v-if="stack" class="ib nb-listmore" :class="{ on: searching }" aria-label="Search notes, folders and tags" data-tip="Search notes, folders and tags" :aria-expanded="searching" @click="toggleSearch"><Icon name="search" :size="20" /></button>
           <!-- (R "the open notes button should always show in the top bar"): on every list page too, in the same place as
                in a note's bar (second from the right), so going in and out of a note moves nothing -->
           <button v-if="stack && !solo" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span v-if="recentCount" class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
@@ -3242,7 +3285,7 @@ function onKey(e) {
           </div>
         </div>
         <!-- (audit L-5) the field and the places to search come in together, and the rows below move to make room -->
-        <Transition :css="false" @enter="psIn" @leave="psOut"><div v-if="stack && searching" class="nb-psearch"><label class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes and folders" aria-label="Search notes and folders" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
+        <Transition :css="false" @enter="psIn" @leave="psOut"><div v-if="stack && searching" class="nb-psearch"><label class="n-search"><Icon name="search" :size="16" /><input ref="searchEl" v-model="q" type="search" placeholder="Search notes, folders and tags" aria-label="Search notes, folders and tags" @keydown.esc.stop="q ? (q = '') : $event.target.blur()" /></label>
         <div class="nb-qscope" role="radiogroup" aria-label="Search in">
           <button role="radio" :aria-checked="qScope === 'all'" :class="{ on: qScope === 'all' }" @click="qScope = 'all'">Everywhere</button>
           <button v-if="qHere" role="radio" :aria-checked="qScope === 'here'" :class="{ on: qScope === 'here' }" @click="qScope = 'here'"><bdi dir="auto">{{ qHere }}</bdi></button>

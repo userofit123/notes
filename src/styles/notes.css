@@ -2123,3 +2123,13 @@ html.no-motion .nb .nb-rename { animation: none; }
 .nb .nb-canrn { cursor: text; border-radius: var(--r-xs, 6px); transition: background-color var(--d-s, 120ms) var(--ease-out); }
 @media (hover: hover) { .nb .nb-canrn:hover { background: var(--hover); box-shadow: 0 0 0 3px var(--hover); } }
 .nb .nb-canrn:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+/* (review) the gap above a section header is a margin, outside the row: no hover and no click there (it was the row's own
+   top padding, and the hover box only drew short of it). Same places: the row's top padding gives that much to the margin */
+.nb .nb-secrow.nb-secrow { padding-top: 4px; margin-top: 10px; }
+.nb .nb-secrow.nb-tagsec { margin-top: 18px; }
+.nb .nb-secrow.nb-secrow::before { inset: 0; }
+html.phone .nb .nb-secrow.nb-secrow { padding-top: 5px; margin-top: 9px; }
+html.phone .nb .nb-secrow.nb-tagsec { margin-top: 17px; }
+html.phone .nb .nb-secrow.nb-secrow::before { inset: 0 0 -1px 0; }
+/* (review) room at the note's top while the find box would sit over its title (NotesApp: --find-room) */
+.nb .n-read > .nb-page { margin-top: var(--find-room, 0px); }

@@ -5,7 +5,8 @@ const P = {
   panels: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18M15 3v18",
   calendar: "M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4",
   template: "M5 3h10l4 4v14H5zM15 3v4h4M8 12h8M8 16h5",
-  find: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM20 20l-4.8-4.8M8 10.5h5",
+  // (find in the note: a page with a magnifier, so it never reads as the search button or as zoom out)
+  find: "M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M13 3l6 6v1M13 3v6h6M16.5 19.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18.7 18.7 21 21",
   swap: "M7 7h11l-3-3M17 17H6l3 3",
   arrowup: "M12 19V5M6 11l6-6 6 6",
   arrowdown: "M12 5v14M6 13l6 6 6-6",
