@@ -63,6 +63,12 @@ jobs:
           adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           cd new && npm i --no-save playwright-core@1
+      - name: A third-party file manager on the phone (Material Files, open source)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir mf && gh release download -R zhanghai/MaterialFiles --pattern '*.apk' -D mf || true
+          A="$(ls mf/*.apk 2>/dev/null | head -1)"
+          [ -n "$A" ] && adb install -r -g "$A" && adb shell appops set me.zhanghai.android.files MANAGE_EXTERNAL_STORAGE allow || echo "no file manager installed"
       - name: The build named (to compare) and this build (must pass)
         run: |
           adb shell 'for i in $(seq 90); do [ -d /sdcard/Android ] && touch /sdcard/Download/.t 2>/dev/null && break; sleep 2; done; mkdir -p /sdcard/Download'
@@ -81,11 +87,12 @@ jobs:
           done
           # pictures of Android's other picker modes, then every picture small enough to read in the log (PICTURE lines)
           (cd new && PICKER_SHOTS="../shots-modes" node e2e/android-picker-pictures.cjs)
+          (cd new && PICKER_SHOTS="../shots-probe" node e2e/android-picker-probe.cjs)
           python3 -m pip install --quiet pillow
           python3 - <<'PY'
           import base64, glob, io
           from PIL import Image
-          for f in sorted(glob.glob("shots-new/*.png") + glob.glob("shots-modes/*.png")):
+          for f in sorted(glob.glob("shots-new/*.png") + glob.glob("shots-modes/*.png") + glob.glob("shots-probe/*.png")):
               im = Image.open(f).convert("RGB"); im.thumbnail((420, 940))
               b = io.BytesIO(); im.save(b, "JPEG", quality=70)
               print("PICTURE", f.replace("/", "_")[:-4], base64.b64encode(b.getvalue()).decode())

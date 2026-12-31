@@ -56,11 +56,15 @@ public class NotesFilesPlugin extends Plugin {
     }
 
     // { folder: false } → files the person picks: [{ uri, name, size, mtime }]; { folder: true } → [{ uri, name, dir: true }]
+    // (probe) mode: "get" (ACTION_GET_CONTENT, as Import files) or "open" (ACTION_OPEN_DOCUMENT); initial: a URI to start at
     @PluginMethod
     public void pick(PluginCall call) {
         boolean folder = Boolean.TRUE.equals(call.getBoolean("folder", false));
+        boolean get = "get".equals(call.getString("mode", "open"));
         Intent i = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            : new Intent(get ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        String initial = call.getString("initial");
+        if (initial != null && android.os.Build.VERSION.SDK_INT >= 26) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(initial));
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(call, i, "picked");
     }
@@ -76,23 +80,25 @@ public class NotesFilesPlugin extends Plugin {
         if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
         else if (data.getData() != null) uris.add(data.getData());
         for (Uri u : uris) {
-            keep(u);
+            boolean kept = keep(u);
+            boolean write = getContext().checkCallingOrSelfUriPermission(u, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            boolean doc = DocumentsContract.isDocumentUri(getContext(), u) || (folder && DocumentsContract.isTreeUri(u));
             try {
                 if (folder) {
-                    Uri doc = DocumentsContract.buildDocumentUriUsingTree(u, DocumentsContract.getTreeDocumentId(u));
-                    JSObject o = describe(doc);
+                    Uri d = DocumentsContract.buildDocumentUriUsingTree(u, DocumentsContract.getTreeDocumentId(u));
+                    JSObject o = describe(d);
                     o.put("uri", u.toString()); o.put("dir", true);
-                    out.put(o);
-                } else out.put(describe(u));
+                    out.put(o.put("kept", kept).put("write", write).put("doc", doc));
+                } else out.put(describe(u).put("kept", kept).put("write", write).put("doc", doc));
             } catch (Exception e) { /* left out */ }
         }
         call.resolve(new JSObject().put("items", out));
     }
 
-    private void keep(Uri u) {
-        try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); }
+    private boolean keep(Uri u) {
+        try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); return true; }
         catch (Exception e) {
-            try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { /* this session only */ }
+            try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); return true; } catch (Exception ignored) { return false; /* this session only */ }
         }
     }
 
