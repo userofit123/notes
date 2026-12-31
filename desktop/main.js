@@ -156,13 +156,33 @@ const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } 
 const allowed = (p, kind = "file") => allowedPath(p, settings(), kind);
 const statOf = (p) => { const st = fs.statSync(p); return { size: st.size, mtime: Math.round(st.mtimeMs) }; };
 const remember = (key, list) => saveSettings({ [key]: [...new Set([...(settings()[key] ?? []), ...list])].slice(-500) });
-ipcMain.handle("files-pick", async (e, { folder = false } = {}) => {
+// (R) One file dialog for every way in: Import files, Import a folder, Link files and Link a folder all open this same
+// system dialog, starting where the last one was left. copy: files to import (their bytes come back with them, and
+// nothing is remembered as linked); accept: the kinds Import files takes (".md,.epub,…", as an <input accept>).
+const IMPORT_MAX = 1_000_000_000;
+const LINK_EXT = ["md", "markdown", "txt", "text", "html", "htm", "docx", "odt", "rtf", "pdf", "doc", "log", "csv", "json", "xml", "yaml", "yml"];
+function pickerOptions({ folder = false, copy = false, accept = "" } = {}) {
+  const start = settings().pickDir;
+  const o = { properties: folder ? ["openDirectory"] : ["openFile", "multiSelections"], ...(start && real(start) ? { defaultPath: start } : {}) };
+  if (!folder) {
+    const exts = copy ? [...new Set(String(accept).split(",").map((x) => x.trim()).filter((x) => x.startsWith(".")).map((x) => x.slice(1).toLowerCase()))] : LINK_EXT;
+    o.filters = [{ name: copy ? "Notes, documents and books" : "Notes and documents", extensions: exts }, ...(copy ? [{ name: "All files", extensions: ["*"] }] : [])];
+  }
+  return o;
+}
+ipcMain.handle("files-pick", async (e, { folder = false, copy = false, accept = "" } = {}) => {
   if (!fromApp(e)) return [];
   const w = BrowserWindow.fromWebContents(e.sender);
-  const r = await dialog.showOpenDialog(w, folder ? { properties: ["openDirectory"] } : { properties: ["openFile", "multiSelections"],
-    filters: [{ name: "Notes and documents", extensions: ["md", "markdown", "txt", "text", "html", "htm", "docx", "odt", "rtf", "pdf", "doc", "log", "csv", "json", "xml", "yaml", "yml"] }] });
-  if (r.canceled) return [];
+  const r = await dialog.showOpenDialog(w, pickerOptions({ folder, copy, accept }));
+  if (r.canceled || !r.filePaths.length) return [];
   const picked = r.filePaths.map(real).filter(Boolean);
+  if (picked.length) saveSettings({ pickDir: path.dirname(picked[0]) });
+  if (copy && !folder) {
+    // (a copy: read once, here, and handed over; Notes is given no lasting access to the file)
+    const out = [];
+    for (const p of picked) { try { const st = fs.statSync(p); if (st.isFile() && st.size <= IMPORT_MAX) out.push({ name: path.basename(p), bytes: new Uint8Array(fs.readFileSync(p)), size: st.size, mtime: Math.round(st.mtimeMs) }); } catch {} }
+    return out;
+  }
   remember(folder ? "linkedFolders" : "linkedFiles", picked);
   return picked.map((p) => ({ path: p, name: path.basename(p), dir: folder, ...(folder ? {} : statOf(p)) }));
 });
