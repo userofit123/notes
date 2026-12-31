@@ -53,6 +53,9 @@
     "vue": "^3.5.0"
   },
   "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
     "@tiptap/extension-code-block-lowlight": "^3.35.3",
     "@tiptap/suggestion": "^3.35.3",
     "katex": "^0.19.5",

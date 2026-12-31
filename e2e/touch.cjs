@@ -554,8 +554,8 @@ const ctx = async (opts) => {
     check("spelling: picking a correction fixes the word", await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("hello sample")));
     await p.goBack().catch(() => {}); await calm(700); // (a page that changes its own address: goBack sees no load, and the checks after it look at the page)
     await p.locator(".n-list .n-item", { hasText: "Shopping list" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(900);
-    await p.locator("textarea.nb-plain").tap({ timeout: 3000 }).catch(missed()); await p.keyboard.press("Control+End"); await p.keyboard.type("\nsample wrods `codde`\n", { delay: 15 }); await calm(1800);
-    const md = await p.evaluate(() => [...document.querySelectorAll(".nb-plainmarks mark")].map((e) => e.textContent));
+    await p.locator(".n-read .nb-plain .cm-content").tap({ timeout: 3000 }).catch(missed()); await p.keyboard.press("Control+End"); await p.keyboard.type("\nsample wrods `codde`\n", { delay: 15 }); await calm(1800);
+    const md = await p.evaluate(() => [...document.querySelectorAll(".nb-plain mark.nb-miss")].map((e) => e.textContent));
     check("spelling: a Markdown note gets the red lines too (not on code)", md.includes("wrods") && !md.includes("codde") && !md.includes("sample"), md);
     await c.close();
   }
@@ -1627,18 +1627,18 @@ const ctx = async (opts) => {
       const toNote = async () => { if (await p.locator(".nb > .n-read").isVisible().catch(() => false) && (await p.locator(".nb > .n-read .nb-title").inputValue().catch(() => "")) === title) return; await p.locator(".n-list .n-item", { hasText: title }).first().tap({ timeout: 3000 }).catch(missed()); await calm(900); };
       await toNote();
       if (kind === "rich") { await p.locator(".n-read .nb-body p").first().tap({ timeout: 3000 }).catch(missed()); await p.keyboard.press("End"); await p.keyboard.press("Enter"); await p.keyboard.type("helo sample", { delay: 15 }); }
-      else { await p.locator("textarea.nb-plain").tap({ timeout: 3000 }).catch(missed()); await p.keyboard.press("Control+End"); await p.keyboard.type("\nhelo sample\n", { delay: 15 }); }
-      await p.locator(kind === "rich" ? ".nb-body" : "textarea.nb-plain").evaluate((e) => e.blur()); await calm(1800);
-      const word = kind === "rich" ? p.locator(".nb-body .nb-miss", { hasText: "helo" }).first() : p.locator(".nb-plainmarks mark", { hasText: "helo" }).first();
+      else { await p.locator(".n-read .nb-plain .cm-content").tap({ timeout: 3000 }).catch(missed()); await p.keyboard.press("Control+End"); await p.keyboard.type("\nhelo sample\n", { delay: 15 }); }
+      await p.locator(kind === "rich" ? ".nb-body" : ".n-read .nb-plain .cm-content").evaluate((e) => e.blur()); await calm(1800);
+      const word = kind === "rich" ? p.locator(".nb-body .nb-miss", { hasText: "helo" }).first() : p.locator(".nb-plain mark.nb-miss", { hasText: "helo" }).first();
       // (BP-18) waits for the marked word and then for the corrections to show, not for a time. A word just typed in isn't
       // marked while the caret is in it (lib/spellMarks.js): after the typing step the caret moves on (rich) or the note is
       // left (Markdown), as a person does, where the fixed waits used to tap the old mark just before it went
       const pop = async () => { await toNote();
-        if (!(await word.count())) { if (kind === "rich") { await p.keyboard.press("ArrowDown"); await calm(600); } else { await p.locator("textarea.nb-plain").evaluate((e) => e.blur()); await calm(1800); } }
+        if (!(await word.count())) { if (kind === "rich") { await p.keyboard.press("ArrowDown"); await calm(600); } else { await p.locator(".n-read .nb-plain .cm-content").evaluate((e) => e.blur()); await calm(1800); } }
         for (let t = 0; t < 3; t++) {
           await word.waitFor({ state: "visible", timeout: 4000 }).then(() => word.scrollIntoViewIfNeeded(), () => null); await calm(300);
           const bb = await word.boundingBox().catch(() => null); if (!bb) continue;
-          if (kind === "rich") await word.tap().catch(missed()); else { await p.locator("textarea.nb-plain").tap({ position: { x: bb.x - (await p.locator("textarea.nb-plain").boundingBox()).x + 6, y: bb.y - (await p.locator("textarea.nb-plain").boundingBox()).y + bb.height / 2 } }).catch(missed()); }
+          await word.tap().catch(missed()); // (a Markdown note's red lines are on its own letters now, as a rich note's)
           // (audit C-22) a phone's corrections come in the bottom sheet
           if (await p.locator(".ctx", { hasText: "to your words" }).waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) { await calm(300); return open(); }
         }
@@ -2390,28 +2390,48 @@ const ctx = async (opts) => {
         inFolder.length >= 2 && inFolder[0] === "Health" && !/server/i.test(inFolder.join(" ")) && noFolder[0] === "All notes" && head.trim() === "Folders" && /Notes and folders/.test(setRow), { inFolder, noFolder, head, settings: /Notes and folders/.test(setRow) });
       await c.close();
     }
-    // (R, decision 11) a Markdown note in the normal font: its marks dimmed, headings strong, code tinted, painted under
-    // the typing box letter for letter (the paint as tall as the box, each line where the box puts it), and what's
-    // typed is painted before the next frame
+    // (R, decision 11) a Markdown note in the normal font: its marks dimmed, headings strong, code tinted, and the lines of
+    // a code block (between ``` marks) in a code font, each as tall as a text line; Arabic lines read right to left; a key
+    // shows before the next frame, also in a 1500-line note on a 4x computer (ui3's painted box: all one font, 65-97ms a key)
     {
-      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
-      p.on("pageerror", (e) => errs.push("ui3 markdown paint: " + e.message));
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      p.on("pageerror", (e) => errs.push("ui3 markdown look: " + e.message));
       await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(900);
-      const now = Date.now(), body = "# Heading **bold**\n\nText with `code` and a [link](https://example.org) and #tag.\n\n- item\n> a quote long enough to wrap onto a second line of the note when the window is like this one, with more words\n\n```\nconst x = 1;\n```\nمرحبا and text";
-      await p.request.put(URL + "api/notebook/note", { data: { note: { id: crypto.randomUUID(), title: "Paint check", body, type: "plain", folder: null, pinned: false, at: now + 60000, created: now }, base: null } });
+      const now = Date.now(), body = "# Heading **bold**\n\nText with `code` and a [link](https://example.org) and #tag.\n\n- item\n> a quote long enough to wrap onto a second line of the note when the window is like this one, with more words\n\n```\nconst x = 1;\n\nlet y = 2;\n```\nمرحبا and text";
+      const long = Array.from({ length: 1500 }, (_, i) => i % 50 === 0 ? `## Part ${i}` : i % 7 === 0 ? "```" : `Line ${i} with **some** words and \`code\` in it`).join("\n");
+      for (const [title, text] of [["Look check", body], ["Long markdown", long]]) await p.request.put(URL + "api/notebook/note", { data: { note: { id: crypto.randomUUID(), title, body: text, type: "plain", folder: null, pinned: false, at: now + 60000, created: now }, base: null } });
       await p.reload(); await p.waitForSelector(".nb .n-item"); await calm(900);
-      await p.locator(".n-items .n-item", { hasText: "Paint check" }).first().click(); await calm(900);
-      const r = await p.evaluate(() => { const ta = document.querySelector(".nb-plainwrap > textarea.nb-plain"), pt = document.querySelector(".nb-plainwrap > .nb-mdpaint"); if (!ta || !pt) return null;
-        const cs = getComputedStyle(ta);
-        const col = (q) => { const e = pt.querySelector(q); return e && getComputedStyle(e).color; };
-        return { mono: /mono|Menlo|Consolas/i.test(cs.fontFamily), sameFont: cs.fontFamily === getComputedStyle(pt).fontFamily && cs.fontSize === getComputedStyle(pt).fontSize, hidden: cs.color === "rgba(0, 0, 0, 0)",
-          heights: [Math.round(ta.getBoundingClientRect().height), Math.round(pt.getBoundingClientRect().height)], lines: [ta.value.split("\n").length, pt.children.length],
-          mark: col(".md-m"), text: getComputedStyle(pt).color, code: !!pt.querySelector(".md-k") && getComputedStyle(pt.querySelector(".md-k")).backgroundColor !== "rgba(0, 0, 0, 0)" }; });
-      await p.locator("textarea.nb-plain").first().click({ position: { x: 40, y: 10 } }); await p.keyboard.press("Control+End");
-      const typed = await p.evaluate(() => new Promise((res) => { const ta = document.querySelector("textarea.nb-plain"); ta.setRangeText(" more", ta.value.length, ta.value.length, "end"); ta.dispatchEvent(new InputEvent("input", { bubbles: true }));
-        requestAnimationFrame(() => res(document.querySelector(".nb-mdpaint").lastElementChild?.textContent.endsWith(" more"))); }));
-      check("1440: a Markdown note reads in the normal font, marks dimmed, code tinted, painted under its box line for line, and a key is painted before the next frame",
-        !!r && !r.mono && r.sameFont && r.hidden && Math.abs(r.heights[0] - r.heights[1]) <= 2 && r.lines[0] === r.lines[1] && r.mark !== r.text && r.code && typed, { ...r, typed });
+      await p.locator(".n-items .n-item", { hasText: "Look check" }).first().click(); await calm(1200);
+      const r = await p.evaluate(() => { const h = document.querySelector(".n-read .nb-plain"); if (!h) return null;
+        const L = [...h.querySelectorAll(".cm-line")], byText = (t) => L.find((l) => l.textContent.startsWith(t));
+        if (!L.length) return null; // (the old box: no editor lines)
+        const mono = (e) => !!e && /mono|Menlo|Consolas|Courier/i.test(getComputedStyle(e).fontFamily), hgt = (e) => e && Math.round(parseFloat(getComputedStyle(e).lineHeight));
+        const col = (q) => { const e = h.querySelector(q); return e && getComputedStyle(e).color; };
+        const code = [byText("```"), byText("const x"), L[L.indexOf(byText("const x")) + 1], byText("let y")];
+        return { "code lines in a code font": code.map(mono), "text lines in the note's font": [byText("# Heading"), byText("Text with"), byText("- item"), byText("مرحبا")].map((e) => !!e && !mono(e)),
+          "line heights (text, code)": [hgt(byText("Text with")), hgt(byText("const x"))], "mark dimmed": col(".md-m") !== getComputedStyle(byText("Text with")).color,
+          "heading strong": !!h.querySelector(".md-h") && getComputedStyle(h.querySelector(".md-h")).webkitTextStrokeWidth !== "0px", "inline code tinted": !!h.querySelector(".md-c") && getComputedStyle(h.querySelector(".md-c")).backgroundColor !== "rgba(0, 0, 0, 0)",
+          // (it starts at the right, as the box's own lines did: each line reads its own way)
+          "Arabic line right to left": (() => { const l = byText("مرحبا"), t = document.createRange(); t.selectNodeContents(l); const a = t.getBoundingClientRect(), b = l.getBoundingClientRect(); return b.right - a.right < 4 && a.left - b.left > 40; })() };
+      });
+      // a key lands where the cursor is and shows before the next frame (here, and in the long note at 4x)
+      const key = async (rate) => { await cdp.send("Emulation.setCPUThrottlingRate", { rate }); const ms = [];
+        for (const ch of "abcdefgh") { ms.push(await p.evaluate((ch) => new Promise((res) => { const t0 = performance.now(), ed = document.querySelector(".n-read .cm-content");
+          if (!ed) return res(9999);
+          // (the key's letter drawn in the line the cursor is in, then the frame after it)
+          const line = () => getSelection().focusNode?.parentElement?.closest?.(".cm-line")?.textContent ?? "";
+          const look = () => { if (line().endsWith(window.__w + ch)) { window.__w += ch; requestAnimationFrame(() => res(Math.round(performance.now() - t0))); } else if (performance.now() - t0 > 2000) res(9999); else requestAnimationFrame(look); };
+          document.execCommand("insertText", false, ch); look(); }), ch)); }
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); ms.sort((x, y) => x - y); return ms[Math.floor(ms.length / 2)]; };
+      await p.locator(".n-read .cm-content").click({ position: { x: 40, y: 10 }, timeout: 3000 }).catch(missed()); await p.keyboard.press("Control+End"); await p.keyboard.type(" q"); await p.evaluate(() => { window.__w = " q"; });
+      const here = await key(1);
+      const typed = await p.evaluate(() => !!document.querySelector(".n-read .cm-content")?.textContent.endsWith("and text qabcdefgh"));
+      await p.locator(".n-items .n-item", { hasText: "Long markdown" }).first().click(); await calm(1500);
+      await p.locator(".n-read .cm-content").click({ position: { x: 40, y: 10 }, timeout: 3000 }).catch(missed()); await p.keyboard.press("End"); await p.keyboard.type(" q"); await p.evaluate(() => { window.__w = " q"; });
+      const longKey = await key(4);
+      check("1440: a Markdown note reads in the normal font (marks dimmed, headings strong, code tinted); a code block's lines, fences too, in a code font and as tall as a text line; Arabic lines right to left; a key shows before the next frame, in a 1500-line note on a 4x computer within 100ms (the painted box before it, run beside: 65-97ms; this editor 56-83ms)",
+        !!r && r["code lines in a code font"].every(Boolean) && r["text lines in the note's font"].every(Boolean) && Math.abs(r["line heights (text, code)"][0] - r["line heights (text, code)"][1]) <= 1 && r["mark dimmed"] && r["heading strong"] && r["inline code tinted"] && r["Arabic line right to left"] && typed && here <= 34 && longKey <= 100,
+        { ...r, typed, "median ms a key, here": here, "median ms a key, 1500 lines at 4x": longKey });
       await c.close();
     }
     // (R, decision 9) a preview tab, as in VS Code: a single click in the list reuses one tab, its title in italics; a
@@ -2431,7 +2451,7 @@ const ctx = async (opts) => {
       await row(3).click(); await calm(500); seen.two = await tabsNow(); const n3 = await name(3);
       await row(4).dblclick(); await calm(600); seen.full = await tabsNow(); const n4 = await name(4);
       await row(5).click(); await calm(500); seen.again = await tabsNow();
-      await p.locator(".n-read :is(.nb-body, textarea.nb-plain)").first().click().catch(missed()); await p.keyboard.type(" kept", { delay: 20 }); await calm(1600); seen.edited = await tabsNow();
+      await p.locator(".n-read :is(.nb-body, .nb-plain .cm-content)").first().click().catch(missed()); await p.keyboard.type(" kept", { delay: 20 }); await calm(1600); seen.edited = await tabsNow();
       await row(6).click({ modifiers: ["Control"] }); await calm(500); seen.ctrl = await tabsNow();
       await row(7).click(); await calm(500); seen.after = await tabsNow();
       const ok = seen.one.length === 1 && seen.one[0].it && seen.two.length === 1 && seen.two[0].it && seen.two[0].t === n3
@@ -2690,12 +2710,12 @@ const ctx = async (opts) => {
       const word = `zq${W}x${rate}k`; // (each case types its own word)
       const shut = await p.evaluate(() => document.querySelector(".nb-top .nb-tab.on[data-tab], .nb-top .nb-tab[aria-selected=true][data-tab]")?.dataset.tab ?? null);
       // (the note's own editor, rich or Markdown, with the caret at its end)
-      await p.evaluate(() => { const pm = document.querySelector(".n-read .ProseMirror"), ta = document.querySelector(".n-read textarea.nb-plain");
+      await p.evaluate(() => { const pm = document.querySelector(".n-read .ProseMirror"), ta = document.querySelector(".n-read .nb-plain .cm-content");
         if (pm) { pm.focus(); const r = document.createRange(); r.selectNodeContents(pm); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
-        else if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; } }); await calm(300);
-      const focused = await p.evaluate(() => !!document.activeElement?.closest?.(".n-read .ProseMirror, .n-read textarea.nb-plain"));
+        else if (ta) { ta.focus(); const r = document.createRange(); r.selectNodeContents(ta); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } }); await calm(300);
+      const focused = await p.evaluate(() => !!document.activeElement?.closest?.(".n-read .ProseMirror, .n-read .nb-plain .cm-content"));
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-      await p.evaluate(() => { window.__o = null; let k = 0; const sig = () => { const t = document.querySelector(".n-read textarea.nb-title")?.value ?? "", e = document.querySelector(".n-read .ProseMirror, .n-read textarea.nb-plain"); return t + "|" + (e ? (e.value ?? e.textContent).slice(0, 80) : ""); }; const was = sig();
+      await p.evaluate(() => { window.__o = null; let k = 0; const sig = () => { const t = document.querySelector(".n-read textarea.nb-title")?.value ?? "", e = document.querySelector(".n-read .ProseMirror, .n-read .nb-plain .cm-content"); return t + "|" + (e ? (e.value ?? e.textContent).slice(0, 80) : ""); }; const was = sig();
         addEventListener("keydown", (e) => { if (e.key === "w" && (e.ctrlKey || e.metaKey)) k = e.timeStamp; }, { capture: true });
         // (the note on screen: its title and first words, as two notes can share a title)
         const f = (ts) => { const v = sig(); if (k && v !== was) { window.__o = Math.round(ts - k); return; } if (!k || ts - k < 3000) requestAnimationFrame(f); };

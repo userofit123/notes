@@ -2133,3 +2133,29 @@ html.phone .nb .nb-secrow.nb-tagsec { margin-top: 17px; }
 html.phone .nb .nb-secrow.nb-secrow::before { inset: 0 0 -1px 0; }
 /* (review) room at the note's top while the find box would sit over its title (NotesApp: --find-room) */
 .nb .n-read > .nb-page { margin-top: var(--find-room, 0px); }
+/* (R, decision 11) a Markdown note's editor (CodeMirror): the box it replaced, letter for letter: the note's own font, size,
+   line height and margins; marks dimmed, headings and bold strong, code tinted; the lines of a code block in a code font */
+.nb-plainwrap > .nb-mdhost { flex: 1 0 auto; display: flex; flex-direction: column; min-width: 0; margin-top: 16px; }
+.nb-mdhost > .cm-editor { flex: 1 0 auto; min-height: 320px; background: none; color: var(--tx); font-family: inherit; font-size: var(--read-fs, var(--fs-row)); line-height: 1.65; letter-spacing: normal; }
+.nb-mdhost > .cm-editor.cm-focused { outline: none; }
+.nb-mdhost .cm-scroller { font-family: inherit; line-height: inherit; overflow: visible; }
+.nb-mdhost .cm-content { padding: 0 0 48px; caret-color: var(--tx); tab-size: 4; min-height: 320px; }
+.nb-mdhost .cm-line { padding: 0; unicode-bidi: plaintext; text-align: start; }
+.nb-mdhost .cm-content ::selection, .nb-mdhost .cm-line::selection { background: color-mix(in srgb, var(--acc) 28%, transparent); }
+.nb-mdhost .cm-placeholder { color: var(--tx2); }
+.nb-mdhost .md-m { color: color-mix(in srgb, var(--tx2) 70%, transparent); }
+.nb-mdhost .md-u { color: color-mix(in srgb, var(--acc) 75%, var(--tx2)); }
+.nb-mdhost :is(.md-h, .md-b) { -webkit-text-stroke: .45px currentColor; } /* strong, as before (the mark inside takes it too) */
+.nb-mdhost .md-h { color: var(--tx); }
+.nb-mdhost .md-c { color: color-mix(in srgb, var(--tx) 82%, var(--acc)); background: color-mix(in srgb, var(--tx) 7%, transparent); border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* a code block's lines: a code font at the size the note's code blocks use elsewhere, each line as tall as a text line */
+.nb-mdhost .cm-line.md-kl { font-family: var(--mono, ui-monospace, "Cascadia Code", Menlo, Consolas, monospace); font-size: .88em; line-height: calc(1.65em / .88);
+  color: color-mix(in srgb, var(--tx) 82%, var(--acc)); background: color-mix(in srgb, var(--tx) 7%, transparent); unicode-bidi: isolate; direction: ltr; text-align: left; }
+.nb-mdhost .cm-line.md-fl { color: color-mix(in srgb, var(--tx2) 70%, transparent); }
+.nb-mdhost .nb-miss { background: none; color: inherit; text-decoration: underline wavy color-mix(in srgb, var(--down) 85%, transparent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.nb-mdhost .nb-find-on { background: color-mix(in srgb, var(--acc) 30%, transparent); border-radius: 2px; }
+.nb-mdhost .cm-line.md-kl { padding-inline: 10px; }
+.nb-mdhost .cm-line.md-fo { border-top-left-radius: 6px; border-top-right-radius: 6px; }
+.nb-mdhost .cm-line.md-fc { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; }
+/* (the lines wrap where the box's did: spaces hang at a line's end, words break only when they must) */
+.nb-mdhost .cm-content.cm-lineWrapping { white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; }

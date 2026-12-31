@@ -18,7 +18,6 @@ import { forApp } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
 import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
 import { linkChoices, linksTo, mdLinkQuery } from "../../lib/noteLinkFind.js";
-import { caretRect } from "../../lib/caretRect.js";
 import { tagsOf, tagTree, under } from "../../lib/tags.js";
 import { toast, notes, dismissToast } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
@@ -49,7 +48,6 @@ import { bookFile, addBook, bookHere, bookState, bookKind, addNote } from "../..
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
 import { isShut, lockOf } from "../../stores/notebook.js";
-import { mdPaintLines, paintInto } from "../../lib/mdPaint.js";
 import { theme } from "../../core/theme.js";
 import { vault } from "../../core/vault.js";
 import { openLock, setLock, needKey } from "../../core/locks.js";
@@ -63,6 +61,9 @@ import { saveFile, fileName } from "../../lib/saveFile.js";
 // (0 folders, 1 notes, 2 note). nnew: start a new note (Ctrl+N, the desktop app's tray).
 const loadEditor = lazy(() => import("./NoteEditor.vue"));
 const NoteEditor = defineAsyncComponent(loadEditor);
+// (R, decision 11) a Markdown note's editor, fetched with the rich one so the first Markdown note opens without a wait
+const loadMd = lazy(() => import("./MdEditor.vue"));
+const MdEditor = defineAsyncComponent(loadMd);
 // (audit P-H2) the pages that open from the sidebar's foot or a note's menu are fetched after start (each brought in the
 // editor's formats, so the whole editor came in the first load); by the time one is opened it's here
 const loadFiles = lazy(() => import("./FileBrowser.vue")), loadTrash = lazy(() => import("./RecentlyDeleted.vue")), loadVersions = lazy(() => import("./VersionHistory.vue"));
@@ -90,7 +91,7 @@ let ro, tick;
 const nowAt = ref(Date.now());
 onMounted(() => {
   ensureNotebook();
-  loadEditor().catch(() => {}).then(() => setTimeout(() => (warmEd.value = true), 1200)); // fetched now, so the first note opens without a wait
+  loadMd().catch(() => {}); loadEditor().catch(() => {}).then(() => setTimeout(() => (warmEd.value = true), 1200)); // fetched now, so the first note opens without a wait
   // through each async component's own loader, so once fetched it's drawn at once (with its opening motion), never a frame late
   // (review) one at a time, when the page is idle a few seconds after start, so their reading doesn't land in the middle of a
   // first slide or delete (at 1.5s it could hold a slide's start up by 30-80ms, much more on a slow phone)
@@ -1767,9 +1768,9 @@ const mdSegs = ref([]);
 // spelling check read this same text (until it reads the new text, none show rather than ones in the wrong place)
 const mdText = ref("");
 watch(() => [note.value?.id, note.value?.body, preview.value], () => nextTick(() => { if (area.value) mdText.value = area.value.value; }), { immediate: true, flush: "post" });
-const mdBox = ref(null);
-watch([mdText, mdSegs, mdBox], () => { const box = mdBox.value; if (!box) return; const t = mdText.value, segs = mdSegs.value, same = segs.length && segs.map((g) => g.t).join("") === t;
-  paintInto(box, mdPaintLines(t, same ? segs.filter((g) => g.bad).map((g) => ({ at: g.at, len: g.t.length })) : [])); });
+// the red lines go into the editor only while the check read this same text (until it reads the new text, none show)
+watch([mdText, mdSegs, area], () => { const a = area.value; if (!a?.setMisses) return; const t = mdText.value, segs = mdSegs.value, same = segs.length && segs.map((g) => g.t).join("") === t;
+  a.setMisses(same ? segs.filter((g) => g.bad).map((g) => ({ at: g.at, len: g.t.length })) : []); });
 const mdPop = ref(null);
 let mdT = 0, mdRun = 0, mdTyped = false;
 const mdSoon = () => { mdTyped = true; clearTimeout(mdT); mdT = setTimeout(mdCheck, 450); };
@@ -1787,7 +1788,7 @@ async function mdCheck() {
   if (run !== mdRun || area.value !== a) return;
   const head = a.selectionStart, segs = []; let last = 0;
   for (const w of words) {
-    if (!bad.has(w.word) || (mdTyped && document.activeElement === a && head >= w.at && head <= w.at + w.word.length)) continue;
+    if (!bad.has(w.word) || (mdTyped && a.hasFocus() && head >= w.at && head <= w.at + w.word.length)) continue;
     if (w.at > last) segs.push({ t: text.slice(last, w.at) });
     segs.push({ t: w.word, bad: true, at: w.at }); last = w.at + w.word.length;
   }
@@ -1797,13 +1798,13 @@ async function mdCheck() {
 }
 watch(() => [win.nitem, spelling.ver, ownChecker(), preview.value], () => { mdTyped = false; nextTick(mdCheck); });
 onMounted(() => nextTick(mdCheck));
-watch(() => note.value?.body, () => { if (document.activeElement !== area.value) nextTick(mdCheck); });
+watch(() => note.value?.body, () => { if (!area.value?.hasFocus?.()) nextTick(mdCheck); });
 async function mdTap() {
   const a = area.value; if (!a || !mdSegs.value.length || a.selectionStart !== a.selectionEnd) return;
   if (mdTyped) { mdTyped = false; mdCheck(); }
   const pos = a.selectionStart, g = mdSegs.value.find((x) => x.bad && pos >= x.at && pos <= x.at + x.t.length);
   if (!g) return;
-  const r = root.value?.querySelector(`.nb-plainmarks mark[data-at="${g.at}"]`)?.getBoundingClientRect(); if (!r) return;
+  const r = root.value?.querySelector(`.nb-mdhost mark[data-at="${g.at}"]`)?.getBoundingClientRect() ?? a.rectAt(g.at); if (!r) return;
   if (sheetSpelling()) { spellSheet(g.t, r, { use: (w) => { mdPop.value = { word: g.t, at: g.at }; mdUse(w); }, after: () => area.value?.focus({ preventScroll: true }) }); return; }
   const vv = window.visualViewport, bottom = vv ? vv.height + vv.offsetTop : innerHeight, up = bottom - r.bottom < 150;
   mdPop.value = { word: g.t, at: g.at, list: null, left: Math.max(8, Math.min(r.left + r.width / 2 - 130, innerWidth - 268)), top: up ? null : r.bottom + 8, bottom: up ? innerHeight - r.top + 8 : null };
@@ -1813,8 +1814,7 @@ async function mdTap() {
 function mdUse(word) {
   const p = mdPop.value, a = area.value; mdPop.value = null;
   if (!p || !a || a.value.slice(p.at, p.at + p.word.length) !== p.word) return;
-  a.focus({ preventScroll: true }); a.setSelectionRange(p.at, p.at + p.word.length);
-  if (!document.execCommand("insertText", false, word)) { a.setRangeText(word, p.at, p.at + p.word.length, "end"); a.dispatchEvent(new Event("input", { bubbles: true })); }
+  a.focus({ preventScroll: true }); a.replace(p.at, p.at + p.word.length, word);
 }
 function mdAdd() { const p = mdPop.value; mdPop.value = null; if (p) addWord(p.word); area.value?.focus({ preventScroll: true }); }
 function mdIgnore() { const p = mdPop.value; mdPop.value = null; if (p) ignoreWord(p.word); area.value?.focus({ preventScroll: true }); }
@@ -1829,7 +1829,7 @@ function mdLinkLook() {
   const items = linkChoices(notebook.notes, q.query, n.id, nameOf).map((x) => ({ k: x.id, id: x.id, name: nameOf(x), label: nameOf(x), sub: folderOf(x.folder)?.name ?? "", icon: "file" }));
   const words = q.query.trim();
   if (words && !items.some((x) => x.name.toLowerCase() === words.toLowerCase())) items.push({ k: "new", name: words, label: `New note “${words}”`, icon: "noteplus", make: true });
-  const r = caretRect(a, q.from), vv = window.visualViewport, visBottom = (vv ? vv.height + vv.offsetTop : innerHeight) - 6;
+  const r = a.rectAt(q.from), vv = window.visualViewport, visBottom = (vv ? vv.height + vv.offsetTop : innerHeight) - 6;
   const topEdge = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--st")) || 0) + 62;
   const below = visBottom - (r.bottom + 6), above = r.top - 6 - topEdge, up = below < 220 && above > below;
   mdLink.value = { items, at: Math.min(mdLink.value?.at ?? 0, Math.max(0, items.length - 1)), from: q.from, to: q.to, left: Math.max(8, Math.min(r.left, innerWidth - 288)),
@@ -1840,8 +1840,7 @@ function mdLinkUse(x) {
   if (!p || !a || !n) return;
   const id = x.make ? (() => { const id = newNote({ folder: n.folder ?? null }); editNote(id, { title: x.name }); return id; })() : x.id;
   const text = `[${x.name.replace(/[[\]]/g, "")}](#note=${id}) `;
-  a.focus({ preventScroll: true }); a.setSelectionRange(p.from, a.selectionStart);
-  if (!document.execCommand("insertText", false, text)) { a.setRangeText(text, p.from, a.selectionStart, "end"); a.dispatchEvent(new Event("input", { bubbles: true })); }
+  a.focus({ preventScroll: true }); a.replace(p.from, a.selectionStart, text);
   mdLink.value = null;
 }
 function mdLinkKey(e) {
@@ -1851,8 +1850,8 @@ function mdLinkKey(e) {
   else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); mdLinkUse(p.items[p.at]); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); mdLink.value = null; }
 }
-popupRules(() => !!mdLink.value, () => { mdLink.value = null; }, ".nb-linkpick, textarea.nb-plain", { typing: false });
-const mdLinkBlur = () => setTimeout(() => { if (document.activeElement !== area.value) mdLink.value = null; }, 150);
+popupRules(() => !!mdLink.value, () => { mdLink.value = null; }, ".nb-linkpick, .nb-plain", { typing: false });
+const mdLinkBlur = () => setTimeout(() => { if (!area.value?.hasFocus?.()) mdLink.value = null; }, 150);
 watch(() => win.nitem, () => { mdLink.value = null; });
 const source = ref(false); // a rich note's Markdown, to read and copy
 const save = (patch) => editNote(note.value.id, patch);
@@ -2180,19 +2179,12 @@ function headTops() {
   const box = readEl.value; if (!box) return [];
   const base = box.getBoundingClientRect().top - box.scrollTop;
   const body = box.querySelector(".nb-page .nb-body");
-  if (body && !box.querySelector(".nb-page textarea.nb-plain")) return [...body.querySelectorAll("h1, h2, h3")].map((h) => h.getBoundingClientRect().top - base);
-  const ta = box.querySelector(".nb-page textarea.nb-plain"); if (!ta) return [];
-  // (a Markdown note's paint has a block per line: a heading's place is its line's, read at once)
-  const paint = ta.parentElement?.querySelector(".nb-mdpaint");
-  if (paint && paint.children.length === ta.value.split("\n").length) return heads.value.map((h) => (paint.children[h.line]?.getBoundingClientRect().top ?? 0) - base);
-  const cs = getComputedStyle(ta), copy = document.createElement("div");
-  for (const k of ["font", "letterSpacing", "lineHeight", "paddingTop", "paddingLeft", "paddingRight", "borderTopWidth", "boxSizing", "whiteSpace", "overflowWrap", "wordBreak", "tabSize", "direction"]) copy.style[k] = cs[k];
-  Object.assign(copy.style, { position: "absolute", visibility: "hidden", width: `${ta.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", top: "0", left: "-9999px" });
-  document.body.append(copy);
-  const lines = ta.value.split("\n"), t0 = ta.getBoundingClientRect().top - base;
-  const tops = heads.value.map((h) => { copy.textContent = lines.slice(0, h.line).join("\n") + (h.line ? "\n" : "") + "\u200b"; return t0 + copy.scrollHeight - parseFloat(cs.lineHeight || "24") ; });
-  copy.remove();
-  return tops;
+  const md = area.value?.topAt && box.contains(area.value.el) ? area.value : null;
+  if (body && !md) return [...body.querySelectorAll("h1, h2, h3")].map((h) => h.getBoundingClientRect().top - base);
+  if (!md) return [];
+  // (a Markdown note: a heading's place is its line's, from the editor's own measure)
+  const lines = md.value.split("\n"), starts = []; let at = 0; for (const l of lines) { starts.push(at); at += l.length + 1; }
+  return heads.value.map((h) => md.topAt(starts[h.line] ?? 0) - base);
 }
 const BARS = () => (readEl.value?.querySelector(".n-rbar")?.offsetHeight ?? 0) + (readEl.value?.querySelector(".nb-tools:not(.docked)")?.offsetHeight ?? 0) + 16;
 function goHead(h) {
@@ -2200,8 +2192,8 @@ function goHead(h) {
   if (!box || y == null) return;
   box.scrollTo({ top: Math.max(0, y - BARS()), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   outAt.value = h.i;
-  const ta = box.querySelector(".nb-page textarea.nb-plain");
-  if (ta && document.activeElement === ta) { const at = ta.value.split("\n").slice(0, h.line).join("\n").length + (h.line ? 1 : 0); ta.setSelectionRange(at, at); }
+  const ta = area.value;
+  if (ta?.hasFocus?.()) { const at = ta.value.split("\n").slice(0, h.line).join("\n").length + (h.line ? 1 : 0); ta.setSelectionRange(at, at); }
 }
 let outFrame = 0;
 function trackHead() {
@@ -2299,20 +2291,13 @@ watch(() => note.value?.id, () => { findRoom = 0; readEl.value?.style.setPropert
 watch(barFold, () => { if (findOpen.value) nextTick(placeFind); });
 // where a place in a Markdown note's text is on the page (measured in a copy of its box)
 function taTop(ta, index) {
-  const box = readEl.value; if (!box || !ta) return 0;
-  const cs = getComputedStyle(ta), copy = document.createElement("div");
-  for (const k of ["font", "letterSpacing", "lineHeight", "paddingTop", "paddingLeft", "paddingRight", "borderTopWidth", "boxSizing", "tabSize", "direction"]) copy.style[k] = cs[k];
-  Object.assign(copy.style, { position: "absolute", visibility: "hidden", width: `${ta.clientWidth}px`, whiteSpace: "pre-wrap", overflowWrap: "break-word", top: "0", left: "-9999px" });
-  copy.textContent = ta.value.slice(0, index) + "\u200b";
-  document.body.append(copy);
-  const y = ta.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop + copy.scrollHeight - parseFloat(cs.lineHeight || "24");
-  copy.remove();
-  return y;
+  const box = readEl.value; if (!box || !ta?.topAt) return 0;
+  return ta.topAt(index) - box.getBoundingClientRect().top + box.scrollTop;
 }
 function taShow() {
   const ta = area.value, f = taFind.value, i = f.list[f.at];
   if (!ta || i == null) return;
-  ta.setSelectionRange(i, i + f.q.length);
+  ta.setSelectionRange(i, i + f.q.length); ta.showFind(i, i + f.q.length);
   const box = readEl.value, y = taTop(ta, i);
   const pop = box?.ownerDocument.querySelector(".nb-findbar"), under = pop && box ? pop.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 24 : 0;
   if (box && (y < box.scrollTop + Math.max(BARS() + 40, under) || y > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: Math.max(0, y - box.clientHeight / 3), behavior: "smooth" });
@@ -2325,7 +2310,7 @@ function onFind(text, o = {}) {
     if (needle) for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) list.push(i);
     const from = ta.selectionStart, at = Math.max(0, list.findIndex((i) => i >= from));
     taFind.value = { q: text, cs: !!o.caseSensitive, list, at };
-    if (list.length) taShow();
+    if (list.length) taShow(); else ta.showFind?.(null);
   } else editor.value?.find(text, o);
   clearOfFind();
 }
@@ -2350,8 +2335,7 @@ function onReplace(r, all = false) {
     if (all) for (const i of [...f.list].reverse()) text = text.slice(0, i) + r + text.slice(i + f.q.length);
     else { const i = f.list[f.at]; text = text.slice(0, i) + r + text.slice(i + f.q.length); }
     // as typing would (one step the note's own Undo takes back), then back to the find bar
-    const back = document.activeElement; ta.focus({ preventScroll: true }); ta.select();
-    if (!document.execCommand("insertText", false, text)) ta.value = text;
+    const back = document.activeElement; ta.replace(0, ta.value.length, text);
     editNote(note.value.id, { body: ta.value }); back?.focus?.({ preventScroll: true });
     // (audit E-4) on to the match after the new words, not the old one again (with "cat" → "cats", the "cat" in "cats")
     const after = all ? 0 : f.list[f.at] + r.length; onFind(f.q, { caseSensitive: f.cs });
@@ -2361,7 +2345,7 @@ function onReplace(r, all = false) {
 // Ctrl+Z in the find bar right after a Replace: the note takes it back
 function onFindUndo(redo) {
   const back = document.activeElement;
-  if (note.value?.type === "plain" && !preview.value) { const ta = area.value; if (!ta) return; ta.focus({ preventScroll: true }); document.execCommand(redo ? "redo" : "undo"); editNote(note.value.id, { body: ta.value }); }
+  if (note.value?.type === "plain" && !preview.value) { const ta = area.value; if (!ta) return; if (redo) ta.redo(); else ta.undo(); editNote(note.value.id, { body: ta.value }); }
   else editor.value?.history(redo);
   back?.focus?.({ preventScroll: true });
   const f = taFind.value; if (f.q) onFind(f.q, { caseSensitive: f.cs });
@@ -2369,7 +2353,7 @@ function onFindUndo(redo) {
 function closeFind(back = false) {
   if (!findOpen.value) return;
   const inBox = !!document.activeElement?.closest?.(".nb-findbar");
-  findOpen.value = false; findStart.value = ""; editor.value?.find(""); taFind.value = { q: "", cs: false, list: [], at: 0 };
+  findOpen.value = false; findStart.value = ""; editor.value?.find(""); area.value?.showFind?.(null); taFind.value = { q: "", cs: false, list: [], at: 0 };
   // (Esc, ×, the button again) back to where you were, in the note, or to the button
   if (back && inBox) { const to = findBack?.isConnected && !findBack.closest(".nb-findbar") ? findBack : findBtn.value; to?.focus?.({ preventScroll: true }); }
   findBack = null;
@@ -2383,9 +2367,7 @@ async function insertPictures(files) {
     const id = note.value?.id, src = await addPicture(f), el = area.value;
     if (!src || !el || note.value?.id !== id) continue;
     const at = el.selectionStart, md = `![${(f.name || "Picture").replace(/\.[^.]+$/, "").replace(/[[\]()\\]/g, " ").trim()}](${src})`;
-    save({ body: note.value.body.slice(0, at) + md + note.value.body.slice(el.selectionEnd) });
-    await nextTick();
-    el.focus(); el.setSelectionRange(at + md.length, at + md.length);
+    el.focus(); el.replace(at, el.selectionEnd, md);
   }
 }
 const hasPictures = (d) => [...(d?.files ?? [])].some((f) => f.type.startsWith("image/"));
@@ -3454,12 +3436,11 @@ function onKey(e) {
           <textarea ref="titleEl" class="nb-title" rows="1" :value="note.title" :readonly="viewing" :tabindex="viewing ? -1 : undefined" maxlength="200" placeholder="Title" aria-label="Title" dir="auto" enterkeyhint="next"
                     @beforeinput="titleKey" @input="onTitle" />
 
-          <!-- (R) spelling in a Markdown note: the red lines are drawn on a copy of the text laid under the (see-through) box -->
+          <!-- (R, decision 11) a Markdown note: one editor holds and draws its text (marks dimmed, code tinted, a code block's
+               lines in a code font, misspelt words underlined) -->
           <div v-if="note.type === 'plain' && !preview" class="nb-plainwrap">
-          <!-- (R) the note painted under its box: the normal font, its marks dimmed, code tinted, misspelt words underlined -->
-          <div ref="mdBox" class="nb-plainmarks nb-mdpaint" aria-hidden="true" />
-          <textarea ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" aria-label="Note, in Markdown" dir="auto" :spellcheck="ownChecker() ? 'false' : 'true'"
-                    @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="mdText = $event.target.value; save({ body: $event.target.value }); mdSoon(); mdLinkLook()" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
+          <MdEditor :key="note.id" ref="area" class="nb-plain" :value="note.body" :readonly="!!note.readonly" placeholder="Write in Markdown…" label="Note, in Markdown" :spellcheck="!ownChecker()"
+                    @click="mdTap" @keydown="mdLinkKey" @blur="mdLinkBlur" @input="(v) => { mdText = v; save({ body: v }); mdSoon(); mdLinkLook(); }" @paste="onPaste" @dragover="$event.dataTransfer?.types.includes('Files') && $event.preventDefault()" @drop="onDrop" /></div>
           <textarea v-if="!(note.type === 'plain' && !preview) && source" class="nb-plain" :value="sourceText" readonly aria-label="This note's Markdown" dir="auto" @focus="$event.target.select()" />
           <NoteEditor v-else-if="!(note.type === 'plain' && !preview)" :key="note.id + note.type + (note.readonly ? 'r' : '')" :id="note.id" ref="editor" :body="note.body" :readonly="note.type === 'plain' || !!note.readonly" :viewing="viewing" :tickable="!note.readonly && !shut(note)" :pictures="!note.link" :label="nameOf(note)" @change="(body, id) => editNote(id, { body })" @tick="mdTick" @ready="nextTick(onReady)" />
         </div>

@@ -26,7 +26,7 @@ function inline(line, base) {
 }
 
 // one line's marks, from its own start; fence is the code fence it sits in (null outside one). Returns the fence after it
-function lineMarks(line, fence) {
+export function lineMarks(line, fence) {
   const out = [];
   const f = /^\s{0,3}(```+|~~~+)/.exec(line), end = line.length;
   if (fence) { if (f && f[1][0] === fence[0] && f[1].length >= fence.length) { out.push([0, end, "f"]); fence = null; } else if (line) out.push([0, end, "k"]); return { out, fence }; }

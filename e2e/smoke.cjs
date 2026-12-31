@@ -52,7 +52,7 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.locator(".nb-top .nb-newmore").click();
   await d.getByText("New Markdown note", { exact: true }).click();
   await d.locator(".nb-title").fill("Ideas");
-  await d.locator(".nb-plain").fill("# Plans\n\n- one\n- two");
+  await d.locator(".nb-plain .cm-content").fill("# Plans\n\n- one\n- two");
   await saved(d);
   await d.getByRole("button", { name: "View this note" }).click(); // (R) the View button beside Pin shows a Markdown note as it looks
   check("a Markdown note shows as it looks", await d.locator(".nb-body h1, .ProseMirror h1").first().isVisible());
