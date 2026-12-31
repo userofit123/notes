@@ -124,14 +124,16 @@ const backToApp = async () => { for (let i = 0; i < 4 && !front().pkg?.startsWit
   if (file) { tapNode(file); await sleep(5000); }
   p = await page();
   const state = async () => p.evaluate(() => { const s = document.querySelector(".nb-linkstate"); return s ? s.className.replace(/nb-state|nb-linkstate/g, "").trim() : null; });
-  const st1 = await state();
+  // (the file is read once it's linked: waited for, up to 15 s)
+  const settled = async () => { let st = await state(); for (let i = 0; i < 30 && (st === "reading" || st === "saving"); i++) { await sleep(500); st = await state(); } return st; };
+  const st1 = await settled();
   check("Link files: the picked file is linked and opens, and can be saved to", !!file && st1 === "saved", { found: !!file, state: st1 });
   sh(`am force-stop ${APP}`); await sleep(1500);
   sh(`am start -W -n ${ACT}`); await sleep(7000);
   p = await page();
   const row = p.locator(".n-list :is(.n-item, .nb-tile)", { hasText: "Linked note" }).first();
   if (await row.count()) { await row.evaluate((e) => e.click()); await sleep(3000); }
-  const st2 = await state();
+  const st2 = await settled();
   check("Link files: after the app restarts, the linked file still opens (Android kept the permission)", st2 === "saved", { state: st2 });
   const ed = p.getByLabel("Note, in Markdown");
   if (await ed.count()) { await ed.first().click({ force: true }).catch(() => {}); await p.keyboard.press("End").catch(() => {}); await p.keyboard.type(" savedback").catch(() => {}); await sleep(4000); }
