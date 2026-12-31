@@ -91,6 +91,16 @@ jobs:
           done
           grep -q 'android.intent.action.VIEW' manifest.txt || { echo "no VIEW"; missing=1; }
           exit $missing
+      # (R, 2026-12-31) the built app keeps all its own data out of a copy to a new phone and out of a Google backup:
+      # its data extraction rules leave out every place an app keeps data, in both (fails on 0.1.26: no rules at all)
+      - name: No copy of the app's data to a new phone or a backup
+        run: |
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          APK="$(ls android/android/app/build/outputs/apk/debug/*.apk | head -1)"
+          "$AAPT2" dump xmltree --file res/xml/data_extraction_rules.xml "$APK" > rules.txt || true
+          "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          cat rules.txt
+          node e2e/android-rules.cjs manifest.txt rules.txt
   # (review) "Open with Notes" and Send on a real Android system: an emulator on GitHub's machine, the debug app, the sample
   # books in Downloads; e2e/android-open.cjs opens each with Notes, saves it to Notes and checks it's there and opens
   android-open:

@@ -10,7 +10,7 @@ let personal = [];
 let base = null; // the app's dictionaries folder (a URL), from the page
 async function file(code, ext) {
   const url = `${base}${code}.${ext}.z`;
-  let cache = null;
+  let cache;
   try { cache = await caches.open("notes-dictionaries"); const hit = await cache.match(url); if (hit) return await unpack(hit); } catch { cache = null; }
   const r = await fetch(url);
   // (a server answers a file it doesn't have with the page: not a dictionary)

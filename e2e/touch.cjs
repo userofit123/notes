@@ -852,7 +852,7 @@ const ctx = async (opts) => {
       await p.mouse.click(top.x + top.width * 0.72, top.y + top.height / 2, { button: "right" }); await calm(350);
       const appRows = await menuRows(); await esc();
       check(`${w}: right-click on an empty place opens the app's menu`, appRows.some((r) => r.startsWith("New note")) && appRows.includes("Settings"), appRows);
-      const browserMenu = await p.evaluate(() => { let shown = true; const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }); document.querySelector(".nb-top").dispatchEvent(e); shown = !e.defaultPrevented; return shown; }); await esc();
+      const browserMenu = await p.evaluate(() => { let shown; const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }); document.querySelector(".nb-top").dispatchEvent(e); shown = !e.defaultPrevented; return shown; }); await esc();
       check(`${w}: the browser's own menu never shows`, !browserMenu);
       await p.locator(".n-list .n-item").first().focus(); await p.keyboard.press("Shift+F10"); await calm(350);
       const kbRows = await menuRows(); await esc();
@@ -2583,7 +2583,7 @@ const ctx = async (opts) => {
       await p.locator(".set button", { hasText: /^Backup/ }).first().click({ timeout: 3000 }).catch(missed()); await calm(700);
       const dl = p.waitForEvent("download", { timeout: 15000 }).catch(() => null);
       await p.locator(".set button", { hasText: "Export as Markdown files" }).first().click({ timeout: 3000 }).catch(missed());
-      const d = await dl; let names = [], alpha = "", said = "";
+      const d = await dl; let names = [], alpha = "", said;
       if (d) { const zip = await JSZip.loadAsync(require("fs").readFileSync(await d.path())); names = Object.keys(zip.files); const a = names.find((n) => /Order alpha\.md$/.test(n)); alpha = a ? await zip.file(a).async("string") : ""; }
       await calm(400); said = await p.evaluate(() => [...document.querySelectorAll(".set [role=status]")].map((e) => e.textContent.trim()).join(" | "));
       check(`1440: Export as Markdown files saves a .zip: each note a .md file in its folder's folder, starting with its name, and a link to another note leads to that file`,
