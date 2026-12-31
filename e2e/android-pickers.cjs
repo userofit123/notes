@@ -131,9 +131,10 @@ const backToApp = async () => { for (let i = 0; i < 4 && !front().pkg?.startsWit
     return { found: !!f, again, state: await settled() };
   };
   const recent = await linkOne("Linked note.md", false);
-  check("Link files, picked in Recent: linked and opens, and can be saved to", recent.found && recent.state === "saved", recent);
+  // ("linked": it opened and can be written to; "saved" waits for a save, line 149)
+  check("Link files, picked in Recent: linked and opens, and can be saved to", recent.found && recent.state === "linked", recent);
   const dl = await linkOne("Linked two.md", true);
-  check("Link files, picked in Downloads: Android's document picker opens at the file to tap it once more, then it's linked and opens", dl.found && dl.state === "saved" && (!dl.again || dl.again.act === "android.intent.action.OPEN_DOCUMENT"), dl);
+  check("Link files, picked in Downloads: Android's document picker opens at the file to tap it once more, then it's linked and opens", dl.found && dl.state === "linked" && (!dl.again || dl.again.act === "android.intent.action.OPEN_DOCUMENT"), dl);
   shot("link-files-after");
   sh(`am force-stop ${APP}`); await sleep(1500);
   sh(`am start -W -n ${ACT}`); await sleep(7000);
@@ -142,7 +143,7 @@ const backToApp = async () => { for (let i = 0; i < 4 && !front().pkg?.startsWit
     const row = p.locator(".n-list :is(.n-item, .nb-tile)", { hasText: title }).first();
     if (await row.count()) { await row.evaluate((e) => e.click()); await sleep(3000); }
     const st2 = await settled();
-    check(`Link files (${file}): after the app restarts, the linked file still opens (Android kept the permission)`, st2 === "saved", { state: st2 });
+    check(`Link files (${file}): after the app restarts, the linked file still opens (Android kept the permission)`, st2 === "linked", { state: st2 });
     const ed = p.getByLabel("Note, in Markdown");
     if (await ed.count()) { await ed.first().click({ force: true }).catch(() => {}); await p.keyboard.press("End").catch(() => {}); await p.keyboard.type(" savedback").catch(() => {}); await sleep(4000); }
     const onDisk = sh(`cat '/sdcard/Download/${file}'`);
