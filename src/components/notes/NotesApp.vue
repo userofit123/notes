@@ -69,6 +69,9 @@ const FileBrowser = defineAsyncComponent(loadFiles), RecentlyDeleted = defineAsy
 // (audit P-L17) the very first editor a session makes is slow (the editor sets itself up once), which made the first
 // note open a beat late. One empty, read-only editor is made off screen while nothing else is going on, then dropped.
 const warmEd = ref(false);
+// when you last pointed, typed or touched (the early fetching of pages waits for a quiet moment)
+let lastInput = performance.now();
+for (const t of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) addEventListener(t, () => (lastInput = performance.now()), { capture: true, passive: true });
 const warmDone = () => requestAnimationFrame(() => (warmEd.value = false));
 // solo: a note in a window of its own (its menu's "Open in a new window"): only that note, nothing around it.
 const props = defineProps({ win: Object, solo: { type: String, default: null } });
@@ -89,9 +92,16 @@ onMounted(() => {
   // through each async component's own loader, so once fetched it's drawn at once (with its opening motion), never a frame late
   // (review) one at a time, when the page is idle a few seconds after start, so their reading doesn't land in the middle of a
   // first slide or delete (at 1.5s it could hold a slide's start up by 30-80ms, much more on a slow phone)
+  // (review) and only while you aren't doing anything: each page waits until the mouse, keys and fingers have been still for
+  // 1.5s, so its reading never lands under a first click (on a slow computer a view switch clicked just then waited 0.4s
+  // more). Pointing at a page's button, or opening a menu that has it, still fetches it at once
   const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 200));
-  const warm = (list) => { const k = list.shift(); if (!k) return; idle(() => fetchPage(k).then(() => warm(list))); };
-  setTimeout(() => warm(["trash", "files", "versions"]), 1000);
+  const still = (f) => { const wait = 1500 - (performance.now() - lastInput); if (wait > 0) return setTimeout(() => still(f), wait + 30); idle(() => (performance.now() - lastInput < 1500 || navigator.scheduling?.isInputPending?.() ? still(f) : f())); };
+  const warm = (list) => { const k = list.shift(); if (!k) return; still(() => fetchPage(k).then(() => warm(list))); };
+  // (counted from when the notes show: the first moments after that are when a first click comes)
+  const shown = () => !notebook.loaded || (notebook.firstPull && !list.value.length && !subList.value.length);
+  const begin = () => { lastInput = Math.max(lastInput, performance.now()); warm(["trash", "files", "versions"]); };
+  if (!shown()) setTimeout(begin, 0); else { const stop = watch(shown, (w) => { if (!w) { stop(); begin(); } }); }
   if (notebook.loaded) syncNotebook();
   ro = new ResizeObserver(([e]) => { if (e.contentRect.width) width.value = e.contentRect.width; });
   ro.observe(root.value);
