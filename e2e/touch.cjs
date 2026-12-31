@@ -2634,6 +2634,48 @@ const ctx = async (opts) => {
     }
   }
   {
+    // (review of b8c5cb7) closing the open tab on a full row, wherever it sits: while the next note draws the row stays as it
+    // was (no tab gone, + not pulled in), then everything glides from its start: between two drawn frames no tab and not +
+    // moves more than a normal glide step (b8c5cb7: the row showed 2 tabs and + pulled left, then a 97-212px jump)
+    const res = {};
+    for (const rate of [1, 4]) for (const W of [1280, 1440]) for (const pos of ["first", "middle", "last"]) {
+      const c = await b.newContext({ viewport: { width: W, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      p.on("pageerror", (e) => errs.push(`row close ${W} ${pos}: ` + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+      const rows = p.locator(".n-items .n-item"); const n = Math.min(6, await rows.count());
+      for (let i = 0; i < n; i++) { await rows.nth(i).dblclick().catch(missed()); await calm(250); }
+      await calm(500);
+      const vis = p.locator(".nb-top .nb-tab[data-tab]:not(.tab-off)"); const k = await vis.count();
+      const at = pos === "first" ? 0 : pos === "middle" ? Math.floor(k / 2) : k - 1;
+      await vis.nth(at).click().catch(missed()); await calm(700);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await p.evaluate(() => { window.__r = []; const t0 = performance.now(); const strip = document.querySelector(".nb-top .nb-tabs").getBoundingClientRect();
+        const f = (ts) => { const m = {}; for (const e of document.querySelectorAll(".nb-top .nb-tab[data-tab]")) { const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+            if (!e.getClientRects().length || cs.display === "none" || +cs.opacity < 0.5 || r.right <= strip.left + 1 || r.left >= strip.right - 1) continue; m[e.dataset.tab] = Math.round(r.left); }
+          const add = document.querySelector(".nb-top .nb-tab-new")?.getBoundingClientRect();
+          window.__r.push([Math.round(ts), m, add ? Math.round(add.left) : null]); if (performance.now() - t0 < 1400) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+      await sleep(80); await p.keyboard.press("Control+w"); await sleep(1500); // on purpose: reading the frames
+      const fr = await p.evaluate(() => window.__r); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      let step = 0, addStep = 0, dip = 0; const last = fr[fr.length - 1], first = fr[0];
+      const fewest = Math.min(Object.keys(first[1]).length, Object.keys(last[1]).length);
+      for (let i = 1; i < fr.length; i++) {
+        for (const [id, x] of Object.entries(fr[i][1])) if (fr[i - 1][1][id] != null) step = Math.max(step, Math.abs(x - fr[i - 1][1][id]));
+        if (fr[i][2] != null && fr[i - 1][2] != null) addStep = Math.max(addStep, Math.abs(fr[i][2] - fr[i - 1][2]));
+        if (Object.keys(fr[i][1]).length < fewest) dip++;
+      }
+      // how long the row shows the closed tab's gap before the tabs start moving (b8c5cb7: as long as the next note took to draw)
+      const gone = fr.findIndex((f) => Object.keys(f[1]).length < Object.keys(first[1]).length || Object.keys(f[1]).some((id) => first[1][id] == null));
+      const moving = gone < 0 ? -1 : fr.findIndex((f, i) => i > gone && Object.entries(f[1]).some(([id, x]) => fr[i - 1][1][id] != null && Math.abs(x - fr[i - 1][1][id]) > 0.5));
+      const held = gone < 0 || moving < 0 ? 0 : fr[moving][0] - fr[gone][0];
+      // + only ever moves one way (it doesn't come in and then go back out)
+      const adds = fr.map((f) => f[2]).filter((x) => x != null); let dir = 0, turns = 0;
+      for (let i = 1; i < adds.length; i++) { const d = Math.sign(adds[i] - adds[i - 1]); if (d && dir && d !== dir) turns++; if (d) dir = d; }
+      res[`${W} ${pos} ${rate}x`] = { shown: k, "biggest tab step between drawn frames": step, "biggest + step": addStep, "frames with fewer tabs than before and after": dip, "times + turned back": turns, "ms the gap shows before the tabs move": held };
+      await c.close();
+    }
+    check("1280 and 1440, the open tab first, middle or last on a full row, 1x and 4x: while the next note draws the row stays as it was, then glides from its start (the gap shows 60ms at most before the tabs move, 100ms on a 4x computer; no tab or + step over 90px between drawn frames, 100px at 4x; + never turns back)", Object.entries(res).every(([k, r]) => r["ms the gap shows before the tabs move"] <= (k.endsWith("4x") ? 100 : 60) && r["biggest tab step between drawn frames"] <= (k.endsWith("4x") ? 100 : 90) && r["biggest + step"] <= (k.endsWith("4x") ? 100 : 90) && r["times + turned back"] === 0), res);
+  }
+  {
     // (review of 2090345) closing the open tab: the next note opens at once (0.1.26: 0.02s; 2090345: 0.26s at 1x, 0.55s at 4x,
     // the closed note left on screen with no tab), and keys typed straight after Ctrl+W never reach the closed note
     const res = {}, lost = {};

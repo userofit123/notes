@@ -1314,21 +1314,27 @@ watch(() => tabs.value.join(), () => {
 // (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
 function bookCant(why) { toast(why, { level: "error", key: "bookcant" }); }
 function closeBook(id) { if (stack.value) { if (win.nitem === id && lvl.value === 2) win.nlevel = 1; } else closeTab(id); }
-function closeTab(id) {
+function closeTab(id, { now = false } = {}) {
   // (R) the tab goes, and on the very next frame the others slide over to fill its place, each as one piece (same width,
   // same title); + and ▾ sit right after the last tab and slide with them. A tab that waited in ▾ and now fits fades in
   // where it belongs once the tabs sliding out of its place have gone
-  tabsBefore = tabPlaces(); endsBefore = endPlaces();
-  const i = tabs.value.indexOf(id);
-  win.tabs = tabs.value.filter((t) => t !== id);
-  dropEmpty(id);
-  if (win.nitem === id) {
-    // (review) the next note opens at once, as in 0.1.26 (waiting for the slide left the closed note on screen, taking keys);
-    // the tabs' slide, started by the screen itself, runs on its own through the moment the note takes to draw
-    const next = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null;
-    win.nitem = next; if (!win.nitem && win.nlevel === 2) win.nlevel = 1;
+  const rest = tabs.value.filter((t) => !tabClosing.has(t)), i = rest.indexOf(id);
+  const shut = (ids) => { tabsBefore = tabPlaces(); endsBefore = endPlaces(); win.tabs = tabs.value.filter((t) => !ids.includes(t)); for (const t of ids) dropEmpty(t); };
+  if (win.nitem !== id || now || still() || !desk.value) {
+    shut([id]);
+    if (win.nitem === id) { const left = rest.filter((t) => t !== id); win.nitem = left[Math.min(i, left.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; }
+    return;
   }
+  // (review) the open tab: the next note opens at once (as in 0.1.26), while the row stays exactly as it is; on the frame
+  // after that note is drawn the tab goes and the others slide over from the start (drawing the note held a frame, which
+  // swallowed the slide's first part in one jump)
+  const left = rest.filter((t) => t !== id);
+  win.nitem = left[Math.min(i, left.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1;
+  tabClosing.add(id);
+  if (!tabCloseRaf) tabCloseRaf = requestAnimationFrame(() => { tabCloseRaf = requestAnimationFrame(() => {
+    tabCloseRaf = 0; const ids = [...tabClosing]; tabClosing.clear(); shut(ids); }); });
 }
+const tabClosing = new Set(); let tabCloseRaf = 0;
 // (audit P-M2) choose several notes (from a note's menu: Select), then pin, move or delete them together
 const selecting = ref(false), sel = ref(new Set());
 function selToggle(id) { const s = new Set(sel.value); if (s.has(id)) s.delete(id); else s.add(id); sel.value = s; if (!s.size) selecting.value = false; }
@@ -2033,7 +2039,7 @@ function remove(n, { quiet = false } = {}) {
   // over. Only when no tab is left does the next row of the list on screen open in its place (D-25), and only for the
   // note that was open: deleting another row opens nothing
   const rows = list.value, i = rows.findIndex((x) => x.id === n.id), next = desk.value && wasOpen && i >= 0 ? rows[i + 1] ?? rows[i - 1] : null;
-  if (desk.value && win.tabs.includes(n.id)) closeTab(n.id);
+  if (desk.value && win.tabs.includes(n.id)) closeTab(n.id, { now: true }); // (the note goes now: so does its tab)
   if (win.nitem === n.id) { win.nitem = null; if (win.nlevel === 2) win.nlevel = 1; }
   deleteNote(n.id);
   if (next && !win.nitem) open(next.id);
