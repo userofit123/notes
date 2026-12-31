@@ -897,6 +897,8 @@ async function describeBook(id, blob, kind, name) {
 // The book's file, to read: from this device, else from the server in pieces (null: not here and no server now)
 export async function bookFile(n) {
   await ensureNotebook();
+  // (R) a linked book: read where it is (core/linked.js)
+  if (n?.link) return (await import("../core/linked.js")).linkedBook(n.id);
   const b = bookOf(n?.body);
   if (!b) return null;
   const name = `${n.title || "Book"}.${KINDS[b.kind]?.ext[0] ?? "book"}`, type = KINDS[b.kind]?.mime ?? "";

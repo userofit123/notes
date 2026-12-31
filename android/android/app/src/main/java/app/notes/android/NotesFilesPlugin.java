@@ -138,8 +138,11 @@ public class NotesFilesPlugin extends Plugin {
     }
 
     // { uri } → { base64, mtime, size, name }
+    // (R) { uri, offset, length } → the same, with only that part of the file (a book, read in pieces: src/core/linked.js
+    // bookFrom); length 0 gives only its size and when it changed
     @PluginMethod
     public void read(PluginCall call) {
+        if (call.getData().has("offset")) { readPart(call); return; }
         try {
             Uri u = Uri.parse(call.getString("uri"));
             JSObject o = describe(u);
@@ -151,6 +154,40 @@ public class NotesFilesPlugin extends Plugin {
                 while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (bo.size() > MAX) { call.reject("It's larger than 30 MB."); return; } }
             }
             o.put("base64", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
+            call.resolve(o);
+        } catch (Exception e) { call.reject("Couldn't read the file. It may have moved, or Notes may no longer be allowed to open it."); }
+    }
+
+    private static final long BOOK_MAX = 500L * 1024 * 1024;
+    private static final int PART_MAX = 8 * 1024 * 1024;
+    private void readPart(PluginCall call) {
+        try {
+            Uri u = Uri.parse(call.getString("uri"));
+            JSObject o = describe(u);
+            long size = o.has("size") ? o.getLong("size") : -1;
+            if (size < 0) {
+                try (android.content.res.AssetFileDescriptor fd = getContext().getContentResolver().openAssetFileDescriptor(u, "r")) { if (fd != null) size = fd.getLength(); }
+            }
+            if (size < 0) { call.reject("Couldn't tell how big the file is."); return; }
+            if (size > BOOK_MAX) { call.reject("It's larger than 500 MB."); return; }
+            o.put("size", size);
+            long offset = Math.max(0, Math.min(size, call.getLong("offset", 0L)));
+            int length = (int) Math.max(0, Math.min(size - offset, (long) call.getInt("length", 0)));
+            if (length > PART_MAX) { call.reject("Too much at once."); return; }
+            byte[] out = new byte[length];
+            if (length > 0) {
+                try (android.os.ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(u, "r")) {
+                    if (pfd == null) throw new java.io.IOException("no file");
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor())) {
+                        java.nio.channels.FileChannel ch = in.getChannel();
+                        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(out);
+                        long at = offset;
+                        while (b.hasRemaining()) { int r = ch.read(b, at); if (r <= 0) break; at += r; }
+                        if (b.hasRemaining()) throw new java.io.IOException("cut short");
+                    }
+                }
+            }
+            o.put("base64", Base64.encodeToString(out, Base64.NO_WRAP));
             call.resolve(o);
         } catch (Exception e) { call.reject("Couldn't read the file. It may have moved, or Notes may no longer be allowed to open it."); }
     }

@@ -17,13 +17,8 @@ function named(code, inLang = "en") {
 export const LANGS = Object.fromEntries(DICTS.map((d) => { const label = named(d.code), own = named(d.code, tag(d.code)); return [d.code, { label, own: own !== label ? own : "", pkg: d.pkg }]; }));
 const KEY = "notes:spelling";
 const desktopApp = () => typeof window !== "undefined" && !!window.notesApp && !window.notesApp.android;
-import { api, noServer, token } from "./server.js";
-// (coordinator) where dictionaries come from: your own Notes server, which fetches each one once and keeps it; only a
-// device with no server (the phone's own account) asks the public package site itself
-function source() {
-  if (noServer()) return { url: null };
-  return { url: new URL(api("dictionary"), location.href).href, headers: token() ? { authorization: "Bearer " + token() } : {} };
-}
+// (R) where dictionaries come from: the app itself (scripts/dictionaries.mjs), beside the page, never from outside
+const base = () => new URL("dictionaries/", document.baseURI).href;
 
 // the device's own languages, as far as Notes has dictionaries for them (English when none fits)
 function fromDevice() {
@@ -72,7 +67,7 @@ async function ready() {
   if (loaded === want && spelling.state === "ready") return true;
   spelling.state = "loading"; spelling.error = "";
   try {
-    await post({ t: "load", langs: spelling.langs.map((code) => ({ code, pkg: LANGS[code].pkg })), words: [...spelling.words], from: source() });
+    await post({ t: "load", langs: spelling.langs.map((code) => ({ code, pkg: LANGS[code].pkg })), words: [...spelling.words], base: base() });
     loaded = want; known.clear(); spelling.state = "ready"; spelling.ver++;
     return true;
   } catch (e) { spelling.state = "failed"; spelling.error = e.message; return false; }

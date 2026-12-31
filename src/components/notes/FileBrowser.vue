@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
-import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, canLinkHere, deviceName, readFile } from "../../core/linked.js";
+import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, canLinkHere, deviceName, readFile, bookFrom } from "../../core/linked.js";
 import { importFiles, pickFiles } from "../../core/importFiles.js";
 import { copyTree, entriesOf, pickFolderInBrowser } from "../../core/importFolder.js";
 import { toast } from "../../stores/notes.js";
@@ -47,8 +47,11 @@ const fileMenu = (e, it) => openMenu(e, [
 async function copy(it) {
   busy.value = true;
   try {
-    const { bytes } = await readFile({ where: at.value.where, root: at.value.root, path: it.path, device: undefined });
-    const ids = await importFiles([new File([bytes], it.name)], { folder: props.folder });
+    const l = { where: at.value.where, root: at.value.root, path: it.path, name: it.name };
+    // (R) a book is read in pieces, so one over the documents' 30 MB comes in too
+    const { isBookName } = await import("../../lib/books.js");
+    const file = isBookName(it.name) ? (await bookFrom(l)).file : new File([(await readFile(l)).bytes], it.name);
+    const ids = await importFiles([file], { folder: props.folder });
     if (ids.length) { toast(`Imported “${it.name}” into Notes`); emit("open", ids[0]); }
   } catch (e) { toast("It wasn't imported", { message: e?.message ?? "", level: "error" }); }
   busy.value = false;
@@ -103,8 +106,8 @@ async function pickLinkFolder() {
 // this device
 async function pickCopy() {
   const { ACCEPT } = await import("../../lib/docFiles.js");
-  const { BOOK_ACCEPT } = await import("../../lib/books.js");
-  const ids = await importFiles(await pickFiles(ACCEPT + "," + BOOK_ACCEPT), { folder: props.folder });
+  const { pickAccept } = await import("../../lib/books.js");
+  const ids = await importFiles(await pickFiles(pickAccept(ACCEPT)), { folder: props.folder });
   if (ids.length) emit("open", ids[0]);
 }
 async function pickLink() {

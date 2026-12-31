@@ -42,7 +42,7 @@ import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
 import BookCover from "./BookCover.vue";
-import { bookOf, KINDS, sizeText, BOOK_ACCEPT, isBookName, cantSay } from "../../lib/books.js";
+import { bookOf, bookShown, KINDS, sizeText, pickAccept, isBookName, cantSay } from "../../lib/books.js";
 import { bookFile, addBook, bookHere, bookState, bookKind, addNote } from "../../stores/notebook.js";
 // (R) the reader loads only when a book is opened (foliate-js, PDF.js)
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
@@ -1096,7 +1096,7 @@ function marks(n) {
   const out = [];
   if (n.type === "plain") out.push({ text: "MD", label: "Markdown" });
   // (R) a book: its kind (EPUB, PDF, CBZ…)
-  if (n.type === "book") { const b = bookOf(n.body); if (b?.kind) out.push({ text: KINDS[b.kind].badge, label: KINDS[b.kind].label }); }
+  if (n.type === "book") { const b = bookShown(n); if (b?.kind) out.push({ text: KINDS[b.kind].badge, label: KINDS[b.kind].label }); }
   if (lockOf(n).value !== "none") out.push({ icon: shut(n) ? "lock" : "unlock", label: shut(n) ? "Locked" : "Lock open" });
   else if (n.enc) out.push({ icon: "shield", label: "Encrypted" });
   if (n.link) out.push({ icon: "linkfile", label: `Linked: ${n.link.name}` });
@@ -1556,7 +1556,7 @@ const kinds = (e) => openMenu(e, [
 // Files from this device as new notes, here (a copy: the files stay as they are)
 async function openFiles() {
   const { ACCEPT } = await import("../../lib/docFiles.js");
-  const ids = await importFiles(await pickFiles(ACCEPT + "," + BOOK_ACCEPT), { folder: inFolder.value });
+  const ids = await importFiles(await pickFiles(pickAccept(ACCEPT)), { folder: inFolder.value });
   if (ids.length) open(ids[0]);
 }
 const browsing = ref(false); // the file browser (server and device files): FileBrowser.vue
@@ -2114,7 +2114,7 @@ const noteItems = (n, inBar) => groups(
   besideRoom.value && n.id !== win.nitem && win.nitem && { label: "Open beside", icon: "split", run: () => openBeside(n.id) },
   // the desktop app: a window of its own; a browser: a browser tab with only that note; the Android app has neither
   !props.solo && !phone.value && !isAndroidApp && { label: isWeb ? "Open in a new browser tab" : "Open in a new window", icon: "window", run: () => openWindow(n.id) },
-  n.link && { label: "Import into Notes", icon: "copy", run: () => { const id = copyIntoNotes(n.id); if (id) open(id); } },
+  n.link && { label: "Import into Notes", icon: "copy", run: async () => { const id = await copyIntoNotes(n.id); if (id) open(id); } },
   n.link && { label: "Read the file again", icon: "refresh", run: () => openLinked(n.id, { again: true }) },
   ]],
   // (D-15) the same menu from the row and from the note's ⋮; what's used less waits under More
@@ -2383,7 +2383,7 @@ function onDrop(e) { if (hasPictures(e.dataTransfer)) { e.preventDefault(); inse
 // it's where that note lives, and when it was last edited; otherwise the folder (or Pinned) being looked at.
 const folderPath = (id) => chainUp(id).map((x) => ({ id: x, name: folderName(x) }));
 // a book's line in its bar: its kind and size ("EPUB · 240 KB")
-const bookLine = (n) => { const b = bookOf(n?.body); return b?.kind ? `${KINDS[b.kind].badge} · ${sizeText(b.size)}` : ""; };
+const bookLine = (n) => { const b = bookShown(n); return b?.kind ? (b.size ? `${KINDS[b.kind].badge} · ${sizeText(b.size)}` : KINDS[b.kind].badge) : ""; };
 const hereEdited = computed(() => (note.value && !shut(note.value) ? `Edited ${ago(note.value.at, nowAt.value).replace(/^Just/, "just")}` : ""));
 // (R, decision 12) where you are starts at the folder, not at the server: the server shows first only once a second
 // one is added. A note in no folder, or the top level, starts at All notes (a click goes to the top)
@@ -3297,7 +3297,7 @@ function onKey(e) {
         <h3 v-if="list.length && (tileFolders.length || xTop)" class="nb-tsec"><Icon name="file" :size="13" />{{ xTop ? "Notes not in a folder" : "Notes" }}</h3>
         <div v-for="n in list.slice(0, tilesShown)" :key="n.id" class="nb-tile-w" @contextmenu="noteMenu($event, n)" v-bind="longPress((e) => noteMenu(e, n))">
           <button class="nb-tile" :class="{ on: !stack && n.id === win.nitem }" :dir="textDir(titleOf(n))" :aria-current="!stack && n.id === win.nitem ? 'true' : undefined" :draggable="desk" @dragstart="noteDrag($event, n)" @click="itemClick($event, n.id)" @dblclick="itemFull(n.id)" @auxclick.prevent="$event.button === 1 && open(n.id, { tab: true })">
-            <BookCover v-if="n.type === 'book' && !shut(n)" :cover="bookOf(n.body)?.cover" :kind="bookOf(n.body)?.kind" size="tile" />
+            <BookCover v-if="n.type === 'book' && !shut(n)" :cover="bookShown(n)?.cover" :kind="bookShown(n)?.kind" size="tile" />
             <span class="nb-tile-n"><bdi :data-rn="'n:' + n.id">{{ titleOf(n) }}</bdi><Icon v-if="n.pinned" name="pin" :size="14" class="nb-pinmark" aria-label="Pinned" /></span>
             <span class="nb-tile-b" dir="auto">{{ n.thin || shut(n) ? "" : snippet(n) }}</span>
             <span class="n-meta"><bdi class="n-when">{{ ago(n.at, nowAt) }}</bdi><template v-if="q && pathName(n.folder)"><span aria-hidden="true">·</span><bdi>{{ pathName(n.folder) }}</bdi></template>

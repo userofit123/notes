@@ -9,7 +9,7 @@ import { ago } from "../../lib/when.js";
 import { nameOf, snippet, textDir } from "../../lib/notebook.js";
 import { longPress } from "../../core/menu.js";
 import BookCover from "./BookCover.vue";
-import { bookOf } from "../../lib/books.js";
+import { bookShown } from "../../lib/books.js";
 const props = defineProps({ n: Object, ver: Number, on: Boolean, pinSec: Boolean, showPath: Boolean, query: String, desk: Boolean, stack: Boolean, nowAt: Number, fx: Object });
 const hold = longPress((e) => props.fx.menu(e, props.n));
 // (audit P-M1) a phone: the row follows a sideways swipe; past a third of its width it pins (right) or deletes (left).
@@ -30,7 +30,7 @@ function sEnd() {
   else dx.value = 0;
 }
 // (R) a book: its cover beside its name
-const book = computed(() => (props.n?.type === "book" && !props.n.sealed ? bookOf(props.n.body) : null));
+const book = computed(() => (props.n?.type === "book" && !props.n.sealed ? bookShown(props.n) : null));
 // (audit P-M5) a note with a checklist shows how far along it is: "2 of 5"
 const progress = computed(() => {
   const b = props.n?.sealed ? "" : String(props.n?.body ?? "");

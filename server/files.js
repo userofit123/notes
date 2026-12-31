@@ -11,7 +11,7 @@ import { sendRange, LIMITS } from "./notebook.js";
 export const MAX = 30_000_000;
 const SHOW = /\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)$/i;
 // (R) books, read in the app's reader (src/lib/books.js BOOK_EXTS), and up to 500 MB, in pieces
-export const BOOKS = /\.(epub|mobi|prc|pdb|azw3?|kf8|fb2|fbz|cbz|cbr|cb7|xtch?|htmlz|txtz|pdf|kfx|kpf|azw8|lit|lrf|lrx|chm|snb|tcr|djvu?)$/i;
+export const BOOKS = /(\.(epub|mobi|prc|pdb|azw3?|kf8|fb2|fbz|cbz|cbr|cb7|xtch?|htmlz|txtz|pdf|kfx|kpf|azw8|lit|lrf|lrx|chm|snb|tcr|djvu?)|\.fb2\.zip)$/i; // (a zipped FictionBook ends in .fb2.zip)
 
 export function parseRoots(spec = "") {
   const roots = {};
@@ -45,6 +45,8 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
   // Only the kinds of file Notes lists may be read or written, under their name and where a link really points
   // (security audit L-4: a key or a database beside the notes stays out of reach).
   const shown = (p) => SHOW.test(p.full) && SHOW.test(p.real ?? "");
+  // (R) books are listed, and read (in pieces), never written: their name and where a link really points are both a book's
+  const readable = (p) => shown(p) || (BOOKS.test(p.full) && BOOKS.test(p.real ?? ""));
   const routes = {
     // the folders there are, and whether Notes may save in them
     "GET /api/files": (req, res, url, send) => send(res, 200, { roots: Object.entries(roots).map(([name, r]) => ({ name, rw: r.rw })) }),
@@ -69,7 +71,7 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
     // a file's bytes (and when it last changed, in x-mtime)
     "GET /api/files/read": (req, res, url, send) => {
       const p = place(url.searchParams.get("root"), url.searchParams.get("path") ?? "");
-      if (!p?.real || !shown(p)) return send(res, 404, { error: "not-found" });
+      if (!p?.real || !readable(p)) return send(res, 404, { error: "not-found" });
       let st; try { st = fs.statSync(p.real); } catch { return send(res, 404, { error: "not-found" }); }
       if (!st.isFile()) return send(res, 404, { error: "not-found" });
       const isBook = BOOKS.test(p.real);

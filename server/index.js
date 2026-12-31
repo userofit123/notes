@@ -47,8 +47,8 @@ setInterval(() => { closeEnded(); for (const res of listeners) res.write(": stil
 // The newest release, so the apps can say there is a newer version (Settings → About).
 const VERSION = JSON.parse(fs.readFileSync(path.join(here, "..", "package.json"), "utf8")).version;
 const release = createRelease(DATA, { current: VERSION, isAdmin: (u) => auth.list().some((x) => x.id === u && x.admin) });
-// spelling dictionaries, fetched once and kept here for every device (server/dictionaries.js)
-const dictionaries = createDictionaries(DATA);
+// spelling dictionaries for apps from before 0.1.27, from the app's own copy, never fetched (server/dictionaries.js)
+const dictionaries = createDictionaries(WEB);
 
 // Other apps and the Android app ask from another origin, so every answer says it may be read. A browser never sends
 // cookies with "*", and with sign-in on only a real key gets in.

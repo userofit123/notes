@@ -11,7 +11,8 @@ const busy = ref("");
 const msg = ref({});
 // (the kinds Notes opens; the file readers load only when they're needed)
 const ACCEPT = ref(".md,.txt");
-import("../../lib/docFiles.js").then((m) => (ACCEPT.value = m.ACCEPT)).catch(() => {});
+// (R) books too: importFiles adds them as books
+Promise.all([import("../../lib/docFiles.js"), import("../../lib/books.js")]).then(([d, b]) => (ACCEPT.value = b.pickAccept(d.ACCEPT))).catch(() => {});
 const say = (k, text, bad = false) => (msg.value = { ...msg.value, [k]: { text, bad } });
 // (the backup itself and putting one back: core/backup.js)
 async function backup() {
@@ -96,7 +97,7 @@ async function addFiles(e) {
 
     <section class="set-sec" aria-labelledby="bk-in">
       <h3 id="bk-in">Add notes from files</h3>
-      <p class="muted set-note">Markdown, text, Word, OpenDocument, RTF, HTML or PDF files, each one a note of its own. You can pick several at once.</p>
+      <p class="muted set-note">Markdown, text, Word, OpenDocument, RTF, HTML or PDF files, each one a note of its own, and books (EPUB, Kindle, FictionBook, comic books, Xteink). You can pick several at once.</p>
       <div class="set-acts">
         <label class="btn tonal sm bk-file" :class="{ off: !!busy }"><Icon name="upload" :size="15" />{{ busy === "files" ? "Adding…" : "Choose files" }}<input type="file" multiple :accept="ACCEPT" :disabled="!!busy" @change="addFiles" /></label>
       </div>

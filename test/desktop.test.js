@@ -33,3 +33,26 @@ test("L-5: the page reads only picked files and Notes' kinds of file inside pick
   assert.equal(allowedPath(path.join(top, ".ssh"), linked, "dir"), null);
   assert.equal(allowedPath(path.join(os.tmpdir()), linked, "dir"), null, "outside");
 });
+
+test("(R) the desktop app: a book in a picked folder can be read where it is, in pieces, and never written", () => {
+  const { allowedPath, readPart, SHOWN, BOOK_EXT, FILE_EXT } = require("../desktop/files-allowed.js");
+  const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "linked-books-")));
+  const bytes = Buffer.from(Array.from({ length: 3000 }, (_, i) => i % 251));
+  for (const f of ["Pages.xtc", "Pages.xtch", "Mill.epub", "Mill.fb2.zip", "Comic.cb7", "Kindle.azw3", "plain.zip", ".hidden/Book.epub"]) { fs.mkdirSync(path.dirname(path.join(top, f)), { recursive: true }); fs.writeFileSync(path.join(top, f), bytes); }
+  fs.symlinkSync(path.join(top, "plain.zip"), path.join(top, "looks.epub"));
+  const linked = { linkedFolders: [top], linkedFiles: [] };
+  for (const f of ["Pages.xtc", "Pages.xtch", "Mill.epub", "Mill.fb2.zip", "Comic.cb7", "Kindle.azw3"]) assert.equal(allowedPath(path.join(top, f), linked), path.join(top, f), f);
+  assert.equal(allowedPath(path.join(top, "plain.zip"), linked), null, "a zip that isn't a FictionBook");
+  assert.equal(allowedPath(path.join(top, "looks.epub"), linked), null, "a link to a kind Notes doesn't show");
+  assert.equal(allowedPath(path.join(top, ".hidden/Book.epub"), linked), null, "hidden folder");
+  assert.ok(SHOWN("Mill.fb2.zip") && !SHOWN("plain.zip"));
+  // only books are read in pieces; only documents are written (a PDF is both, and read only as a note)
+  assert.ok(BOOK_EXT.test("Pages.xtc") && !FILE_EXT.test("Pages.xtc"));
+  const f = path.join(top, "Pages.xtc");
+  assert.deepEqual({ ...readPart(f, 0, 0), bytes: [...readPart(f, 0, 0).bytes] }, { bytes: [], size: 3000, mtime: Math.round(fs.statSync(f).mtimeMs) });
+  assert.deepEqual([...readPart(f, 1000, 1010).bytes], [...bytes.subarray(1000, 1010)]);
+  assert.deepEqual([...readPart(f, 2990, 5000).bytes], [...bytes.subarray(2990)], "cut at the end");
+  const big = path.join(top, "Big.cbz"); fs.writeFileSync(big, ""); fs.truncateSync(big, 10 * 1024 * 1024);
+  assert.equal(readPart(big, 0, 8 * 1024 * 1024).bytes.length, 8 * 1024 * 1024);
+  assert.throws(() => readPart(big, 0, 9 * 1024 * 1024), /at once/, "no more than 8 MB at a time");
+});

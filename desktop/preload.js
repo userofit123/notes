@@ -17,6 +17,7 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
     roots: () => ipcRenderer.invoke("files-roots"),
     list: (dir) => ipcRenderer.invoke("files-list", dir),
     read: (p) => ipcRenderer.invoke("files-read", p),
+    readPart: (p, start, end) => ipcRenderer.invoke("files-read-part", p, start, end),
     write: (p, bytes, mtime) => ipcRenderer.invoke("files-write", p, bytes, mtime),
   },
   // (R) right-click in text: the page shows its own menu, with the app's spelling suggestions for the word under the

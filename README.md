@@ -197,3 +197,7 @@ as `v0.2.0`.
 
 [PolyForm Noncommercial 1.0.0](LICENSE): you may use, change and share Notes for any noncommercial purpose. Selling
 it or using it to make money is not allowed.
+
+The spelling dictionaries that come with the app are the Hunspell
+[dictionary packages](https://github.com/wooorm/dictionaries), each under its own licence: the app carries each one's
+licence beside it (`dictionaries/<language>.license.txt`).

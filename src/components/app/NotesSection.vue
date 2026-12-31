@@ -105,7 +105,7 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
             <li v-if="!langRows.length" class="sp-none">No language by that name</li>
           </ul>
           <small v-if="spelling.state === 'loading'" class="muted" role="status">Getting the dictionaries…</small>
-          <small v-else-if="spelling.state === 'failed'" class="sp-err" role="alert">Couldn't get a dictionary: this device needs a connection the first time a language is used.</small>
+          <small v-else-if="spelling.state === 'failed'" class="sp-err" role="alert">Couldn't open a dictionary for this language. Try choosing it again.</small>
         </div>
         <div v-if="spelling.on && spelling.words.length" class="srow"><span class="lbl"><b>Your words</b><small class="wrap">{{ spelling.words.length }} {{ spelling.words.length === 1 ? "word" : "words" }} you added, kept on this device.</small></span>
           <button class="btn ghost sm" @click="clearWords">Forget them</button></div>
