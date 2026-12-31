@@ -35,3 +35,17 @@ test("documents still list, and pictures, archives and other files still don't",
   assert.deepEqual(DOCS.filter((n) => !listed(n)), []);
   assert.deepEqual(OUT.filter((n) => listed(n)), []);
 });
+
+// (R) a linked book, or one in a folder being imported, is read on Android in pieces (NotesFilesPlugin.read with
+// offset and length). Capacitor's PluginCall.getLong gives its default for a number that fits an int (it checks for
+// Long only), so through b25a860 every piece came from the start of the file: a book over one piece (512 KB) read as
+// garbage ("Notes can't open this kind of file", seen on Android 14 and 16 with a 33 MB EPUB). The offset and length
+// must be read as JSON numbers.
+test("Android reads each piece of a book at its own place in the file", () => {
+  const part = /private void readPart\(PluginCall call\) \{([\s\S]*?)\n {4}\}\n/.exec(java)?.[1] ?? "";
+  assert.ok(part, "readPart is there");
+  assert.doesNotMatch(part, /call\.getLong\(\s*"offset"/);
+  assert.doesNotMatch(part, /call\.getInt\(\s*"length"/);
+  assert.match(part, /optLong\(\s*"offset"/);
+  assert.match(part, /optLong\(\s*"length"/);
+});

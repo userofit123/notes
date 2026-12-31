@@ -226,8 +226,10 @@ public class NotesFilesPlugin extends Plugin {
             if (size < 0) { call.reject("Couldn't tell how big the file is."); return; }
             if (size > BOOK_MAX) { call.reject("It's larger than 500 MB."); return; }
             o.put("size", size);
-            long offset = Math.max(0, Math.min(size, call.getLong("offset", 0L)));
-            int length = (int) Math.max(0, Math.min(size - offset, (long) call.getInt("length", 0)));
+            // (Capacitor's getLong gives its default for a number that fits an int, so every piece came from the start
+            // of the file: read as JSON numbers, whatever their size)
+            long offset = Math.max(0, Math.min(size, call.getData().optLong("offset", 0L)));
+            int length = (int) Math.max(0, Math.min(size - offset, call.getData().optLong("length", 0L)));
             if (length > PART_MAX) { call.reject("Too much at once."); return; }
             byte[] out = new byte[length];
             if (length > 0) {

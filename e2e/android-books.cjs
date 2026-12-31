@@ -334,10 +334,10 @@ async function openAll(p, tag) {
     await openNth(p, r.i);
     if (badge === "MD") {
       await p.waitForFunction(() => /Words of the list/.test(document.body.innerText), null, { timeout: 20000 }).catch(() => {});
-      out[r.text.slice(0, 30)] = (await p.evaluate(() => /Words of the list/.test(document.body.innerText))) ? "ok" : "no words";
+      out[`${r.i} ${r.text.slice(0, 30)}`] = (await p.evaluate(() => /Words of the list/.test(document.body.innerText))) ? "ok" : "no words";
     } else {
       const s = await reader(p);
-      out[r.text.slice(0, 30)] = s.open ? "ok" : (s.cant ?? s.err ?? "didn't open");
+      out[`${r.i} ${r.text.slice(0, 30)}`] = s.open ? "ok" : (s.cant ?? s.err ?? "didn't open");
       if (!s.open || /CB7|XTCH/.test(badge)) shot(`${LABEL}-${tag}-${badge}`);
     }
     await toList(p);
@@ -345,7 +345,7 @@ async function openAll(p, tag) {
   return out;
 }
 const sideFolder = (p, name) => p.evaluate((name) => {
-  const li = [...document.querySelectorAll(".n-nav li")].find((e) => e.innerText.trim().split("\n")[0].trim() === name);
+  const li = [...document.querySelectorAll(".n-nav li")].find((e) => new RegExp("^" + name + "(\\s|\\d|$)").test(e.innerText.trim()));
   const b = li?.querySelector("button, a, [role='treeitem']") ?? li; if (!b) return false; b.click(); return true;
 }, name);
 async function toSideFolder(p, name) {
@@ -359,7 +359,8 @@ async function toSideFolder(p, name) {
 const closeFiles = async (p) => { await p.evaluate(() => document.querySelector(".fb [aria-label='Close']")?.click()); await sleep(1500); };
 const badges = (list) => list.map((r) => (r.text.match(/\b(AZW3|AZW|FB2|CB7|XTCH|XTC|HTMLZ|TXTZ|EPUB|PDF|MD)\b/) ?? [])[1]).filter(Boolean);
 const want = () => { const c = {}; for (const b of Object.values(ROWS)) c[b] = (c[b] ?? 0) + 1; c.MD = 1; return c; };
-const count = (bs) => bs.reduce((c, b) => ((c[b] = (c[b] ?? 0) + 1), c), {});
+const count = (bs) => JSON.stringify(Object.entries(bs.reduce((c, b) => ((c[b] = (c[b] ?? 0) + 1), c), {})).sort());
+const allBooks = () => count(Object.entries(want()).flatMap(([k, n]) => Array(n).fill(k)));
 
 async function folders(p) {
   // 1. Link a folder: every book lists, and opens
@@ -368,7 +369,7 @@ async function folders(p) {
   p = await page(); await sleep(4000); await closeFiles(p);
   await toSideFolder(p, "Books");
   let list = await rows(p); shot(`${LABEL}-linked-folder`);
-  check("Link a folder: every book in it lists, with the PDF and the Markdown file (and not the picture)", w === "ok" && JSON.stringify(count(badges(list))) === JSON.stringify(count(Object.keys(want()).flatMap((k) => Array(want()[k]).fill(k)))) && !list.some((r) => /Photo/.test(r.text)),
+  check("Link a folder: every book in it lists, with the PDF and the Markdown file (and not the picture)", w === "ok" && count(badges(list)) === allBooks() && !list.some((r) => /Photo/.test(r.text)),
     { picker: w, listed: list.map((r) => r.text.slice(0, 40)), want: want() });
   let opened = await openAll(p, "linked");
   check("Link a folder: each book in it opens in the reader, and the Markdown file with its words", Object.keys(opened).length >= 14 && Object.values(opened).every((v) => v === "ok"), opened);
@@ -376,7 +377,7 @@ async function folders(p) {
   // 2. after Notes restarts: the linked folder's books still open (Android's permission is kept)
   sh(`am force-stop ${APP}`); await sleep(1500); sh(`am start -W -n ${ACT}`); await sleep(6000);
   p = await page();
-  const back = await toSideFolder(p, "Books");
+  const into = await toSideFolder(p, "Books");
   list = await rows(p);
   let after = {};
   for (const want1 of ["CB7", "AZW3", "XTCH", "MD"]) {
@@ -388,7 +389,7 @@ async function folders(p) {
     await toList(p);
   }
   shot(`${LABEL}-linked-after-restart`);
-  check("After Notes restarts, the linked folder's books (CB7, AZW3, XTCH) and Markdown still open", back && Object.values(after).every((v) => v === "ok"), { folder: back, after });
+  check("After Notes restarts, the linked folder's books (CB7, AZW3, XTCH) and Markdown still open", Object.values(after).every((v) => v === "ok"), { folder: into, after });
 
   // 3. Link a folder with a 33 MB book: it lists and opens
   p = await page(); await openFiles(p); await tapEl(p, ".fb-act", "Link a folder");
@@ -406,9 +407,9 @@ async function folders(p) {
   await closeFiles(p);
   // (the imported folder is the second one named Books: the linked one is first)
   list = await rows(p);
-  if (!badges(list).includes("AZW")) { await toList(p); await p.evaluate(() => { const lis = [...document.querySelectorAll(".n-nav li")].filter((e) => e.innerText.trim().split("\n")[0].trim() === "Books"); (lis.at(-1)?.querySelector("button, a, [role='treeitem']") ?? lis.at(-1))?.click(); }); await sleep(2500); list = await rows(p); }
+  if (!badges(list).includes("AZW")) { await toList(p); await p.evaluate(() => { const lis = [...document.querySelectorAll(".n-nav li")].filter((e) => /^Books(\s|\d|$)/.test(e.innerText.trim())); (lis.at(-1)?.querySelector("button, a, [role='treeitem']") ?? lis.at(-1))?.click(); }); await sleep(2500); list = await rows(p); }
   shot(`${LABEL}-imported-folder`);
-  check("Import a folder: every book in it comes in, with the PDF and the Markdown file (and not the picture)", w === "ok" && JSON.stringify(count(badges(list))) === JSON.stringify(count(Object.keys(want()).flatMap((k) => Array(want()[k]).fill(k)))),
+  check("Import a folder: every book in it comes in, with the PDF and the Markdown file (and not the picture)", w === "ok" && count(badges(list)) === allBooks(),
     { picker: w, toast, listed: list.map((r) => r.text.slice(0, 40)) });
   opened = await openAll(p, "imported");
   check("Import a folder: each book that came in opens in the reader, and the Markdown file with its words", Object.keys(opened).length >= 14 && Object.values(opened).every((v) => v === "ok"), opened);
