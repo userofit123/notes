@@ -6,7 +6,8 @@ import { desktopApp } from "../../core/desktopApp.js";
 // the very end of the app's top bar, after its own buttons, on every screen (fixed over the app; the bar keeps room for
 // them, notes.css: html.frameless). Minimise, maximise (restore when maximised) and close, as the system's do.
 const st = reactive(desktopApp?.winState?.() ?? { max: false, focused: true });
-onMounted(() => desktopApp?.on?.("win-state", (s) => Object.assign(st, s)));
+// (the callback returns nothing: the desktop bridge copies a return value back, and the state object can't be copied)
+onMounted(() => desktopApp?.on?.("win-state", (s) => { Object.assign(st, s); }));
 const act = (a) => desktopApp?.win?.(a);
 </script>
 
