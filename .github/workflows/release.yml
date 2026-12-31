@@ -75,8 +75,16 @@ jobs:
           DATA_DIR="$D" AUTH=off PORT=8098 node server/index.js > server-books.log 2>&1 &
           for i in $(seq 30); do curl -fs http://localhost:8098/ >/dev/null && break; sleep 1; done
           NOTES_URL=http://localhost:8098/ node e2e/books.cjs
+      # (R) books that stay where they are: Link, linked folders, Import a folder, the apps' file bridges
+      - name: Linked book checks
+        run: |
+          D="$(mktemp -d)"; L="$(mktemp -d)"
+          DATA_DIR="$D" AUTH=off PORT=8096 NOTES_FILES="Docs=$L" node server/index.js > server-linked-books.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://localhost:8096/ >/dev/null && break; sleep 1; done
+          NOTES_URL=http://localhost:8096/ LINK_DIR="$L" LINK_ROOT=Docs node e2e/linked-books.cjs
+          NOTES_URL=http://localhost:8096/ node e2e/linked-books-apps.cjs
       - if: failure()
-        run: cat server.log server-touch.log server-links.log server-books.log || true
+        run: cat server.log server-touch.log server-links.log server-books.log server-linked-books.log || true
       - run: cd dist && zip -qr "../notes-web-${TAG#v}.zip" .
       - name: Create the GitHub release, with the web app
         env: { GH_TOKEN: "${{ github.token }}" }

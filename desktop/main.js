@@ -150,7 +150,7 @@ ipcMain.on("note-window", (e, id) => { if (fromApp(e) && /^[0-9a-f]{8}-[0-9a-f]{
 // ----- files on this computer, shown in Notes without moving them (src/core/linked.js) -----
 // Notes only ever reads or writes what the person picked: files they chose, and what's inside folders they chose. Those
 // are kept in settings.json (linkedFiles, linkedFolders), so a linked note still opens after a restart.
-const { FILE_EXT, allowedPath } = require("./files-allowed.js");
+const { FILE_EXT, BOOK_EXT, SHOWN, allowedPath, readPart } = require("./files-allowed.js");
 const FILE_MAX = 30_000_000;
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 const allowed = (p, kind = "file") => allowedPath(p, settings(), kind);
@@ -160,7 +160,9 @@ ipcMain.handle("files-pick", async (e, { folder = false } = {}) => {
   if (!fromApp(e)) return [];
   const w = BrowserWindow.fromWebContents(e.sender);
   const r = await dialog.showOpenDialog(w, folder ? { properties: ["openDirectory"] } : { properties: ["openFile", "multiSelections"],
-    filters: [{ name: "Notes and documents", extensions: ["md", "markdown", "txt", "text", "html", "htm", "docx", "odt", "rtf", "pdf", "doc", "log", "csv", "json", "xml", "yaml", "yml"] }] });
+    filters: [{ name: "Notes, documents and books", extensions: ["md", "markdown", "txt", "text", "html", "htm", "docx", "odt", "rtf", "pdf", "doc", "log", "csv", "json", "xml", "yaml", "yml",
+      // (R) books (src/lib/books.js BOOK_EXTS)
+      "epub", "mobi", "prc", "pdb", "azw", "azw3", "kf8", "fb2", "fbz", "fb2.zip", "cbz", "cbr", "cb7", "xtc", "xtch", "htmlz", "txtz", "kfx", "kpf", "azw8", "lit", "lrf", "lrx", "chm", "snb", "tcr", "djvu", "djv"] }] });
   if (r.canceled) return [];
   const picked = r.filePaths.map(real).filter(Boolean);
   remember(folder ? "linkedFolders" : "linkedFiles", picked);
@@ -174,7 +176,7 @@ ipcMain.handle("files-list", (e, dir) => {
   for (const x of fs.readdirSync(d, { withFileTypes: true })) {
     if (x.name.startsWith(".")) continue;
     const p = path.join(d, x.name);
-    try { const st = fs.statSync(p); if (st.isDirectory()) items.push({ path: p, name: x.name, dir: true }); else if (st.isFile() && FILE_EXT.test(x.name)) items.push({ path: p, name: x.name, dir: false, size: st.size, mtime: Math.round(st.mtimeMs) }); } catch {}
+    try { const st = fs.statSync(p); if (st.isDirectory()) items.push({ path: p, name: x.name, dir: true }); else if (st.isFile() && SHOWN(x.name)) items.push({ path: p, name: x.name, dir: false, size: st.size, mtime: Math.round(st.mtimeMs) }); } catch {}
   }
   return items.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true })).slice(0, 2000);
 });
@@ -185,8 +187,15 @@ ipcMain.handle("files-read", (e, p) => {
   if (st.size > FILE_MAX) throw new Error("It's larger than 30 MB.");
   return { bytes: new Uint8Array(fs.readFileSync(f)), ...st };
 });
+// (R) a part of a book, [start, end): { bytes, size, mtime } (end = start: only its size and when it changed), read
+// in pieces so a big book opens at once (src/core/linked.js bookFrom; desktop/files-allowed.js readPart)
+ipcMain.handle("files-read-part", (e, p, start, end) => {
+  const f = fromApp(e) ? allowed(p) : null;
+  return f && BOOK_EXT.test(f) ? readPart(f, start, end) : null;
+});
 ipcMain.handle("files-write", (e, p, bytes, mtime) => {
   const f = fromApp(e) ? allowed(p) : null;
+  if (f && BOOK_EXT.test(f) && !FILE_EXT.test(f)) return { ok: false, error: "not-allowed" }; // (books are only read)
   if (!f || !(bytes instanceof Uint8Array) || bytes.length > FILE_MAX) return { ok: false, error: "not-allowed" };
   const now = statOf(f);
   if (mtime && Math.abs(now.mtime - mtime) > 1) return { ok: false, error: "changed", mtime: now.mtime };

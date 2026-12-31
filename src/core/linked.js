@@ -5,6 +5,8 @@ import { notebook, noteById, addNote, saveFolder } from "../stores/notebook.js";
 import { toast } from "../stores/notes.js";
 import { blobBase64, base64Bytes } from "../lib/saveFile.js";
 import { ask } from "./ask.js";
+import { isBookName, kindOfName, bookBody, titleFromName, cantSay, KINDS, MAX_BOOK } from "../lib/books.js";
+import { RangeFile, urlReader } from "./rangeFile.js";
 
 // Files that stay where they are, shown in Notes (a linked note or folder): on the server (its NOTES_FILES folders) or
 // on this device (files and folders the person picked: the desktop app, or the Android app). A linked note keeps only
@@ -55,6 +57,35 @@ export async function readFile(l) {
   if (android()) { const r = await android().read({ uri: l.path }); return { bytes: base64Bytes(r.base64), mtime: r.mtime ?? 0 }; }
   throw new Error("This file is on another device.");
 }
+// (R) A book where it is (a linked book, or one in a folder being copied in): read in pieces, as only the parts the
+// reader needs, so a big one opens at once and never goes through the 30 MB limit for documents.
+// Gives { file, mtime }: file a core/rangeFile.js RangeFile (a File to the readers), or a File for a small one.
+export async function bookFrom(l) {
+  const name = l.name || l.path?.split(/[\\/]/).pop() || "Book", type = KINDS[kindOfName(name)]?.mime ?? "";
+  if (l.where === "server") {
+    const url = new URL(api(`files/read?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}`), location.href).href;
+    const auth = () => (token() ? { authorization: "Bearer " + token() } : {});
+    const res = await fetch(url, { headers: { ...auth(), range: "bytes=0-0" }, cache: "no-store" });
+    if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "The file isn't there any more." : res.status === 413 ? "It's larger than 500 MB." : "The server couldn't read the file."), { status: res.status });
+    const mtime = Number(res.headers.get("x-mtime")) || 0;
+    // (a server that sends the whole file for a range: what came is the file)
+    if (res.status !== 206) return { file: new File([await res.arrayBuffer()], name, { type }), mtime };
+    const size = Number(res.headers.get("content-range")?.split("/")[1]);
+    if (!Number.isFinite(size)) throw new Error("The server couldn't read the file.");
+    return { file: new RangeFile({ size, name, type, read: urlReader(url, auth) }), mtime };
+  }
+  const part = desktop()?.readPart ? (s, e) => desktop().readPart(l.path, s, e)
+    : android() ? async (s, e) => { const r = await android().read({ uri: l.path, offset: s, length: e - s }); return { ...r, bytes: base64Bytes(r.base64 ?? "") }; }
+      : null;
+  if (!part) {
+    if (desktop()) { const { bytes, mtime } = await readFile(l); return { file: new File([bytes], name, { type }), mtime }; } // (an older desktop app)
+    throw new Error("This file is on another device.");
+  }
+  const first = await part(0, 0);
+  if (!first) throw new Error("Notes isn't allowed to open this file any more. Link it again.");
+  if (first.size > MAX_BOOK) throw new Error("It's larger than 500 MB.");
+  return { file: new RangeFile({ size: first.size, name, type, read: async (s, e) => { const r = await part(s, e); if (!r) throw new Error("The file can't be read any more."); return r.bytes; } }), mtime: first.mtime ?? 0 };
+}
 // Saves the bytes back: { ok, mtime } or { ok: false, changed: true } (it changed since it was read)
 async function writeFile(l, blob, mtime) {
   if (l.where === "server") {
@@ -71,10 +102,12 @@ const formatOf = async (name) => (await import("../lib/docFiles.js")).formatOf(n
 const typeOf = (f) => (f === "md" || f === "txt" || f === "doc" ? "plain" : "rich");
 // A file as a linked note in a folder (or none). Gives its id.
 export async function linkFile(where, item, { folder = null, root = item.root } = {}) {
-  const format = await formatOf(item.name);
   const link = { where, root, path: item.path, device: where === "device" ? deviceId : "", name: item.name, mtime: item.mtime ?? 0 };
   const have = notebook.notes.find((n) => !n.gone && n.link && n.link.where === where && n.link.root === root && n.link.path === item.path && n.link.device === link.device);
   if (have) return have.id;
+  // (R) a book (EPUB, PDF, Kindle, comics, Xteink…) opens in the reader, read from where it is
+  if (isBookName(item.name)) return addNote({ title: titleFromName(item.name), body: "", type: "book", folder, link });
+  const format = await formatOf(item.name);
   return addNote({ title: item.name.replace(/\.[^.]+$/, ""), body: "", type: typeOf(format), folder, link });
 }
 // A folder as a linked folder: its files show in it, as linked notes, each time it's opened
@@ -97,7 +130,7 @@ export async function refreshFolder(id) {
   const hidden = new Set(f.link.hide ?? []);
   for (const it of items) {
     if (hidden.has(it.path)) continue; // unlinked from Notes: the file stays, out of the folder's list
-    if (!it.dir && canOpen(it.name)) await linkFile(f.link.where, it, { folder: f.id, root: f.link.root });
+    if (!it.dir && (canOpen(it.name) || kindOfName(it.name))) await linkFile(f.link.where, it, { folder: f.id, root: f.link.root });
     else if (it.dir && roomInside(notebook.folders, f.id) && !notebook.folders.some((x) => !x.gone && x.parent === f.id && x.link?.path === it.path)) {
       { const { hide: _h, ...lk } = f.link; saveFolder(it.name.slice(0, 80), undefined, { parent: f.id, link: { ...lk, path: it.path, name: it.name } }); }
     }
@@ -115,6 +148,7 @@ export async function openLinked(id, { again = false } = {}) {
   if (!here(n.link)) { linked.state[id] = "away"; linked.why[id] = n.link.where === "device" ? "This file is on another device. It opens there." : ""; return false; }
   if (!again && !n.thin && mtimes.has(id)) return true;
   linked.state[id] = "reading";
+  if (n.type === "book" || isBookName(n.link.name)) return openLinkedBook(n);
   try {
     const { read, FORMATS, formatOf: fmt } = await import("../lib/docFiles.js");
     const { addPicture } = await import("../stores/notebook.js");
@@ -127,6 +161,29 @@ export async function openLinked(id, { again = false } = {}) {
     delete linked.why[id];
     return true;
   } catch (e) { linked.state[id] = "failed"; linked.why[id] = e?.message ?? "The file couldn't be read."; return false; }
+}
+// (R) A linked book: its file is read where it is, in pieces, and shown in the reader (never written back). Its words
+// on this device name what kind of book it is; nothing of the file is kept in Notes.
+const books = new Map(); // note id → its file
+const LINKED_BOOK = "00000000-0000-4000-8000-000000000000"; // (no file in Notes: lib/books.js wants an id in the line)
+async function openLinkedBook(n) {
+  const id = n.id;
+  try {
+    const { file, mtime } = await bookFrom(n.link);
+    const { bookKind } = await import("../stores/notebook.js");
+    const got = await bookKind(file).catch(() => null);
+    if (!got?.kind) throw new Error(cantSay(got));
+    books.set(id, file); mtimes.set(id, mtime);
+    Object.assign(n, { body: bookBody({ file: LINKED_BOOK, kind: got.kind, size: file.size }), type: "book", thin: false, readonly: true });
+    linked.state[id] = "readonly";
+    delete linked.why[id];
+    return true;
+  } catch (e) { linked.state[id] = "failed"; linked.why[id] = e?.message ?? "The file couldn't be read."; return false; }
+}
+// The file of a linked book, to read (stores/notebook.js bookFile)
+export async function linkedBook(id) {
+  if (!books.has(id) && !(await openLinked(id, { again: true }))) throw Object.assign(new Error(linked.why[id] || "The file couldn't be read."), { cant: true });
+  return books.get(id);
 }
 const roRoots = new Map();
 async function serverReadOnly(root) {
@@ -174,8 +231,17 @@ export async function saveLinked(id, { force = false } = {}) {
   linked.state[id] = "failed"; linked.why[id] = r.error || "The file couldn't be saved.";
 }
 // A linked note as a note of its own (a copy, kept with the rest: the file stays as it is)
-export function copyIntoNotes(id) {
+export async function copyIntoNotes(id) {
   const n = noteById(id);
   if (!n) return null;
+  // (R) a book: its file comes into Notes, as a book of its own
+  if (n.type === "book" || isBookName(n.link?.name)) {
+    const { addBook } = await import("../stores/notebook.js");
+    try {
+      const got = await addBook(await linkedBook(id), { folder: n.folder });
+      if (got.error) throw new Error(got.error);
+      return got.id;
+    } catch (e) { toast("It wasn't imported", { message: e?.message ?? "", level: "error" }); return null; }
+  }
   return addNote({ title: n.title, body: n.body, type: n.type, folder: n.folder });
 }

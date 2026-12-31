@@ -44,6 +44,12 @@ const kindByName = (name) => (/\.fb2\.zip$/i.test(String(name ?? "")) ? "fbz" : 
 // Names the file pickers and the system offer for books (with the kinds Notes can't open, so it can say so)
 export const BOOK_EXTS = [...new Set([...Object.keys(EXT), ...Object.keys(CANT_EXT)])];
 export const BOOK_ACCEPT = BOOK_EXTS.map((e) => "." + e).join(",") + ",.fb2.zip";
+// (R) What a file picker for notes and books asks for (docs: the documents' list, lib/docFiles.js ACCEPT). Android's
+// picker goes by type, and its own table has no type for AZW, AZW3, FB2, zipped FB2, CB7, XTC, XTCH, HTMLZ or TXTZ, so
+// those files come as application/octet-stream (or application/zip) and were greyed out: on Android they are asked
+// for too, and the app reads each file's first bytes to know what it is (importFiles says when one isn't a book).
+const onAndroid = () => !!globalThis.notesApp?.android || /\bAndroid\b/i.test(globalThis.navigator?.userAgent ?? "");
+export const pickAccept = (docs = "") => [docs, BOOK_ACCEPT, onAndroid() ? "application/octet-stream,application/zip" : ""].filter(Boolean).join(",");
 export const isBookName = (name) => !!kindByName(name) || !!CANT_EXT[extOf(name)];
 export const kindOfName = kindByName;
 
@@ -134,6 +140,8 @@ const oneLine = (s, max) => String(s ?? "").replace(/[\r\n]+/g, " ").replace(/\s
 export function bookBody({ file, kind, size, cover = null, author = "" }) {
   return [cover ? `![](note-image:${cover})` : "", author ? `by ${oneLine(author, 160)}` : "", `${BOOK}${file}:${kind}:${Math.max(0, Math.round(size) || 0)}`].filter(Boolean).join("\n\n");
 }
+// (R) What a list shows of a book: its line, or for a linked book not read yet on this device, its kind by the file's name
+export const bookShown = (n) => bookOf(n?.body) ?? (n?.link && n.type === "book" && kindOfName(n.link.name) ? { file: null, kind: kindOfName(n.link.name), size: 0, cover: null, author: "" } : null);
 // The name a book is shown by, from its title or its file's name
 export const titleFromName = (name) => String(name ?? "").replace(/\.fb2\.zip$/i, "").replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim().slice(0, 200) || "Untitled book";
 export const sizeText = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} KB` : `${n} bytes`);
