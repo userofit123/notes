@@ -40,7 +40,14 @@ export async function list(where, root, path = "") {
 export async function pickOnDevice(folder = false) {
   if (desktop()) return (await desktop().pick({ folder })).map((x) => ({ name: x.name, root: folder ? x.path : "", path: folder ? "" : x.path, dir: folder, size: x.size, mtime: x.mtime }));
   if (android()) {
-    const got = (await android().pick({ folder })).items.map((x) => ({ name: x.name, root: folder ? x.uri : "", path: folder ? "" : x.uri, dir: folder, size: x.size, mtime: x.mtime }));
+    // (R) files: the same picker as Import files (NotesFilesPlugin.pick). A file Android won't keep for Notes from there
+    // is picked once more in Android's document picker; one from another app is kept as far as that app allows.
+    const r = await android().pick({ folder, link: true });
+    const items = r.items ?? [], gone = items.filter((x) => !folder && !x.kept), ro = items.filter((x) => !folder && x.kept === "r");
+    const names = (l) => l.map((x) => `“${x.name ?? x}”`).join(", ");
+    if (gone.length || r.dropped?.length) toast([...gone, ...(r.dropped ?? [])].length === 1 ? "A file wasn't linked" : "Some files weren't linked", { message: `${names([...gone, ...(r.dropped ?? [])])}: Android didn't let Notes keep ${[...gone, ...(r.dropped ?? [])].length === 1 ? "it" : "them"}. Link from Files, or tap the file again when Notes asks.`, level: "warn", life: 12000 });
+    if (ro.length) toast(ro.length === 1 ? `“${ro[0].name}” is linked read only` : `${ro.length} files are linked read only`, { message: "The app you picked from lets Notes read it but not save to it. To save your edits to the file, link it from Files.", life: 10000 });
+    const got = items.filter((x) => folder || x.kept).map((x) => ({ name: x.name, root: folder ? x.uri : "", path: folder ? "" : x.uri, dir: folder, size: x.size, mtime: x.mtime, ...(x.kept === "r" ? { ro: true } : {}) }));
     if (folder && got.length) localStorage.setItem("notes:device-folders", JSON.stringify([...JSON.parse(localStorage.getItem("notes:device-folders") ?? "[]").filter((r) => r.root !== got[0].root), { name: got[0].name, root: got[0].root, path: "" }]));
     return got;
   }
@@ -102,7 +109,7 @@ const formatOf = async (name) => (await import("../lib/docFiles.js")).formatOf(n
 const typeOf = (f) => (f === "md" || f === "txt" || f === "doc" ? "plain" : "rich");
 // A file as a linked note in a folder (or none). Gives its id.
 export async function linkFile(where, item, { folder = null, root = item.root } = {}) {
-  const link = { where, root, path: item.path, device: where === "device" ? deviceId : "", name: item.name, mtime: item.mtime ?? 0 };
+  const link = { where, root, path: item.path, device: where === "device" ? deviceId : "", name: item.name, mtime: item.mtime ?? 0, ...(item.ro ? { ro: true } : {}) };
   const have = notebook.notes.find((n) => !n.gone && n.link && n.link.where === where && n.link.root === root && n.link.path === item.path && n.link.device === link.device);
   if (have) return have.id;
   // (R) a book (EPUB, PDF, Kindle, comics, Xteink…) opens in the reader, read from where it is
@@ -156,7 +163,7 @@ export async function openLinked(id, { again = false } = {}) {
     const got = await read(bytes, { name: n.link.name, picture: async (blob, nm) => addPicture(new File([blob], nm || "Picture", { type: blob.type || "image/png" })) });
     const format = fmt(n.link.name);
     formats.set(id, format); mtimes.set(id, mtime);
-    Object.assign(n, { body: got.body, type: got.type, thin: false, readonly: got.readonly || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root)) });
+    Object.assign(n, { body: got.body, type: got.type, thin: false, readonly: got.readonly || !!n.link.ro || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root)) });
     linked.state[id] = n.readonly ? "readonly" : "saved";
     delete linked.why[id];
     return true;
