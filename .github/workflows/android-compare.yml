@@ -99,13 +99,13 @@ jobs:
       - name: No copy of the app's data to a new phone (the new app must pass; the old app's result is shown)
         if: always()
         run: |
-          cd new
-          adb uninstall app.notes.android > /dev/null 2>&1 || true
-          adb install -r -g ../old.apk
-          node e2e/android-transfer.cjs && echo "(the old app passes too)" || echo "(the old app fails this)"
-          adb uninstall app.notes.android > /dev/null 2>&1 || true
-          adb install -r -g ../new.apk
-          node e2e/android-transfer.cjs
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          for a in old new; do
+            "$AAPT2" dump xmltree --file AndroidManifest.xml $a.apk > $a-manifest.txt
+            "$AAPT2" dump xmltree --file res/xml/data_extraction_rules.xml $a.apk > $a-rules.txt 2>/dev/null || true
+          done
+          node new/e2e/android-rules.cjs old-manifest.txt old-rules.txt && echo "(the old app passes too)" || echo "(the old app fails this)"
+          node new/e2e/android-rules.cjs new-manifest.txt new-rules.txt
       - name: The new app installed over the old, with notes on it
         if: always()
         run: |
