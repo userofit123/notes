@@ -55,44 +55,89 @@ public class NotesFilesPlugin extends Plugin {
         }
     }
 
-    // { folder: false } → files the person picks: [{ uri, name, size, mtime }]; { folder: true } → [{ uri, name, dir: true }]
-    // (probe) mode: "get" (ACTION_GET_CONTENT, as Import files) or "open" (ACTION_OPEN_DOCUMENT); initial: a URI to start at
+    // { folder: false } → files the person picks: [{ uri, name, size, mtime, kept }]; { folder: true } → [{ uri, name, dir: true, kept }]
+    // kept: "rw" Android lets Notes read and save the file after a restart, "r" read only, "" this session only.
+    // (R) Files are picked in the same picker as Import files (ACTION_GET_CONTENT: Android's Files, with "Browse files in
+    // other apps"). Android keeps a file picked there for Notes only from some of its lists (Recent, Documents…): one
+    // picked from Downloads or a folder on the phone it lets Notes read just this once. So for such a file Android's
+    // document picker opens again right at it, with a note to tap it once more, and that pick is kept. A file from
+    // another app is kept as far as that app allows (often read only). A folder can only be picked in Android's folder
+    // picker (ACTION_OPEN_DOCUMENT_TREE): no other picker gives a folder (e2e/android-picker-probe.cjs).
+    // (probe) mode "open": Android's document picker; initial: a URI to start at.
     @PluginMethod
     public void pick(PluginCall call) {
         boolean folder = Boolean.TRUE.equals(call.getBoolean("folder", false));
-        boolean get = "get".equals(call.getString("mode", "open"));
+        boolean open = "open".equals(call.getString("mode", "get"));
         Intent i = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            : new Intent(get ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            : new Intent(open ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         String initial = call.getString("initial");
         if (initial != null && android.os.Build.VERSION.SDK_INT >= 26) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(initial));
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(call, i, "picked");
     }
 
+    private static java.util.List<Uri> urisOf(Intent data) {
+        java.util.List<Uri> uris = new java.util.ArrayList<>();
+        if (data == null) return uris;
+        if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
+        else if (data.getData() != null) uris.add(data.getData());
+        return uris;
+    }
+
+    // the files picked first (kept) and the ones to pick once more (again), while Android's document picker is open
+    private JSArray firstKept;
+    private JSArray again;
+
     @ActivityCallback
     private void picked(PluginCall call, ActivityResult result) {
         if (call == null) return;
         JSArray out = new JSArray();
-        Intent data = result.getData();
-        if (result.getResultCode() != Activity.RESULT_OK || data == null) { call.resolve(new JSObject().put("items", out)); return; }
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) { call.resolve(new JSObject().put("items", out)); return; }
         boolean folder = Boolean.TRUE.equals(call.getBoolean("folder", false));
-        java.util.List<Uri> uris = new java.util.ArrayList<>();
-        if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
-        else if (data.getData() != null) uris.add(data.getData());
-        for (Uri u : uris) {
+        boolean link = Boolean.TRUE.equals(call.getBoolean("link", false));
+        JSArray retry = new JSArray();
+        Uri first = null;
+        for (Uri u : urisOf(result.getData())) {
             String kept = keepHow(u);
-            boolean write = getContext().checkCallingOrSelfUriPermission(u, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
-            boolean doc = DocumentsContract.isDocumentUri(getContext(), u) || (folder && DocumentsContract.isTreeUri(u));
             try {
                 if (folder) {
                     Uri d = DocumentsContract.buildDocumentUriUsingTree(u, DocumentsContract.getTreeDocumentId(u));
                     JSObject o = describe(d);
-                    o.put("uri", u.toString()); o.put("dir", true);
-                    out.put(o.put("kept", kept).put("write", write).put("doc", doc));
-                } else out.put(describe(u).put("kept", kept).put("write", write).put("doc", doc));
+                    o.put("uri", u.toString()); o.put("dir", true); o.put("kept", kept);
+                    out.put(o);
+                } else if (link && !"rw".equals(kept) && DocumentsContract.isDocumentUri(getContext(), u)) {
+                    retry.put(describe(u).put("kept", kept));
+                    if (first == null) first = u;
+                } else out.put(describe(u).put("kept", kept));
             } catch (Exception e) { /* left out */ }
         }
-        call.resolve(new JSObject().put("items", out));
+        if (first == null) { call.resolve(new JSObject().put("items", out)); return; }
+        // Android's document picker, right at the file, to tap it once more: that pick Android keeps for Notes
+        firstKept = out; again = retry;
+        String name = retry.length() == 1 ? retry.optJSONObject(0).optString("name", "the file") : null;
+        android.widget.Toast.makeText(getContext(), name != null ? "Tap “" + name + "” once more so Notes can keep it linked" : "Tap the " + retry.length() + " files once more so Notes can keep them linked", android.widget.Toast.LENGTH_LONG).show();
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, retry.length() > 1);
+        if (android.os.Build.VERSION.SDK_INT >= 26) i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, first);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(call, i, "pickedAgain");
+    }
+
+    @ActivityCallback
+    private void pickedAgain(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        JSArray out = firstKept != null ? firstKept : new JSArray();
+        JSArray dropped = new JSArray();
+        java.util.Set<String> got = new java.util.HashSet<>();
+        if (result.getResultCode() == Activity.RESULT_OK) for (Uri u : urisOf(result.getData())) {
+            String kept = keepHow(u);
+            JSObject o = describe(u).put("kept", kept);
+            got.add(o.optString("name"));
+            out.put(o);
+        }
+        // the files not picked again stay out: Notes couldn't have kept them (said in the app)
+        if (again != null) for (int k = 0; k < again.length(); k++) { String n = again.optJSONObject(k).optString("name"); if (!got.contains(n)) dropped.put(n); }
+        firstKept = null; again = null;
+        call.resolve(new JSObject().put("items", out).put("dropped", dropped));
     }
 
     // "rw": Android keeps reading and saving after a restart; "r": reading only; "": this session only

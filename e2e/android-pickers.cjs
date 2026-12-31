@@ -3,11 +3,10 @@
 // workflow): each of the four buttons in Files is tapped as a finger would, and what Android opened is read from Android
 // itself (the request the app made, and the app that answered it), with a picture of each.
 //  - All four are answered by the same picker app as Import files (Android's own Files picker).
-//  - Import files asks for "any app's file" (ACTION_GET_CONTENT): there Android also offers other apps (a file manager,
-//    Drive). Link files, Import a folder and Link a folder must use Android's document and folder picker
-//    (ACTION_OPEN_DOCUMENT, ACTION_OPEN_DOCUMENT_TREE): only these let Notes keep the file or folder after a restart and
-//    save edits back, and only the folder picker gives a folder. Tried: Link files through ACTION_GET_CONTENT links a
-//    file that stops opening after a restart and can't be saved to (Android grants that picker read-only, this session).
+//  - Link files makes the same request as Import files (ACTION_GET_CONTENT: with "Browse files in other apps").
+//    0.1.26 asked for Android's document picker instead, without that row.
+//  - Import a folder and Link a folder use Android's folder picker (ACTION_OPEN_DOCUMENT_TREE), the only one Android
+//    has: no app answers a folder request otherwise (e2e/android-picker-probe.cjs).
 //  - What each does stays as it was: a linked file opens, survives a restart of the app, and an edit is saved back to the
 //    file itself.
 const { execFileSync } = require("child_process");
@@ -102,44 +101,54 @@ const backToApp = async () => { for (let i = 0; i < 4 && !front().pkg?.startsWit
   const imp = seen["Import files"];
   check("Import files opens a picker outside Notes", !!imp.pkg && imp.pkg !== APP, imp);
   for (const a of ["Import a folder", "Link files", "Link a folder"]) check(`${a} is answered by the same picker app as Import files`, seen[a].pkg === imp.pkg && seen[a].comp === imp.comp, { import: imp.comp, [a]: seen[a].comp });
-  check("Link files uses Android's document picker (lasting access, saving back)", seen["Link files"].act === "android.intent.action.OPEN_DOCUMENT", seen["Link files"]);
+  check("Link files opens the same picker as Import files (the same request, so the same \"Browse files in other apps\" row)", seen["Link files"].act === imp.act && seen["Link files"].cat === imp.cat && seen["Link files"].comp === imp.comp, { import: imp.intent, link: seen["Link files"].intent });
   for (const a of ["Import a folder", "Link a folder"]) check(`${a} opens Android's folder picker`, seen[a].act === "android.intent.action.OPEN_DOCUMENT_TREE", seen[a]);
   check("Import a folder and Link a folder open the same picker", seen["Import a folder"].comp === seen["Link a folder"].comp && seen["Import a folder"].act === seen["Link a folder"].act, { i: seen["Import a folder"].comp, l: seen["Link a folder"].comp });
 
-  // What Link files does stays the same: the picked file opens, after a restart too, and an edit goes back to the file
-  await openFiles();
-  await tapEl(p, p.locator(".fb-act", { hasText: "Link files" }));
-  await sleep(4000);
-  const find = () => ui().find((n) => n.text === "Linked note.md" || n.text === "Linked note");
-  let file = find();
-  for (const way of ["Downloads", "Download"]) {
-    if (file) break;
-    const roots = ui().find((n) => /Show roots|Open navigation|navigation drawer/i.test(n.desc));
-    if (roots) { tapNode(roots); await sleep(1500); }
-    const d = ui().find((n) => n.text === way);
-    if (d) { tapNode(d); await sleep(2500); }
-    file = find();
-  }
-  shot("link-files-picking");
-  if (file) { tapNode(file); await sleep(5000); }
-  p = await page();
+  // What Link files does stays the same: the picked file opens, after a restart too, and an edit goes back to the file.
+  // Two ways: picked from Recent (Android keeps it for Notes at once), and picked from Downloads (Android doesn't: its
+  // document picker opens right at the file, with a note to tap it once more, and that pick is kept).
   const state = async () => p.evaluate(() => { const s = document.querySelector(".nb-linkstate"); return s ? s.className.replace(/nb-state|nb-linkstate/g, "").trim() : null; });
   // (the file is read once it's linked: waited for, up to 15 s)
   const settled = async () => { let st = await state(); for (let i = 0; i < 30 && (st === "reading" || st === "saving"); i++) { await sleep(500); st = await state(); } return st; };
-  const st1 = await settled();
-  check("Link files: the picked file is linked and opens, and can be saved to", !!file && st1 === "saved", { found: !!file, state: st1 });
+  const linkOne = async (file, fromDownloads) => {
+    await openFiles();
+    await tapEl(p, p.locator(".fb-act", { hasText: "Link files" }));
+    await sleep(4000);
+    const find = () => ui().find((n) => n.text === file);
+    if (fromDownloads || !find()) {
+      const roots = ui().find((n) => /Show roots|Open navigation|navigation drawer/i.test(n.desc));
+      if (roots) { tapNode(roots); await sleep(1500); }
+      const d = ui().find((n) => n.text === "Downloads");
+      if (d) { tapNode(d); await sleep(2500); }
+    }
+    const f = find(); const tag = fromDownloads ? "link-from-downloads" : "link-from-recent";
+    shot(tag + "-1"); if (f) { tapNode(f); await sleep(4000); }
+    // a second pick, if Android asked for one: what's on the screen, and the file tapped once more
+    const second = front(); let again = null;
+    if (!second.pkg?.startsWith(APP)) { shot(tag + "-2"); again = { act: second.act, words: [...new Set(ui().map((n) => n.text || n.desc).filter(Boolean))].join(" | ").slice(0, 300) }; const g = find(); if (g) { tapNode(g); await sleep(4000); } }
+    p = await page();
+    return { found: !!f, again, state: await settled() };
+  };
+  const recent = await linkOne("Linked note.md", false);
+  check("Link files, picked in Recent: linked and opens, and can be saved to", recent.found && recent.state === "saved", recent);
+  const dl = await linkOne("Linked two.md", true);
+  check("Link files, picked in Downloads: Android's document picker opens at the file to tap it once more, then it's linked and opens", dl.found && dl.state === "saved" && (!dl.again || dl.again.act === "android.intent.action.OPEN_DOCUMENT"), dl);
+  shot("link-files-after");
   sh(`am force-stop ${APP}`); await sleep(1500);
   sh(`am start -W -n ${ACT}`); await sleep(7000);
   p = await page();
-  const row = p.locator(".n-list :is(.n-item, .nb-tile)", { hasText: "Linked note" }).first();
-  if (await row.count()) { await row.evaluate((e) => e.click()); await sleep(3000); }
-  const st2 = await settled();
-  check("Link files: after the app restarts, the linked file still opens (Android kept the permission)", st2 === "saved", { state: st2 });
-  const ed = p.getByLabel("Note, in Markdown");
-  if (await ed.count()) { await ed.first().click({ force: true }).catch(() => {}); await p.keyboard.press("End").catch(() => {}); await p.keyboard.type(" savedback").catch(() => {}); await sleep(4000); }
-  const onDisk = sh("cat '/sdcard/Download/Linked note.md'");
-  check("Link files: an edit in Notes is saved back to the file", onDisk.includes("savedback"), { onDisk: onDisk.slice(0, 120), state: await state() });
-  shot("link-files-after");
+  for (const [title, file] of [["Linked note", "Linked note.md"], ["Linked two", "Linked two.md"]]) {
+    const row = p.locator(".n-list :is(.n-item, .nb-tile)", { hasText: title }).first();
+    if (await row.count()) { await row.evaluate((e) => e.click()); await sleep(3000); }
+    const st2 = await settled();
+    check(`Link files (${file}): after the app restarts, the linked file still opens (Android kept the permission)`, st2 === "saved", { state: st2 });
+    const ed = p.getByLabel("Note, in Markdown");
+    if (await ed.count()) { await ed.first().click({ force: true }).catch(() => {}); await p.keyboard.press("End").catch(() => {}); await p.keyboard.type(" savedback").catch(() => {}); await sleep(4000); }
+    const onDisk = sh(`cat '/sdcard/Download/${file}'`);
+    check(`Link files (${file}): an edit in Notes is saved back to the file`, onDisk.includes("savedback"), { onDisk: onDisk.slice(0, 120), state: await state() });
+    if (await p.locator(".n-rbar .nb-backonly").isVisible().catch(() => false)) { await p.locator(".n-rbar .nb-backonly").evaluate((e) => e.click()); await sleep(1500); }
+  }
 
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");
   console.log(JSON.stringify({ seen, results }));
