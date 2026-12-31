@@ -1,22 +1,28 @@
-// (R) The spelling checker, off the page's thread so typing never waits on it. Dictionaries are fetched when first
-// needed, straight from the public npm dictionary packages (wooorm/dictionaries, Hunspell files), and kept in the
-// browser's cache so they work offline after that; none is part of Notes itself.
+// (R) The spelling checker, off the page's thread so typing never waits on it. The dictionaries are part of the app
+// (the Hunspell "dictionary-*" packages, wooorm/dictionaries, packed at build time by scripts/dictionaries.mjs into
+// dictionaries/<code>.aff.z and .dic.z beside the page): nothing is fetched from outside, and each is read only when
+// its language is chosen, then kept in the browser's cache.
 import nspell from "nspell";
 
-const CDN = "https://cdn.jsdelivr.net/npm/";
 const spellers = new Map(); // code → { sp, rtl }
 let personal = [];
 
-let from = { url: null };
-async function file(pkg, name) {
-  const key = `${CDN}${pkg}/${name}`; // kept under one name wherever it came from
+let base = null; // the app's dictionaries folder (a URL), from the page
+async function file(code, ext) {
+  const url = `${base}${code}.${ext}.z`;
   let cache = null;
-  try { cache = await caches.open("notes-dictionaries"); const hit = await cache.match(key); if (hit) return await hit.text(); } catch { cache = null; }
-  // from your Notes server when there is one (it fetched the file once and keeps it), else from the package site
-  const r = from.url ? await fetch(`${from.url}?pkg=${encodeURIComponent(pkg)}&file=${encodeURIComponent(name)}`, { headers: from.headers ?? {} }) : await fetch(key);
-  if (!r.ok) throw new Error(`The ${pkg.split("@")[0]} dictionary couldn't be fetched (${r.status})`);
-  if (cache) try { await cache.put(key, r.clone()); } catch { /* full or not allowed: fetched again next time */ }
-  return r.text();
+  try { cache = await caches.open("notes-dictionaries"); const hit = await cache.match(url); if (hit) return await unpack(hit); } catch { cache = null; }
+  const r = await fetch(url);
+  // (a server answers a file it doesn't have with the page: not a dictionary)
+  if (!r.ok || /text\/html/.test(r.headers.get("content-type") ?? "")) throw new Error(`The ${code} dictionary couldn't be read (${r.status})`);
+  if (cache) try { await cache.put(url, r.clone()); } catch { /* full or not allowed: read again next time */ }
+  return unpack(r);
+}
+// a packed file (gzip), or one a server or web view already unpacked on the way
+async function unpack(r) {
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b[0] !== 0x1f || b[1] !== 0x8b) return new TextDecoder().decode(b);
+  return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
 }
 
 // which dictionaries a word belongs to, by its alphabet: a word is only looked up in the dictionaries written in it
@@ -41,11 +47,11 @@ self.onmessage = async (e) => {
   try {
     if (m.t === "load") {
       personal = m.words ?? [];
-      from = m.from ?? { url: null };
+      base = m.base;
       for (const code of [...spellers.keys()]) if (!m.langs.some((l) => l.code === code)) spellers.delete(code);
       for (const l of m.langs) {
         if (spellers.has(l.code)) continue;
-        const [aff, dic] = await Promise.all([file(l.pkg, "index.aff"), file(l.pkg, "index.dic")]);
+        const [aff, dic] = await Promise.all([file(l.code, "aff"), file(l.code, "dic")]);
         const sp = nspell(aff, dic);
         for (const w of personal) sp.add(w);
         spellers.set(l.code, { sp });

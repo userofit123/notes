@@ -15,7 +15,8 @@ if (!fs.existsSync(path.join(web, "index.html"))) {
 }
 
 fs.rmSync(out, { recursive: true, force: true });
-fs.cpSync(web, path.join(out, "web"), { recursive: true });
+// (the spelling dictionaries stay out: the desktop app uses the computer's own checker, src/core/spell.js)
+fs.cpSync(web, path.join(out, "web"), { recursive: true, filter: (f) => path.relative(web, f).split(path.sep)[0] !== "dictionaries" });
 fs.cpSync(path.join(root, "server"), path.join(out, "server", "server"), { recursive: true });
 // The server's files are ES modules.
 fs.writeFileSync(path.join(out, "server", "package.json"), JSON.stringify({ type: "module", private: true }, null, 2) + "\n");
