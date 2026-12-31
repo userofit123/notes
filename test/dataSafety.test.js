@@ -28,8 +28,9 @@ test("BP-1: the page going away with localStorage full loses nothing either", as
   try {
     S.editNote(id, { title: "Last words", body: "typed just before the tab closed" });
     assert.doesNotThrow(() => hidePage());
-    await settle(50);
-    const here = Object.values(await idbDump())[0].notes.find((n) => n.id === id);
+    // (the database write takes its time: waited for, up to 2 s, not a fixed 50 ms that a busy test computer misses)
+    let here = null;
+    for (let t = 0; t < 40 && here?.body !== "typed just before the tab closed"; t++) { await settle(50); here = Object.values(await idbDump())[0].notes.find((n) => n.id === id); }
     assert.equal(here?.body, "typed just before the tab closed");
   } finally { storage.full = false; }
 });

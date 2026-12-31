@@ -37,6 +37,7 @@
     "@tiptap/vue-3": "^3.35.2",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.2",
+    "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "eslint-plugin-vue": "^10.14.0",
     "fake-indexeddb": "^6.2.9",
