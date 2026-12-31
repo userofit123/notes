@@ -277,7 +277,7 @@ function keep(n) {
       const cur = await db.get("notes", v.id).catch(() => null);
       // (this page's own older copy, from before a restart or a settled conflict, is written over: left, it came back at
       // the next start and made another conflict copy, review of hard1)
-      if (cur?.dirty && !cur.gone && cur.tab !== page && (cur.at ?? 0) > (v.at ?? 0) && !sameNote(cur, v) && !hadIt(cur)) { takeIn(n, cur); return; }
+      if (cur?.dirty && !cur.gone && cur.tab !== page && (cur.at ?? 0) > (v.at ?? 0) && !sameNote(cur, v) && !hadIt(cur)) { takeInLeft(n, cur); return; }
     }
     return db.put("notes", v);
   }).then(() => {
@@ -298,6 +298,15 @@ function takeIn(n, cur) {
   notebook.state = "saving";
   later(100);
 }
+// Another page's unsent copy found while keeping a note: taken in only once that page is gone, under the claim lock
+// (adoptOrphans), as the copy's own page sends it while it's open. Taken in at once, a second open tab of Notes sent
+// it as well when it got the server back first, and made a second conflict copy (found with the computer busy).
+// (with no locks in this browser: as before, taken in here)
+let adoptT = null;
+function takeInLeft(n, cur) {
+  if (!globalThis.navigator?.locks?.query) return takeIn(n, cur);
+  clearTimeout(adoptT); adoptT = setTimeout(() => adoptOrphans(), 50);
+}
 // Many notes kept at once (from the server): one write to the database for all of them. One with a password of its
 // own is locked first, as keep() does.
 function keepAll(list) {
@@ -315,7 +324,7 @@ function keepAll(list) {
     const unsent = new Map((await db.all("notes").catch(() => [])).filter((x) => x.dirty && !x.gone).map((x) => [x.id, x]));
     const go = plainOnes.filter((v) => !unsent.has(v.id) || v.dirty);
     // (this page's own older copy is written over, as in keep())
-    for (const v of plainOnes.filter((v) => unsent.has(v.id) && !v.dirty)) { const cur = unsent.get(v.id); if (hadIt(cur)) { go.push(v); continue; } const n = noteById(v.id); if (n) takeIn(n, cur); }
+    for (const v of plainOnes.filter((v) => unsent.has(v.id) && !v.dirty)) { const cur = unsent.get(v.id); if (hadIt(cur)) { go.push(v); continue; } const n = noteById(v.id); if (n) takeInLeft(n, cur); }
     return db.putMany("notes", go);
   }).catch((e) => { notebook.state = "failed"; logError("Notes from the server couldn't be kept on this device", e); });
   return writes;

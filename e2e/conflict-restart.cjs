@@ -1,7 +1,7 @@
 // (review of hard1) A note changed on two devices while one was offline and was closed and opened again before it got
 // the server back, in a real browser: one conflict copy, as 0.1.22 makes, and then nothing more (hard1 at 918d360 made
 // dozens, about eight more every round). Also with a second tab of Notes open on that device the whole time. Each case
-// on a server of its own. Fails (exit 1) on a failed check or page error. The reviewer's script, as a check.
+// on a server of its own. Device C runs slowed down (a busy phone): with two tabs, both sent the edit in 0.1.25. Fails (exit 1) on a failed check or page error. The reviewer's script, as a check.
 //   node e2e/conflict-restart.cjs          (the app built in dist/; NOTES_ROOT=<folder> for another copy)
 const { chromium } = require("playwright");
 const { spawn } = require("child_process");
@@ -30,7 +30,9 @@ async function run(name, twoTabs) {
   const { URL, stop } = await server();
   const b = await chromium.launch();
   try {
-    const open = async (ctx) => { const p = await ctx.newPage(); p.on("pageerror", (e) => errs.push(`${name}: ${e.message}`)); await p.goto(URL); await p.waitForSelector(".nb.desk"); await sleep(1500); return p; };
+    // (device C is a slow phone: its pages run 4 times slower, as when the computer is busy, which is when two open
+    // tabs both sent the edit: two conflict copies in 0.1.25)
+    const open = async (ctx) => { const p = await ctx.newPage(); if (ctx === C) await (await ctx.newCDPSession(p)).send("Emulation.setCPUThrottlingRate", { rate: 4 }); p.on("pageerror", (e) => errs.push(`${name}: ${e.message}`)); await p.goto(URL); await p.waitForSelector(".nb.desk"); await sleep(1500); return p; };
     const edit = async (p, text) => { await p.locator(".n-items .n-item", { hasText: "Shared note" }).first().click(); await sleep(800); await p.locator(".n-read:not(.nb-side) .nb-doc .ProseMirror p:visible").last().click(); await p.keyboard.press("End"); await p.keyboard.type(text); await sleep(2500); };
     const C = await b.newContext({ viewport: { width: 1280, height: 800 } });
     let pc = await open(C);
