@@ -2419,6 +2419,39 @@ const ctx = async (opts) => {
     const during = later.filter((r) => r[1] <= lastMove + 200), after = new Set(later.filter((r) => r[1] > lastMove).map((r) => r[0]));
     check("1440 at 4x: Files, Recently deleted and Version history aren't read while the mouse is moving after start, and are once it's still", during.length === 0 && ["FileBrowser", "RecentlyDeleted", "VersionHistory"].every((n) => after.has(n)), { "while moving (ms from start)": during, "after it stopped": [...after], "moving from–to": [Math.round(shown), Math.round(lastMove)] });
   }
+  // (review of a3a8fa7) a quick flick on a slow phone (360, 4x): 60px in about 45ms toward its edge closes the open sidebar,
+  // and catches it while it's still sliding open. The flick's speed is read from the touch's own times (on a slow phone the
+  // moves reach the code late and bunched: a3a8fa7 read them as slow, 1 in 25 closed; 0.1.25 13 in 25). What it finds is
+  // listed; the sidebar is shut or open at the end of each try, never stuck part way
+  {
+    const w = 360, h = 640, TRIES = +(process.env.FLICKS ?? 10), got = {};
+    for (const rate of [1, 4]) {
+      const c = await b.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      p.on("pageerror", (e) => errs.push(`flick ${rate}x: ` + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1500);
+      if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const dw = () => p.evaluate(() => document.querySelector(".n-nav.nb-drawer")?.offsetWidth ?? 300);
+      const shown = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); return !!d && getComputedStyle(d).display !== "none"; });
+      const part = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); if (!d || getComputedStyle(d).display === "none") return 0; const r = d.getBoundingClientRect(); return Math.round((r.right / r.width) * 100) / 100; });
+      // (the finger's own times go with its touches: 60px in 45ms, a move every 15ms, as a real finger does, however late
+      // the slowed page gets them; without them the test's own finger slowed down at 4x, its "45ms" taking 150-200ms)
+      const flick = async () => { const x0 = Math.round((await dw()) * 0.6), t0 = Date.now() / 1000; const t = (type, x, ms) => cdp.send("Input.dispatchTouchEvent", { type, timestamp: t0 + ms / 1000, touchPoints: type === "touchEnd" ? [] : [{ x, y: h / 2 }] });
+        await t("touchStart", x0, 0); for (let i = 1; i <= 3; i++) { await sleep(15); await t("touchMove", x0 - 20 * i, 15 * i); } await t("touchEnd", 0, 50); }; // on purpose: a quick flick, 60px in 45ms
+      const btn = () => p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 5000 }).catch(missed());
+      let open = 0, sliding = 0; const stuck = [];
+      for (let k = 0; k < TRIES; k++) {
+        if (!(await shown())) { await btn(); await calm(900); }
+        await flick(); await calm(900); if (!(await shown())) open++; else { const pt = await part(); if (pt > 0 && pt < 0.98) stuck.push(pt); await p.touchscreen.tap(w - 16, h / 2); await calm(800); }
+        await btn(); await sleep(k % 2 ? 200 : 120); // on purpose: the flick lands while it's still sliding open
+        await flick(); await calm(900); if (!(await shown())) sliding++; else { const pt = await part(); if (pt > 0 && pt < 0.98) stuck.push(pt); await p.touchscreen.tap(w - 16, h / 2); await calm(800); }
+      }
+      got[`${rate}x`] = { "closed when open": `${open} of ${TRIES}`, "caught while sliding open": `${sliding} of ${TRIES}`, "left part way": stuck };
+      got[`${rate}x`].ok = open === TRIES && sliding === TRIES;
+      got[`${rate}x`].ok &&= !stuck.length;
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await c.close();
+    }
+    check("360 phone: a quick flick (60px in 45ms) closes the open sidebar and catches it while it slides open, every time, at 1x and on a phone slowed 4x", got["1x"].ok && got["4x"].ok, got);
+  }
   // deleting a note: the browser's own record of its frames (a trace) gives when the screen first changes after the click
   // (0.1.23: 150-320ms, the rows' places read one by one), and the row below is read in each frame by that frame's own clock,
   // so a reading that lands late over a skipped frame doesn't look like a jump the screen never showed. The frames the

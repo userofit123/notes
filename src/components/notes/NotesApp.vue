@@ -71,7 +71,8 @@ const FileBrowser = defineAsyncComponent(loadFiles), RecentlyDeleted = defineAsy
 const warmEd = ref(false);
 // when you last pointed, typed or touched (the early fetching of pages waits for a quiet moment)
 let lastInput = performance.now();
-for (const t of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) addEventListener(t, () => (lastInput = performance.now()), { capture: true, passive: true });
+// (review) nothing on each move of a finger or the mouse: the mouse counts when it comes onto something new
+for (const t of ["pointerdown", "pointerover", "keydown", "wheel", "touchstart"]) addEventListener(t, (e) => (lastInput = e.timeStamp), { capture: true, passive: true });
 const warmDone = () => requestAnimationFrame(() => (warmEd.value = false));
 // solo: a note in a window of its own (its menu's "Open in a new window"): only that note, nothing around it.
 const props = defineProps({ win: Object, solo: { type: String, default: null } });

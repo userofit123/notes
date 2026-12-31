@@ -7,7 +7,9 @@ export function useDrawer({ drawer, navEl, root, stack, overlay }) {
   let swipe = null, drawerDone = null;
   function swipeStart(e) {
     if (!drawer.value || swipe || (e.pointerType === "mouse" && e.button !== 0)) return;
-    swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, on: false, trail: [] };
+    // (review) times are the touch's own (when the finger moved), not when the code got to it: on a slow phone the moves
+    // reach the code tens of ms late and bunched, which read a quick flick as slow
+    swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, dx: 0, on: false, trail: [] };
   }
   function swipeMove(e) {
     if (!swipe || e.pointerId !== swipe.id) return;
@@ -31,8 +33,10 @@ export function useDrawer({ drawer, navEl, root, stack, overlay }) {
     }
     swipe.dx = Math.min(0, dx + (swipe.base || 0));
     // (review) the finger's last moves, for how fast it was going when let go (not its speed over the whole drag)
-    const now = performance.now();
-    swipe.trail.push([now, swipe.dx]); while (swipe.trail.length > 2 && now - swipe.trail[0][0] > 90) swipe.trail.shift();
+    const now = e.timeStamp;
+    // (review) over the last 150ms, the finger coming down included: on a slow phone a 60px flick's moves come 30-55ms apart,
+    // and 90ms held only its last two (0.34 px a ms, read as slow, where the whole flick went 0.45)
+    swipe.trail.push([now, swipe.dx]); while (swipe.trail.length > 2 && now - swipe.trail[0][0] > 150) swipe.trail.shift();
     const w = navEl.value.offsetWidth || 1;
     navEl.value.style.translate = `${(rtl ? -1 : 1) * swipe.dx}px 0`;
     navEl.value.parentElement?.style.setProperty("--nb-scrim", String(1 + swipe.dx / w));
@@ -49,8 +53,9 @@ export function useDrawer({ drawer, navEl, root, stack, overlay }) {
     // (review) closed when let go past a third of its width, or flicked shut (fast, over the last moves); else back open
     // (review) the flick first, as phones' own drawers do: fast toward shut over the last moves (0.35 px a ms) closes it,
     // however short; then the distance (past a third)
-    const now = performance.now(), [t0, x0] = trail[0] ?? [now, dx], [t1, x1] = trail.at(-2) ?? [t0, x0];
-    const speed = Math.max((x0 - dx) / Math.max(16, now - t0), (x1 - dx) / Math.max(16, now - t1));
+    // (the fastest from any of those moves to where the finger left, so a finger that stops before lifting reads as slow)
+    const now = e.timeStamp, kept = trail.filter(([t]) => now - t <= 150).slice(0, -1);
+    const speed = kept.reduce((m, [t, x]) => Math.max(m, (x - dx) / Math.max(16, now - t)), 0);
     const close = (speed > 0.35 && -dx > 8) || -dx > w / 3;
     // (M-1) the sidebar goes on from where the finger let go, not from fully open: the rest of the way out (or back in),
     // in time for the distance left, and the dim with it; then it's taken away with nothing more to play
