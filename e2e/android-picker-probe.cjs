@@ -45,41 +45,51 @@ const back = async (n = 3) => { for (let i = 0; i < n; i++) { if (sh("dumpsys ac
   if (await p.locator(".pick").count()) { await p.locator(".pick").nth(1).evaluate((e) => e.click()); await sleep(2500); }
   const start = (opts) => p.evaluate((o) => { window.__got = null; window.Capacitor.Plugins.NotesFiles.pick(o).then((r) => (window.__got = r), (e) => (window.__got = { error: String(e) })); }, opts);
   const got = async () => { for (let i = 0; i < 20; i++) { const g = await p.evaluate(() => window.__got).catch(() => null); if (g) return g; await sleep(500); } return null; };
-  const pickInFiles = async (tag) => {
-    let f = find(/^Linked note\.md$/);
-    if (!f) { tap(find(/Show roots|navigation drawer/i)); await sleep(1500); tap(find(/^Downloads?$/)); await sleep(2500); f = find(/^Linked note\.md$/); }
-    shot(tag); tap(f); await sleep(3000);
-    return !!f;
+
+
+  // Import files' picker, the file picked in four places: Recent, Downloads, the phone's storage, and Material Files
+  const viaRoot = (root) => async (tag) => {
+    tap(find(/Show roots|navigation drawer/i)); await sleep(1500);
+    tap(find(root)); await sleep(2500);
+    if (root.test("Phone")) { tap(find(/^Download$/)); await sleep(2000); }
+    const f = find(/^Linked note\.md$/); shot(tag); tap(f); await sleep(3000); return !!f;
   };
-
-  // 1. Import files' picker, the file picked in Android's own Files list
-  await start({ mode: "get" }); await sleep(3500);
-  const r1ok = await pickInFiles("probe-1-get-files"); p = await page();
-  const r1 = await got(); probe("1 Import's picker, picked in Files: found / result", { found: r1ok, r1 });
-  const uri1 = r1?.items?.[0]?.uri;
-
-  // 2. Import's picker, then the third-party file manager from "Browse files in other apps"
-  await start({ mode: "get" }); await sleep(3500);
-  const head = find(/BROWSE FILES IN OTHER APPS/i);
-  const mf = ui().find((n) => n.bounds && head && n.bounds[1] > head.bounds[1] && n.bounds[1] < head.bounds[1] + 400 && /^(Files|Material Files)$/.test(n.text));
-  shot("probe-2-row"); probe("2 the other-apps row", { row: words().slice(0, 400), tapped: mf?.text ?? null });
-  if (mf) {
+  const viaRecent = async (tag) => { const f = find(/^Linked note\.md$/); shot(tag); tap(f); await sleep(3000); return !!f; };
+  const viaMF = async (tag) => {
+    const head = find(/BROWSE FILES IN OTHER APPS/i);
+    const mf = head && ui().find((n) => n.bounds && n.bounds[1] > head.bounds[1] && n.bounds[1] < head.bounds[1] + 400 && /Material Files/.test(n.text));
+    if (!mf) return false;
     tap(mf); await sleep(4000);
-    shot("probe-2-mf-open"); probe("2 Material Files shows", words().slice(0, 500));
     for (const step of [/^Download$/, /^Linked note\.md$/]) { const n = find(step); if (n) { tap(n); await sleep(2500); } }
-    const ok = find(/^(Done|Select|OK|Open|Confirm|Choose)$/i) ?? ui().find((n) => /done|select|confirm|check/i.test(n.desc) && n.pkg === MF);
-    if (ok) { tap(ok); await sleep(2500); }
-    shot("probe-2-mf-after");
+    shot(tag); return true;
+  };
+  const cases = [["recent", viaRecent], ["downloads", viaRoot(/^Downloads$/)], ["storage", viaRoot(/^sdk_gphone|Phone|Internal storage/)], ["material-files", viaMF]];
+  const picked = {};
+  for (const [name, how] of cases) {
+    await start({ mode: "get" }); await sleep(3500);
+    const ok = await how("probe-get-" + name);
+    await back(); p = await page();
+    const r = await got();
+    picked[name] = r?.items?.[0] ?? null;
+    probe(`Import's picker, picked in ${name}`, { found: ok, item: r?.items?.[0] ?? r });
   }
-  await back(); p = await page();
-  const r2 = await got(); probe("2 Import's picker, picked in Material Files: result", r2);
-
-  // 3. Android's document picker started at the file picked in 1 (a second, quick pick, as a fallback)
-  if (uri1) {
-    await start({ mode: "open", initial: uri1 }); await sleep(3500);
-    shot("probe-3-open-at-file"); probe("3 document picker started at the file shows", words().slice(0, 500));
-    const f = find(/^Linked note\.md$/); tap(f); await sleep(3000); p = await page();
-    probe("3 result", { found: !!f, r: await got() });
+  // after the app restarts: can each still be read, and saved to?
+  sh(`am force-stop ${APP}`); await sleep(1500); sh(`am start -W -n ${ACT}`); await sleep(7000); p = await page();
+  for (const [name, it] of Object.entries(picked)) {
+    if (!it?.uri) continue;
+    const r = await p.evaluate(async (uri) => {
+      const F = window.Capacitor.Plugins.NotesFiles;
+      const read = await F.read({ uri }).then((x) => !!x.base64, () => false);
+      const write = await F.write({ uri, base64: btoa("# Linked note\n\nsaved after a restart\n"), mtime: 0 }).then((x) => !!x.ok, () => false);
+      return { read, write };
+    }, it.uri).catch((e) => ({ error: String(e) }));
+    probe(`after a restart, picked in ${name}`, { kept: it.kept, ...r, uri: it.uri.slice(0, 70) });
+  }
+  // a quick second pick in Android's document picker, started at the file
+  if (picked.downloads?.uri) {
+    await start({ mode: "open", initial: picked.downloads.uri }); await sleep(3500);
+    shot("probe-open-at-file"); probe("document picker started at the file shows", words().slice(0, 400));
+    await back(); p = await page(); await got();
   }
 
   // 4. the folder picker: what's in its list of places (a third-party file manager's folders, if it offers them)
@@ -89,4 +99,5 @@ const back = async (n = 3) => { for (let i = 0; i < n; i++) { if (sh("dumpsys ac
   await back(); p = await page();
   probe("4 result", await got());
   console.log("PROBE done");
+  process.exit(0);
 })().catch((e) => { console.log("PROBE ERROR", e?.stack ?? e); process.exit(0); });

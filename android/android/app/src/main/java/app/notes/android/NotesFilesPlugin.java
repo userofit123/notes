@@ -80,7 +80,7 @@ public class NotesFilesPlugin extends Plugin {
         if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
         else if (data.getData() != null) uris.add(data.getData());
         for (Uri u : uris) {
-            boolean kept = keep(u);
+            String kept = keepHow(u);
             boolean write = getContext().checkCallingOrSelfUriPermission(u, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
             boolean doc = DocumentsContract.isDocumentUri(getContext(), u) || (folder && DocumentsContract.isTreeUri(u));
             try {
@@ -95,10 +95,11 @@ public class NotesFilesPlugin extends Plugin {
         call.resolve(new JSObject().put("items", out));
     }
 
-    private boolean keep(Uri u) {
-        try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); return true; }
+    // "rw": Android keeps reading and saving after a restart; "r": reading only; "": this session only
+    private String keepHow(Uri u) {
+        try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); return "rw"; }
         catch (Exception e) {
-            try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); return true; } catch (Exception ignored) { return false; /* this session only */ }
+            try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); return "r"; } catch (Exception ignored) { return ""; /* this session only */ }
         }
     }
 
