@@ -55,12 +55,15 @@ public class NotesFilesPlugin extends Plugin {
         }
     }
 
-    // { folder: false } → files the person picks: [{ uri, name, size, mtime }]; { folder: true } → [{ uri, name, dir: true }]
+    // { folder: false } → files the person picks: [{ uri, name, size, mtime, kept }]; { folder: true } → [{ uri, name, dir: true, kept }]
+    // (R) Files open the same picker as Import files (the web view's file chooser: Android's ACTION_GET_CONTENT, so the
+    // phone's own file browser), not Android's document picker. A folder can only be picked with Android's folder picker
+    // (ACTION_OPEN_DOCUMENT_TREE): no other picker gives a folder. kept: Android keeps the permission after a restart.
     @PluginMethod
     public void pick(PluginCall call) {
         boolean folder = Boolean.TRUE.equals(call.getBoolean("folder", false));
         Intent i = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-            : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            : new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(call, i, "picked");
     }
@@ -76,23 +79,23 @@ public class NotesFilesPlugin extends Plugin {
         if (data.getClipData() != null) for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
         else if (data.getData() != null) uris.add(data.getData());
         for (Uri u : uris) {
-            keep(u);
+            boolean kept = keep(u);
             try {
                 if (folder) {
                     Uri doc = DocumentsContract.buildDocumentUriUsingTree(u, DocumentsContract.getTreeDocumentId(u));
                     JSObject o = describe(doc);
-                    o.put("uri", u.toString()); o.put("dir", true);
+                    o.put("uri", u.toString()); o.put("dir", true); o.put("kept", kept);
                     out.put(o);
-                } else out.put(describe(u));
+                } else out.put(describe(u).put("kept", kept));
             } catch (Exception e) { /* left out */ }
         }
         call.resolve(new JSObject().put("items", out));
     }
 
-    private void keep(Uri u) {
-        try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); }
+    private boolean keep(Uri u) {
+        try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION); return true; }
         catch (Exception e) {
-            try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (Exception ignored) { /* this session only */ }
+            try { getContext().getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); return true; } catch (Exception ignored) { return false; /* this session only */ }
         }
     }
 
