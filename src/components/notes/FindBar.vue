@@ -70,7 +70,7 @@ const keyR = (e) => {
 .nb-findbar .ib .down { transform: rotate(90deg); }
 .nb-find-tog .icon { transition: transform calc(160ms * var(--motion-scale, 1)) var(--ease-out); }
 .nb-find-gap { width: 36px; flex: none; }
-html.phone .nb-findbar .ib, html.phone .nb-findbar .ib.sm { width: 44px; height: 44px; position: relative; }
+html.phone .nb-findbar .ib, html.phone .nb .nb-findbar .ib.sm.sm { width: 44px; height: 44px; position: relative; }
 html.phone .nb-find-in { height: 44px; }
 @media (prefers-reduced-motion: reduce) { .nb-findbar { animation: none; } }
 /* (review RA-2) one field, one ring: the words box inside the field draws no box or ring of its own */
