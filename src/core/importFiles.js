@@ -23,8 +23,8 @@ export async function importFiles(files, { folder = null } = {}) {
   return ids;
 }
 // The file picker, for files to add as notes: in the desktop app, the same system dialog as Link files and the folder
-// pickers (desktop/main.js, files-pick); elsewhere the browser's (the Android app's is the phone's file browser, the
-// same one Link files opens: NotesFilesPlugin.java)
+// pickers (desktop/main.js, files-pick); elsewhere the browser's (in the Android app, Android's own Files
+// picker as Link files and the folders, in the mode that also offers other apps: e2e/android-pickers.cjs)
 export async function pickFiles(accept, multiple = true) {
   const desk = window.notesApp?.desktop ? window.notesApp.files : null;
   if (desk) return (await desk.pick({ copy: true, accept })).slice(0, multiple ? undefined : 1).map((f) => new File([f.bytes], f.name, { lastModified: f.mtime }));

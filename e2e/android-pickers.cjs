@@ -2,14 +2,14 @@
 // has the correct file browser option in android right now." On a real Android system (an emulator, the Android pickers
 // workflow): each of the four buttons in Files is tapped as a finger would, and what Android opened is read from Android
 // itself (the request the app made, and the app that answered it), with a picture of each.
-//  - Link files must make the same request as Import files (ACTION_GET_CONTENT, openable: the phone's own file browser)
-//    and be answered by the same app. (0.1.26 asked for Android's document picker instead.)
-//  - Import a folder and Link a folder can only use Android's folder picker (ACTION_OPEN_DOCUMENT_TREE, the only way to
-//    pick a folder): both make that same request.
+//  - All four are answered by the same picker app as Import files (Android's own Files picker).
+//  - Import files asks for "any app's file" (ACTION_GET_CONTENT): there Android also offers other apps (a file manager,
+//    Drive). Link files, Import a folder and Link a folder must use Android's document and folder picker
+//    (ACTION_OPEN_DOCUMENT, ACTION_OPEN_DOCUMENT_TREE): only these let Notes keep the file or folder after a restart and
+//    save edits back, and only the folder picker gives a folder. Tried: Link files through ACTION_GET_CONTENT links a
+//    file that stops opening after a restart and can't be saved to (Android grants that picker read-only, this session).
 //  - What each does stays as it was: a linked file opens, survives a restart of the app, and an edit is saved back to the
 //    file itself.
-// Needs: adb with the emulator up, the app installed, "Linked note.md" in /sdcard/Download. Writes pictures to
-// $PICKER_SHOTS (default pickers/) and the results to stdout as JSON on the last line. Exit 1 if any check fails.
 const { execFileSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -97,8 +97,8 @@ const backToApp = async () => { for (let i = 0; i < 4 && !front().pkg?.startsWit
   }
   const imp = seen["Import files"];
   check("Import files opens a picker outside Notes", !!imp.pkg && imp.pkg !== APP, imp);
-  check("Link files makes the same request as Import files (the phone's file browser)", seen["Link files"].act === imp.act && seen["Link files"].cat === imp.cat, { import: imp.act, link: seen["Link files"].act });
-  check("Link files is answered by the same app as Import files", seen["Link files"].pkg === imp.pkg && seen["Link files"].comp === imp.comp, { import: imp.comp, link: seen["Link files"].comp });
+  for (const a of ["Import a folder", "Link files", "Link a folder"]) check(`${a} is answered by the same picker app as Import files`, seen[a].pkg === imp.pkg && seen[a].comp === imp.comp, { import: imp.comp, [a]: seen[a].comp });
+  check("Link files uses Android's document picker (lasting access, saving back)", seen["Link files"].act === "android.intent.action.OPEN_DOCUMENT", seen["Link files"]);
   for (const a of ["Import a folder", "Link a folder"]) check(`${a} opens Android's folder picker`, seen[a].act === "android.intent.action.OPEN_DOCUMENT_TREE", seen[a]);
   check("Import a folder and Link a folder open the same picker", seen["Import a folder"].comp === seen["Link a folder"].comp && seen["Import a folder"].act === seen["Link a folder"].act, { i: seen["Import a folder"].comp, l: seen["Link a folder"].comp });
 

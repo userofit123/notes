@@ -1,6 +1,6 @@
 name: Android pickers
-# (R) Import files, Import a folder, Link files and Link a folder open the same file browser on Android: e2e/android-pickers.cjs
-# on an emulator, with the build named (expected to fail: it opened different ones) and with this build (must pass).
+# (R) What Import files, Import a folder, Link files and Link a folder open on Android, and that linking still works:
+# e2e/android-pickers.cjs on an emulator, with this build (must pass) and the build named (shown to compare).
 # Run it from Actions › Android pickers › Run workflow. About 30 minutes of Linux runner time for each Android version.
 on:
   # (also on a push to the branch that changes the pickers, since a new workflow can only be run by hand once it's on main)
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: "The old build to show failing (a branch, tag or commit)"
+        description: "The build to compare with (a branch, tag or commit)"
         default: v0.1.26
       apis:
         description: "Android versions (API levels) to run on"
@@ -63,7 +63,7 @@ jobs:
           adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           cd new && npm i --no-save playwright-core@1
-      - name: The old build (expected to fail) and this build (must pass)
+      - name: The build named (to compare) and this build (must pass)
         run: |
           adb shell 'for i in $(seq 90); do [ -d /sdcard/Android ] && touch /sdcard/Download/.t 2>/dev/null && break; sleep 2; done; mkdir -p /sdcard/Download'
           set +e
@@ -80,8 +80,7 @@ jobs:
             cat $r.log
           done
           grep -q '^new: exit 0$' codes.txt || { echo "this build failed the picker checks"; exit 1; }
-          grep -q '^old: exit 0$' codes.txt && { echo "the old build passed: the check doesn't show R's report"; exit 1; }
-          echo "old build fails, this build passes"
+          echo "this build passes"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
