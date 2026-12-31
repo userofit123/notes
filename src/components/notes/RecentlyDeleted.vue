@@ -176,11 +176,11 @@ async function emptyAll() {
 .rd-ph .btn { gap: 6px; flex: none; }
 .rd-pb { overflow-y: auto; overscroll-behavior: contain; }
 /* the note as it reads anywhere else: the same column and type as an open note */
-.rd-page { width: 100%; max-width: calc(68ch + 56px); margin: 0 auto; padding: 20px 28px 48px; font-size: var(--read-fs, var(--fs-body, 15px)); }
+.rd-page { width: 100%; max-width: calc(68ch + 56px); margin: 0 auto; padding: 20px 28px 48px; font-size: var(--fs-read); --read-fs: var(--fs-read); --read-lh: 1.7; --read-font: var(--font); }
 .rd-peek.phone .rd-page { padding: 12px 20px calc(32px + var(--sab, env(safe-area-inset-bottom, 0px))); }
-.rd-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: var(--fs-title, 1.6em); font-weight: var(--fw-bold); line-height: 1.25; overflow-wrap: anywhere; }
+.rd-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: var(--fs-h1); letter-spacing: -.02em; font-weight: var(--fw-bold); line-height: 1.25; overflow-wrap: anywhere; }
 .rd-title .icon { flex: none; color: var(--tx2); }
-.rd-view { line-height: 1.6; }
+.rd-view { line-height: var(--read-lh, 1.65); } /* (review) as the note itself reads */
 .rd-view > :first-child { margin-top: 0; }
 .rd-view img { display: none; }
 .rd-plede { margin: 0 0 10px; }

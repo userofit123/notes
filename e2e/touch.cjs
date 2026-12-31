@@ -912,7 +912,9 @@ const ctx = async (opts) => {
       const where = await p.evaluate(() => { const r = document.querySelector(".nb > .set-catch")?.getBoundingClientRect(); return r && { w: Math.round(r.width), h: Math.round(r.height) }; });
       const before = await around();
       await p.locator(".rd-row", { hasText: "Note 30" }).first().locator(".rd-t").click(); await calm(600);
-      const pk = await p.evaluate(() => { const e = document.querySelector(".rd-peek"), r = e?.getBoundingClientRect(); return e && { w: Math.round(r.width), h: Math.round(r.height), bar: /In Recently deleted/.test(e.innerText), restore: !!e.querySelector(".rd-ph .btn:not(.ghost)")?.textContent.includes("Restore"), forever: /Delete forever/.test(e.innerText), edit: !!e.querySelector("[contenteditable=true], textarea, input") }; });
+      const pk = await p.evaluate(() => { const e = document.querySelector(".rd-peek"), r = e?.getBoundingClientRect(); return e && { w: Math.round(r.width), h: Math.round(r.height), bar: /In Recently deleted/.test(e.innerText), restore: !!e.querySelector(".rd-ph .btn:not(.ghost)")?.textContent.includes("Restore"), forever: /Delete forever/.test(e.innerText), edit: !!e.querySelector("[contenteditable=true], textarea, input"),
+        // (review of 966e2f1) it reads as a note does: the title and the text at the note's own sizes
+        type: (() => { const t = e.querySelector(".rd-title"), b = e.querySelector(".rd-view p"); const f = (x) => x && [getComputedStyle(x).fontSize, getComputedStyle(x).lineHeight]; return { title: f(t), text: f(b) }; })() }; });
       const after = await around();
       await p.keyboard.press("Escape"); await calm(400);
       const backToList = await p.locator(".rd-list").isVisible().catch(() => false) && !(await p.locator(".rd-peek").count());
@@ -920,6 +922,9 @@ const ctx = async (opts) => {
       await p.locator(".rd-row", { hasText: "Note 30" }).first().locator("button", { hasText: "Restore" }).click().catch(missed()); await calm(700);
       await p.keyboard.press("Escape"); await calm(400);
       check(`${w}: a deleted note waits in Recently deleted and comes back`, inTrash > 0 && (await p.locator(".n-list .n-item", { hasText: "Note 30" }).count()) > 0, { inTrash });
+      await p.locator(".n-list .n-item", { hasText: "Note 30" }).first().click().catch(missed()); await calm(800);
+      const asNote = await p.evaluate(() => { const t = document.querySelector(".n-read textarea.nb-title"), b = document.querySelector(".n-read .nb-body p"); const f = (x) => x && [getComputedStyle(x).fontSize, getComputedStyle(x).lineHeight]; return { title: f(t), text: f(b) }; });
+      check(`${w}: a deleted note reads at the sizes the note itself does (title and text)`, !!pk?.type?.title && JSON.stringify(pk.type) === JSON.stringify(asNote), { deleted: pk?.type, note: asNote });
     }
     await shot(p, `touch-desk-${w}`);
     await c.close();
@@ -2654,9 +2659,11 @@ const ctx = async (opts) => {
     }
   }
   {
-    // (review of b8c5cb7) closing the open tab on a full row, wherever it sits: while the next note draws the row stays as it
-    // was (no tab gone, + not pulled in), then everything glides from its start: between two drawn frames no tab and not +
-    // moves more than a normal glide step (b8c5cb7: the row showed 2 tabs and + pulled left, then a 97-212px jump)
+    // (review of b8c5cb7, 966e2f1) closing the open tab on a full row, wherever it sits: the closed tab is gone in the first
+    // frame after the key; the others wait where they were while the next note draws, then glide from the start: between
+    // two drawn frames no tab and not + moves more than a normal glide step, and no tab moves more than one tab's width in
+    // all (at most one tab comes back from ▾ per close); + never turns back. (966e2f1 kept the closed tab on screen while the
+    // note drew, then slid the row 260px; b8c5cb7 jumped 97-212px)
     const res = {};
     for (const rate of [1, 4]) for (const W of [1280, 1440]) for (const pos of ["first", "middle", "last"]) {
       const c = await b.newContext({ viewport: { width: W, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
@@ -2674,26 +2681,26 @@ const ctx = async (opts) => {
             if (!e.getClientRects().length || cs.display === "none" || +cs.opacity < 0.5 || r.right <= strip.left + 1 || r.left >= strip.right - 1) continue; m[e.dataset.tab] = Math.round(r.left); }
           const add = document.querySelector(".nb-top .nb-tab-new")?.getBoundingClientRect();
           window.__r.push([Math.round(ts), m, add ? Math.round(add.left) : null]); if (performance.now() - t0 < 1400) requestAnimationFrame(f); }; requestAnimationFrame(f); });
-      await sleep(80); await p.keyboard.press("Control+w"); await sleep(1500); // on purpose: reading the frames
+      await sleep(80); const keyAt = await p.evaluate(() => Math.round(performance.now())); await p.keyboard.press("Control+w"); await sleep(1500); // on purpose: reading the frames
       const fr = await p.evaluate(() => window.__r); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-      let step = 0, addStep = 0, dip = 0; const last = fr[fr.length - 1], first = fr[0];
+      let step = 0, addStep = 0, dip = 0, far = 0; const last = fr[fr.length - 1], first = fr[0];
+      for (const f of fr) for (const [id, x] of Object.entries(f[1])) if (first[1][id] != null) far = Math.max(far, Math.abs(x - first[1][id]));
+      // the frames after the key in which the closed tab is still drawn (it's the one missing at the end)
+      const shut = Object.keys(first[1]).find((id) => last[1][id] == null), pressed = fr.findIndex((f) => f[0] >= keyAt);
+      const stays = shut && pressed >= 0 ? fr.slice(pressed + 1).filter((f) => f[1][shut] != null).length : 0;
       const fewest = Math.min(Object.keys(first[1]).length, Object.keys(last[1]).length);
       for (let i = 1; i < fr.length; i++) {
         for (const [id, x] of Object.entries(fr[i][1])) if (fr[i - 1][1][id] != null) step = Math.max(step, Math.abs(x - fr[i - 1][1][id]));
         if (fr[i][2] != null && fr[i - 1][2] != null) addStep = Math.max(addStep, Math.abs(fr[i][2] - fr[i - 1][2]));
         if (Object.keys(fr[i][1]).length < fewest) dip++;
       }
-      // how long the row shows the closed tab's gap before the tabs start moving (b8c5cb7: as long as the next note took to draw)
-      const gone = fr.findIndex((f) => Object.keys(f[1]).length < Object.keys(first[1]).length || Object.keys(f[1]).some((id) => first[1][id] == null));
-      const moving = gone < 0 ? -1 : fr.findIndex((f, i) => i > gone && Object.entries(f[1]).some(([id, x]) => fr[i - 1][1][id] != null && Math.abs(x - fr[i - 1][1][id]) > 0.5));
-      const held = gone < 0 || moving < 0 ? 0 : fr[moving][0] - fr[gone][0];
       // + only ever moves one way (it doesn't come in and then go back out)
       const adds = fr.map((f) => f[2]).filter((x) => x != null); let dir = 0, turns = 0;
       for (let i = 1; i < adds.length; i++) { const d = Math.sign(adds[i] - adds[i - 1]); if (d && dir && d !== dir) turns++; if (d) dir = d; }
-      res[`${W} ${pos} ${rate}x`] = { shown: k, "biggest tab step between drawn frames": step, "biggest + step": addStep, "frames with fewer tabs than before and after": dip, "times + turned back": turns, "ms the gap shows before the tabs move": held };
+      res[`${W} ${pos} ${rate}x`] = { shown: k, "biggest tab step between drawn frames": step, "biggest + step": addStep, "frames with fewer tabs than before and after": dip, "times + turned back": turns, "frames the closed tab stays after the key": stays, "farthest a tab moves": far };
       await c.close();
     }
-    check("1280 and 1440, the open tab first, middle or last on a full row, 1x and 4x: while the next note draws the row stays as it was, then glides from its start (the gap shows 60ms at most before the tabs move, 100ms on a 4x computer; no tab or + step over 90px between drawn frames, 100px at 4x; + never turns back)", Object.entries(res).every(([k, r]) => r["ms the gap shows before the tabs move"] <= (k.endsWith("4x") ? 100 : 60) && r["biggest tab step between drawn frames"] <= (k.endsWith("4x") ? 100 : 90) && r["biggest + step"] <= (k.endsWith("4x") ? 100 : 90) && r["times + turned back"] === 0), res);
+    check("1280 and 1440, the open tab first, middle or last on a full row, 1x and 4x: the closed tab goes in the first frame, the others wait while the next note draws, then glide (no tab or + step over 60px between drawn frames, 100px on a 4x computer; no tab moves more than one tab's width, 140px; + never turns back)", Object.entries(res).every(([k, r]) => r["frames the closed tab stays after the key"] <= 1 && r["farthest a tab moves"] <= 140 && r["biggest tab step between drawn frames"] <= (k.endsWith("4x") ? 100 : 60) && r["biggest + step"] <= (k.endsWith("4x") ? 100 : 60) && r["times + turned back"] === 0), res);
   }
   {
     // (review of 2090345) closing the open tab: the next note opens at once (0.1.26: 0.02s; 2090345: 0.26s at 1x, 0.55s at 4x,

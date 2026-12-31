@@ -1290,12 +1290,15 @@ const tabPlaces = () => new Map(tabEls().filter((el) => el.getClientRects().leng
 let tabsBefore = null, endsBefore = null;
 const TAB_MS = 180; // (R "lively") a short, quick slide
 const endPlaces = () => [".nb-top .nb-tab-new", ".nb-top .nb-tab-list"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().left]);
+// (review) while the next note draws, the slides wait at their start (the tabs still where they were); then they run
+let tabHold = null;
+const holdAnim = (a) => { if (tabHold) { a.pause(); a.currentTime = 0; tabHold.push(a); } return a; };
 const slideFrom = (el, dx) => { el.style.transform = `translateX(${dx}px)`;
-  const a = el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(TAB_MS), easing: EASE.out });
+  const a = holdAnim(el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(TAB_MS), easing: EASE.out }));
   a.finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; }); };
 // (the tabs are drawn again after the list of tabs changes: then each one that moved slides from where it was)
-watch(() => tabs.value.join(), () => {
-  const before = tabsBefore, ends = endsBefore; tabsBefore = null; endsBefore = null;
+watch(() => tabs.value.join(), () => { const before = tabsBefore, ends = endsBefore; tabsBefore = null; endsBefore = null; slideRow(before, ends); }, { flush: "post" });
+function slideRow(before, ends) {
   if (!before || still()) return;
   // (review) measured and set right after the change, before any frame is drawn: the closed tab is already out of the
   // row (it leaves out of the flow), so no frame shows the tabs in their new places before they slide there
@@ -1309,33 +1312,32 @@ watch(() => tabs.value.join(), () => {
   const drawn = tabEls().filter((el) => el.getClientRects().length && getComputedStyle(el).display !== "none");
   const shiftOf = (el) => { const i = drawn.indexOf(el); for (const step of [1, -1]) for (let j = i + step; j >= 0 && j < drawn.length; j += step) if (moved.has(drawn[j])) return moved.get(drawn[j]); return 0; };
   for (const el of fresh) { const dx = shiftOf(el);
-    if (Math.abs(dx) > 0.5) slideFrom(el, dx); else el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), easing: EASE.out, fill: "backwards" }); }
+    if (Math.abs(dx) > 0.5) slideFrom(el, dx); else holdAnim(el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), easing: EASE.out, fill: "backwards" })); }
   for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) slideFrom(e, dx); }
-}, { flush: "post" });
+}
 // (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
 function bookCant(why) { toast(why, { level: "error", key: "bookcant" }); }
 function closeBook(id) { if (stack.value) { if (win.nitem === id && lvl.value === 2) win.nlevel = 1; } else closeTab(id); }
 function closeTab(id, { now = false } = {}) {
-  // (R) the tab goes, and on the very next frame the others slide over to fill its place, each as one piece (same width,
-  // same title); + and ▾ sit right after the last tab and slide with them. A tab that waited in ▾ and now fits fades in
-  // where it belongs once the tabs sliding out of its place have gone
-  const rest = tabs.value.filter((t) => !tabClosing.has(t)), i = rest.indexOf(id);
-  const shut = (ids) => { tabsBefore = tabPlaces(); endsBefore = endPlaces(); win.tabs = tabs.value.filter((t) => !ids.includes(t)); for (const t of ids) dropEmpty(t); };
-  if (win.nitem !== id || now || still() || !desk.value) {
-    shut([id]);
-    if (win.nitem === id) { const left = rest.filter((t) => t !== id); win.nitem = left[Math.min(i, left.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; }
-    return;
-  }
-  // (review) the open tab: the next note opens at once (as in 0.1.26), while the row stays exactly as it is; on the frame
-  // after that note is drawn the tab goes and the others slide over from the start (drawing the note held a frame, which
-  // swallowed the slide's first part in one jump)
-  const left = rest.filter((t) => t !== id);
-  win.nitem = left[Math.min(i, left.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1;
-  tabClosing.add(id);
-  if (!tabCloseRaf) tabCloseRaf = requestAnimationFrame(() => { tabCloseRaf = requestAnimationFrame(() => {
-    tabCloseRaf = 0; const ids = [...tabClosing]; tabClosing.clear(); shut(ids); }); });
+  // (R) the tab goes, and the others slide over to fill its place, each as one piece (same width, same title); + and ▾
+  // sit right after the last tab and slide with them. (review) A close brings back at most one tab from ▾ (the row moves
+  // one tab's width at most); the rest come back once the pointer has left the row
+  const i = tabs.value.indexOf(id), open = win.nitem === id;
+  if (lastStart > 0) tabCap = lastStart - 1;
+  // (review) the open tab: the next note opens at once (as in 0.1.26); the closed tab goes at once, and the others wait
+  // where they are while that note draws, then slide from the start (drawing it held a frame that swallowed the slide)
+  const hold = open && !now && !still() && desk.value;
+  if (hold && !tabHold) tabHold = [];
+  tabsBefore = tabPlaces(); endsBefore = endPlaces(); win.tabs = tabs.value.filter((t) => t !== id); dropEmpty(id);
+  if (open) { win.nitem = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; }
+  if (hold && !tabHoldRaf) tabHoldRaf = requestAnimationFrame(() => { tabHoldRaf = requestAnimationFrame(() => { tabHoldRaf = 0; const go = tabHold ?? []; tabHold = null; for (const a of go) a.play(); }); });
+  freeCapSoon();
 }
-const tabClosing = new Set(); let tabCloseRaf = 0;
+let tabHoldRaf = 0, tabCap = null, tabOverRow = false, tabCapT = 0;
+// the tabs still waiting in ▾ come back (sliding in, the row moving with them) once the pointer isn't on the row
+function freeCap() { if (tabCap == null || tabOverRow) return; const before = tabPlaces(), ends = endPlaces(); tabCap = null; nextTick(() => slideRow(before, ends)); }
+function rowIn(on) { tabOverRow = on; if (!on) freeCap(); }
+function freeCapSoon() { clearTimeout(tabCapT); tabCapT = setTimeout(freeCap, motionMs(TAB_MS) + 400); }
 // (audit P-M2) choose several notes (from a note's menu: Select), then pin, move or delete them together
 const selecting = ref(false), sel = ref(new Set());
 function selToggle(id) { const s = new Set(sel.value); if (s.has(id)) s.delete(id); else s.add(id); sel.value = s; if (!s.size) selecting.value = false; }
@@ -2421,14 +2423,15 @@ const tabWin = computed((prev) => { const w = tabWinOf(); return prev && prev.s 
 function tabWinOf() {
   const n = tabs.value.length, room = tabRoom.value, gap = tabGap.value, w = tabWidths.value;
   const span = (a, b) => { let t = 0; for (let j = a; j <= b; j++) t += w[j] + (j > a ? gap : 0); return t; };
-  if (n < 2 || span(0, n - 1) <= room) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
-  const fit = room - 32, i = Math.max(0, tabs.value.indexOf(win.nitem));
+  const i = Math.max(0, tabs.value.indexOf(win.nitem)), cap = tabCap == null ? 0 : Math.min(tabCap, i);
+  if (n < 2 || (span(0, n - 1) <= room && !cap)) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
+  const fit = room - 32;
   // keep the tabs that were showing where possible: start where the row started, slide only to bring the open tab in
   let st = Math.min(lastStart, i), en = st;
   while (en + 1 < n && span(st, en + 1) <= fit) en++;
   if (i > en) { en = i; st = i; while (st > 0 && span(st - 1, en) <= fit) st--; }
   while (en + 1 < n && span(st, en + 1) <= fit) en++;
-  while (st > 0 && span(st - 1, en) <= fit) st--;
+  while (st > cap && span(st - 1, en) <= fit) st--;
   lastStart = st;
   return { s: st, k: en - st + 1, over: true };
 }
@@ -3030,7 +3033,7 @@ function onKey(e) {
            read in page order, so a control that comes before this bar can't take a click from it; this comes after -->
       <span class="nb-top-hole" aria-hidden="true" />
       <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
-      <div class="nb-tabwrap">
+      <div class="nb-tabwrap" @pointerenter="rowIn(true)" @pointerleave="rowIn(false)">
       <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
         <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), preview: t === previewTab, on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
