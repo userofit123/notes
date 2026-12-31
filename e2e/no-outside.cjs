@@ -47,16 +47,23 @@ const BODY = "# Words\n\nThis sentnce has a mistake.\n\n```mermaid\ngraph TD\n  
     await p.waitForSelector(".nb"); await sleep(1500);
     // the phone's own account has no notes from the server: make the note here
     if (app) {
-      await t(p.locator('[aria-label^="New"]:visible, .nb-fab:visible').first()).catch(() => {}); await sleep(1200);
+      await t(p.getByRole("button", { name: /^New note$/ }).first()); await sleep(1500);
       const area = p.locator(".nb-plain:visible, .ProseMirror:visible").first();
-      if (await area.count()) { await area.click(); await p.keyboard.type("This sentnce has a mistake. "); }
+      await area.waitFor({ timeout: 10000 });
+      await area.click(); await p.keyboard.type("This sentnce has a mistake. ");
       await sleep(1000);
     } else {
       const row = p.locator(".n-list .n-item", { hasText: "Outside check" }).first();
       await row.waitFor({ timeout: 10000 }).catch(() => {}); await t(row); await sleep(1500);
+      // (the checker starts when a note is written in)
+      const area = p.locator(".nb-plain:visible, .ProseMirror:visible").first();
+      await area.waitFor({ timeout: 10000 });
+      await area.click(); await p.keyboard.press("End"); await p.keyboard.type(" anothr wrod ");
     }
     // spelling: wait until a dictionary was read (the checker keeps each one it reads in the browser's cache)
-    const read = await p.waitForFunction(async () => { try { const c = await caches.open("notes-dictionaries"); return (await c.keys()).length >= 2; } catch { return false; } }, null, { timeout: 30000, polling: 500 }).then(() => true, () => false);
+    const cached = () => p.evaluate(async () => { try { return (await (await caches.open("notes-dictionaries")).keys()).length; } catch { return 0; } });
+    let read = false;
+    for (let i = 0; i < 60 && !read; i++) { read = (await cached()) >= 2; if (!read) await sleep(500); }
     check(`${kind}: spelling reads its dictionary`, read, "none read");
     await sleep(2500); // the diagram and the formula draw
     // Settings, Files, and (a computer) an EPUB and a PDF in the reader
