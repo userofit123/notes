@@ -29,7 +29,10 @@ import java.nio.charset.StandardCharsets;
 @CapacitorPlugin(name = "NotesFiles")
 public class NotesFilesPlugin extends Plugin {
     private static final int MAX = 30_000_000;
-    private static final String SHOW = "(?i).*\\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)$";
+    // the files a linked or imported folder lists: documents, and (R) books, the same kinds as the desktop app
+    // (desktop/files-allowed.js FILE_EXT and BOOK_EXT; zipped FictionBook ends in .zip, so it's named in full)
+    private static final String SHOW = "(?i).*(\\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)"
+        + "|\\.(epub|mobi|prc|pdb|azw3?|kf8|fb2|fbz|cbz|cbr|cb7|xtch?|htmlz|txtz|kfx|kpf|azw8|lit|lrf|lrx|chm|snb|tcr|djvu?)|\\.fb2\\.zip)$";
 
     // { name, text | base64, mime } → { saved: true } or { saved: false } when the person backed out
     @PluginMethod
@@ -223,8 +226,10 @@ public class NotesFilesPlugin extends Plugin {
             if (size < 0) { call.reject("Couldn't tell how big the file is."); return; }
             if (size > BOOK_MAX) { call.reject("It's larger than 500 MB."); return; }
             o.put("size", size);
-            long offset = Math.max(0, Math.min(size, call.getLong("offset", 0L)));
-            int length = (int) Math.max(0, Math.min(size - offset, (long) call.getInt("length", 0)));
+            // (Capacitor's getLong gives its default for a number that fits an int, so every piece came from the start
+            // of the file: read as JSON numbers, whatever their size)
+            long offset = Math.max(0, Math.min(size, call.getData().optLong("offset", 0L)));
+            int length = (int) Math.max(0, Math.min(size - offset, call.getData().optLong("length", 0L)));
             if (length > PART_MAX) { call.reject("Too much at once."); return; }
             byte[] out = new byte[length];
             if (length > 0) {
