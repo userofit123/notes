@@ -1400,7 +1400,7 @@ function barLongest() {
   return barText;
 }
 function fitBar() {
-  const w = root.value?.clientWidth ?? innerWidth, more = Math.max(0, Math.ceil(barLongest() - BAR_REF)) + 44; // (R) + the find button
+  const w = root.value?.clientWidth ?? innerWidth, more = Math.max(0, Math.ceil(barLongest() - BAR_REF)) + 84; // (R) + the find button (its 44px, and the room the place and edit time keep)
   barFold.value = !stack.value ? 0 : w >= 412 + more ? 0 : w >= 372 + more ? 1 : w >= 300 + more ? 2 : w >= 270 + more ? 3 : 4;
 }
 document.fonts?.addEventListener?.("loadingdone", () => { barFont = ""; if (stack.value) fitBar(); });
