@@ -90,8 +90,12 @@ const backToApp = async () => { for (let i = 0; i < 4 && !front().pkg?.startsWit
     await tapEl(p, p.locator(".fb-act", { hasText: a }));
     await sleep(4000);
     seen[a] = front();
-    shot(a.replace(/\s+/g, "-").toLowerCase());
+    const tag = a.replace(/\s+/g, "-").toLowerCase();
+    shot(tag);
     console.log(a, JSON.stringify(seen[a]));
+    console.log(`WORDS ${a}: ${[...new Set(ui().map((n) => n.text || n.desc).filter(Boolean))].join(" | ")}`);
+    const places = ui().find((n) => /Show roots|Open navigation|navigation drawer/i.test(n.desc));
+    if (places) { tapNode(places); await sleep(1800); shot(tag + "-places"); console.log(`WORDS ${a} (places): ${[...new Set(ui().map((n) => n.text || n.desc).filter(Boolean))].join(" | ")}`); }
     await backToApp(); await sleep(1500);
     p = await page();
   }

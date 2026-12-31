@@ -79,6 +79,17 @@ jobs:
             echo "$r: exit $?" | tee -a codes.txt
             cat $r.log
           done
+          # pictures of Android's other picker modes, then every picture small enough to read in the log (PICTURE lines)
+          (cd new && PICKER_SHOTS="../shots-modes" node e2e/android-picker-pictures.cjs)
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import base64, glob, io
+          from PIL import Image
+          for f in sorted(glob.glob("shots-new/*.png") + glob.glob("shots-modes/*.png")):
+              im = Image.open(f).convert("RGB"); im.thumbnail((420, 940))
+              b = io.BytesIO(); im.save(b, "JPEG", quality=70)
+              print("PICTURE", f.replace("/", "_")[:-4], base64.b64encode(b.getvalue()).decode())
+          PY
           grep -q '^new: exit 0$' codes.txt || { echo "this build failed the picker checks"; exit 1; }
           echo "this build passes"
       - if: always()
