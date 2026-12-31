@@ -3,6 +3,9 @@ name: Android pickers
 # on an emulator, with the build named (expected to fail: it opened different ones) and with this build (must pass).
 # Run it from Actions › Android pickers › Run workflow. About 30 minutes of Linux runner time for each Android version.
 on:
+  # (also on a push to the branch that changes the pickers, since a new workflow can only be run by hand once it's on main)
+  push:
+    branches: [pickers-fix]
   workflow_dispatch:
     inputs:
       base:
