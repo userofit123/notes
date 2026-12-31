@@ -42,7 +42,7 @@ function bridges(kind) {
       pick: async ({ folder }) => ({ items: (await window.__pick(folder)).map((x) => ({ ...x, kept: "rw" })) }),
       list: async ({ uri, doc }) => ({ items: await window.__list(doc || uri) }),
       read: async (o) => { const r = await window.__read(o.uri, o.offset ?? null, o.length ?? null); if (r.error) throw new Error(r.error); return r; },
-      write: async () => ({ ok: false, error: "not-allowed" }),
+      write: async (o) => { (window.__writes ??= []).push(o?.uri ?? "?"); return { ok: false, error: "not-allowed" }; },
     };
     window.Capacitor = { getPlatform: () => "android", isNativePlatform: () => true, Plugins: { NotesFiles: plugin } };
   } else {
@@ -53,7 +53,7 @@ function bridges(kind) {
       list: async (dir) => (await window.__list(dir)).map((x) => ({ path: x.dir ? x.doc : x.uri, name: x.name, dir: x.dir, size: x.size, mtime: x.mtime })),
       read: async (p) => { const r = await window.__read(p, null, null); if (r.error) throw new Error(r.error); const bin = atob(r.base64); const u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return { bytes: u, mtime: r.mtime }; },
       readPart: async (p, s, e) => { const r = await window.__read(p, s, e - s); if (r.error) throw new Error(r.error); const bin = atob(r.base64); const u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return { bytes: u, size: r.size, mtime: r.mtime }; },
-      write: async () => ({ ok: false, error: "not-allowed" }),
+      write: async (p) => { (window.__writes ??= []).push(p ?? "?"); return { ok: false, error: "not-allowed" }; },
     } };
   }
 }
@@ -135,8 +135,16 @@ function bridges(kind) {
     check(`${tag}: books in a linked folder open in the reader (HTMLZ; a 32 MB comic)`, Object.values(inFolder).every((s) => s === "reader"), inFolder);
     const md = p.locator(".n-list .n-item", { hasText: "Reading list" }).first();
     let mdShown = "not in the list";
-    if (await md.count()) { await t(md); await sleep(1200); mdShown = await waitShown(); await back(); }
+    let mdQuiet = "not opened";
+    if (await md.count()) {
+      await t(md); await sleep(1200); mdShown = await waitShown();
+      // (0.1.27) opening only reads the file: nothing is written back, and it doesn't say "Saved to the file"
+      await sleep(3000);
+      mdQuiet = await p.evaluate(() => ({ writes: (window.__writes ?? []).length, state: document.querySelector(".nb-linkstate")?.innerText.trim() ?? "" }));
+      await back();
+    }
     check(`${tag}: unchanged: a linked Markdown file still opens with its words`, /^words: .*Words of the list/s.test(mdShown), mdShown);
+    check(`${tag}: opening a linked Markdown file writes nothing and doesn't say it saved`, mdQuiet.writes === 0 && !/saved/i.test(mdQuiet.state), mdQuiet);
 
     // Import a folder: every book comes in, the big one too
     await files();

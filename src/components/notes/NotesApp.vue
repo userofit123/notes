@@ -1947,7 +1947,7 @@ function found(text) {
   const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
   return s.split(re).filter(Boolean).map((t) => ({ t, m: words.includes(t.toLowerCase()) }));
 }
-const LINKSTATE = { reading: "Opening the file…", saved: "Saved to the file", saving: "Saving to the file…", readonly: "Read only", changed: "Changed elsewhere", failed: "Not saved", away: "On another device" };
+const LINKSTATE = { reading: "Opening the file…", linked: "Linked to the file", saved: "Saved to the file", saving: "Saving to the file…", readonly: "Read only", changed: "Changed elsewhere", failed: "Not saved", away: "On another device" };
 // a rich note's HTML, as Markdown (only when it's asked for: the converter comes with the editor)
 const asMarkdown = async (n) => (n.type === "rich" ? (await import("../../lib/noteFormat.js")).htmlToMarkdown(n.body) : n.body);
 const sourceText = ref("");

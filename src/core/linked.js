@@ -12,7 +12,7 @@ import { RangeFile, urlReader } from "./rangeFile.js";
 // on this device (files and folders the person picked: the desktop app, or the Android app). A linked note keeps only
 // where its file is; its words are read from the file when it's opened, and saved back to it as they change, in the
 // file's own kind (Markdown, Word…). PDF and old Word files are only shown. A file on a device opens only on that device.
-// state: per note, "reading" | "saved" | "saving" | "readonly" | "changed" (the file changed elsewhere) | "failed" | "away"
+// state: per note, "reading" | "linked" (opened, nothing written since) | "saved" | "saving" | "readonly" | "changed" (the file changed elsewhere) | "failed" | "away"
 export const linked = reactive({ state: {}, why: {} });
 const android = () => (window.notesApp?.android ? window.Capacitor?.Plugins?.NotesFiles ?? null : null);
 const desktop = () => window.notesApp?.files ?? null;
@@ -164,7 +164,8 @@ export async function openLinked(id, { again = false } = {}) {
     const format = fmt(n.link.name);
     formats.set(id, format); mtimes.set(id, mtime);
     Object.assign(n, { body: got.body, type: got.type, thin: false, readonly: got.readonly || !!n.link.ro || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root)) });
-    linked.state[id] = n.readonly ? "readonly" : "saved";
+    // (opening only reads: "Saved to the file" waits for a save, so it never reads as if opening wrote the file)
+    linked.state[id] = n.readonly ? "readonly" : "linked";
     delete linked.why[id];
     return true;
   } catch (e) { linked.state[id] = "failed"; linked.why[id] = e?.message ?? "The file couldn't be read."; return false; }
