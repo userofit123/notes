@@ -848,7 +848,7 @@ const ctx = async (opts) => {
       await p.mouse.click(top.x + top.width * 0.72, top.y + top.height / 2, { button: "right" }); await calm(350);
       const appRows = await menuRows(); await esc();
       check(`${w}: right-click on an empty place opens the app's menu`, appRows.some((r) => r.startsWith("New note")) && appRows.includes("Settings"), appRows);
-      const browserMenu = await p.evaluate(() => { let shown = true; const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }); document.querySelector(".nb-top").dispatchEvent(e); shown = !e.defaultPrevented; return shown; }); await esc();
+      const browserMenu = await p.evaluate(() => { let shown; const e = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }); document.querySelector(".nb-top").dispatchEvent(e); shown = !e.defaultPrevented; return shown; }); await esc();
       check(`${w}: the browser's own menu never shows`, !browserMenu);
       await p.locator(".n-list .n-item").first().focus(); await p.keyboard.press("Shift+F10"); await calm(350);
       const kbRows = await menuRows(); await esc();
