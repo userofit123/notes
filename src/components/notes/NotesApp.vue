@@ -2943,8 +2943,23 @@ function openAt(e, el, spell, own) {
   const items = t.length ? [...t, "-", ...z] : z;
   openMenu({ type: "contextmenu", clientX: e.clientX, clientY: e.clientY, kb: e.kb, at: e.at, preventDefault() {}, stopPropagation() {} }, items);
 }
+// (R) "when i touch a word and hold, it enters select mode, but it also opens the note's context menu": a long press
+// on text (a note being written or read, a book's words) is the phone's own selection, and nothing else. A long press
+// on an empty place still opens the menu, and so does a right-click with a mouse.
+let lastPointer = { type: "", at: 0 };
+const notePointer = (e) => { lastPointer = { type: e.pointerType, at: e.timeStamp }; };
+const byTouch = (e) => e.pointerType === "touch" || e.pointerType === "pen" || (!e.pointerType && (lastPointer.type === "touch" || lastPointer.type === "pen") && e.timeStamp - lastPointer.at < 2000);
+function onText(e) {
+  if (fieldOf(e.target)) return true;
+  if (!e.target.closest?.(".n-read")) return false;
+  const r = document.caretRangeFromPoint?.(e.clientX, e.clientY), n = r?.startContainer;
+  if (!n || n.nodeType !== 3 || !n.textContent.trim()) return false;
+  const all = document.createRange(); all.selectNodeContents(n);
+  return [...all.getClientRects()].some((b) => e.clientX >= b.left - 4 && e.clientX <= b.right + 4 && e.clientY >= b.top - 4 && e.clientY <= b.bottom + 4);
+}
 function anyMenu(e) {
   if (e.defaultPrevented || !root.value?.contains(e.target) || e.target.closest?.(".menu-catch, .set-catch, .ask-catch")) return;
+  if (byTouch(e) && onText(e)) return; // the phone selects the word, and shows its own Copy and Paste
   if (e.shiftKey && !window.notesApp && fieldOf(e.target)) return; // a browser's own menu, for its spelling suggestions
   // (R) the desktop app too checks spelling with Notes' own dictionaries now (the computer's checker fetched its own
   // from Google), so its suggestions come from here, in a rich note and in a Markdown note alike
@@ -2983,12 +2998,12 @@ function holdStart(e) {
 const holdMove = (e) => { if (holdAt && Math.hypot(e.touches[0].clientX - holdAt[0], e.touches[0].clientY - holdAt[1]) > 10) clearTimeout(holdT); };
 const holdEnd = () => clearTimeout(holdT);
 onMounted(() => {
-  addEventListener("contextmenu", anyMenu); addEventListener("keydown", menuKey, true);
+  addEventListener("contextmenu", anyMenu); addEventListener("keydown", menuKey, true); addEventListener("pointerdown", notePointer, true);
   addEventListener("touchstart", holdStart, { passive: true }); addEventListener("touchmove", holdMove, { passive: true }); addEventListener("touchend", holdEnd); addEventListener("touchcancel", holdEnd);
   window.notesApp?.ctxOn?.(onSpell);
 });
 onUnmounted(() => {
-  removeEventListener("contextmenu", anyMenu); removeEventListener("keydown", menuKey, true);
+  removeEventListener("contextmenu", anyMenu); removeEventListener("keydown", menuKey, true); removeEventListener("pointerdown", notePointer, true);
   removeEventListener("touchstart", holdStart); removeEventListener("touchmove", holdMove); removeEventListener("touchend", holdEnd); removeEventListener("touchcancel", holdEnd);
 });
 function deskKeys(e) {
