@@ -18,7 +18,7 @@ const props = defineProps({ tab: { type: String, default: "" } });
 const emit = defineEmits(["close"]);
 // (parts: the sections' headings, as each page writes them)
 const TABS = [
-  { id: "notes", label: "Notes", icon: "file", about: "The defaults for every folder and note. A folder or note can set its own.", parts: ["Defaults", "On this device"] },
+  { id: "notes", label: "Notes", icon: "file", about: "The defaults for every folder and note. A folder or note can set its own.", parts: ["Defaults", "View", "Spelling"] },
   { id: "security", label: "Security", icon: "lock", about: "Encryption, and locking Notes, folders and notes.", parts: ["Encryption", "Notes password", "Locks"] },
   { id: "look", label: "Appearance", icon: "palette", about: "Light or dark, colours, wallpaper and motion.", parts: ["Colours", "Wallpaper", "Surfaces and shapes", "Motion"] },
   { id: "account", label: "Account", icon: "user", about: "Your sign-in and where your notes are kept.", parts: ["Your account", "Where notes live"] },
@@ -111,7 +111,7 @@ function navKey(e) {
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set set-wide glass-pop" role="dialog" aria-modal="true" aria-labelledby="set-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
+    <section v-trap ref="box" class="set set-wide glass-pop" role="dialog" aria-modal="true" :aria-labelledby="phone && !home ? undefined : 'set-t'" :aria-label="phone && !home ? `Settings: ${TABS.find((t) => t.id === tab)?.label ?? ''}` : undefined" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <button v-if="phone && !home" class="s-back set-back" @click="home = true"><Icon name="chevron" :size="18" class="flip" />Settings</button>
         <h2 v-else id="set-t">Settings</h2>
@@ -141,7 +141,7 @@ function navKey(e) {
             </div>
           </template>
         </nav>
-        <div ref="body" :id="`set-pane-${tab}`" class="set-body" role="tabpanel" :aria-labelledby="`set-tab-${tab}`" @scroll.passive="onScroll">
+        <div ref="body" :id="`set-pane-${tab}`" class="set-body" role="tabpanel" :aria-labelledby="phone ? undefined : `set-tab-${tab}`" :aria-label="phone ? TABS.find((t) => t.id === tab)?.label : undefined" @scroll.passive="onScroll">
           <div class="set-pane-h"><h3 class="set-pane-t">{{ current.label }}</h3><p class="set-pane-d">{{ current.about }}</p></div>
           <NotesSection v-if="tab === 'notes'" />
           <SecuritySection v-else-if="tab === 'security'" />

@@ -5,6 +5,7 @@ import "./core/androidApp.js"; // the Android app's bridge, before accounts.js l
 import "./core/accounts.js"; // before anything reads this device's copy: puts the open account's things in place (apps only)
 import { createApp } from "vue";
 import App from "./App.vue";
+import { vTrap } from "./core/trap.js";
 import "./style.css";
 import "./core/theme.js";
 import "./core/tip.js";
@@ -28,6 +29,6 @@ import { logError } from "./core/errorLog.js";
 addEventListener("error", (e) => { if (e.error || e.message) logError("Unexpected error", e.error ?? e.message); });
 addEventListener("unhandledrejection", (e) => logError("Unexpected error", e.reason));
 
-createApp(App).mount("#app");
+createApp(App).directive("trap", vTrap).mount("#app");
 // (R8) a pane that's scrolling shows its scrollbar (src/styles/shared.css), for a moment after it stops
 { const t = new WeakMap(); addEventListener("scroll", (e) => { const el = e.target; if (!(el instanceof Element)) return; el.dataset.scrolling = ""; clearTimeout(t.get(el)); t.set(el, setTimeout(() => delete el.dataset.scrolling, 900)); }, { capture: true, passive: true }); }

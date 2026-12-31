@@ -25,7 +25,9 @@ useBack(() => true, () => emit("close"));
 onMounted(() => nextTick(() => box.value?.focus({ preventScroll: true })));
 
 function rename() { const n = name.value.replace(/\s+/g, " ").trim().slice(0, 80); if (n && n !== f.value.name) saveFolder(n, f.value.id); else name.value = f.value.name; }
-const setKey = (k, v) => { const set = { ...(f.value.set ?? {}) }; if (v === null) delete set[k]; else set[k] = v; saveFolder(null, f.value.id, { set }); };
+// (audit N-2) from the folder's whole set, this device's own keys too: built from the server's set alone, one change wiped
+// this device's colour, sort and the rest
+const setKey = (k, v) => { const set = { ...ownSet("folder", f.value) }; if (v === null) delete set[k]; else set[k] = v; saveFolder(null, f.value.id, { set }); };
 const own = (k) => { const s = ownSet("folder", f.value); return Object.hasOwn(s, k) ? s[k] : null; }; // this device's own, and the lock
 // what it would be without its own: from the folder it's in, or the account
 const fromAbove = (k) => effective(k, { folder: f.value.parent, folders: notebook.folders, account: notebook.settings });
@@ -52,7 +54,7 @@ const choose = (e, k) => openMenu(e, [
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop nb-fset" v-sheet="{ close: () => emit('close'), handle: '.set-head' }" role="dialog" aria-modal="true" aria-labelledby="fset-t" tabindex="-1" @keydown.esc.stop="emit('close')">
+    <section v-trap ref="box" class="set glass-pop nb-fset" v-sheet="{ close: () => emit('close'), handle: '.set-head' }" role="dialog" aria-modal="true" aria-labelledby="fset-t" tabindex="-1" @keydown.esc.stop="emit('close')">
       <header class="set-head">
         <h2 id="fset-t"><Icon name="folder" :size="18" :style="Number.isInteger(own('color')) && { color: `var(--fc${own('color')})` }" />Folder settings</h2>
         <button class="ib sm" aria-label="Close folder settings" @click="emit('close')"><Icon name="close" :size="18" /></button>

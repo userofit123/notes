@@ -153,7 +153,7 @@ async function okToRewrite(n, format) {
   const yes = await ask(`Save your changes to “${n.link.name}”?`, "Notes writes the file again in a simpler form: its words, headings, lists, tables and basic formatting stay, but pictures, page layout and some styles are dropped. To keep the file exactly as it is, choose Keep a copy and make your changes in a note of its own.", "Save to the file", { danger: false });
   asking.delete(n.id);
   if (yes) localStorage.setItem(OKAY, JSON.stringify([...okayed(), n.id].slice(-500)));
-  else { linked.state[n.id] = "failed"; linked.why[n.id] = "Not saved to the file. Use Copy into Notes to keep your changes as a note."; }
+  else { linked.state[n.id] = "failed"; linked.why[n.id] = "Not saved to the file. Use Import into Notes to keep your changes as a note."; }
   return yes;
 }
 export async function saveLinked(id, { force = false } = {}) {

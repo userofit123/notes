@@ -19,20 +19,12 @@ watch(() => asking.open && asking.title, async (open) => {
   el?.focus();
   if (el === input.value) el?.select();
 }, { flush: "post" });
-// Tab stays inside the dialog while it is open.
-function trap(e) {
-  const all = [...e.currentTarget.querySelectorAll("input, select, button:not([disabled])")];
-  const i = all.indexOf(document.activeElement);
-  const next = e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : (i === all.length - 1 ? 0 : i + 1);
-  e.preventDefault();
-  all[next]?.focus();
-}
 </script>
 
 <template>
   <Transition name="ask">
     <div v-if="asking.open" class="ask-catch" @pointerdown.self="answer(false)">
-      <div class="ask glass-pop" role="alertdialog" aria-modal="true" aria-labelledby="ask-t" :aria-describedby="asking.text ? 'ask-d' : null" @keydown.tab="trap">
+      <div class="ask glass-pop" role="alertdialog" aria-modal="true" aria-labelledby="ask-t" :aria-describedby="asking.text ? 'ask-d' : null" v-trap>
         <h2 id="ask-t">{{ asking.title }}</h2>
         <p v-if="asking.text" id="ask-d" class="muted">{{ asking.text }}</p>
         <input v-if="asking.input !== null" ref="input" v-model="asking.input" class="ask-in" :type="asking.password ? 'password' : 'text'" :placeholder="asking.placeholder" :aria-label="asking.password ? asking.placeholder : asking.title"

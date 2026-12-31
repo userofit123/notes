@@ -95,7 +95,7 @@
 .n-wait { display: grid; gap: 8px; padding-block: 12px; padding-inline: calc(24px + var(--rpad)) calc(16px + var(--rpad)); }
 .n-wait.w-loading .sk { height: 72px; border-radius: var(--r-md); }
 .n-empty-go { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
-.n-empty { display: grid; justify-items: center; gap: 10px; padding: 56px 24px; color: var(--tx2); text-align: center; line-height: 1.5; }
+.n-empty { display: grid; justify-items: center; align-content: center; gap: 10px; padding: 56px 24px; color: var(--tx2); text-align: center; line-height: 1.5; }
 .n-empty svg { color: var(--tx3, var(--tx2)); }
 
 /* ----- the open note ----- */

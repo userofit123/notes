@@ -55,6 +55,10 @@ export const SpellMarks = Extension.create({
         };
         const soon = (ms = 450) => { clearTimeout(timer); timer = setTimeout(check, ms); };
         soon(250);
+        // a tap or click in the note ends "still typing this word", even when it leaves the caret where it was (a tap
+        // on a red word opens its corrections and keeps the caret): the word keeps its red line after the sheet closes
+        const tapped = () => { if (typed) { typed = false; soon(120); } };
+        view.dom.addEventListener("pointerdown", tapped, true);
         return {
           update(v, prev) {
             const ver = opts.ver();
@@ -62,7 +66,7 @@ export const SpellMarks = Extension.create({
             if (!v.state.doc.eq(prev.doc)) { typed = true; soon(); }
             else if (typed && !v.state.selection.eq(prev.selection)) { typed = false; soon(120); }
           },
-          destroy() { gone = true; clearTimeout(timer); },
+          destroy() { gone = true; clearTimeout(timer); view.dom.removeEventListener("pointerdown", tapped, true); },
         };
       },
     })];

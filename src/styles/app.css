@@ -10,8 +10,8 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* loading placeholders */
-.w-loading .sk { display: block; height: 34px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--tx) 6%, transparent); animation: w-wait 1.4s ease-in-out infinite alternate; }
-@keyframes w-wait { to { opacity: .45; } }
+.w-loading .sk { display: block; height: 34px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--tx) 6%, transparent); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .45; } }
 
 /* pop-ups: top corner on a wide screen, the bottom on a phone (in reach of the thumb) */
 .toasts { position: fixed; top: calc(var(--st) + 14px); inset-inline-end: calc(var(--sr) + 14px); z-index: var(--z-toast); width: min(380px, calc(100vw - 28px));
@@ -70,7 +70,7 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
 .set-navb { position: relative; display: flex; align-items: center; gap: 11px; min-height: 38px; padding: 0 12px; border: 0; border-radius: var(--r-md);
   background: none; color: var(--tx2); font: inherit; font-weight: var(--fw-medium); text-align: start; cursor: pointer; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
 .set-navb svg { flex: none; opacity: .85; }
-.set-navb:hover { background: color-mix(in srgb, var(--tx) 6%, transparent); color: var(--tx); }
+@media (hover: hover) and (pointer: fine) { .set-navb:hover { background: color-mix(in srgb, var(--tx) 6%, transparent); color: var(--tx); } } /* (audit C-25) no hover stuck after a tap */
 .set-navb.on { background: var(--accc); color: var(--onc); }
 .set-navb.on svg { opacity: 1; }
 /* the chosen tab's highlight glides between tabs (segGlide); on a phone's strip the chosen one is scrolled into view
@@ -85,7 +85,7 @@ html.phone .set-head::before { content: ""; position: absolute; top: 8px; left: 
 .set-parts.open .set-parts-in { margin-block: 4px 8px; }
 .set-part { all: unset; box-sizing: border-box; position: relative; display: block; padding: 5px 10px; border-radius: var(--r-sm); font-size: var(--fs-small); line-height: 1.35;
   color: var(--tx2); cursor: pointer; overflow-wrap: anywhere; transition: background-color var(--dur-1) ease, color var(--dur-1) ease; }
-.set-part:hover { background: color-mix(in srgb, var(--tx) 5%, transparent); color: var(--tx); }
+@media (hover: hover) and (pointer: fine) { .set-part:hover { background: color-mix(in srgb, var(--tx) 5%, transparent); color: var(--tx); } } /* (audit C-25) no hover stuck after a tap */
 .set-part.here { color: var(--tx); font-weight: var(--fw-medium); }
 .set-part.here::before { content: ""; position: absolute; inset-block: 5px; inset-inline-start: -13px; width: 2px; border-radius: 2px; background: var(--acc); }
 .set-part:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
@@ -125,8 +125,8 @@ html.phone .set-wide { height: 100%; max-height: 100%; }
 .bk-line small.err { color: var(--down-fg); }
 .bk-dot { width: 10px; height: 10px; border-radius: 50%; }
 .bk-restore { display: grid; gap: 8px; padding: 12px; border-radius: var(--r-md); background: var(--s1); }
-.set-warn { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--warn-fg, #d08c00) 14%, transparent); font-size: var(--fs-small); line-height: 1.45; }
-.set-warn .icon { flex: none; margin-top: 1px; color: var(--warn-fg, #d08c00); }
+.set-warn { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: var(--r-md); background: color-mix(in srgb, var(--warn-fg) 14%, transparent); font-size: var(--fs-small); line-height: 1.45; }
+.set-warn .icon { flex: none; margin-top: 1px; color: var(--warn-fg); }
 .gate-warn { margin: 0; font-size: var(--fs-small); color: var(--warn-fg); line-height: 1.4; }
 
 /* ---- The installed desktop app's own window bar (desktop/main.js, frame: false; WindowButtons.vue) ----
@@ -192,3 +192,6 @@ html.phone .set.set-wide.glass-pop { background: var(--bg); }
 @media (prefers-reduced-motion: reduce) { html.phone .set :is(.set-push-enter-from, .set-push-leave-to, .set-pop-enter-from, .set-pop-leave-to) { transform: none; opacity: 0; } }
 /* (M-32) a phone's Settings buttons are full 44px targets */
 html.phone .set .set-head .ib.sm, html.phone .set .set-head .ib { width: 44px; height: 44px; }
+/* (audit L-18) a phone's Settings sheet has solid ground: no blur under it (it showed nothing and was drawn again in
+   each frame of the sheet's rise) */
+html.phone .set.set-wide.glass-pop { -webkit-backdrop-filter: none; backdrop-filter: none; }

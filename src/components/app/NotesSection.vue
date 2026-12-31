@@ -58,7 +58,7 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
     </div>
   </section>
   <section class="grp">
-    <h3>On this device</h3>
+    <h3>View</h3>
     <div class="sbox">
       <div class="srow">
         <span class="lbl"><b>View</b><small class="wrap">{{ phone ? "Notes in a list, or folders and notes as tiles, one folder at a time, like a file browser." : "Folders and notes in one column (Tree), folders with their notes beside them (Panels), or folders and notes as tiles, one folder at a time (Explorer)." }}</small></span>
@@ -72,7 +72,7 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
       <template v-if="isDesktopApp">
         <label class="srow tog"><span class="lbl"><b>Start with the computer</b><small class="wrap">Notes opens when you sign in to your computer.</small></span>
           <input type="checkbox" :checked="desk.autostart" @change="setAutostart($event.target.checked)" /></label>
-        <label class="srow tog"><span class="lbl"><b>Keep running when closed</b><small class="wrap">Closing the window leaves Notes by the clock, so it opens again at once. Quit from its icon there.</small></span>
+        <label class="srow tog"><span class="lbl"><b>Keep running when closed</b><small class="wrap">Closing the window leaves Notes running in the system tray, so it opens again at once. Quit from its icon there.</small></span>
           <input type="checkbox" :checked="desk.keepRunning" @change="setKeepRunning($event.target.checked)" /></label>
       </template>
     </div>
@@ -82,7 +82,7 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
     <div class="sbox">
       <div v-if="isDesktopApp" class="srow"><span class="lbl"><b>Your computer's spelling</b><small class="wrap">Misspelt words get your computer's red line, and a right-click on one shows its corrections.</small></span></div>
       <template v-else>
-        <label class="srow tog"><span class="lbl"><b>Check spelling</b><small class="wrap">Misspelt words get a red line. Tap one for its corrections.</small></span>
+        <label class="srow tog"><span class="lbl"><b>Check spelling</b><small class="wrap">Misspelt words get a red line. Tap or right-click one for its corrections.</small></span>
           <input type="checkbox" v-model="spelling.on" /></label>
         <div v-if="spelling.on" class="srow col">
           <span class="lbl"><b>Languages</b><small class="wrap">Pick two or more for notes that mix them. Each is downloaded once, the first time, then works offline.</small></span>

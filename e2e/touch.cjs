@@ -537,16 +537,17 @@ const ctx = async (opts) => {
     const marked = await p.evaluate(() => [...document.querySelectorAll(".nb-body .nb-miss")].map((e) => e.textContent));
     check("spelling: a misspelt word gets the red line (and a right word doesn't)", marked.includes("helo") && !marked.includes("sample"), marked.slice(0, 8));
     await p.locator(".nb-body .nb-miss", { hasText: "helo" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(900);
-    const pop = await p.locator(".nb-spellpop").innerText().catch(() => "");
-    check("spelling: tapping it shows its corrections", /hello/.test(pop) && /Add word/.test(pop), pop.slice(0, 80));
-    const box = await p.locator(".nb-spellpop").boundingBox().catch(() => null);
-    check("spelling: the corrections sit inside the screen", box && box.y >= 0 && box.y + box.height <= 844 && box.x >= 0 && box.x + box.width <= 390, box);
-    // (R) the keyboard coming up (the screen gets shorter) doesn't close the corrections: they move with the word
+    // (audit C-22, R) a phone: the corrections come in a sheet from the bottom, like the long-press menu
+    const pop = await p.locator(".ctx").innerText().catch(() => "");
+    check("spelling: tapping it shows its corrections, in a sheet", /hello/.test(pop) && /to your words/.test(pop) && /Ignore/.test(pop), pop.slice(0, 80));
+    const box = await p.locator(".ctx").boundingBox().catch(() => null);
+    check("spelling: the corrections' sheet sits along the bottom, inside the screen", box && box.y >= 0 && Math.abs(box.y + box.height - 844) <= 24 && box.x >= 0 && box.x + box.width <= 390, box);
+    // (R) the keyboard coming up (the screen gets shorter) doesn't close the corrections
     await p.setViewportSize({ width: 390, height: 470 }); await calm(900);
-    const kb = await p.locator(".nb-spellpop").boundingBox().catch(() => null);
+    const kb = await p.locator(".ctx").boundingBox().catch(() => null);
     check("spelling: the corrections stay open when the keyboard comes up, inside what's left of the screen", kb && kb.y >= 0 && kb.y + kb.height <= 470, kb);
     await p.setViewportSize({ width: 390, height: 844 }); await calm(600);
-    await p.locator(".nb-spell-s", { hasText: "hello" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(600);
+    await p.locator(".ctx button", { hasText: "hello" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(600);
     check("spelling: picking a correction fixes the word", await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("hello sample")));
     await p.goBack().catch(() => {}); await calm(700); // (a page that changes its own address: goBack sees no load, and the checks after it look at the page)
     await p.locator(".n-list .n-item", { hasText: "Shopping list" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(900);
@@ -865,13 +866,26 @@ const ctx = async (opts) => {
       await p.keyboard.press("Escape"); await calm(300);
       // (review RA-2) the find bar: one field with one ring, and the note glides down when it opens (no jump)
       await p.locator(".nb-body p").first().click(); await sleep(200);
-      await p.evaluate(() => { window.__tops = []; const t0 = performance.now(); const f = () => { const t = document.querySelector(".nb-title"); if (t) window.__tops.push(Math.round(t.getBoundingClientRect().top)); if (performance.now() - t0 < 600) requestAnimationFrame(f); }; requestAnimationFrame(f); });
-      await p.keyboard.press("Control+f"); await calm(700);
-      const tops = await p.evaluate(() => window.__tops);
-      const step = Math.max(0, ...tops.slice(1).map((v, k) => Math.abs(v - tops[k])));
+      // (review) read by each frame's own clock, and the title's place in the page too: the note glides down as one piece
+      // (laid out once), so a busy computer doesn't make it jump (a growing bar laid it out in every frame: 0.1.25 stepped
+      // 34px at 4x)
+      const findRun = async (rate) => {
+        if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+        await p.evaluate(() => { window.__tops = []; const t0 = performance.now(); const f = (ts) => { const t = document.querySelector(".nb > .n-read .nb-title"); if (t) window.__tops.push([ts, Math.round(t.getBoundingClientRect().top), t.offsetTop]); if (performance.now() - t0 < 900) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+        await p.keyboard.press("Control+f"); await sleep(1100); // on purpose: the frames are being read
+        const t = await p.evaluate(() => window.__tops); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+        let step = 0, raw = 0, laid = 0; for (let k = 1; k < t.length; k++) { const st = Math.abs(t[k][1] - t[k - 1][1]); raw = Math.max(raw, st); step = Math.max(step, st * 16.7 / Math.max(16.7, t[k][0] - t[k - 1][0])); if (t[k][2] !== t[k - 1][2]) laid++; }
+        return { step: Math.round(step), "biggest drawn step": raw, "times laid out": laid, from: t[0][1], to: t.at(-1)[1] };
+      };
+      const cdp = await c.newCDPSession(p);
+      const fr1 = await findRun(1); await p.keyboard.press("Escape"); await calm(500); await p.locator(".nb-body p").first().click(); await sleep(200);
+      const fr4 = await findRun(4);
+      const step = Math.max(fr1.step, fr4.step);
+      // (the find bar's place is back to 0.1.25's, as asked in the review of ui2-main: see that block. There it covers the
+      // top of the note's title until scrolled; whether to change that is for R to decide)
+      check(`${w}: the note glides down as the find bar opens, laid out once, at 1x and 4x`, step <= 20 && [fr1, fr4].every((r) => r["times laid out"] <= 2 && r.step <= 20 && r.to > r.from), { "1x": fr1, "4x": fr4 });
       const ring = await p.evaluate(() => { const i = document.querySelector(".nb-findbar .nb-find-in input"), s = getComputedStyle(i); return { border: s.borderTopWidth, shadow: s.boxShadow, bg: s.backgroundColor }; });
       check(`${w}: the find bar is one field with one ring`, ring.border === "0px" && ring.shadow === "none", ring);
-      check(`${w}: the note glides down as the find bar opens (no jump)`, step <= 20 && tops.at(-1) > tops[0], { step, from: tops[0], to: tops.at(-1) });
       await p.keyboard.press("Escape"); await calm(400);
       // Recently deleted: delete a note, put it back
       await p.locator(".n-list .n-item", { hasText: "Note 30" }).first().click({ button: "right" }); await calm(300);
@@ -961,6 +975,22 @@ const ctx = async (opts) => {
       await p.keyboard.press("Escape"); await calm(400);
     }
     await c.close();
+  }
+
+  // ---- (review) the phone's note bar's edit time fits whatever the fonts draw: with a wider font (the font settings, or a
+  // computer's own fallback fonts) the bar keeps more room for it (0.1.23: "Edited 59 min ago" cut at 372 in Mono) ----
+  {
+    const out = {};
+    for (const fnt of ["mono", "serif"]) for (const w of [360, 372, 390]) {
+      const { c, p } = await ctx({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+      await p.evaluate((f) => { localStorage.setItem("notes:theme", JSON.stringify({ ...JSON.parse(localStorage.getItem("notes:theme") || "{}"), fnt: f })); }, fnt);
+      await p.reload(); await p.waitForSelector(".n-list .n-item"); await calm(1000);
+      await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(1100);
+      const r = await p.evaluate(() => { const s2 = document.querySelector(".n-rbar .nb-nwhere-s"); if (!s2) return ["no bar"]; const keep = s2.textContent, cut = []; for (const t of ["Edited 59 min ago", "Edited Yesterday"]) { s2.textContent = t; if (s2.scrollWidth > s2.clientWidth + 1) cut.push(t); } s2.textContent = keep; return cut; });
+      if (r.length) out[`${fnt} ${w}`] = r;
+      await c.close();
+    }
+    check("the phone's note bar keeps room for the longest edit time in the Mono and Serif fonts too (360, 372, 390)", !Object.keys(out).length, out);
   }
 
   // ---- (review) the phone's note bar: its place and edit time are never cut, with every button it can have ----
@@ -1235,7 +1265,8 @@ const ctx = async (opts) => {
     const before = await p.evaluate(() => document.documentElement.dataset.mode);
     await p.getByRole("menuitem", { name: before === "dark" ? "Light" : "Dark" }).click(); await calm(400);
     const after = await p.evaluate(() => document.documentElement.dataset.mode);
-    check("1440: the foot's Theme button offers Light, Dark and System, and a pick changes the look", /Light\|Dark\|System/.test(tm) && after !== before, { tm, before, after });
+    // (audit C-16d) the same four choices and words as Settings › Appearance › Mode
+    check("1440: the foot's Theme button offers Auto, Light, Dark and By the clock (as Settings does), and a pick changes the look", tm === "Auto|Light|Dark|By the clock" && after !== before, { tm, before, after });
     // (review) showing the sidebar never stands still part-way: in Tree, Panels and Explorer, every drawn frame from the
     // first move to the last moves it, in at least 8 steps, with no gap over 50ms between them (f114f7a's fixed timers
     // stalled it mid-slide on a real screen: 300ms at 4x CPU)
@@ -1564,7 +1595,7 @@ const ctx = async (opts) => {
     await p.evaluate(() => localStorage.setItem("notes:spelling", JSON.stringify({ on: true, langs: ["en-US"], words: [] })));
     await p.reload(); await p.waitForSelector(".nb"); await calm(1200);
     const cdp = await c.newCDPSession(p);
-    const open = () => p.locator(".nb-spellpop").isVisible().catch(() => false);
+    const open = () => p.locator(".ctx", { hasText: "to your words" }).isVisible().catch(() => false);
     const res = {};
     for (const kind of ["rich", "Markdown"]) {
       const title = kind === "rich" ? "Long note" : "Shopping list";
@@ -1583,15 +1614,16 @@ const ctx = async (opts) => {
           await word.waitFor({ state: "visible", timeout: 4000 }).then(() => word.scrollIntoViewIfNeeded(), () => null); await calm(300);
           const bb = await word.boundingBox().catch(() => null); if (!bb) continue;
           if (kind === "rich") await word.tap().catch(missed()); else { await p.locator("textarea.nb-plain").tap({ position: { x: bb.x - (await p.locator("textarea.nb-plain").boundingBox()).x + 6, y: bb.y - (await p.locator("textarea.nb-plain").boundingBox()).y + bb.height / 2 } }).catch(missed()); }
-          if (await p.locator(".nb-spellpop").waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) { await calm(300); return open(); }
+          // (audit C-22) a phone's corrections come in the bottom sheet
+          if (await p.locator(".ctx", { hasText: "to your words" }).waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) { await calm(300); return open(); }
         }
         return false; };
       const r = {};
-      if (await pop()) { await p.touchscreen.tap(195, 800); await calm(500); r["tap outside"] = !(await open()); } else r["tap outside"] = "didn't open";
+      if (await pop()) { await p.touchscreen.tap(195, 150); await calm(500); r["tap outside"] = !(await open()); } else r["tap outside"] = "didn't open";
       if (await pop()) { await p.evaluate(() => window.notesBack?.()); await calm(700); r["Back"] = !(await open()); r["Back closes the popup first, the note stays"] = await p.locator(".nb > .n-read").isVisible().catch(() => false); } else r["Back"] = "didn't open";
-      if (await pop()) { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 700 }] }); for (let k = 1; k <= 5; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 700 - k * 30 }] }); await sleep(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await calm(500); r["a finger scrolling"] = !(await open()); } else r["a finger scrolling"] = "didn't open";
+      if (await pop()) { await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 200, y: 300 }] }); for (let k = 1; k <= 5; k++) { await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 200, y: 300 - k * 30 }] }); await calm(16); } await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); await calm(500); r["a finger scrolling"] = !(await open()); } else r["a finger scrolling"] = "didn't open";
       if (await pop()) { await p.keyboard.type("x"); await calm(400); r["typing"] = !(await open()); await p.keyboard.press("Backspace"); } else r["typing"] = "didn't open";
-      if (await pop()) { await p.setViewportSize({ width: 390, height: 470 }); await calm(800); r["stays when the keyboard comes up"] = await open(); await p.setViewportSize({ width: 390, height: 844 }); await calm(500); await p.touchscreen.tap(195, 800); await calm(500); } else r["stays when the keyboard comes up"] = "didn't open";
+      if (await pop()) { await p.setViewportSize({ width: 390, height: 470 }); await calm(800); r["stays when the keyboard comes up"] = await open(); await p.setViewportSize({ width: 390, height: 844 }); await calm(500); await p.touchscreen.tap(195, 150); await calm(500); } else r["stays when the keyboard comes up"] = "didn't open";
       if (await pop()) { await p.evaluate(() => window.notesBack?.()); await calm(500); await p.evaluate(() => window.notesBack?.()); await calm(900); r["leaving the note"] = !(await open()); } else r["leaving the note"] = "didn't open";
       res[kind] = r;
       for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await calm(1200); }
@@ -1670,6 +1702,185 @@ const ctx = async (opts) => {
       for (let g = 0; g < 3 && (await p.locator(".nb > .n-read").isVisible().catch(() => false)); g++) { await p.evaluate(() => window.notesBack?.()); await calm(1000); }
     }
     check("390: the \"/\" list in a note closes on Back and on a tap outside, and the note stays open", !Object.keys(res).length, res);
+    await c.close();
+  }
+
+  // (audit L-2 / E-2) a Hebrew list, checklist and table read right to left: bullets, boxes and the first column on the right
+  {
+    const id = uid(), body = `<ul><li><p>البند الأول</p></li></ul><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>مهمة</p></li></ul><table><tbody><tr><th><p>عمود</p></th><th><p>ثانية</p></th></tr></tbody></table><p>صف</p><p></p>`;
+    await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id, title: "اتجاه", body, type: "rich", folder: null, pinned: false, at: Date.now(), created: Date.now() }, base: 0 }) });
+    const res = {};
+    for (const [w, phone] of [[390, true], [1440, false]]) {
+      const c = await b.newContext(phone ? { viewport: { width: w, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: w, height: 900 } });
+      const p = await c.newPage(); p.on("pageerror", (e) => errs.push("rtl: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
+      const row = p.locator(".n-list .n-item", { hasText: "اتجاه" }).first(); if (phone) await row.tap(); else await row.click(); await calm(1300);
+      const bad = await p.evaluate(() => { const ed = document.querySelector(".n-read .ProseMirror"); if (!ed) return ["no note"]; const er = ed.getBoundingClientRect(), mid = er.left + er.width / 2, out = [];
+        for (const li of ed.querySelectorAll("li")) if (getComputedStyle(li).direction !== "rtl") out.push("a list item is left to right");
+        const box = ed.querySelector("li > label input"); if (box && box.getBoundingClientRect().left < mid) out.push("the box is on the left");
+        const th = ed.querySelector("th"); if (th && th.getBoundingClientRect().left + th.getBoundingClientRect().width / 2 < mid) out.push("the first column is on the left");
+        const last = [...ed.querySelectorAll(":scope > p")].at(-1); if (last && !last.textContent && getComputedStyle(last).direction !== "rtl") out.push("the empty last line is left to right");
+        return out; });
+      if (bad.length) res[w] = bad;
+      await c.close();
+    }
+    check("a Hebrew list, checklist, table and empty last line read right to left (phone 390, computer 1440)", !Object.keys(res).length, res);
+  }
+
+  // (audit F-1) a new note: what's typed right after Enter in the title goes into the note, not the title
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); p.on("pageerror", (e) => errs.push("title enter: " + e.message));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
+    const t = "Enter test " + Date.now() % 10000;
+    await p.locator(".nb-top .nb-newbtn").first().click(); await calm(400);
+    await p.keyboard.type(t); await p.keyboard.press("Enter"); await p.keyboard.type("Body words"); await calm(2500);
+    const got = await p.evaluate(() => ({ title: document.querySelector(".n-read .nb-title")?.value, body: document.querySelector(".n-read .ProseMirror")?.textContent }));
+    check("computer: letters typed right after Enter in a new note's title go into the note", got.title === t && got.body?.startsWith("Body words"), got);
+    await c.close();
+  }
+
+  // (audit N-8, A-1, A-2) a dialog keeps the keyboard inside it and gives the focus back to its button when it closes
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
+    const btn = p.locator("button[aria-label^='Settings']:visible").first(); await btn.focus(); await p.keyboard.press("Enter"); await calm(900);
+    let out = 0; for (let i = 0; i < 30; i++) { await p.keyboard.press("Tab"); if (!(await p.evaluate(() => !!document.activeElement?.closest(".set")))) out++; }
+    await p.keyboard.press("Escape"); await calm(700);
+    const back = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+    check("computer: Tab stays inside Settings, and Esc gives the focus back to the Settings button", out === 0 && /^Settings/.test(back ?? ""), { "Tabs that left it": out, "focus after Esc": back });
+    await c.close();
+  }
+
+  // (audit L-15, P-H4) deleting a note: the rows below close the gap in even steps, starting at once; a search's first key
+  // doesn't stall the list
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+    for (let i = (await p.locator(".n-items > li").count()); i < 8; i++) { await p.locator(".nb-newbtn button", { hasText: "New note" }).first().click(); await calm(700); await p.locator(".nb-title").fill(`Gap row ${i}`); await calm(400); }
+    // measured as speed (px per 60 Hz frame, from each frame's own time), so a busy computer that drops frames doesn't
+    // read as a jump; a try with a stall over 150ms (the computer, not Notes) is taken again, up to three times
+    let res = null;
+    for (let tr = 0; tr < 3; tr++) {
+      const target = p.locator(".n-items > li", { has: p.locator(".n-item") }).nth(4);
+      await target.evaluate((e) => (e.dataset.gapTarget = "1")); await target.click({ button: "right" }); await calm(700);
+      await p.evaluate(() => { const all = [...document.querySelector(".n-items").children], at = all.findIndex((e) => e.dataset.gapTarget); const rows = all.slice(at + 1, at + 4); window.__f = []; const t0 = performance.now();
+        const tick = (ts) => { window.__f.push([rows[0].getBoundingClientRect().top, ts]); if (performance.now() - t0 < 1200) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }); // (review) each frame timed by its own frame clock, not when the page got round to reading it
+      await p.getByRole("menuitem", { name: /^(Delete|Unlink) note/ }).click(); await calm(1500);
+      const f = await p.evaluate(() => window.__f);
+      const first = f.findIndex((x) => Math.abs(x[0] - f[0][0]) > 0.5), lastMove = f.findLastIndex((x, i) => i && Math.abs(x[0] - f[i - 1][0]) > 0.5);
+      let speed = 0, stall = 0, moving = 0;
+      for (let i = Math.max(first, 1); first > 0 && i <= lastMove; i++) { const dt = f[i][1] - f[i - 1][1], st = Math.abs(f[i][0] - f[i - 1][0]); if (st > 0.5) moving++; stall = Math.max(stall, dt); speed = Math.max(speed, (st * 16.7) / Math.max(dt, 16.7)); }
+      const startMs = first > 0 ? f[first][1] - f[0][1] : null;
+      res = { travel: Math.round(Math.abs(f[0][0] - f.at(-1)[0])), "biggest step per 60Hz frame": Math.round(speed), "frames moving": moving, "starts after ms": startMs && Math.round(startMs), "longest frame ms": Math.round(stall), try: tr + 1 };
+      if (stall < 150) break;
+      await p.keyboard.press("Escape").catch(missed()); await calm(600);
+    }
+    check("1440: deleting a note, the rows below close the gap in even steps (no one-frame jump) and start at once", res.travel > 40 && res["biggest step per 60Hz frame"] <= 24 && res["frames moving"] >= 3 && res["starts after ms"] != null && res["starts after ms"] < 400, res);
+    await c.close();
+  }
+
+  // (audit L-5) a phone's search: the field never shows over a row as it opens, and the first letter typed doesn't make
+  // the rows jump (the places to search come in with the field), on a slow phone too
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1500);
+    const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const watch = () => p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
+      const tick = () => { const f = document.querySelector(".nb > .n-list .n-search"), row = document.querySelector(".nb > .n-list .n-items > li"), fr = f?.getBoundingClientRect(), rr = row?.getBoundingClientRect();
+        let o = 1; for (let e = f; e && e !== document.body; e = e.parentElement) o *= +getComputedStyle(e).opacity;
+        out.push({ ft: fr ? Math.round(fr.bottom) : null, fo: f ? o : 0, rt: rr ? Math.round(rr.top) : null });
+        if (performance.now() - t0 < 1200) requestAnimationFrame(tick); else res(out); }; requestAnimationFrame(tick); }));
+    const w1 = watch(); await sleep(20); await p.locator("[aria-label='Search notes']").first().tap(); const f1 = await w1; await calm(300);
+    const w2 = watch(); await sleep(20); await p.keyboard.type("e"); const f2 = await w2;
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    const step = (f) => { let m = 0; for (let i = 1; i < f.length; i++) if (f[i].rt != null && f[i - 1].rt != null) m = Math.max(m, Math.abs(f[i].rt - f[i - 1].rt)); return m; };
+    const over = f1.filter((x) => x.fo > 0.05 && x.ft != null && x.rt != null && x.ft > x.rt + 2).length;
+    check("390, 4x slower: opening the search never shows the field over a row, and the first letter doesn't make the rows jump", !over && step(f2) <= 12, { "frames with the field over a row": over, "rows' biggest step on the first letter": step(f2) });
+    await c.close();
+  }
+
+  // (audit L-6) a phone: picking a folder in the sidebar. The sidebar slides away in every frame, as smoothly as a plain
+  // close (the new list is drawn under it first), the title is never blank, and the folder's rows are all there after
+  {
+    const c = await b.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1500);
+    await p.locator(".nb > .n-list .nb-side-btn[aria-label='Folders']").first().tap(); await calm(900);
+    const want = await p.locator(".n-nav button", { hasText: "Work" }).first().evaluate((e) => parseInt(e.textContent.replace(/\D+/g, " ").trim().split(" ").pop(), 10));
+    const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const rec = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
+      const tick = () => { const n = document.querySelector(".n-nav.nb-drawer"); const vis = n && getComputedStyle(n).display !== "none";
+        const hs = [...document.querySelectorAll(".nb .n-ltitle h2")].filter((e) => { const r = e.getBoundingClientRect(); let q = 1; for (let k = e; k && k !== document.body; k = k.parentElement) { const cs = getComputedStyle(k); q *= +cs.opacity; if (cs.visibility === "hidden" || cs.display === "none") q = 0; } return q > 0.3 && r.right > 0 && r.left < innerWidth && r.top < 120; });
+        out.push({ t: performance.now() - t0, x: vis ? n.getBoundingClientRect().right : null, h: hs.map((e) => e.textContent.trim()).join("+") });
+        if (performance.now() - t0 < 2200) requestAnimationFrame(tick); else res(out); }; requestAnimationFrame(tick); }));
+    await sleep(30); await p.locator(".n-nav button", { hasText: "Work" }).first().tap(); const f = await rec;
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await calm(600);
+    const start = f.findIndex((x, i) => i && x.x != null && f[0].x != null && x.x < f[0].x - 1), end = f.findIndex((x, i) => i > start && (x.x == null || x.x <= 1));
+    const moving = start < 0 ? 0 : (end < 0 ? f.length : end) - start;
+    let gap = 0; for (let i = Math.max(start, 1); i <= (end < 0 ? f.length - 1 : end); i++) gap = Math.max(gap, f[i].t - f[i - 1].t);
+    const blank = f.filter((x) => !x.h).length, last = f.at(-1).h;
+    const rows = await p.locator(".nb > .n-list .n-items > li:not(.nb-sechead)").count();
+    check("360, 6x slower: picking a folder in the sidebar slides it away in every frame, the title is never blank, and all the folder's notes show", moving >= 7 && gap <= 28 && !blank && last === "Work" && rows >= want, { "frames while it slides": moving, "biggest gap ms": Math.round(gap), "frames with no title": blank, title: last, rows, want });
+    await c.close();
+  }
+
+  // (audit L-12) the Details panel slides in and out in one piece: the note beside it changes width once, not in every
+  // frame, and its page glides (no big step), on a slow computer too
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+    await p.evaluate(() => localStorage.setItem("notes:details", "0"));
+    await p.locator(".n-items .n-item").nth(2).click(); await calm(1000);
+    const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const res = {};
+    for (const step of ["open", "close"]) {
+      const fr = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now();
+        const tick = () => { const r = document.querySelector(".nb > .n-read")?.getBoundingClientRect(), t = document.querySelector(".nb > .n-read .nb-title")?.getBoundingClientRect();
+          out.push([r ? Math.round(r.width) : null, t ? Math.round(t.left) : null]); if (performance.now() - t0 < 1500) requestAnimationFrame(tick); else res(out); }; requestAnimationFrame(tick); }));
+      await sleep(30); await p.keyboard.press("Control+."); const f = await fr; await calm(600);
+      let tj = 0; for (let i = 1; i < f.length; i++) if (f[i][1] != null && f[i - 1][1] != null) tj = Math.max(tj, Math.abs(f[i][1] - f[i - 1][1]));
+      res[step] = { "frames the note changed width": f.filter((x, i) => i && x[0] !== f[i - 1][0]).length, "biggest title step": tj };
+    }
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    check("1440, 4x slower: the Details panel slides in and out while the note changes width once and its page glides", ["open", "close"].every((k) => res[k]["frames the note changed width"] === 1 && res[k]["biggest title step"] <= 12), res);
+    await c.close();
+  }
+
+  // (audit L-13) Tree: closing a folder mirrors opening it, the rows below moving up in even steps, also on a slow computer
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+    await p.locator(".nb-viewseg:visible [role=radio]").nth(0).click(); await calm(900);
+    const row = p.locator(".nb-tree .nb-trow:has(.n-count)", { hasText: /^\s*Work/ }).first(), tw = row.locator(".nb-tfold");
+    if (((await row.getAttribute("aria-expanded")) ?? (await tw.getAttribute("aria-expanded"))) !== "true") { await tw.click(); await calm(900); }
+    const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const res = {};
+    for (const step of ["close", "open"]) {
+      await p.evaluate(() => { const last = [...document.querySelectorAll(".nb-tree > *")].at(-1); window.__f = []; const t0 = performance.now();
+        const tick = () => { window.__f.push(Math.round(last.getBoundingClientRect().top)); if (performance.now() - t0 < 1400) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+      await tw.click(); await calm(6000);
+      const f = await p.evaluate(() => window.__f); let st = 0; for (let i = 1; i < f.length; i++) st = Math.max(st, Math.abs(f[i] - f[i - 1]));
+      res[step] = { travel: Math.abs(f[0] - f.at(-1)), "biggest step": st };
+    }
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    check("1440, 4x slower: closing a Tree folder moves the rows below in even steps, as opening does", res.close.travel > 60 && res.close["biggest step"] <= res.close.travel * 0.45 && res.open["biggest step"] <= res.open.travel * 0.45, res);
+    await c.close();
+  }
+
+  // (audit N-3, N-4) phone: Back from Pinned and with the search open stays in Notes
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
+    const res = {};
+    await p.locator(".n-lhead .nb-side-btn").first().tap(); await calm(700);
+    const pin = p.locator(".n-nav .n-box", { hasText: "Pinned" }).first();
+    if (await pin.count()) { await pin.tap(); await calm(900); await p.evaluate(() => window.notesBack?.()); await calm(900);
+      res.pinned = { title: await p.locator(".n-lhead h2").first().textContent().catch(() => null), inApp: await p.locator(".nb").isVisible() }; }
+    await p.locator(".n-lhead [aria-label='Search notes'], .n-lhead [aria-label='Search']").first().tap().catch(missed()); await calm(600);
+    const searchOpened = await p.locator(".nb > .n-list input:visible").count();
+    await p.evaluate(() => window.notesBack?.()); await calm(800);
+    res.search = { opened: searchOpened, inApp: await p.locator(".nb").isVisible(), searchOpen: await p.locator(".nb > .n-list input:visible").count() };
+    const ok = res.pinned?.inApp && /All notes/.test(res.pinned?.title ?? "") && res.search.opened > 0 && res.search.inApp && !res.search.searchOpen;
+    check("390: Back from Pinned goes to All notes, and Back closes the search, staying in Notes", !!ok, res);
     await c.close();
   }
 
@@ -1824,6 +2035,501 @@ const ctx = async (opts) => {
       out["1440 scroll by the page"] === "on its line" && out["390 scroll by the page"] === "on its line" && out["1440 line out of sight"] === "closed" && out["390 line out of sight"] === "closed" && out["1440 wheel or finger right after a key"] === "closed" && out["390 wheel or finger right after a key"] === "closed" && out["1440 typing"] === "stays open" && out["390 typing"] === "stays open" && out["1440 spelling, Escape"] === "closes", out);
   }
 
+  // ---- (ui1 send-back, reviewer 3) each of these failed on 2771819 ----
+  {
+    const api = (p, body, method = "PUT") => fetch(URL + p, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}).then((r) => r.json());
+    // 1. a row with the Markdown badge is as tall as it would be without it, and the badge's text is 12px
+    for (const W of [390, 1440]) {
+      const c = await b.newContext({ viewport: { width: W, height: 900 }, isMobile: W < 500, hasTouch: W < 500 }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("badge row: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      const r = await p.evaluate(() => { const li = [...document.querySelectorAll(".nb > .n-list .n-items > li")].find((e) => e.querySelector(".nb-mark-t")); if (!li) return null;
+        const bt = li.querySelector(".nb-mark-t"), mk = bt.closest(".nb-mark") ?? bt, h1 = li.getBoundingClientRect().height; mk.style.display = "none"; const h0 = li.getBoundingClientRect().height; mk.style.display = "";
+        return { with: Math.round(h1 * 10) / 10, without: Math.round(h0 * 10) / 10, size: parseFloat(getComputedStyle(bt).fontSize) }; });
+      check(`${W}: a row with the Markdown badge keeps the row's height (badge text 12px)`, r && Math.abs(r.with - r.without) < 0.5 && r.size >= 12, r);
+      await c.close();
+    }
+    // 2. ticking a Markdown note's boxes in View, in any order and more than once: each tap ticks the line tapped (on
+    // the server too), never another line
+    for (const W of [1440, 390]) {
+      const id = uid(), T = "Tick " + id.slice(0, 6);
+      await api("api/notebook/note", { note: { id, title: T, body: "- [ ] Milk\n- [ ] Bread\n- [ ] Eggs", type: "plain", at: Date.now(), created: Date.now(), pinned: true }, base: null });
+      const c = await b.newContext({ viewport: { width: W, height: 900 }, isMobile: W < 500, hasTouch: W < 500 }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("md tick: " + e.message)); await p.addInitScript(() => localStorage.setItem("notes:viewing", "1"));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      await p.locator(".n-items .n-item", { hasText: T }).first().click(); await calm(1200);
+      const want = { Milk: false, Bread: false, Eggs: false }, log = []; let bad = 0;
+      for (const s of ["Milk", "Eggs", "Milk", "Bread", "Bread", "Eggs"]) {
+        const li = p.locator(".n-read .nb-body li[data-checked]").filter({ has: p.locator(`input[aria-label$="for ${s}"]`) }).first();
+        const was = (await li.getAttribute("data-checked").catch(() => null)) === "true";
+        await li.locator("input").click({ force: true, timeout: 3000 }).catch(() => log.push("no " + s)); await calm(900);
+        const body = (await api("api/notebook/read", { ids: [id] }, "POST")).notes?.[0]?.body ?? "";
+        want[s] = !was;
+        const on = (t) => /\[x\]/i.test(body.split("\n").find((l) => l.endsWith(" " + t)) ?? "");
+        const ok = Object.entries(want).every(([k, v]) => on(k) === v); if (!ok) bad++;
+        log.push(`${s}${ok ? "" : "!"}`);
+      }
+      check(`${W}: ticking a Markdown note's boxes in View ticks the line tapped, every time (Milk, Eggs, Milk, Bread, Bread, Eggs)`, !bad, log);
+      await c.close();
+    }
+    // 3. a phone: clearing the list's search, the rows that come back glide the whole way; none jumps in one frame
+    for (const RATE of [1, 4]) {
+      const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("search clear: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      await p.locator("[aria-label='Search notes']").first().tap(); await calm(500); await p.keyboard.type("no", { delay: 60 }); await calm(900);
+      const cdp = await c.newCDPSession(p); if (RATE > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: RATE });
+      const rec = p.evaluate(() => new Promise((res) => { const out = new Map(), t0 = performance.now();
+        // (review) keyed by the row itself, not its title: two notes can share a title
+        const tick = () => { for (const li of document.querySelectorAll(".nb > .n-list .n-items > li")) { if (!li.querySelector(".n-title")) continue; if (!out.has(li)) out.set(li, [li.querySelector(".n-title").textContent.trim(), []]); out.get(li)[1].push(li.getBoundingClientRect().top); }
+          if (performance.now() - t0 < 1500) requestAnimationFrame(tick); else res([...out.values()]); }; requestAnimationFrame(tick); }));
+      await sleep(30); await p.keyboard.press("Backspace"); await sleep(70); await p.keyboard.press("Backspace");
+      const rows = await rec; if (RATE > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      let worst = { step: 0 };
+      for (const [t, ys] of rows) { const vis = ys.filter((y) => y < 844); if (vis.length < 2) continue; for (let i = 1; i < ys.length; i++) { const st = Math.abs(ys[i] - ys[i - 1]), prev = i > 1 ? Math.abs(ys[i - 1] - ys[i - 2]) : 0;
+        if (ys[i - 1] < 844 && st > 150 && st > 2.5 * prev && st > worst.step) worst = { t, step: Math.round(st), prev: Math.round(prev), at: i }; } }
+      check(`390 ${RATE}x: clearing the search, no row jumps in one frame (they glide)`, worst.step === 0, worst);
+      await c.close();
+    }
+    // 4. the list's header: the name whole when there's room, cut only when there's none; the buttons always inside
+    // and clickable, at every width from 760 to 1920
+    {
+      const LONG = "A very long folder name for the header";
+      await api("api/notebook/folder", { id: uid(), name: LONG, parent: null });
+      const bad = {};
+      for (const view of ["panel", "browse"]) for (const W of [760, 800, 900, 1024, 1279, 1440, 1920]) for (const where of ["all", "long"]) {
+        const c = await b.newContext({ viewport: { width: W, height: 800 } }); const p = await c.newPage();
+        p.on("pageerror", (e) => errs.push("list head: " + e.message)); await p.addInitScript((v) => localStorage.setItem("notes:view", v), view);
+        await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
+        if (where === "long") { const lf = p.locator(".n-nav button:visible, .nb-tile:visible, .n-box:visible", { hasText: LONG }).first(); if (await lf.count()) await lf.click().catch(missed()); await calm(800); }
+        const r = await p.evaluate(() => {
+          const h = document.querySelector(".nb-lhead-d"); if (!h) return null;
+          const pane = h.getBoundingClientRect(), name = h.querySelector(".nb-lname"), cnt = h.querySelector(".nb-count"), nr = name?.getBoundingClientRect();
+          const cut = name ? name.scrollWidth > name.clientWidth + 1 || [...name.querySelectorAll(".nb-lcrumb")].some((e) => e.scrollWidth > e.clientWidth + 1) : null;
+          const btns = [...h.querySelectorAll("button.ib, .nb-sortbtn")].filter((e) => e.getClientRects().length && !e.closest(".nb-lname"));
+          const outside = btns.filter((e) => { const q = e.getBoundingClientRect(), top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2); return q.right > pane.right + 1 || q.left < pane.left - 1 || !(e === top || e.contains(top)); }).length;
+          const first = btns.map((e) => e.getBoundingClientRect().left).sort((a, c) => a - c)[0];
+          const free = nr && first != null ? Math.round(first - Math.max(nr.right, cnt && cnt.getClientRects().length ? cnt.getBoundingClientRect().right : 0)) : null;
+          return { w: nr ? Math.round(nr.width) : 0, cut, free, outside };
+        });
+        const why = !r ? "no header" : [r.w < 24 && "name gone", r.cut && r.free > 12 && `cut with ${r.free}px free`, r.outside && "buttons outside"].filter(Boolean).join(", ");
+        if (why) bad[`${view} ${W} ${where}`] = why;
+        await c.close();
+      }
+      check("the list's header from 760 to 1920 (Panels and Explorer, All notes and a long folder): the name is whole or cut only when there's no room, and every button is inside and clickable", !Object.keys(bad).length, bad);
+    }
+    // 5. a confirm over a window that keeps Tab inside it (Recently deleted > Empty): Tab and Shift+Tab go round the
+    // confirm's own buttons, and Escape gives the focus back to the window
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("tab trap: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      await p.locator(".n-items .n-item").nth(3).click({ button: "right" }); await calm(400); await p.locator(".ctx button", { hasText: /^Delete/ }).first().click(); await calm(700);
+      const ans = p.locator(".ask .btn", { hasText: /Delete/ }); if (await ans.count()) { await ans.first().click(); await calm(500); }
+      await p.locator("[data-tip='Recently deleted']:visible").first().click(); await calm(800);
+      await p.locator(".rd-foot button").click(); await calm(600);
+      const at = () => p.evaluate(() => { const a = document.activeElement; return (a?.closest(".ask") ? "ask:" : "out:") + a?.textContent?.trim().slice(0, 10); });
+      const seq = [await at()];
+      for (let i = 0; i < 4; i++) { await p.keyboard.press("Tab"); await sleep(120); seq.push(await at()); }
+      for (let i = 0; i < 2; i++) { await p.keyboard.press("Shift+Tab"); await sleep(120); seq.push(await at()); }
+      await p.keyboard.press("Escape"); await calm(400);
+      const back = await p.evaluate(() => !document.querySelector(".ask") && !!document.activeElement?.closest(".rd, [role=dialog]"));
+      const inAsk = seq.every((x) => x.startsWith("ask:")), both = seq.every((x, i) => !i || x !== seq[i - 1]); // each Tab moves on (2771819: stuck on Cancel)
+      check("Tab in a confirm over Recently deleted goes round the confirm's buttons both ways, and Escape gives the focus back to the window", inAsk && both && back, { seq, back });
+      await c.close();
+    }
+    // 8. the Details panel closing: it keeps its look (its piece of wallpaper, texture and tint go with it) and nothing
+    // of the note shows through it, light and dark
+    for (const theme of [{ mode: "light" }, { mode: "dark", bg: "diagonal", tex: "grid" }]) {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("details close: " + e.message)); await p.addInitScript((t) => localStorage.setItem("notes:theme", JSON.stringify(t)), theme);
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
+      await p.locator(".n-items .n-item", { hasText: "Long note" }).first().click(); await calm(900);
+      await p.locator(".nb-detbtn:visible").first().click().catch(missed()); await calm(700);
+      const rect = await p.locator(".nb-detpanel").boundingBox().catch(() => null);
+      let rest = null, mid = null;
+      if (rect) {
+        const clip = { x: Math.round(rect.x + 24), y: Math.round(rect.y + rect.height - 70), width: 200, height: 50 }; // an empty stretch at its foot
+        rest = await p.screenshot({ clip });
+        const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+        await p.locator(".nb-detbtn:visible").first().click().catch(missed()); await sleep(60);
+        const r2 = await p.evaluate(() => { const e = document.querySelector(".nb-detpanel"); if (!e) return null; for (const a of document.getAnimations()) a.pause(); const q = e.getBoundingClientRect(); return { x: q.x, layers: e.querySelectorAll(":scope > .nb-under, :scope > .lp-tex").length }; });
+        if (r2) mid = { ...r2, px: await p.screenshot({ clip: { ...clip, x: Math.round(clip.x + (r2.x - rect.x)) } }) };
+        await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      }
+      let diff = null;
+      if (rest && mid?.px) diff = await p.evaluate(async ([a, z]) => { const load = (s) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = "data:image/png;base64," + s; });
+        const [A, Z] = await Promise.all([load(a), load(z)]); const cv = new OffscreenCanvas(A.width, A.height), g = cv.getContext("2d");
+        g.drawImage(A, 0, 0); const da = g.getImageData(0, 0, A.width, A.height).data; g.drawImage(Z, 0, 0); const dz = g.getImageData(0, 0, A.width, A.height).data;
+        let m = 0; for (let i = 0; i < da.length; i += 4) m += Math.abs(da[i] - dz[i]) + Math.abs(da[i + 1] - dz[i + 1]) + Math.abs(da[i + 2] - dz[i + 2]); return Math.round(m / (da.length / 4) * 10) / 10; }, [rest.toString("base64"), mid.px.toString("base64")]);
+      check(`Details closing (${theme.mode}): the panel keeps its look while it slides (wallpaper, texture and tint go with it; the note doesn't show through)`, mid && diff != null && diff <= 10, { moving: !!mid, layers: mid?.layers, diff });
+      await c.close();
+    }
+  }
+  // ---- (ui1 part 3, consistency and layout audit) each of these failed on 7edfc67 ----
+  {
+    const api = (p, body, method = "PUT") => fetch(URL + p, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}).then((r) => r.json());
+    // C-6: on a computer every icon button in a bar is 36px and round, in a sidebar row 28px and round; the tab's ✕ 24px
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("icon sizes: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
+      await p.locator(".n-items .n-item").first().click(); await calm(900);
+      const odd = await p.evaluate(() => { const out = [];
+        const look = (sel, size, what) => { for (const e of document.querySelectorAll(sel)) { if (!e.getClientRects().length) continue; const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+          if (Math.abs(r.width - size) > 0.5 || Math.abs(r.height - size) > 0.5 || parseFloat(cs.borderRadius) < size / 2 - 0.5) out.push(`${what} ${e.getAttribute("aria-label") ?? ""} ${Math.round(r.width)}x${Math.round(r.height)} r${cs.borderRadius}`); } };
+        look(".nb > .nb-top-side, .nb-top button.ib:not(.nb-tabs *, .nb-tab-x, .nb-tab-new, .nb-tabmore)", 36, "top bar");
+        look(".nb.desk .n-rbar .ib", 36, "note bar"); look(".nb-lhead-d :is(.nb-lfold, .nb-ladd, .nb-sortbtn)", 36, "list header"); look(".nb-footbtn", 36, "foot");
+        look(".nb-tab-x", 24, "tab close");
+        return out; });
+      check("1440: icon buttons: 36px round in every bar, the tab's ✕ 24px (the sidebar's arrows stay as in 0.1.25)", !odd.length, odd.slice(0, 8));
+      await c.close();
+    }
+    // L-17: the Explorer's foot icons stand where the sidebar's do in Panels and Tree
+    {
+      const xs = {};
+      for (const view of ["panel", "tree", "browse"]) {
+        const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+        await p.addInitScript((v) => localStorage.setItem("notes:view", v), view);
+        await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
+        xs[view] = await p.evaluate(() => [...document.querySelectorAll(".nb-footbtn")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.right > 0 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".nb-footbtn") === e; }).map((e) => Math.round(e.getBoundingClientRect().left)).join(","));
+        await c.close();
+      }
+      check("1440: the sidebar foot's icons are in the same places in Panels, Tree and Explorer", xs.panel && xs.panel === xs.tree && xs.panel === xs.browse, xs);
+    }
+    // L-8: a phone's note menu takes at most 85% of the screen and scrolls inside, so there's always page above it
+    for (const [W, H] of [[360, 780], [390, 844]]) {
+      const c = await b.newContext({ viewport: { width: W, height: H }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+      p.on("pageerror", (e) => errs.push("note menu: " + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
+      await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap(); await calm(1000);
+      await p.locator(".n-rbar [aria-label='More for this note']").first().tap(); await calm(700);
+      const r = await p.evaluate(() => { const m = document.querySelector(".ctx"); if (!m) return null; const q = m.getBoundingClientRect(); return { top: Math.round(q.top), bottom: Math.round(q.bottom), h: innerHeight, scrolls: m.scrollHeight > m.clientHeight + 1, rows: [...m.querySelectorAll("button")].map((x) => Math.round(x.getBoundingClientRect().height)).filter((v, i, a) => a.indexOf(v) === i) }; });
+      check(`${W}: the note's menu stops at 85% of the screen (page above it to tap), scrolls inside, rows 48px`, r && r.top >= r.h * 0.15 - 1 && r.bottom <= r.h + 1 && r.rows.every((v) => v === 48 || v < 44), r);
+      await c.close();
+    }
+    // L-9: a phone: a wide table keeps whole words in its cells and scrolls sideways in its own box
+    {
+      const id = uid(), row = (k) => `<tr>${Array.from({ length: 6 }, (_, j) => `<td><p>${k}${j} wide content here</p></td>`).join("")}</tr>`;
+      await api("api/notebook/note", { note: { id, title: "Wide table", body: `<table><tbody>${row("a")}${row("b")}</tbody></table>`, type: "rich", folder: null, pinned: false, at: Date.now(), created: Date.now() }, base: null });
+      const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
+      await p.locator(".n-list .n-item", { hasText: "Wide table" }).first().tap(); await calm(1200);
+      const r = await p.evaluate(() => { const w = document.querySelector(".nb-body .tableWrapper"), cell = document.querySelector(".nb-body td p"); if (!w || !cell) return null;
+        const lh = parseFloat(getComputedStyle(cell).lineHeight) || 20; return { lines: Math.round(cell.getBoundingClientRect().height / lh), scrolls: w.scrollWidth > w.clientWidth + 1, inside: w.getBoundingClientRect().right <= innerWidth + 1 }; });
+      check("390: a wide table keeps whole words in its cells (one line each) and scrolls sideways in its own box", r && r.lines === 1 && r.scrolls && r.inside, r);
+      await c.close();
+    }
+    // L-7: with nothing in the list, the note area doesn't ask for a pick from it, and the list's empty state is one group
+    {
+      const fid = uid(); await api("api/notebook/folder", { id: fid, name: "Nothing in here", parent: null });
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
+      await p.locator(".n-nav button", { hasText: "Nothing in here" }).first().click(); await calm(900);
+      const r = await p.evaluate(() => { const e = document.querySelector(".nb > .n-list .n-empty"), hello = document.querySelector(".nb-hello"); if (!e) return null;
+        const kids = [...e.children].map((k) => k.getBoundingClientRect()); const span = Math.round(Math.max(...kids.map((k) => k.bottom)) - Math.min(...kids.map((k) => k.top)));
+        return { span, pick: /from the list/.test(hello?.textContent ?? ""), helloButtons: hello?.querySelectorAll(".nb-hello-go button").length ?? 0 }; });
+      check("1440: an empty folder: the list's empty state is one group (icon, words, buttons together) and the note area doesn't ask for a pick from the list", r && r.span < 160 && !r.pick && !r.helloButtons, r);
+      await c.close();
+    }
+    // C-10: with Reduce transparency, the frosted bars are solid (the second copy of the recipe used to undo it)
+    {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+      const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(800);
+      const fx = await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--frost-fx").trim());
+      check("Reduce transparency: the frosted bars have no blur and no see-through", fx === "none", fx);
+      await c.close();
+    }
+  }
+  // ---- (review of ui1b) each of these failed on 7edfc67, but the delete glide, which failed on 0.1.23 (7edfc67 was
+  // already even on screen: its rare page-side reading was the check, not the app) ----
+  // the Explorer's header beside a note, as in 0.1.23: the folder's name stays (cut only at its end), New folder, New note
+  // and Sort all show, and no ⋮ shows while nothing is folded into it
+  {
+    const res = {};
+    for (const [W, f] of [[1024, "Work"], [1440, "Work"], [1920, "Work"], [1440, "Household bills and papers"], [1920, "Household bills and papers"]]) {
+      const c = await b.newContext({ viewport: { width: W, height: 860 } }); const p = await c.newPage();
+      await p.addInitScript(() => localStorage.setItem("notes:view", "browse"));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1200);
+      await p.locator(".nb-tile", { hasText: f }).first().click(); await calm(900);
+      res[`${W} ${f}`] = await p.evaluate((f) => { const h = document.querySelector(".nb-lhead-d"), seen = (sel) => { const e = h.querySelector(sel); return !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden"; };
+        const nm = h.querySelector(".nb-lname"), w = nm ? Math.round(nm.getBoundingClientRect().width) : 0, full = nm ? nm.scrollWidth : 0;
+        const hr = h.getBoundingClientRect(), inside = [...h.querySelectorAll(".ib, .nb-sortbtn")].filter((e) => e.getClientRects().length).every((e) => { const r = e.getBoundingClientRect(); return r.left >= hr.left - 1 && r.right <= hr.right + 1; });
+        const cur = (h.querySelector(".nb-lcrumb.cur") ?? nm)?.textContent.trim() ?? "";
+        return { name: w, "name's full width": full, "is the folder": cur.startsWith(f.slice(0, 4)), "New folder": seen(".nb-lfold"), "New note": seen(".nb-ladd"), Sort: seen(".nb-sortbtn"), "⋮": seen(".nb-xmore") || seen(".nb-fmore"), inside }; }, f);
+      await c.close();
+    }
+    check("Explorer beside a note, 1024-1920: the folder's name stays (at least 60px, cut only at its end), New folder, New note and Sort show, and no ⋮ while nothing is folded", Object.values(res).every((r) => r.name >= Math.min(60, r["name's full width"]) && r["is the folder"] && r["New folder"] && r["New note"] && r.Sort && !r["⋮"] && r.inside), res);
+  }
+  // the phone sidebar shuts as quickly as it did in 0.1.23 (from the tap to shut), fast at the start and easing out, but with
+  // no big first frame: each frame moves less than the one before, the first under 30% of the way
+  {
+    const res = {};
+    for (const [W, rate] of [[360, 1], [390, 1], [390, 4]]) {
+      const c = await b.newContext({ viewport: { width: W, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1500);
+      const cdp = await c.newCDPSession(p);
+      await p.locator(".nb > .n-list .nb-side-btn[aria-label='Folders']").first().tap(); await calm(1000);
+      if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const rec = p.evaluate(() => new Promise((res) => { const out = [], t0 = performance.now(); let tap = 0; addEventListener("pointerdown", () => (tap = performance.now()), { once: true, capture: true });
+        const tick = (ts) => { const n = document.querySelector(".n-nav.nb-drawer"); const vis = n && getComputedStyle(n).display !== "none" && n.getBoundingClientRect().right > 0;
+          out.push([ts, vis ? n.getBoundingClientRect().right : 0]); if (performance.now() - t0 < 1500) requestAnimationFrame(tick); else res([out, tap]); }; requestAnimationFrame(tick); }));
+      await sleep(40); await p.touchscreen.tap(W - 20, 400); const [f, tap] = await rec;
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await calm(400);
+      const s0 = f.findIndex((x, i) => i && x[1] < f[0][1] - 0.5), e = f.findIndex((x, i) => i > s0 && x[1] <= 0.5);
+      // the first frame as drawn (its share of the way); after it, each step per 60Hz frame by the frames' own clock
+      const steps = []; for (let i = s0; s0 > 0 && i <= e; i++) steps.push(Math.round((f[i - 1][1] - f[i][1]) * (i === s0 ? 1 : 16.7 / Math.max(16.7, f[i][0] - f[i - 1][0]))));
+      res[`${W} ${rate}x`] = { "tap to shut ms": e > 0 ? Math.round(f[e][0] - tap) : null, "slide ms": s0 > 0 && e > 0 ? Math.round(f[e][0] - f[s0 - 1][0]) : null, "first frame % of the way": Math.round((100 * (steps[0] ?? 999)) / f[0][1]), "each frame less than the last": steps.every((v, i) => i < 2 || v <= steps[i - 1] + 2), steps };
+      await c.close();
+    }
+        // (0.1.23 slid for 150ms and shut 165ms after the tap; ui1b slid for 200ms. At 4x the tap itself takes longer on a busy
+    // computer, so there the slide alone is timed)
+    check("phone: the sidebar shuts as quickly as in 0.1.23 (slides for at most 170ms; tap to shut at most 185ms at 1x), easing out, first frame under 30% of the way", Object.entries(res).every(([k, r]) => r["slide ms"] != null && r["slide ms"] <= 170 && (k.endsWith("4x") || r["tap to shut ms"] <= 185) && r["first frame % of the way"] < 30 && r["each frame less than the last"]), res);
+  }
+  // the quick switcher (Ctrl+O) keeps the dim it had before 0.1.23; the search panel (Ctrl+K) has none
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+    const alpha = (sel) => p.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return null; const m = getComputedStyle(e).backgroundColor.match(/[\d.]+/g) || []; return m.length > 3 ? +m[3] : m.length === 3 ? 1 : 0; }, sel);
+    await p.keyboard.press("Control+o"); await calm(400); const sw = await alpha(".pal-catch"); await p.keyboard.press("Escape"); await calm(400);
+    await p.keyboard.press("Control+k"); await calm(400); const sq = await alpha(".nb-spanel-catch"); await p.keyboard.press("Escape"); await calm(300);
+    check("1440: the quick switcher dims the window behind it again (as before 0.1.23), the Ctrl+K search panel doesn't", sw != null && sw > 0.05 && sq != null && sq < 0.02, { "switcher dim": sw, "search panel dim": sq });
+    await c.close();
+  }
+  // ---- (review of ui2-main, reviewer 3) each failed on c29a3b0 and passes now ----
+  // 4. the quick switcher's dim is 18% in dark too (it was 32%), as in light and as before 0.1.23
+  for (const mode of ["light", "dark"]) {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.addInitScript((m) => localStorage.setItem("notes:theme", JSON.stringify({ mode: m })), mode);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1100);
+    await p.keyboard.press("Control+o"); await calm(400);
+    const a = await p.evaluate(() => { const e = document.querySelector(".pal-catch"); if (!e) return null; const m = getComputedStyle(e).backgroundColor.match(/[\d.]+/g) || []; return m.length > 3 ? +m[3] : null; });
+    await p.keyboard.press("Escape"); await calm(300);
+    check(`1440 ${mode}: the quick switcher's dim is 18%, the same in light and dark`, a != null && Math.abs(a - 0.18) < 0.015, { dim: a });
+    await c.close();
+  }
+  // 5. Explorer at 900 wide: the open folder's name keeps its first letters (whole when it fits) and ends in "…" in its
+  // own box when it's cut; every button inside the pane; New note, when it gives way, is in the ⋮
+  {
+    const c = await b.newContext({ viewport: { width: 900, height: 800 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+    await p.locator("button[data-tip^='Explorer']").first().click().catch(missed()); await calm(800);
+    const res = {};
+    for (const path of [["Work"], ["Household bills and papers"]]) {
+      for (const x of path) { await p.locator(".nb-tile", { hasText: x }).first().click().catch(missed()); await calm(700); }
+      res[path.at(-1)] = await p.evaluate(() => { const h = document.querySelector(".nb-lhead-d"), cur = h?.querySelector(".nb-lcrumb.cur"), nav = h?.querySelector(".nb-lpath"); if (!cur) return null;
+        const pane = document.querySelector(".n-list").getBoundingClientRect(), cr = cur.getBoundingClientRect(), nr = nav.getBoundingClientRect(), cs = getComputedStyle(cur);
+        const shown = Math.min(cr.right, nr.right) - cr.left - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        return { whole: cur.scrollWidth <= cur.clientWidth + 1 && cr.right <= nr.right + 1, ellipsis: cs.textOverflow === "ellipsis" && cr.right <= nr.right + 1, shown: Math.round(shown),
+          inside: [...h.querySelectorAll("button")].filter((e) => e.getClientRects().length).every((e) => { const r = e.getBoundingClientRect(); return r.left >= pane.left - 1 && r.right <= pane.right + 1; }),
+          add: !!h.querySelector(".nb-ladd")?.getClientRects().length };
+      });
+      if (res[path.at(-1)] && !res[path.at(-1)].add) { await p.locator(".nb-lhead-d .nb-xmore").click().catch(missed()); await calm(400); res[path.at(-1)].inMenu = (await p.locator(".ctx [role=menuitem]", { hasText: /^New note/ }).count()) > 0; await p.keyboard.press("Escape"); await calm(300); }
+      await p.locator("button[data-tip^='Explorer']").first().click().catch(missed()); await calm(300); for (let k = 0; k < 3; k++) await p.keyboard.press("Alt+ArrowUp"); await calm(600);
+    }
+    const ok = Object.values(res).every((r) => r && r.inside && (r.whole || (r.ellipsis && r.shown >= 30)) && (r.add || r.inMenu));
+    check("900: Explorer keeps the folder's name (whole, or its first letters and \"…\"), every button inside the pane, New note in ⋮ when it gives way", ok && res.Work.whole, res);
+    await c.close();
+  }
+  // Explorer's count line shows where 0.1.25 showed it, and not where it didn't (at 1024 the folder alone: no count)
+  {
+    const got = {};
+    for (const W of [1024, 1440]) {
+      const c = await b.newContext({ viewport: { width: W, height: 800 } }); const p = await c.newPage();
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+      await p.locator("button[data-tip^='Explorer']").first().click().catch(missed()); await calm(800);
+      await p.locator(".nb-tile", { hasText: "Work" }).first().click().catch(missed()); await calm(800);
+      got[W] = await p.evaluate(() => !!document.querySelector(".nb-lhead-d .nb-count")?.getClientRects().length);
+      await c.close();
+    }
+    check("Explorer in Work: no count line at 1024 (as in 0.1.25), the count at 1440", got[1024] === false && got[1440] === true, got);
+  }
+  // the find bar on a computer opens where it did in 0.1.25: a note bar's height under the top of the note's pane
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+    await p.locator(".n-items .n-item", { hasText: "Long note" }).first().click().catch(missed()); await calm(900);
+    await p.keyboard.press("Control+f"); await calm(700);
+    const at = await p.evaluate(() => { const f = document.querySelector(".nb-findbar"), r = f?.closest(".n-read"); if (!f) return null; return { off: Math.round(f.getBoundingClientRect().top - r.getBoundingClientRect().top), bar: Math.round(parseFloat(getComputedStyle(f).top)) }; });
+    await p.keyboard.press("Escape"); await calm(300);
+    check("1440: the find bar opens where it did in 0.1.25 (its place not moved up under the note bar)", !!at && at.bar >= 40 && at.off >= 40, at);
+    await c.close();
+  }
+  // 2. a phone's search chips (Everywhere, Titles only): a 44px tap, though their row scrolls sideways and their words
+  // can be cut; the chips themselves don't move
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
+    await p.locator(".nb-listmore[aria-label^='Search notes']").first().tap().catch(missed()); await calm(600); await p.keyboard.type("note", { delay: 30 }); await calm(900);
+    const taps = await p.evaluate(() => [...document.querySelectorAll(".nb-qscope > button")].filter((e) => e.getClientRects().length).map((e) => {
+      const r = e.getBoundingClientRect(), x = r.left + r.width / 2, hit = (y) => { const t = document.elementFromPoint(x, y); return !!t && (t === e || e.contains(t)); };
+      return { t: e.textContent.trim(), h: Math.round(r.height), top: Math.round(r.top), above: hit(r.top - 5.5), below: hit(r.bottom + 5.5) }; }));
+    check("390: the search chips take a 44px tap (6px above and below them), drawn where they were", taps.length >= 2 && taps.every((x) => x.above && x.below && x.h === 32), taps);
+    await c.close();
+  }
+  // 1 and 3. on a slow machine right after start: Version history (a phone) rises at its full height, and Files and
+  // Recently deleted (a computer) open as quickly as in 0.1.25: their code is fetched before they're asked for
+  {
+    const slow = async (opts) => { const c = await b.newContext(opts); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      await cdp.send("Network.enable"); await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 400, downloadThroughput: 1.5e6 / 8 * 10, uploadThroughput: 1e6 });
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 }); return { c, p }; };
+    const res = {};
+    {
+      const { c, p } = await slow({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      // (as soon as the list shows: no waiting for the page to go quiet, which would let it fetch everything first)
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li", { timeout: 60000 }); await sleep(150);
+      await p.locator(".n-items .n-item", { hasText: "History note" }).first().tap().catch(missed()); await sleep(600); // on purpose: no settling, as early as the review opened it
+      await p.locator("[aria-label='More for this note']").first().tap().catch(missed()); await sleep(400); // on purpose: no settling, as early as the review opened it
+      await p.evaluate(() => { window.__vh = []; const t = performance.now(); const tick = () => { const e = document.querySelector(".set-catch > .vh"); if (e) { const r = e.getBoundingClientRect(); window.__vh.push([Math.round(r.top), Math.round(r.height)]); } if (performance.now() - t < 1500) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+      await p.locator(".ctx [role=menuitem]", { hasText: "Version history" }).first().click().catch(missed()); await sleep(1800); // on purpose: no settling, as early as the review opened it
+      // (while it rises: up to the frame its top stops moving; its list coming in later may make it taller, as in 0.1.25)
+      const hs = await p.evaluate(() => window.__vh); const stop = hs.findIndex((f, i) => i > 2 && Math.abs(f[0] - hs[i - 1][0]) <= 1 && Math.abs(hs[i - 1][0] - hs[i - 2][0]) <= 1);
+      const rise = hs.slice(0, stop > 0 ? stop : hs.length).map((f) => f[1]);
+      res.versions = { "height while rising": [...new Set(rise)], frames: rise.length };
+      await c.close();
+    }
+    for (const what of ["Files", "Recently deleted"]) {
+      const { c, p } = await slow({ viewport: { width: 1440, height: 900 } });
+      const t0 = Date.now(); await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li", { timeout: 60000 });
+      await calm(Math.max(0, 4300 - (Date.now() - t0)));
+      const fetched = await p.evaluate((w) => performance.getEntriesByType("resource").some((e) => new RegExp(w === "Files" ? "FileBrowser-" : "RecentlyDeleted-").test(e.name)), what);
+      await p.evaluate(() => { window.__w = null; const t = performance.now(); const tick = () => { if (document.querySelector(".fb, .rd")) { window.__w = Math.round(performance.now() - t); return; } if (performance.now() - t < 3000) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+      await p.locator(`button[aria-label^='${what}']:visible`).first().click().catch(missed()); await calm(1500);
+      res[what] = { "fetched before the click": fetched, "first frame after the click ms": await p.evaluate(() => window.__w) };
+      await c.close();
+    }
+    check("slow machine, right after start: Version history rises at its full height (one height all the way up); Files and Recently deleted are fetched before they're asked for and open within 450ms",
+      res.versions.frames > 2 && res.versions["height while rising"].length === 1 && res.versions["height while rising"][0] >= 200 && ["Files", "Recently deleted"].every((w) => res[w]["fetched before the click"] && res[w]["first frame after the click ms"] != null && res[w]["first frame after the click ms"] <= 450), res);
+  }
+  // (review of ui2-main) the early fetching of Files, Recently deleted and Version history never lands while you use the app:
+  // on a slow computer (4x) the mouse moves about the list for 3s from the moment it shows; none of the three is read in
+  // that time (on 864722b they were read 1s after start, whatever you were doing: a view switch clicked then waited 0.4s
+  // more), and all three are read within a few seconds once the mouse is still
+  {
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 }); await p.addInitScript(() => performance.setResourceTimingBufferSize(5000));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li", { timeout: 60000 }); const shown = await p.evaluate(() => performance.now());
+    for (let k = 0; k < 20; k++) { await p.mouse.move(350 + (k % 5) * 30, 150 + (k % 7) * 60, { steps: 2 }); await sleep(150); } // on purpose: a hand on the mouse
+    const lastMove = await p.evaluate(() => performance.now()); await sleep(5000); // on purpose: the mouse is still
+    const reads = await p.evaluate(() => performance.getEntriesByType("resource").filter((e) => /assets\/(FileBrowser|RecentlyDeleted|VersionHistory)-[^/]*\.js$/.test(e.name)).map((e) => [e.name.split("/").pop().split("-")[0], Math.round(e.startTime)]));
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await c.close();
+    // (the first reading of each is the page's own early download in the background, at start; the second is the reading of the code)
+    const later = reads.filter((r) => r[1] > shown - 50);
+    const during = later.filter((r) => r[1] <= lastMove + 200), after = new Set(later.filter((r) => r[1] > lastMove).map((r) => r[0]));
+    check("1440 at 4x: Files, Recently deleted and Version history aren't read while the mouse is moving after start, and are once it's still", during.length === 0 && ["FileBrowser", "RecentlyDeleted", "VersionHistory"].every((n) => after.has(n)), { "while moving (ms from start)": during, "after it stopped": [...after], "moving from–to": [Math.round(shown), Math.round(lastMove)] });
+  }
+  // (review of a3a8fa7) a quick flick on a slow phone (360, 4x): 60px in about 45ms toward its edge closes the open sidebar,
+  // and catches it while it's still sliding open. The flick's speed is read from the touch's own times (on a slow phone the
+  // moves reach the code late and bunched: a3a8fa7 read them as slow, 1 in 25 closed; 0.1.25 13 in 25). What it finds is
+  // listed; the sidebar is shut or open at the end of each try, never stuck part way
+  {
+    const w = 360, h = 640, TRIES = +(process.env.FLICKS ?? 10), got = {};
+    for (const rate of [1, 4]) {
+      const c = await b.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      p.on("pageerror", (e) => errs.push(`flick ${rate}x: ` + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1500);
+      if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      const dw = () => p.evaluate(() => document.querySelector(".n-nav.nb-drawer")?.offsetWidth ?? 300);
+      const shown = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); return !!d && getComputedStyle(d).display !== "none"; });
+      const part = () => p.evaluate(() => { const d = document.querySelector(".n-nav.nb-drawer"); if (!d || getComputedStyle(d).display === "none") return 0; const r = d.getBoundingClientRect(); return Math.round((r.right / r.width) * 100) / 100; });
+      // (the finger's own times go with its touches: 60px in 45ms, a move every 15ms, as a real finger does, however late
+      // the slowed page gets them; without them the test's own finger slowed down at 4x, its "45ms" taking 150-200ms)
+      const flick = async () => { const x0 = Math.round((await dw()) * 0.6), t0 = Date.now() / 1000; const t = (type, x, ms) => cdp.send("Input.dispatchTouchEvent", { type, timestamp: t0 + ms / 1000, touchPoints: type === "touchEnd" ? [] : [{ x, y: h / 2 }] });
+        await t("touchStart", x0, 0); for (let i = 1; i <= 3; i++) { await sleep(15); await t("touchMove", x0 - 20 * i, 15 * i); } await t("touchEnd", 0, 50); }; // on purpose: a quick flick, 60px in 45ms
+      const btn = () => p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap({ timeout: 5000 }).catch(missed());
+      let open = 0, sliding = 0; const stuck = [];
+      for (let k = 0; k < TRIES; k++) {
+        if (!(await shown())) { await btn(); await calm(900); }
+        await flick(); await calm(900); if (!(await shown())) open++; else { const pt = await part(); if (pt > 0 && pt < 0.98) stuck.push(pt); await p.touchscreen.tap(w - 16, h / 2); await calm(800); }
+        await btn(); await sleep(k % 2 ? 200 : 120); // on purpose: the flick lands while it's still sliding open
+        await flick(); await calm(900); if (!(await shown())) sliding++; else { const pt = await part(); if (pt > 0 && pt < 0.98) stuck.push(pt); await p.touchscreen.tap(w - 16, h / 2); await calm(800); }
+      }
+      got[`${rate}x`] = { "closed when open": `${open} of ${TRIES}`, "caught while sliding open": `${sliding} of ${TRIES}`, "left part way": stuck };
+      got[`${rate}x`].ok = open === TRIES && sliding === TRIES;
+      got[`${rate}x`].ok &&= !stuck.length;
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await c.close();
+    }
+    check("360 phone: a quick flick (60px in 45ms) closes the open sidebar and catches it while it slides open, every time, at 1x and on a phone slowed 4x", got["1x"].ok && got["4x"].ok, got);
+  }
+  // deleting a note: the browser's own record of its frames (a trace) gives when the screen first changes after the click
+  // (0.1.23: 150-320ms, the rows' places read one by one), and the row below is read in each frame by that frame's own clock,
+  // so a reading that lands late over a skipped frame doesn't look like a jump the screen never showed. The frames the
+  // browser drops are written down too: on this test computer they vary from run to run on every build
+  {
+    const res = [], retried = [];
+    for (const rate of [1, 4]) {
+      const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+      for (let r = 0; r < 3; r++) {
+        // (review) a run over its limit is taken once more, as the other timing checks do after a stall: at the end of a full
+        // run the gate's own notebook is large, and one 4x run in two went 511-607ms while the glide stayed even
+        for (let tryN = 0; tryN < 2; tryN++) {
+          await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+          // two notes of its own, made on the server (so neither is open in a tab), the older one deleted: the rows below it
+          // glide, and nothing the other checks use is deleted
+          for (const k of [0, 1]) await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id: uid(), title: `Glide row ${rate}-${r}${tryN ? "b" : ""}-${k}`, body: "", type: "plain", folder: null, pinned: false, at: Date.now() + k, created: Date.now() + k }, base: 0 }) });
+          await p.reload(); await p.locator(".n-items > li", { hasText: `Glide row ${rate}-${r}${tryN ? "b" : ""}-1` }).first().waitFor(); await calm(6000);
+          if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+          await p.locator(".n-items > li", { hasText: `Glide row ${rate}-${r}${tryN ? "b" : ""}-0` }).first().click({ button: "right" }); await calm(700);
+          // and where the row below it is in each frame, by the frame's own clock
+          await p.evaluate((t) => { const all = [...document.querySelector(".n-items").children], at = all.findIndex((e) => e.textContent.includes(t)); const row = all[at + 1]; window.__g = []; const t0 = performance.now();
+            const tick = (ts) => { window.__g.push([ts, row.getBoundingClientRect().top]); if (performance.now() - t0 < 1600) requestAnimationFrame(tick); }; requestAnimationFrame(tick); }, `Glide row ${rate}-${r}${tryN ? "b" : ""}-0`);
+          await b.startTracing(p, { categories: ["devtools.timeline", "disabled-by-default-devtools.timeline.frame"] });
+          await p.getByRole("menuitem", { name: /^(Delete|Unlink) note/ }).click(); await sleep(rate > 1 ? 1400 : 700);
+          const g = await p.evaluate(() => window.__g); let speed = 0; for (let i = 1; i < g.length; i++) speed = Math.max(speed, (Math.abs(g[i][1] - g[i - 1][1]) * 16.7) / Math.max(16.7, g[i][0] - g[i - 1][0]));
+          const ev = JSON.parse((await b.stopTracing()).toString()).traceEvents;
+          const clicks = ev.filter((e) => e.name === "EventDispatch" && e.ph === "X" && e.args?.data?.type === "click"), t0 = clicks.length ? Math.min(...clicks.map((e) => e.ts)) : 0;
+          const click = clicks.length ? Math.round(Math.max(...clicks.map((e) => e.dur)) / 1000) : null;
+          const fr = ev.filter((e) => /^(BeginFrame|DrawFrame|DroppedFrame)$/.test(e.name)).map((e) => [e.name, (e.ts - t0) / 1000]).sort((x, y) => x[1] - y[1]);
+          const first = fr.find((x) => x[0] === "DrawFrame" && x[1] > 0)?.[1] ?? 0, win = fr.filter((x) => x[1] >= first && x[1] <= first + 260);
+          res.push({ cpu: `${rate}x`, "click ms": click, "first frame after the click ms": first ? Math.round(first) : null, "refreshes": win.filter((x) => x[0] === "BeginFrame").length, "frames drawn": win.filter((x) => x[0] === "DrawFrame").length, dropped: win.filter((x) => x[0] === "DroppedFrame").length, "biggest step per 60Hz frame": Math.round(speed), travel: Math.round(Math.abs(g[0][1] - g.at(-1)[1])) });
+          await p.keyboard.press("Escape").catch(missed()); await calm(400);
+          const last = res.at(-1);
+          if (tryN === 0 && !(last["first frame after the click ms"] != null && last["first frame after the click ms"] <= (rate > 1 ? 450 : 130))) { last.retried = true; retried.push(last); res.pop(); continue; }
+          break;
+        }
+      }
+      await c.close();
+    }
+    check("1440, 3 runs at 1x and 3 at 4x (a slow try taken once more): deleting a note, the screen changes within 130ms (450ms at 4x) and the rows below glide evenly by the frames' own clock", res.every((r) => r["first frame after the click ms"] != null && r["first frame after the click ms"] <= (r.cpu === "4x" ? 450 : 130) && r.refreshes >= 12 && r.travel > 40 && r["biggest step per 60Hz frame"] <= 24), { runs: res, "taken again after a slow try": retried });
+  }
+
+  // ---- (ui1 part 4, best practice and accessibility) each of these failed on 8f24bdd ----
+  {
+    // P-H2: the first load's main script stays small (the editor, Files, Recently deleted and Version history come later)
+    const html = await (await fetch(URL)).text(), js = [...html.matchAll(/src="([^"]*index-[^"]+\.js)"/g)].map((m) => m[1])[0];
+    const size = js ? (await (await fetch(new globalThis.URL(js, URL))).arrayBuffer()).byteLength : null;
+    check("the first load's main script is under 700 KB (the editor and the pages from the foot come after)", size && size < 700_000, size);
+    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+    p.on("pageerror", (e) => errs.push("a11y: " + e.message));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
+    // A-14, A-23: a main landmark and a heading; the window's title names the open note
+    await p.locator(".n-items .n-item", { hasText: "Long note" }).first().click(); await calm(900);
+    const marks = await p.evaluate(() => ({ main: !!document.querySelector("[role=main], main"), h1: !!document.querySelector("h1"), title: document.title, live: !!document.querySelector(".nb [role=status][aria-live]") }));
+    check("1440: the page has a main landmark, a heading and a live status for saving, and its title names the open note", marks.main && marks.h1 && marks.live && /Long note/.test(marks.title), marks);
+    // A-5: the resize handles say their width
+    const sep = await p.evaluate(() => [...document.querySelectorAll("[role=separator]")].filter((e) => e.getClientRects().length).map((e) => [e.getAttribute("aria-valuenow"), e.getAttribute("aria-valuemin"), e.getAttribute("aria-valuemax")]));
+    check("1440: the resize handles say their width (now, least and most)", sep.length && sep.every((v) => v.every((x) => x != null && x !== "")), sep);
+    // A-10: a pop-up with Undo holds while it's pointed at
+    await p.locator(".n-items .n-item", { hasText: "Note 7" }).first().click({ button: "right" }); await calm(500);
+    await p.getByRole("menuitem", { name: /^Delete note/ }).click().catch(missed()); await calm(600);
+    const t = p.locator(".toast", { hasText: "Note 7" });
+    if (await t.count()) { await t.hover(); await calm(8500); }
+    const held = (await t.count()) ? await t.isVisible() : false; // gone: it went while pointed at
+    check("1440: a notice with Undo stays while the pointer is on it", held === true, held);
+    await c.close();
+    // A-7: a phone's Settings page has a name
+    const c2 = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p2 = await c2.newPage();
+    await p2.goto(URL + "?e2e"); await p2.waitForSelector(".nb .n-item"); await calm(1000);
+    await p2.evaluate(() => window.dispatchEvent(new CustomEvent("notes:settings", { detail: "about" })));
+    await p2.locator(".nb-side-btn:visible").first().tap().catch(missed()); await calm(600);
+    await p2.locator(".n-nav button", { hasText: "Settings" }).first().tap().catch(missed()); await calm(900);
+    await p2.locator(".set button", { hasText: "Backup" }).first().tap().catch(missed()); await calm(700);
+    const name = await p2.evaluate(() => { const d = document.querySelector(".set[role=dialog]"); if (!d) return null; const by = d.getAttribute("aria-labelledby"); return d.getAttribute("aria-label") || (by && document.getElementById(by)?.textContent) || ""; });
+    check("390: a Settings page on a phone has a name", !!name && /Backup/.test(name), name);
+    await c2.close();
+  }
   await b.close();
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");
   for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);

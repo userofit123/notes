@@ -1,5 +1,5 @@
 <script setup>
-import { motionMs } from "../../core/motion.js";
+import { EASE, motionMs } from "../../core/motion.js";
 // (R) "how do I close a note? And close all notes?": the notes you have open, each with its own close button (and,
 // on a phone, swipe a row sideways to close it), Close all at the top, and Close others on a row's menu (hold it or
 // right-click it). Closing never deletes a note and never loses what was typed: the note stays in its folder.
@@ -39,12 +39,12 @@ function rowEnd() {
   const el = d.el, w = el.getBoundingClientRect().width, still = motionMs(200) === 0;
   const go = Math.abs(d.dx) > w / 3 || (Math.abs(d.v) > 0.5 && Math.sign(d.v) === Math.sign(d.dx) && Math.abs(d.dx) > 24);
   if (go) {
-    const ms = still ? 0 : Math.round(Math.max(120, (1 - Math.abs(d.dx) / w) * 220));
-    el.style.transition = ms ? `translate ${ms}ms cubic-bezier(.2, .8, .2, 1), opacity ${ms}ms ease-out` : "none";
+    const ms = still ? 0 : motionMs(Math.round(Math.max(120, (1 - Math.abs(d.dx) / w) * 220)));
+    el.style.transition = ms ? `translate ${ms}ms ${EASE.out}, opacity ${ms}ms ${EASE.out}` : "none";
     el.style.translate = `${Math.sign(d.dx) * w}px 0`; el.style.opacity = "0";
     setTimeout(() => emit("shut", d.id), ms);
   } else {
-    el.style.transition = still ? "none" : "translate 220ms cubic-bezier(.2, .8, .2, 1), opacity 220ms ease-out";
+    el.style.transition = still ? "none" : `translate ${motionMs(220)}ms ${EASE.out}, opacity ${motionMs(220)}ms ${EASE.out}`;
     el.style.translate = ""; el.style.opacity = "";
     setTimeout(() => { el.style.transition = ""; }, 240);
   }
@@ -54,11 +54,11 @@ function rowCancel() { const d = drag.value; drag.value = null; if (d?.el) { d.e
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop on-notes" role="dialog" aria-modal="true" aria-labelledby="on-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
+    <section v-trap ref="box" class="set glass-pop on-notes" role="dialog" aria-modal="true" aria-labelledby="on-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <h2 id="on-t">Open notes <span class="on-n">{{ ids.length }}</span></h2>
         <button v-if="ids.length > 1" class="btn ghost sm" @click="emit('shut-all')">Close all</button>
-        <button class="ib sm" aria-label="Done" @click="emit('close')"><Icon name="close" :size="18" /></button>
+        <button class="ib sm" aria-label="Close" data-tip="Close" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
       <div class="set-body">
         <TransitionGroup tag="ul" name="nbl" class="on-list">

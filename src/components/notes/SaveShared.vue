@@ -52,7 +52,7 @@ async function saveNew() {
   const srcs = await pictures();
   editNote(id, { title: title.value.trim() || sharedTitle(props.item), body: sharedBody(text.value, srcs, n.type !== "plain") });
   busy.value = false;
-  toast("Saved to Notes", { message: `In ${folderPath(where.value)}.`, key: "shared", life: 3000 });
+  toast("Saved to Notes", { message: `In ${folderPath(where.value)}.`, key: "shared" });
   emit("saved", id);
 }
 async function addTo(n) {
@@ -60,14 +60,14 @@ async function addTo(n) {
   const srcs = await pictures(), more = sharedBody(text.value, srcs, n.type !== "plain");
   editNote(n.id, { body: n.type === "plain" ? [n.body.trimEnd(), more].filter(Boolean).join("\n\n") : (n.body || "") + more });
   busy.value = false;
-  toast("Added to the note", { message: `At the end of “${nameOf(n)}”.`, key: "shared", life: 3000 });
+  toast("Added to the note", { message: `At the end of “${nameOf(n)}”.`, key: "shared" });
   emit("saved", n.id);
 }
 </script>
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop ss" role="dialog" aria-modal="true" aria-labelledby="ss-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
+    <section v-trap ref="box" class="set glass-pop ss" role="dialog" aria-modal="true" aria-labelledby="ss-t" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <h2 id="ss-t">Save to Notes</h2>
         <button class="ib sm" aria-label="Close" @click="emit('close')"><Icon name="close" :size="18" /></button>
@@ -90,7 +90,7 @@ async function addTo(n) {
           <input v-model="search" class="ss-search" type="search" placeholder="Find a note" aria-label="Find a note" dir="auto" />
           <ul class="ss-list">
             <li v-for="n in choices" :key="n.id"><button type="button" class="ss-note" :disabled="busy" @click="addTo(n)"><Icon name="file" :size="16" /><span><b dir="auto">{{ nameOf(n) }}</b><small dir="auto">{{ snippet(n) || folderPath(n.folder) }}</small></span><Icon name="plus" :size="16" /></button></li>
-            <li v-if="!choices.length" class="ss-none">No note by that name.</li>
+            <li v-if="!choices.length" class="ss-none">No note by that name</li>
           </ul>
         </template>
       </div>

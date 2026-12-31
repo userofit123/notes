@@ -22,6 +22,9 @@ const box = ref(null);
 const tab = ref(noServer() ? "device" : "server");
 const roots = ref({ server: [], device: [] });
 const at = ref(null); // { where, root, name, trail: [{ name, path }] }
+// (audit N-12) Back (and Esc) inside a folder goes up one level, as in the notes list; at the list of places it closes Files
+// (review 7) one level at a time: a folder inside it goes back to its parent, the shared folder itself to the places
+useBack(() => at.value && `${at.value.root}:${at.value.trail.length}`, () => (at.value.trail.length ? go(at.value.where, at.value.root, at.value.name, at.value.trail.slice(0, -1)) : (at.value = null)));
 const items = ref([]), busy = ref(false), err = ref("");
 onMounted(async () => { nextTick(() => box.value?.focus({ preventScroll: true })); roots.value = { server: await serverRoots(), device: await deviceRoots() }; if (!roots.value.server.length) tab.value = "device"; /* nothing shared on the server: this device is where files come from */ });
 const path = computed(() => at.value?.trail.at(-1)?.path ?? "");
@@ -38,7 +41,7 @@ const size = (b) => (b == null ? "" : b < 1024 ? `${b} B` : b < 1_048_576 ? `${M
 // A file: a tap asks what to do with it, and says what each choice means
 const fileMenu = (e, it) => openMenu(e, [
   { head: it.name },
-  { label: "Copy into Notes: a note of its own, the file stays as it is", icon: "copy", run: () => copy(it) },
+  { label: "Import into Notes: a note of its own, the file stays as it is", icon: "copy", run: () => copy(it) },
   (at.value?.where === "server" || canLinkHere()) && { label: "Link: stays where it is, your edits are saved back to it", icon: "linkfile", run: () => link(it) },
 ].filter(Boolean), { at: e.currentTarget.getBoundingClientRect() });
 async function copy(it) {
@@ -46,8 +49,8 @@ async function copy(it) {
   try {
     const { bytes } = await readFile({ where: at.value.where, root: at.value.root, path: it.path, device: undefined });
     const ids = await importFiles([new File([bytes], it.name)], { folder: props.folder });
-    if (ids.length) { toast(`“${it.name}” is copied into Notes`); emit("open", ids[0]); }
-  } catch (e) { toast("It wasn't copied", { message: e?.message ?? "", level: "error" }); }
+    if (ids.length) { toast(`Imported “${it.name}” into Notes`); emit("open", ids[0]); }
+  } catch (e) { toast("It wasn't imported", { message: e?.message ?? "", level: "error" }); }
   busy.value = false;
 }
 async function link(it) {
@@ -68,9 +71,9 @@ async function copyFolder(name, entries) {
   copying.value = { name, done: 0, total: 0 };
   try {
     const got = await copyTree(entries, { name, parent: props.folder, onProgress: (done, total) => (copying.value = { name, done, total }) });
-    toast(`“${name}” is copied into Notes`, { message: [`${got.notes} ${got.notes === 1 ? "note" : "notes"}, in its own folders. The files stay as they were.`, got.skipped.length ? `${got.skipped.length} ${got.skipped.length === 1 ? "file wasn't" : "files weren't"} added: ${got.skipped.slice(0, 3).join(", ")}${got.skipped.length > 3 ? "…" : ""}` : ""].filter(Boolean).join(" "), level: got.skipped.length ? "warn" : "info", life: 10000 });
+    toast(`Imported “${name}” into Notes`, { message: [`${got.notes} ${got.notes === 1 ? "note" : "notes"}, in its own folders. The files stay as they were.`, got.skipped.length ? `${got.skipped.length} ${got.skipped.length === 1 ? "file wasn't" : "files weren't"} added: ${got.skipped.slice(0, 3).join(", ")}${got.skipped.length > 3 ? "…" : ""}` : ""].filter(Boolean).join(" "), level: got.skipped.length ? "warn" : "info", life: 10000 });
     emit("folder", got.folder);
-  } catch (e) { toast("The folder wasn't copied", { message: e?.message ?? "", level: "error" }); }
+  } catch (e) { toast("The folder wasn't imported", { message: e?.message ?? "", level: "error" }); }
   copying.value = null;
 }
 async function copyHere() {
@@ -114,7 +117,7 @@ async function pickLink() {
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section ref="box" class="set glass-pop fb" v-sheet="{ close: () => emit('close'), handle: '.set-head' }" role="dialog" aria-modal="true" aria-labelledby="fb-t" tabindex="-1" @keydown.esc.stop="emit('close')">
+    <section v-trap ref="box" class="set glass-pop fb" v-sheet="{ close: () => emit('close'), handle: '.set-head' }" role="dialog" aria-modal="true" aria-labelledby="fb-t" tabindex="-1" @keydown.esc.stop="emit('close')">
       <header class="set-head">
         <h2 id="fb-t">Files</h2>
         <button class="ib sm" aria-label="Close" @click="emit('close')"><Icon name="close" :size="18" /></button>
@@ -127,15 +130,15 @@ async function pickLink() {
         <p v-if="!at" class="muted fb-where">{{ tab === "server" ? "Folders on your Notes server that whoever runs it has shared with Notes. Open one to copy or link what's in it." : `Files on ${deviceName()}. Notes only opens what you pick, and never moves or deletes it.` }}</p>
         <!-- copying a folder: how far it has got -->
         <div v-if="copying" class="fb-busy" role="status" aria-live="polite">
-          <span class="fb-spin" aria-hidden="true" /><span><b>Copying “{{ copying.name }}”</b><small>{{ copying.total ? `${copying.done} of ${copying.total} files` : "Looking through its folders…" }}</small></span>
+          <span class="fb-spin" aria-hidden="true" /><span><b>Importing “{{ copying.name }}”</b><small>{{ copying.total ? `${copying.done} of ${copying.total} files` : "Looking through its folders…" }}</small></span>
           <span v-if="copying.total" class="fb-bar" aria-hidden="true"><i :style="{ transform: `scaleX(${copying.done / copying.total})` }" /></span>
         </div>
         <!-- this device: the two ways in, each a block with its own buttons -->
         <div v-if="!at && tab === 'device'" class="fb-ways">
           <section class="fb-way" aria-labelledby="fb-copy">
-            <header><Icon name="copy" :size="18" /><span><b id="fb-copy">Copy into Notes</b><small>New notes of their own, on all your devices. The files stay as they were.</small></span></header>
-            <button class="fb-act" :disabled="!!copying" @click="pickCopy"><Icon name="file" :size="18" /><span><b>Copy files</b><small>One or more documents or books</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
-            <button class="fb-act" :disabled="!!copying" @click="pickCopyFolder"><Icon name="folder" :size="18" /><span><b>Copy a folder</b><small>With the folders in it. An Obsidian folder keeps its links and pictures.</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+            <header><Icon name="copy" :size="18" /><span><b id="fb-copy">Import into Notes</b><small>New notes of their own, on all your devices. The files stay as they were.</small></span></header>
+            <button class="fb-act" :disabled="!!copying" @click="pickCopy"><Icon name="file" :size="18" /><span><b>Import files</b><small>One or more documents or books</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+            <button class="fb-act" :disabled="!!copying" @click="pickCopyFolder"><Icon name="folder" :size="18" /><span><b>Import a folder</b><small>With the folders in it. An Obsidian folder keeps its links and pictures.</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
           </section>
           <section class="fb-way" :class="{ off: !canLinkHere() }" aria-labelledby="fb-link">
             <header><Icon name="linkfile" :size="18" /><span><b id="fb-link">Link</b><small>The files stay where they are. Notes shows them, and saves your edits back to them.</small></span></header>
@@ -170,7 +173,7 @@ async function pickLink() {
             <template v-for="(t, k) in at.trail" :key="t.path"><Icon name="chevron" :size="13" class="nb-crumb-sep" /><button v-if="k < at.trail.length - 1" class="nb-crumb" @click="up(k)">{{ t.name }}</button><span v-else class="nb-crumb here">{{ t.name }}</span></template>
           </nav>
           <div class="fb-ways two">
-            <button class="fb-act solo" :disabled="busy || !!copying" @click="copyHere"><Icon name="copy" :size="18" /><span><b>Copy this folder</b><small>New notes, with the folders in it</small></span></button>
+            <button class="fb-act solo" :disabled="busy || !!copying" @click="copyHere"><Icon name="copy" :size="18" /><span><b>Import this folder</b><small>New notes, with the folders in it</small></span></button>
             <button class="fb-act solo" :disabled="busy || !!copying" @click="linkHere"><Icon name="linkfile" :size="18" /><span><b>Link this folder</b><small>Stays here, edits saved back</small></span></button>
           </div>
           <div v-if="busy && !items.length" class="n-wait w-loading"><span v-for="i in 3" :key="i" class="sk" /></div>
@@ -222,7 +225,7 @@ async function pickLink() {
 .fb-busy { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; padding: 12px 14px; border-radius: var(--r-md); background: color-mix(in srgb, var(--acc) 10%, transparent); }
 .fb-busy span:not(.fb-spin, .fb-bar) { display: grid; gap: 2px; }
 .fb-busy small { color: var(--tx2); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
-.fb-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--acc) 30%, transparent); border-top-color: var(--acc); animation: fb-spin 700ms linear infinite; /* (a spinner keeps turning whatever the setting: it says work is going on) */ }
+.fb-spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--acc) 30%, transparent); border-top-color: var(--acc); animation: fb-spin 800ms linear infinite; /* (a spinner keeps turning whatever the setting: it says work is going on) */ }
 .fb-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--acc) 18%, transparent); overflow: hidden; }
 .fb-bar i { display: block; height: 100%; background: var(--acc); transform-origin: left; transition: transform var(--d-m) var(--ease-out); }
 :root[dir=rtl] .fb-bar i { transform-origin: right; }

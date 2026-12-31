@@ -51,7 +51,7 @@ const keyR = (e) => {
 </template>
 
 <style>
-.nb-findbar { position: sticky; top: var(--nb-bar); z-index: 2; display: grid; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--ol); background: var(--bar-bg, var(--bg)); -webkit-backdrop-filter: var(--bar-fx); backdrop-filter: var(--bar-fx); animation: nb-find-in 160ms var(--ease-out); }
+.nb-findbar { position: sticky; top: var(--nb-bar); z-index: 2; display: grid; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--ol); background: var(--bar-bg, var(--bg)); -webkit-backdrop-filter: var(--bar-fx); backdrop-filter: var(--bar-fx); animation: nb-find-in calc(160ms * var(--motion-scale, 1)) var(--ease-out); }
 @keyframes nb-find-in { from { opacity: 0; transform: translateY(-4px); } }
 .nb-find-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .nb-find-in { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--tx) 6%, transparent); color: var(--tx2); }
@@ -61,7 +61,7 @@ const keyR = (e) => {
 .nb-find-aa { font-size: 13px; font-weight: var(--fw-medium); }
 .nb-findbar .ib.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
 .nb-findbar .ib .down { transform: rotate(90deg); }
-.nb-find-tog .icon { transition: transform 160ms var(--ease-out); }
+.nb-find-tog .icon { transition: transform calc(160ms * var(--motion-scale, 1)) var(--ease-out); }
 .nb-find-gap { width: 36px; flex: none; }
 html.phone .nb-findbar .ib { width: 44px; height: 44px; position: relative; }
 html.phone .nb-find-in { height: 44px; }

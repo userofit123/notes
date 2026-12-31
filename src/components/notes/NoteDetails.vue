@@ -1,4 +1,5 @@
 <script setup>
+import { fullOf } from "../../lib/when.js";
 // A note's details, in plain words: where it's kept, its folder, when it was made and last changed (and on which kind of
 // device), and whether this note has reached the server. Shown in a panel beside the open note on a computer, or in a
 // small window (a sheet on a phone) for any note (NotesApp: details).
@@ -13,7 +14,7 @@ defineEmits(["close", "open"]);
 // "your server", or the server by its nickname ("the server Home")
 const srv = computed(() => (!props.server || /^this server$/i.test(props.server) ? "your server" : `the server ${props.server}`));
 const here = computed(() => (props.device ? props.device.toLowerCase() : "this device"));
-const when = (at) => (at ? new Date(at).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");
+const when = fullOf;
 const kept = computed(() => {
   const n = props.note;
   if (!n) return "";

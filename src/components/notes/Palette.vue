@@ -40,7 +40,7 @@ function key(e) {
 
 <template>
   <div class="pal-catch" @pointerdown.self="emit('close')">
-    <section class="pal glass-pop" role="dialog" aria-modal="true" :aria-label="commanding ? 'Commands' : 'Go to a note'">
+    <section v-trap class="pal glass-pop" role="dialog" aria-modal="true" :aria-label="commanding ? 'Commands' : 'Go to a note'">
       <label class="pal-in"><Icon :name="commanding ? 'command' : 'search'" :size="17" />
         <input ref="input" v-model="q" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="pal-list" :aria-activedescendant="rows[at] ? 'pal-' + rows[at].key : undefined"
                :placeholder="commanding ? 'Type a command' : 'Go to a note or folder. Type > for commands'" spellcheck="false" autocomplete="off" @keydown="key" /></label>
@@ -60,7 +60,8 @@ function key(e) {
 </template>
 
 <style>
-.pal-catch { position: fixed; inset: 0; z-index: 80; display: grid; justify-items: center; align-items: start; padding: 64px 16px 16px; background: color-mix(in srgb, #000 18%, transparent); }
+/* (review) the switcher keeps the dim it had before 0.1.23 (only the Ctrl+K search has none) */
+.pal-catch { position: fixed; inset: 0; z-index: 80; display: grid; justify-items: center; align-items: start; padding: 64px 16px 16px; background: var(--scrim-soft); }
 .pal { width: min(620px, 100%); max-height: min(520px, calc(100dvh - 96px)); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; border-radius: var(--r-lg, 16px); overflow: hidden; }
 .pal-in { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 52px; border-bottom: 1px solid var(--ol); color: var(--tx2); }
 .pal-in input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--tx); font: inherit; font-size: var(--fs-row); outline: none; }
@@ -75,12 +76,12 @@ function key(e) {
 .pal-none { padding: 18px 12px; color: var(--tx2); text-align: center; }
 .pal-foot { display: flex; gap: 16px; margin: 0; padding: 8px 16px; border-top: 1px solid var(--ol); color: var(--tx2); font-size: var(--fs-label); }
 .pal-foot kbd { margin-inline-end: 3px; padding: 0 5px; border: 1px solid var(--ol); border-radius: 5px; font: inherit; }
-.pal-catch { animation: pal-dim 140ms var(--ease-out); }
-.pal { animation: pal-in 160ms var(--ease-out); transform-origin: 50% 0; }
+.pal-catch { animation: pal-dim calc(140ms * var(--motion-scale, 1)) var(--ease-out); }
+.pal { animation: pal-in calc(160ms * var(--motion-scale, 1)) var(--ease-out); transform-origin: 50% 0; }
 @keyframes pal-dim { from { opacity: 0; } }
 @keyframes pal-in { from { opacity: 0; transform: translateY(-6px) scale(.985); } }
 html.phone .pal-catch { padding-top: calc(var(--st, 0px) + 8px); }
 html.phone .pal-i { min-height: 48px; }
 html.phone .pal-foot { display: none; }
-@media (prefers-reduced-motion: reduce) { .pal { animation: pal-dim 120ms ease; } }
+@media (prefers-reduced-motion: reduce) { .pal { animation: pal-dim calc(120ms * var(--motion-scale, 1)) ease; } }
 </style>

@@ -42,7 +42,13 @@ export function plainText(md) {
 }
 const firstLines = (md) => plainText(md).split("\n").map((l) => l.trim()).filter(Boolean);
 // (its lines kept apart: "This week · Finish the report", not "This week Finish the report")
-export const snippet = (n) => firstLines(String(n.body ?? "").slice(0, 2000)).slice(0, 3).reduce((t, l) => (t ? t + (/[.!?:;,]$/.test(t) ? " " : " · ") + l : l), "").slice(0, 160);
+const snips = new Map();
+export const snippet = (n) => {
+  const b = String(n.body ?? "").slice(0, 2000);
+  let s = snips.get(b);
+  if (s === undefined) { s = firstLines(b).slice(0, 3).reduce((t, l) => (t ? t + (/[.!?:;,]$/.test(t) ? " " : " · ") + l : l), "").slice(0, 160); if (snips.size > 6000) snips.clear(); snips.set(b, s); }
+  return s;
+};
 // A note without a name goes by its first line.
 // (a Markdown heading's marks aren't part of the name: "# Guide" goes by "Guide")
 // (R8) Which way a line of text reads: right to left when its first letter is from a right-to-left script, else left
@@ -71,10 +77,18 @@ export const nameOf = (n) => n.title?.trim().replace(/^#{1,6}\s+/, "") || firstL
 
 // Pinned first, then the last edited.
 export const byEdited = (a, b) => (!!b.pinned - !!a.pinned) || (b.at ?? 0) - (a.at ?? 0) || (a.id < b.id ? -1 : 1);
+// (audit P-H3) a note's searchable text is worked out once per version of its words, not again for every key typed
+const found = new Map();
+function searchText(n) {
+  const k = `${n.title ?? ""}\n${n.body ?? ""}`;
+  let t = found.get(k);
+  if (t === undefined) { t = `${n.title ?? ""}\n${plainText(n.body)}`.toLowerCase(); if (found.size > 6000) found.clear(); found.set(k, t); }
+  return t;
+}
 export function findNotes(list, raw) {
   const words = String(raw ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return list;
-  return list.filter((n) => { const t = `${n.title ?? ""}\n${plainText(n.body)}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+  return list.filter((n) => { const t = searchText(n); return words.every((w) => t.includes(w)); });
 }
 
 // Would showing this Markdown as rich text lose words (raw HTML, a comment)? Every word of the text before must still be

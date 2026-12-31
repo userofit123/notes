@@ -8,14 +8,15 @@ import { haptic } from "./haptic.js";
 // and copied like a control that is off (lib/why.js).
 // opts.at (or e.at, from a long press): a rect (an element's getBoundingClientRect()) to open next to, centred on it.
 // opts.keyboard: opened from the keyboard, so the first item gets the focus.
-export const menu = reactive({ open: false, x: 0, y: 0, items: [], at: 0, anchor: null, keyboard: false });
+// opts.keep: the focus stays where it is (a phone's spelling sheet: the note keeps it, so typing goes on there)
+export const menu = reactive({ open: false, x: 0, y: 0, items: [], at: 0, anchor: null, keyboard: false, keep: false });
 
 export function openMenu(e, items, opts = {}) {
   e.preventDefault();
   e.stopPropagation();
   dispatchEvent(new Event("notes:menu")); // (D-24) a tooltip over the button goes as its menu opens
   const keyboard = opts.keyboard ?? (e.kb || e.type === "keydown" || (e.type === "click" && e.detail === 0));
-  Object.assign(menu, { open: true, x: e.clientX, y: e.clientY, items, at: Date.now(), anchor: opts.at ?? e.at ?? null, keyboard });
+  Object.assign(menu, { open: true, x: e.clientX, y: e.clientY, items, at: Date.now(), anchor: opts.at ?? e.at ?? null, keyboard, keep: !!opts.keep });
 }
 export const closeMenu = () => { menu.open = false; };
 // A menu in labelled groups: groups(["Note", [...]], ["Folder", [...]]) gives each non-empty group its small heading and

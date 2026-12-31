@@ -59,7 +59,7 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
 
 /* a quiet button still looks like a button */
 .set .set-body .btn.ghost { background: var(--fill); }
-.set .set-body .btn.ghost:hover { background: color-mix(in srgb, var(--tx) 13%, transparent); }
+@media (hover: hover) and (pointer: fine) { .set .set-body .btn.ghost:hover { background: color-mix(in srgb, var(--tx) 13%, transparent); } }
 .set :is(.set-btns, .set-acts) { gap: 8px; }
 
 /* ---- one rhythm for every tab ----

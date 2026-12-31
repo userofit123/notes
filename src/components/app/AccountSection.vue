@@ -42,11 +42,12 @@ async function out(everywhere) {
 }
 const phoneApp = !!window.notesApp?.android;
 // A nickname for where notes are kept ("Home server"), shown instead of its address: here, and first along the top bar.
-// The open server's nickname is kept on the server too, so the browser and every app show the same one.
+// (R: every setting is this device's own) the nickname is kept on this device only; (audit C-17) one dialog, the same
+// words as the top bar's.
 async function nickname(a) {
   const open = !a || a.id === activeAccount()?.id;
   const now = (open && notebook.prefs?.nick) || a?.name || "";
-  const name = await askText("Nickname", a?.url ? `For ${a.url}` : "What to call this server, first along the top bar", "Save", { value: now, placeholder: "Home server" });
+  const name = await askText("Nickname for this server", a?.url ? `For ${a.url}. Shown first along the top bar on this device.` : "Shown first along the top bar on this device.", "Save", { value: now, placeholder: "Home server" });
   if (!name?.trim()) return;
   if (a) renameAccount(a.id, name.trim().slice(0, 40));
   if (open) setPref("nick", name.trim().slice(0, 40));

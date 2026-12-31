@@ -74,7 +74,7 @@ body { overflow: hidden; height: 100dvh; }
    2px toward its control; while you move along a row they switch at once, without a fade. */
 .tip { position: fixed; left: 0; top: 0; z-index: calc(var(--z-ask) + 1); max-width: 260px; padding: 6px 10px; border-radius: var(--r-sm);
   font: var(--fw-medium) var(--fs-label)/1.25 var(--font); color: var(--tx); pointer-events: none; text-wrap: balance;
-  opacity: 0; transform: translateY(var(--tip-from, 0)); transition: opacity 80ms ease; }
+  opacity: 0; transform: translateY(var(--tip-from, 0)); transition: opacity calc(80ms * var(--motion-scale, 1)) ease; }
 .tip[hidden] { display: none; }
 .tip[data-side="top"] { --tip-from: 2px; } .tip[data-side="bottom"] { --tip-from: -2px; }
 .tip[data-side="right"] { --tip-from: 0; } .tip[data-side="left"] { --tip-from: 0; }

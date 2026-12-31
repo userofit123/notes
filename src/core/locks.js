@@ -1,3 +1,4 @@
+import { ownSet } from "../lib/settings.js";
 import { reactive } from "vue";
 import { askPassword, ask } from "./ask.js";
 import { notebook, saveVault, saveFolder, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey } from "../stores/notebook.js";
@@ -157,7 +158,7 @@ export async function setLock(target, kind, value) {
     const f = notebook.folders.find((x) => x.id === target.id);
     if (value === "own") vault.own = new Map([...vault.own, [f.id, key]]);
     if (value === "app") vault.open = new Set([...vault.open, f.id]);
-    saveFolder(null, f.id, { set: apply({ ...(f.set ?? {}) }), lock: value === "own" ? rec : null });
+    saveFolder(null, f.id, { set: apply({ ...ownSet("folder", f) }), lock: value === "own" ? rec : null });
     const below = descendants(notebook.folders, f.id);
     relocked((n) => n.folder === f.id || below.has(n.folder));
   } else {

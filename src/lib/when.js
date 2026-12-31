@@ -10,3 +10,6 @@ export function ago(at, now = Date.now()) {
   const sameYear = d.getFullYear() === new Date(now).getFullYear();
   return d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" });
 }
+// (audit C-24) one clock and one full date everywhere, in this device's own way of writing them (12 or 24 hour)
+export const clockOf = (at) => new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+export const fullOf = (at) => (at ? new Date(at).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "");

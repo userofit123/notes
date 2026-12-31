@@ -8,14 +8,18 @@ const timers = new Map(); // id → { left, started, t }
 
 function arm(id) {
   const k = timers.get(id);
-  if (!k || document.hidden) return;
+  if (!k || document.hidden || k.held) return;
   clearTimeout(k.t);
   k.started = Date.now();
   k.t = setTimeout(() => dismissToast(id), k.left);
 }
 // key: one pop-up per key; a new one with the same key takes the old one's place (its words and its timer), so a run of
 // the same kind of change (folders moved one after another) shows as one pop-up, not a pile.
-export function toast(title, { message, action, level = "info", life = 6000, key } = {}) {
+// (audit C-18d) two lengths: a short one for a plain word that something happened, a long one when there's something
+// to do about it (an Undo, a button) or something went wrong; a message that has to stay (life: 0, or longer) says so
+export const TOAST_SHORT = 3500, TOAST_LONG = 7000;
+export function toast(title, { message, action, level = "info", life, key } = {}) {
+  life ??= action || level === "warn" || level === "error" ? TOAST_LONG : TOAST_SHORT;
   const same = key && notes.toasts.find((t) => t.key === key);
   if (same) {
     Object.assign(same, { title, message, action, level, at: Date.now() });
@@ -35,6 +39,9 @@ export function dismissToast(id) {
   timers.delete(id);
   notes.toasts = notes.toasts.filter((t) => t.id !== id);
 }
+// (audit A-10) a pop-up holds while it's pointed at or has the keyboard's focus, and starts its time again after
+const hold = (id) => { const k = timers.get(id); if (!k) return; clearTimeout(k.t); if (k.started) k.left = Math.max(1500, k.left - (Date.now() - k.started)); k.started = 0; k.held = true; };
+export function holdToast(id, on) { if (on) hold(id); else { const k = timers.get(id); if (k?.held) { k.held = false; arm(id); } } }
 document.addEventListener("visibilitychange", () => {
   for (const [id, k] of timers) {
     if (document.hidden) { clearTimeout(k.t); if (k.started) k.left = Math.max(1500, k.left - (Date.now() - k.started)); k.started = 0; }

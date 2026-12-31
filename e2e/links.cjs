@@ -21,6 +21,7 @@ const hashAll = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => fs.s
     fs.writeFileSync(path.join(DIR, sub, files[0]), `# ${files[0]}\n\nWords of the first file.\n`);
     fs.writeFileSync(path.join(DIR, sub, "inner", files[1]), `# ${files[1]}\n\nWords of the second file.\n`);
   }
+  fs.mkdirSync(path.join(DIR, "deep", "a", "b"), { recursive: true }); fs.writeFileSync(path.join(DIR, "deep", "a", "b", "Leaf.md"), "# Leaf\n");
   const before = hashAll(DIR);
   const put = (p, body) => fetch(URL + "api/notebook/" + p, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const ids = { phone: crypto.randomUUID(), desk: crypto.randomUUID() };
@@ -97,6 +98,26 @@ const hashAll = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => fs.s
     const trash = await (await fetch(URL + "api/notebook/trash")).json().catch(() => ({}));
     const inTrash = JSON.stringify(trash).match(/Soup|Bread|Stew|Cake|Linked (phone|desk)/g) ?? [];
     check(`${tag}: unlinking a folder takes it out of Notes, and nothing unlinked waits in Recently deleted`, folderGone && !inTrash.length, { folderGone, inTrash });
+    await c.close();
+  }
+  // (review ui1 7 and 9) the Files page: Back goes up one folder at a time (2771819: b went to a, then out of the place
+  // altogether), and it speaks of importing (never "copying") a folder
+  {
+    const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+    p.on("pageerror", (e) => errs.push(`files back: ${e.message}`));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1200);
+    await p.locator(".nb-side-btn:visible").first().tap(); await sleep(700);
+    await p.locator(".n-nav button", { hasText: "Files" }).first().tap(); await sleep(1000);
+    const where = () => p.evaluate(() => { const fb = document.querySelector(".fb"); if (!fb) return "closed"; const c = [...fb.querySelectorAll(".fb-crumbs .nb-crumb")].map((e) => e.textContent.trim()).filter(Boolean); return c.length ? c.join(" > ") : "places"; });
+    const go = (n) => p.evaluate((n) => { const x = [...document.querySelectorAll(".fb button")].find((b) => b.innerText.split("\n")[0].trim() === n); x?.click(); return !!x; }, n);
+    const seq = [];
+    for (const n of [ROOT, "deep", "a", "b"]) { await go(n); await sleep(700); }
+    seq.push(await where());
+    const words = await p.evaluate(() => document.querySelector(".fb")?.innerText ?? "");
+    for (let i = 0; i < 4; i++) { await p.evaluate(() => window.notesBack?.()); await sleep(600); seq.push(await where()); }
+    const ends = seq.map((x) => x.split(" > ").pop());
+    check("390: Back in Files goes up one folder at a time (b, a, deep, the place, then the list of places)", ends[0] === "b" && ends[1] === "a" && ends[2] === "deep" && ends[3] === ROOT && seq[4] !== seq[3], seq);
+    check("390: Files speaks of importing a folder, never copying it", /Import this folder/.test(words) && !/Copy this folder|Copying|copied into Notes/.test(words), words.slice(0, 160));
     await c.close();
   }
   await b.close();
