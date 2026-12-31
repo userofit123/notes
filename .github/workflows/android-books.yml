@@ -1,0 +1,127 @@
+name: Android books
+# Books on a real Android system (an emulator), through Android's own pickers and its Files app: the build named
+# (ui3 b25a860, before the folder fix) and this one, each installed fresh, with e2e/android-books.cjs. This build must pass every check; the old
+# one's results are shown beside it, with pictures of both. Run it from Actions › Android books › Run workflow.
+on:
+  # (a workflow that main doesn't have yet runs on a push to its own branch: that branch only)
+  push:
+    branches: [android-folder-books]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "The build to compare with (a branch, tag or commit)"
+        default: b25a860
+      apis:
+        description: "Android versions (API levels) to run on"
+        default: "[34, 36]"
+permissions:
+  contents: read
+jobs:
+  books:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.apis || '[34, 36]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: new }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, path: old, ref: "${{ inputs.base || 'b25a86055bcf45a4b6f16b527647635b62ebbcbf' }}" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - name: Both debug apps
+        run: |
+          for d in old new; do
+            J=$(grep -o 'VERSION_[0-9]*' "$d/android/android/app/capacitor.build.gradle" | head -1 | cut -d_ -f2)
+            JH=$(eval echo "\$JAVA_HOME_${J}_X64")
+            (cd $d && npm ci && npm run build:android && cd android && npm ci && npm run sync && cd android && chmod +x gradlew && JAVA_HOME="$JH" ./gradlew assembleDebug)
+            cp $d/android/android/app/build/outputs/apk/debug/app-debug.apk $d.apk
+          done
+          ls -l *.apk
+          echo "The app's size: $(stat -c %s old.apk) bytes before, $(stat -c %s new.apk) after (debug builds)" | tee apk-size.txt
+          unzip -l new.apk | grep -c "dictionaries/" | sed 's/^/files under dictionaries\/ in the new app: /' | tee -a apk-size.txt
+          unzip -l new.apk | awk '/dictionaries\// { s += $1 } END { print "their size unpacked: " s " bytes" }' | tee -a apk-size.txt
+      - name: The sample books (calibre for the Kindle ones, 7-Zip for the CB7)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq calibre p7zip-full > /dev/null
+          bash new/e2e/android-books-samples.sh samples
+      - name: An Android emulator (API ${{ matrix.api }})
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"
+          IMG="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          (yes || true) | "$SDK/sdkmanager" --licenses > /dev/null 2>&1 || true
+          for t in 1 2 3; do "$SDK/sdkmanager" "emulator" "platform-tools" "$IMG" > sdk.log 2>&1 && [ -x "$ANDROID_HOME/emulator/emulator" ] && break; tail -3 sdk.log; sleep 10; done
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"; echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$SDK/avdmanager" create avd --force -n t -k "$IMG" -d pixel_6 2>&1 | tail -3
+          "$ANDROID_HOME/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -accel on -gpu swiftshader_indirect -partition-size 4096 > emulator.log 2>&1 &
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 360 adb wait-for-device || { tail -60 emulator.log; exit 1; }
+          for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break; sleep 3; done
+          [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] || { tail -60 emulator.log; exit 1; }
+          adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0; adb shell settings put global animator_duration_scale 0
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: The books on the phone
+        run: |
+          adb shell 'for i in $(seq 90); do [ -d /sdcard/Android ] && touch /sdcard/Download/.t 2>/dev/null && break; sleep 2; done; mkdir -p /sdcard/Download'
+          for t in 1 2 3; do adb push samples/Books /sdcard/Download/ > /dev/null && adb push samples/Big /sdcard/Download/ > /dev/null && adb push samples/Big2 /sdcard/Download/ > /dev/null && break; sleep 10; done
+          adb shell content call --uri content://media --method scan_volume --arg external_primary || true
+          sleep 5; adb shell ls -l /sdcard/Download/Books /sdcard/Download/Big /sdcard/Download/Big2
+          cd new && npm i --no-save playwright-core@1 && python3 -m pip install --quiet pillow
+      - name: The build named (ui3 b25a860 by default), then this build, each installed fresh
+        run: |
+          cd new
+          for r in old new; do
+            adb uninstall app.notes.android > /dev/null 2>&1 || true
+            adb install -r -g ../$r.apk
+            echo "::group::$r"
+            s=0; ONLY="${ONLY:-folders}" timeout 6000 node e2e/android-books.cjs $r ../out/$r || s=$?
+            echo "::endgroup::"
+            echo "$r: exit $s" >> ../out/exits
+          done
+      - name: The two side by side, and pictures
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, glob, base64, io
+          from PIL import Image, ImageDraw
+          res = {r: (json.load(open(f"out/{r}/results.json")) if os.path.exists(f"out/{r}/results.json") else {}) for r in ("old", "new")}
+          names = list(dict.fromkeys([*res["new"], *res["old"]]))
+          w = max([len(n) for n in names] + [10])
+          print(f"{'check'.ljust(w)}  old    new")
+          for n in names:
+              f = lambda r: "-" if n not in res[r] else ("ok" if res[r][n] == "ok" else "FAIL")
+              print(f"{n.ljust(w)}  {f('old').ljust(5)}  {f('new')}")
+          for r in ("old", "new"):
+              for n, v in res[r].items():
+                  if v != "ok": print(f"[{r}] {n}: {v}")
+          for r in ("old", "new"):
+              shots = sorted(glob.glob(f"out/{r}/*.png"))
+              if not shots: continue
+              tw, th = 270, 600
+              cols = 6; rows = (len(shots) + cols - 1) // cols
+              sheet = Image.new("RGB", (cols * tw, rows * (th + 24)), "white")
+              d = ImageDraw.Draw(sheet)
+              for i, f in enumerate(shots):
+                  im = Image.open(f).convert("RGB"); im.thumbnail((tw, th))
+                  x, y = (i % cols) * tw, (i // cols) * (th + 24)
+                  sheet.paste(im, (x, y + 24)); d.text((x + 4, y + 4), os.path.basename(f)[3:-4][:44], fill="black")
+              b = io.BytesIO(); sheet.save(b, "JPEG", quality=70)
+              print(f"=====PICTURE {r}-sheet.jpg {len(shots)} pictures=====\n" + base64.b64encode(b.getvalue()).decode() + "\n=====END=====")
+          PY
+          cat apk-size.txt || true
+          cat out/exits
+          grep -q "^new: exit 0$" out/exits
+      - if: failure()
+        run: |
+          adb logcat -d | grep -iE "notes|chromium|AndroidRuntime|documentsui" | tail -150 || true
+          tail -40 emulator.log || true

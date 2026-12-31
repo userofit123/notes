@@ -29,7 +29,10 @@ import java.nio.charset.StandardCharsets;
 @CapacitorPlugin(name = "NotesFiles")
 public class NotesFilesPlugin extends Plugin {
     private static final int MAX = 30_000_000;
-    private static final String SHOW = "(?i).*\\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)$";
+    // the files a linked or imported folder lists: documents, and (R) books, the same kinds as the desktop app
+    // (desktop/files-allowed.js FILE_EXT and BOOK_EXT; zipped FictionBook ends in .zip, so it's named in full)
+    private static final String SHOW = "(?i).*(\\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)"
+        + "|\\.(epub|mobi|prc|pdb|azw3?|kf8|fb2|fbz|cbz|cbr|cb7|xtch?|htmlz|txtz|kfx|kpf|azw8|lit|lrf|lrx|chm|snb|tcr|djvu?)|\\.fb2\\.zip)$";
 
     // { name, text | base64, mime } → { saved: true } or { saved: false } when the person backed out
     @PluginMethod
