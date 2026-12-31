@@ -12,7 +12,7 @@ a, b = sys.argv[1], sys.argv[2]
 a2 = sys.argv[3] if len(sys.argv) > 3 else None
 b2 = sys.argv[4] if len(sys.argv) > 4 else None
 bad = []
-shown = 0
+diffs = []
 T = 16
 def load(d, f):
     q = os.path.join(d, f) if d else None
@@ -31,19 +31,23 @@ for f in sorted(set(fa) & set(fb)):
         steady = ImageChops.invert(mask(x, x2))                    # where the old build's two runs agree
         m = ImageChops.multiply(m, steady)
         if y2 is not None and y2.size == x.size: m = ImageChops.multiply(m, mask(x, y2))  # and the second new run differs too
+    # (the system's own icons at the right of the status bar come and go on an emulator, whatever the app does; the bar's
+    # background and its clock, which show the app's colour and icon style there, still count)
+    w, h = m.size; m.paste(0, (int(w * 0.6), 0, w, int(h * 0.05)))
     px = sum(1 for v in m.getdata() if v); box = m.getbbox()
     # (a few pixels at an edge: text drawn a hair differently)
     if px <= 30: print(f"same {f}" + (f" ({px} pixels at most)" if px else "")); continue
     print(f"DIFF {f} ({px} pixels, in {box})")
     bad.append(f"{f}: {px} pixels differ, in {box}")
-    if shown < 8:
-        shown += 1
-        l, t, rr, bb = box; l, t, rr, bb = max(0, l - 20), max(0, t - 20), min(x.width, rr + 20), min(x.height, bb + 20)
-        crop = [im.crop((l, t, rr, bb)) for im in (x, y, m.convert("RGB"))]
-        w, h = crop[0].size; side = Image.new("RGB", (w * 3 + 20, h), (255, 0, 255))
-        for i, c in enumerate(crop): side.paste(c, (i * (w + 10), 0))
-        side.thumbnail((1500, 1500)); buf = io.BytesIO(); side.save(buf, "PNG")
-        print(f"=====PICTURE {f} {l},{t},{rr},{bb} (before | after | what differs)=====\n{base64.b64encode(buf.getvalue()).decode()}\n=====END=====")
+    diffs.append((px, f, box, x, y, m))
+# (pictures of the 8 biggest differences, in the log: the run's files can't always be fetched)
+for px, f, box, x, y, m in sorted(diffs, key=lambda d: -d[0])[:8]:
+    l, t, rr, bb = box; l, t, rr, bb = max(0, l - 20), max(0, t - 20), min(x.width, rr + 20), min(x.height, bb + 20)
+    crop = [im.crop((l, t, rr, bb)) for im in (x, y, m.convert("RGB"))]
+    w, h = crop[0].size; side = Image.new("RGB", (w * 3 + 20, h), (255, 0, 255))
+    for i, c in enumerate(crop): side.paste(c, (i * (w + 10), 0))
+    side.thumbnail((1500, 1500)); buf = io.BytesIO(); side.save(buf, "PNG")
+    print(f"=====PICTURE {f} {l},{t},{rr},{bb} (before | after | what differs)=====\n{base64.b64encode(buf.getvalue()).decode()}\n=====END=====")
 def reports(d):
     out = {"animations": {}, "checks": [], "error": ""}
     for f in sorted(glob.glob(os.path.join(d, "report*.json"))):
