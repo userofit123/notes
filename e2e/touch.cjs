@@ -1942,7 +1942,12 @@ const ctx = async (opts) => {
       // the first frame drawn after the click (the app's own work done) already has the tabs on their way
       const firstMove = moved.length ? after.findIndex((f) => f.tabs.some((t) => before[t.id] && Math.abs(t.x - before[t.id].x) > 1)) : 0;
       const firstChange = after.findIndex((f) => JSON.stringify(f.tabs.map((t) => [t.id, t.x])) !== JSON.stringify(f0.tabs.map((t) => [t.id, t.x])));
-      if (moved.length && (firstMove < 0 || firstMove > Math.max(0, firstChange) + 1)) add("the tabs didn't start sliding on the next frame");
+      // (with tabs waiting in ▾ to the left, the one before it comes back into the place instead and the others stay put:
+      // then it must show there at once)
+      const back = moved.length ? after.findIndex((f) => f.tabs.some((t) => !before[t.id] && Math.abs(t.x - tb.x) <= 2)) : -1;
+      const stayed = after.every((f) => f.tabs.every((t) => !before[t.id] || Math.abs(t.x - before[t.id].x) <= 1));
+      if (moved.length && !(stayed && back >= 0 && back <= 2) && (firstMove < 0 || firstMove > Math.max(0, firstChange) + 1)) add("the tabs didn't start sliding on the next frame");
+      if (stayed && back > 2) add("a tab coming back into the place showed late");
       for (const f of after) {
         for (const t of f.tabs) {
           if (before[t.id]) { if (Math.abs(t.w - before[t.id].w) > 1) add("a tab's width changed"); if (t.title !== before[t.id].title || t.tx !== before[t.id].tx) add("a tab's title moved in its tab"); }
@@ -2306,7 +2311,7 @@ const ctx = async (opts) => {
       await row(3).click(); await calm(500); seen.two = await tabsNow(); const n3 = await name(3);
       await row(4).dblclick(); await calm(600); seen.full = await tabsNow(); const n4 = await name(4);
       await row(5).click(); await calm(500); seen.again = await tabsNow();
-      await p.locator(".nb-body").first().click(); await p.keyboard.type(" kept", { delay: 20 }); await calm(1600); seen.edited = await tabsNow();
+      await p.locator(".n-read :is(.nb-body, textarea.nb-plain)").first().click().catch(missed()); await p.keyboard.type(" kept", { delay: 20 }); await calm(1600); seen.edited = await tabsNow();
       await row(6).click({ modifiers: ["Control"] }); await calm(500); seen.ctrl = await tabsNow();
       await row(7).click(); await calm(500); seen.after = await tabsNow();
       const ok = seen.one.length === 1 && seen.one[0].it && seen.two.length === 1 && seen.two[0].it && seen.two[0].t === n3

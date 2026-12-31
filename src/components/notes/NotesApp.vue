@@ -1296,9 +1296,14 @@ watch(() => tabs.value.join(), () => {
   if (!before || still()) return;
   // (review) measured and set right after the change, before any frame is drawn: the closed tab is already out of the
   // row (it leaves out of the flow), so no frame shows the tabs in their new places before they slide there
+  const fresh = [], paths = [];
   for (const el of tabEls()) { if (!el.getClientRects().length || getComputedStyle(el).display === "none") continue; const x = before.get(el.dataset.tab);
-    if (x == null) { el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), delay: motionMs(TAB_MS), easing: EASE.out, fill: "backwards" }); continue; }
-    const dx = x - el.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) slideFrom(el, dx); }
+    if (x == null) { fresh.push(el); continue; }
+    const r = el.getBoundingClientRect(), dx = x - r.left; if (Math.abs(dx) > 0.5) { slideFrom(el, dx); paths.push([Math.min(x, r.left), Math.max(x, r.left) + r.width]); } }
+  // a tab that comes back from ▾ fades in where it belongs: at once into an empty place, or once the tabs sliding through
+  // its place have gone by, so no two tabs are ever drawn over each other
+  for (const el of fresh) { const r = el.getBoundingClientRect(), crossed = paths.some(([a, z]) => a < r.right - 1 && z > r.left + 1);
+    el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), delay: crossed ? motionMs(TAB_MS) : 0, easing: EASE.out, fill: "backwards" }); }
   for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) slideFrom(e, dx); }
 }, { flush: "post" });
 // (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
