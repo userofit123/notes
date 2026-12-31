@@ -10,7 +10,7 @@ let personal = [];
 let from = { url: null };
 async function file(pkg, name) {
   const key = `${CDN}${pkg}/${name}`; // kept under one name wherever it came from
-  let cache = null;
+  let cache;
   try { cache = await caches.open("notes-dictionaries"); const hit = await cache.match(key); if (hit) return await hit.text(); } catch { cache = null; }
   // from your Notes server when there is one (it fetched the file once and keeps it), else from the package site
   const r = from.url ? await fetch(`${from.url}?pkg=${encodeURIComponent(pkg)}&file=${encodeURIComponent(name)}`, { headers: from.headers ?? {} }) : await fetch(key);

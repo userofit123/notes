@@ -349,7 +349,7 @@ ipcMain.handle("update-download", async (e) => {
     await u.downloadUpdate();
     updateReady(v);
     return v;
-  } catch (err) { win?.setProgressBar(-1); throw new Error(String(err?.message ?? err).slice(0, 200)); }
+  } catch (err) { win?.setProgressBar(-1); throw new Error(String(err?.message ?? err).slice(0, 200), { cause: err }); }
 });
 // "Restart to update": one press installs it and starts the new version. The old one lets go of everything that
 // could hold it (the one-window lock, so the new one isn't turned away as a second copy; the icon by the clock) and,

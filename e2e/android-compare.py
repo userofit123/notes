@@ -33,7 +33,8 @@ for f in sorted(set(fa) & set(fb)):
         if y2 is not None and y2.size == x.size: m = ImageChops.multiply(m, mask(x, y2))  # and the second new run differs too
     # (the system's own icons at the right of the status bar come and go on an emulator, whatever the app does; the bar's
     # background and its clock, which show the app's colour and icon style there, still count)
-    w, h = m.size; m.paste(0, (int(w * 0.6), 0, w, int(h * 0.05)))
+    w, h = m.size
+    if not os.environ.get("NO_STATUS_BAR"): m.paste(0, (int(w * 0.6), 0, w, int(h * 0.05)))  # (web pages have none: NO_STATUS_BAR=1)
     px = sum(1 for v in m.getdata() if v); box = m.getbbox()
     # (a few pixels at an edge: text drawn a hair differently)
     if px <= 30: print(f"same {f}" + (f" ({px} pixels at most)" if px else "")); continue

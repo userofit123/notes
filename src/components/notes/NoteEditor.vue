@@ -45,7 +45,7 @@ const emit = defineEmits(["change", "ready", "tick"]);
 let tickLi = null;
 function readTick(_node, checked) {
   const ed = editor.value; if (!ed || !props.tickable || !tickLi) return false;
-  let at = -1, k = -1, i = 0, node = null;
+  let at = -1, k, i = 0, node = null;
   ed.state.doc.descendants((n, pos) => { if (at >= 0) return false; if (n.type.name === "taskItem" && ed.view.nodeDOM(pos) === tickLi) { at = pos; node = n; } return true; });
   if (at < 0) return false;
   // which box it is, counted among the boxes in the same state (ticked or not): a preview shows ticked items at the bottom

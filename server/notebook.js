@@ -205,7 +205,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   }
   // Old versions go after VERSION_AGE, and all of a note's once the note has gone for good
   function tidyVersions(b) {
-    let ids = [];
+    let ids;
     try { ids = fs.readdirSync(path.join(b.dir, "v")); } catch { return []; }
     const pics = [];
     for (const id of ids) {
@@ -221,7 +221,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     return pics;
   }
   function tidyAll() {
-    let users = [];
+    let users;
     try { users = fs.readdirSync(root); } catch { return; } // no notes yet
     for (const u of users) { try { const b = book(u); if (tidy(b)) b.save(); } catch { /* unreadable: left alone */ } }
   }
@@ -312,7 +312,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const b = book(req.user.id), id = url.searchParams.get("id"), at = Number(url.searchParams.get("at"));
       const v = ID.test(id ?? "") ? b.versions(id).find((x) => x.at === at) : null;
       if (!v) return send(res, 404, { error: "not-found" });
-      let body = "";
+      let body;
       try { body = fs.readFileSync(path.join(b.dir, "v", id, `${at}.md`), "utf8"); } catch { return send(res, 404, { error: "not-found" }); }
       const { pictures, ...meta } = v;
       send(res, 200, { ...meta, body });
@@ -551,7 +551,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
           if (head.length < 4096) { head = Buffer.concat([head, d]).subarray(0, 4096); if (!enc && head.length >= Math.min(4096, want) && !isBook(head)) { bad = 415; break; } }
           if (!out.write(d)) await new Promise((ok) => out.once("drain", () => ok(undefined)));
         }
-        await new Promise((ok, no) => out.end((e) => (e ? no(e) : ok())));
+        await new Promise((ok, no) => out.end((e) => (e ? no(e) : ok(undefined))));
       } catch { bad ??= 500; out.destroy(); }
       if (!bad && n !== want) bad = 400;
       if (!bad && !enc && !isBook(head)) bad = 415;

@@ -99,12 +99,12 @@ export async function signIn(name, password, { first = false, server } = {}) {
       const asked = setup.needed; setup.needed = true;
       throw Object.assign(new Error(asked ? "That setup code isn't right. It's in the server's log, printed when it started." : "This server asks for its setup code. It's in the server's log, printed when it started."), { code: true });
     }
-    if (e.plain) throw new Error(e.message);
+    if (e.plain) throw new Error(e.message, { cause: e });
     throw new Error(e.status === 401 ? "That name and password don't match."
       : e.status === 429 ? "Too many tries. Wait a minute, then try again."
       : e.status === 400 ? "Use a name, and a password of at least 8 characters."
       : e.status === 409 ? "This server already has an account. Sign in instead."
-      : "Couldn't reach the server. Check the address and try again.");
+      : "Couldn't reach the server. Check the address and try again.", { cause: e });
   }
 }
 
