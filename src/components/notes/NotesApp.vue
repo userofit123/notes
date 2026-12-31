@@ -1295,8 +1295,7 @@ const slideFrom = (el, dx) => { el.style.transform = `translateX(${dx}px)`;
 // (the tabs are drawn again after the list of tabs changes: then each one that moved slides from where it was)
 watch(() => tabs.value.join(), () => {
   const before = tabsBefore, ends = endsBefore; tabsBefore = null; endsBefore = null;
-  const go = tabGo; tabGo = null;
-  if (!before || still()) { go?.(); return; }
+  if (!before || still()) return;
   // (review) measured and set right after the change, before any frame is drawn: the closed tab is already out of the
   // row (it leaves out of the flow), so no frame shows the tabs in their new places before they slide there
   const fresh = [], paths = [], moved = new Map();
@@ -1308,20 +1307,10 @@ watch(() => tabs.value.join(), () => {
   // other. Where nothing beside it moves, it fades in where it belongs
   const drawn = tabEls().filter((el) => el.getClientRects().length && getComputedStyle(el).display !== "none");
   const shiftOf = (el) => { const i = drawn.indexOf(el); for (const step of [1, -1]) for (let j = i + step; j >= 0 && j < drawn.length; j += step) if (moved.has(drawn[j])) return moved.get(drawn[j]); return 0; };
-  let slid = paths.length > 0;
   for (const el of fresh) { const dx = shiftOf(el);
-    if (Math.abs(dx) > 0.5) { slideFrom(el, dx); slid = true; } else el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), easing: EASE.out, fill: "backwards" }); }
-  for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) { slideFrom(e, dx); slid = true; } }
-  // (review) the closed tab's neighbour note opens once the slide is over: opening it can hold the page for a moment, and
-  // in the middle of the slide that moment showed as one big step. Nothing sliding: it opens on the next frames
-  if (go) {
-    const anims = slid ? [...document.querySelectorAll(".nb-top .nb-tab, .nb-top .nb-tab-new, .nb-top .nb-tab-list")].flatMap((e) => e.getAnimations()) : [];
-    // (once every slide has drawn its last frame: a timer could land on a slow computer's last few frames)
-    if (anims.length) Promise.allSettled(anims.map((a) => a.finished)).then(() => requestAnimationFrame(() => requestAnimationFrame(go)));
-    else requestAnimationFrame(() => requestAnimationFrame(go));
-  }
+    if (Math.abs(dx) > 0.5) slideFrom(el, dx); else el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(140), easing: EASE.out, fill: "backwards" }); }
+  for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) slideFrom(e, dx); }
 }, { flush: "post" });
-let tabGo = null; // the open note's hand-over, waiting for the tabs' slide (closeTab)
 // (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
 function bookCant(why) { toast(why, { level: "error", key: "bookcant" }); }
 function closeBook(id) { if (stack.value) { if (win.nitem === id && lvl.value === 2) win.nlevel = 1; } else closeTab(id); }
@@ -1334,14 +1323,12 @@ function closeTab(id) {
   win.tabs = tabs.value.filter((t) => t !== id);
   dropEmpty(id);
   if (win.nitem === id) {
-    // (R "it takes half a second for the tabs row to update") the next note opens once the tabs are on their way: opening
-    // it can hold the page for a moment, and the slide (drawn by the screen itself) carries on through that
+    // (review) the next note opens at once, as in 0.1.26 (waiting for the slide left the closed note on screen, taking keys);
+    // the tabs' slide, started by the screen itself, runs on its own through the moment the note takes to draw
     const next = win.tabs[Math.min(i, win.tabs.length - 1)] ?? null;
-    const go = () => { tabNext.value = null; if (win.nitem !== id) return; win.nitem = next; if (!win.nitem && win.nlevel === 2) win.nlevel = 1; };
-    if (still() || !desk.value) go(); else { tabNext.value = next; tabGo = go; }
+    win.nitem = next; if (!win.nitem && win.nlevel === 2) win.nlevel = 1;
   }
 }
-const tabNext = ref(null); // the note a closed tab hands over to, while it waits to open (the row is laid out for it already)
 // (audit P-M2) choose several notes (from a note's menu: Select), then pin, move or delete them together
 const selecting = ref(false), sel = ref(new Set());
 function selToggle(id) { const s = new Set(sel.value); if (s.has(id)) s.delete(id); else s.add(id); sel.value = s; if (!s.size) selecting.value = false; }
@@ -2447,7 +2434,7 @@ function tabWinOf() {
   const n = tabs.value.length, room = tabRoom.value, gap = tabGap.value, w = tabWidths.value;
   const span = (a, b) => { let t = 0; for (let j = a; j <= b; j++) t += w[j] + (j > a ? gap : 0); return t; };
   if (n < 2 || span(0, n - 1) <= room) { lastStart = 0; return { s: 0, k: Infinity, over: false }; }
-  const fit = room - 32, i = Math.max(0, tabs.value.indexOf(tabNext.value ?? win.nitem));
+  const fit = room - 32, i = Math.max(0, tabs.value.indexOf(win.nitem));
   // keep the tabs that were showing where possible: start where the row started, slide only to bring the open tab in
   let st = Math.min(lastStart, i), en = st;
   while (en + 1 < n && span(st, en + 1) <= fit) en++;

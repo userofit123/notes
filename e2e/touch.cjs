@@ -2274,7 +2274,9 @@ const ctx = async (opts) => {
       // piece, no big step and no frame held while they move (55aa0dc: a 66ms frame and a 118-170px step when the next note
       // opened mid-slide), the tab
       // back from ▾ slides in with them (the row's start not left empty), and nothing is drawn left of the row
-      check("1440, 6 and 12 tabs, 1x and 4x: closing the open tab on a full row, the tabs glide as one piece (no step over 60px a 60Hz frame, no frame held over 50ms while they move), the one back from ▾ slides in with them, nothing shows left of the row", Object.values(res).every((r) => r["biggest tab step per frame"] <= 60 && r["longest frame while tabs move, ms"] <= 50 && r["frames with the row's start empty"] <= 1 && r["frames a tab shows left of the row"] === 0), res);
+      // (review of 2090345: the next note opens at once, as in 0.1.26; on a 4x computer drawing it holds a frame for 50-130ms,
+      // which the slide, run by the screen, carries through: there no step between two drawn frames over 130px)
+      check("1440, 6 and 12 tabs, 1x and 4x: closing the open tab on a full row, the tabs glide as one piece (no step over 60px a 60Hz frame, no frame held over 50ms while they move; on a 4x computer, while the next note draws, no step over 130px), the one back from ▾ slides in with them, nothing shows left of the row", Object.entries(res).every(([k, r]) => r["biggest tab step per frame"] <= 60 && (k.startsWith("4x") ? r["biggest step between two drawn frames"] <= 130 : r["longest frame while tabs move, ms"] <= 50) && r["frames with the row's start empty"] <= 1 && r["frames a tab shows left of the row"] === 0), res);
     }
     // (review of ui3) the find box and the note's title
     {
@@ -2631,6 +2633,47 @@ const ctx = async (opts) => {
       await c.close();
     }
   }
+  {
+    // (review of 2090345) closing the open tab: the next note opens at once (0.1.26: 0.02s; 2090345: 0.26s at 1x, 0.55s at 4x,
+    // the closed note left on screen with no tab), and keys typed straight after Ctrl+W never reach the closed note
+    const res = {}, lost = {};
+    for (const rate of [1, 4]) for (const W of [1024, 1440]) {
+      const c = await b.newContext({ viewport: { width: W, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
+      p.on("pageerror", (e) => errs.push(`tab open ${W}: ` + e.message));
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
+      const rows = p.locator(".n-items .n-item"); const n = Math.min(6, await rows.count());
+      for (let i = 0; i < n; i++) { await rows.nth(i).dblclick().catch(missed()); await calm(250); }
+      await calm(600);
+      const before = await p.evaluate(() => document.querySelector(".n-read textarea.nb-title")?.value ?? null);
+      const word = `zq${W}x${rate}k`; // (each case types its own word)
+      const shut = await p.evaluate(() => document.querySelector(".nb-top .nb-tab.on[data-tab], .nb-top .nb-tab[aria-selected=true][data-tab]")?.dataset.tab ?? null);
+      // (the note's own editor, rich or Markdown, with the caret at its end)
+      await p.evaluate(() => { const pm = document.querySelector(".n-read .ProseMirror"), ta = document.querySelector(".n-read textarea.nb-plain");
+        if (pm) { pm.focus(); const r = document.createRange(); r.selectNodeContents(pm); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+        else if (ta) { ta.focus(); ta.selectionStart = ta.selectionEnd = ta.value.length; } }); await calm(300);
+      const focused = await p.evaluate(() => !!document.activeElement?.closest?.(".n-read .ProseMirror, .n-read textarea.nb-plain"));
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate });
+      await p.evaluate(() => { window.__o = null; let k = 0; const sig = () => { const t = document.querySelector(".n-read textarea.nb-title")?.value ?? "", e = document.querySelector(".n-read .ProseMirror, .n-read textarea.nb-plain"); return t + "|" + (e ? (e.value ?? e.textContent).slice(0, 80) : ""); }; const was = sig();
+        addEventListener("keydown", (e) => { if (e.key === "w" && (e.ctrlKey || e.metaKey)) k = e.timeStamp; }, { capture: true });
+        // (the note on screen: its title and first words, as two notes can share a title)
+        const f = (ts) => { const v = sig(); if (k && v !== was) { window.__o = Math.round(ts - k); return; } if (!k || ts - k < 3000) requestAnimationFrame(f); };
+        requestAnimationFrame(f); });
+      await p.keyboard.press("Control+w"); await p.keyboard.type(word, { delay: 15 }); const where = await p.evaluate(() => [document.activeElement?.className?.slice?.(0, 40), document.querySelector(".n-read textarea.nb-title")?.value]);
+      await sleep(1500); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await calm(2500); await sleep(2000); // on purpose: the note is saved a moment after typing stops
+      const ms = await p.evaluate(() => window.__o);
+      const after = await p.evaluate(() => document.querySelector(".nb-top .nb-tab.on[data-tab]")?.dataset.tab ?? null);
+      const ids = (await (await fetch(URL + "api/notebook")).json()).notes.map((x) => x.id);
+      const data = await (await fetch(URL + "api/notebook/read", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: ids.slice(0, 200) }) })).json();
+      const has = (x) => JSON.stringify(x ?? "").includes(word);
+      const closed = data.notes.find((x) => x.id === shut);
+      res[`${W} ${rate}x`] = { "ms to the next note": ms, before, shut, after, focused, where };
+      lost[`${W} ${rate}x`] = { closedNote: shut, "typed keys in the closed note": !!(closed && has(closed)), "in other notes": data.notes.filter((x) => x.id !== shut && has(x)).map((x) => x.title) };
+      await c.close();
+    }
+    check("1024 and 1440, 1x and 4x: closing the open tab, the next note is on screen within 120ms (0.1.26: 20ms)", Object.values(res).every((r) => r["ms to the next note"] != null && r["ms to the next note"] <= 120 && r.after && r.after !== r.shut), res);
+    check("closing the open tab with Ctrl+W and typing at once: nothing typed goes into the closed note", Object.values(lost).every((r) => r.closedNote && !r["typed keys in the closed note"]) && Object.values(res).every((r) => r.focused), lost);
+  }
+
   // ---- (ui1 part 3, consistency and layout audit) each of these failed on 7edfc67 ----
   {
     const api = (p, body, method = "PUT") => fetch(URL + p, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}).then((r) => r.json());
