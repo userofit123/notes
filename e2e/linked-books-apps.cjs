@@ -38,7 +38,8 @@ function bridges(kind) {
   if (kind === "android") {
     // NotesFilesPlugin: pick (files or a folder), list (a folder's files), read ({ uri } whole up to 30 MB, or a part)
     const plugin = {
-      pick: async ({ folder }) => ({ items: await window.__pick(folder) }),
+      // (as the plugin answers: kept "rw" when Android lets Notes keep the file, as from Android's own Files)
+      pick: async ({ folder }) => ({ items: (await window.__pick(folder)).map((x) => ({ ...x, kept: "rw" })) }),
       list: async ({ uri, doc }) => ({ items: await window.__list(doc || uri) }),
       read: async (o) => { const r = await window.__read(o.uri, o.offset ?? null, o.length ?? null); if (r.error) throw new Error(r.error); return r; },
       write: async () => ({ ok: false, error: "not-allowed" }),
