@@ -115,7 +115,9 @@ shown.
 
 - **Any browser (PWA):** open the server's address and choose *Install* (Chrome, Edge) or *Add to Home Screen* (Safari).
 - **Desktop (Linux, Windows):** download the installer from the repository's Releases, or build it (below).
-- **Android:** install the APK from Releases, or build it (below). It needs Android 8.0 or newer.
+- **Android:** install the APK from Releases, or build it (below). It needs Android 8.0 or newer. A new phone set up
+  from an old one doesn't copy Notes' data: sign in to your server there and your notes come back. Notes kept only on
+  the phone itself move with a backup file.
 
 The desktop installers aren't signed (signing costs money), so each takes one more step the first time:
 

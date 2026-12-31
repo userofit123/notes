@@ -96,6 +96,16 @@ jobs:
           node e2e/android-net.cjs && echo "(the old app passes too)" || echo "(the old app fails this)"
           adb install -r -g ../new.apk
           node e2e/android-net.cjs
+      - name: No copy of the app's data to a new phone (the new app must pass; the old app's result is shown)
+        if: always()
+        run: |
+          cd new
+          adb uninstall app.notes.android > /dev/null 2>&1 || true
+          adb install -r -g ../old.apk
+          node e2e/android-transfer.cjs && echo "(the old app passes too)" || echo "(the old app fails this)"
+          adb uninstall app.notes.android > /dev/null 2>&1 || true
+          adb install -r -g ../new.apk
+          node e2e/android-transfer.cjs
       - name: The new app installed over the old, with notes on it
         if: always()
         run: |

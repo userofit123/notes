@@ -144,6 +144,8 @@ jobs:
         run: npm i --no-save playwright-core@1 && node e2e/android-open.cjs
       - name: Plain http only on the home network
         run: node e2e/android-net.cjs
+      - name: No copy of the app's data to a new phone or a backup
+        run: node e2e/android-transfer.cjs
       - if: failure()
         run: |
           "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE "notes|chromium|AndroidRuntime" | tail -200 || true
