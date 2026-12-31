@@ -75,7 +75,8 @@ const check = (name, ok, got) => { results[name] = ok; console.log((ok ? "ok   "
   check("Each dialog starts where the last pick was made", starts[1] === docs && starts[2] === home && starts[3] === docs, starts);
   const ext = (a) => seen[a].dialog?.opts?.filters?.[0]?.extensions ?? [];
   check("Import files offers every kind Notes imports (documents and books), and all files", ["md", "docx", "pdf", "epub", "cbz"].every((e) => ext("Import files").includes(e)) && seen["Import files"].dialog?.opts?.filters?.some((f) => f.extensions.includes("*")), seen["Import files"].dialog?.opts?.filters);
-  check("Link files offers the kinds it did", ["md", "txt", "html", "docx", "odt", "rtf", "pdf", "doc"].every((e) => ext("Link files").includes(e)) && !ext("Link files").includes("epub"), ext("Link files"));
+  // (0.1.27, ebook-fix) a linked book opens in the reader, so Link files offers books too
+  check("Link files offers the documents it did, and books", ["md", "txt", "html", "docx", "odt", "rtf", "pdf", "doc", "epub", "fb2", "cbz", "xtc", "htmlz", "txtz"].every((e) => ext("Link files").includes(e)), ext("Link files"));
   // what each did
   await sleep(1500);
   const sf = fs.readdirSync(path.join(home, ".config")).map((d) => path.join(home, ".config", d, "settings.json")).find((f) => fs.existsSync(f));
