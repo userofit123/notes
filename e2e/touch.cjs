@@ -1933,7 +1933,8 @@ const ctx = async (opts) => {
       await p.evaluate(([target, rate]) => { window.__up = 0; window.__fr = []; addEventListener("pointerup", () => (window.__up = performance.now()), { capture: true, once: true });
         const r = (e) => { if (!e || !e.getClientRects().length || getComputedStyle(e).display === "none") return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right)]; };
         const t0 = performance.now(), step = (ts) => { const sr = document.querySelector(".nb-top .nb-tabwrap")?.getBoundingClientRect();
-          window.__fr.push({ ts, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.dataset.tab !== target && r(e) && +getComputedStyle(e).opacity > 0.05).map((e) => { const b = e.getBoundingClientRect();
+          // (a tab still wholly past the row's edge, sliding in from there, isn't seen: the row hides it)
+          window.__fr.push({ ts, tabs: [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => e.dataset.tab !== target && r(e) && +getComputedStyle(e).opacity > 0.05 && !(sr && (e.getBoundingClientRect().right <= sr.left + 1 || e.getBoundingClientRect().left >= sr.right - 1))).map((e) => { const b = e.getBoundingClientRect();
             return { id: e.dataset.tab, w: Math.round(b.width), x: Math.round(b.left), r: Math.round(b.right), title: e.querySelector(".nb-tab-b")?.textContent.trim(), tx: Math.round((e.querySelector(".nb-tab-b")?.getBoundingClientRect().left ?? b.left) - b.left), cut: sr ? Math.round(b.right - sr.right) > 1 : false }; }),
             plus: r(document.querySelector(".nb-top .nb-tab-new")) });
           if (performance.now() - t0 < 1300 * rate) requestAnimationFrame(step); }; requestAnimationFrame(step); }, [target, rate]);
@@ -1955,7 +1956,9 @@ const ctx = async (opts) => {
       // then it must show there at once)
       const back = moved.length ? after.findIndex((f) => f.tabs.some((t) => !before[t.id] && Math.abs(t.x - tb.x) <= 2)) : -1;
       const stayed = after.every((f) => f.tabs.every((t) => !before[t.id] || Math.abs(t.x - before[t.id].x) <= 1));
-      if (moved.length && !(stayed && back >= 0 && back <= 2) && (firstMove < 0 || firstMove > Math.max(0, firstChange) + 1)) add("the tabs didn't start sliding on the next frame");
+      // (the screen starts the slide on its first drawn frame: read in the page, that's the second frame after the tabs change
+      // at the latest. Started by the page at the click, a slow computer's long first frame swallowed half the slide)
+      if (moved.length && !(stayed && back >= 0 && back <= 2) && (firstMove < 0 || firstMove > Math.max(0, firstChange) + 2)) add("the tabs didn't start sliding on the next frame");
       if (stayed && back > 2) add("a tab coming back into the place showed late");
       for (const f of after) {
         for (const t of f.tabs) {
@@ -2253,7 +2256,7 @@ const ctx = async (opts) => {
         await cdp.send("Emulation.setCPUThrottlingRate", { rate });
         await p.evaluate(() => { window.__t = []; const t0 = performance.now(); const strip = document.querySelector(".nb-top .nb-tabs").getBoundingClientRect();
           const f = (ts) => { const m = {}; for (const e of document.querySelectorAll(".nb-top .nb-tab[data-tab]")) { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); if (!e.getClientRects().length || cs.display === "none" || e.classList.contains("nb-tab-leave-active")) continue; m[e.dataset.tab.slice(0, 4)] = [Math.round(r.left), +(+cs.opacity).toFixed(2)]; }
-            const add = document.querySelector(".nb-top .nb-tab-new")?.getBoundingClientRect(); const any = document.querySelector(".nb-top .nb-tab")?.getBoundingClientRect(); const hit = any && document.elementFromPoint(strip.left - 12, any.top + any.height / 2);
+            const add = document.querySelector(".nb-top .nb-tab-new")?.getBoundingClientRect(); const lefty = Object.values(m).some((v) => v[0] < strip.left - 2); const any = lefty && document.querySelector(".nb-top .nb-tab")?.getBoundingClientRect(); const hit = any && document.elementFromPoint(strip.left - 12, any.top + any.height / 2); // (only when a tab is past the row's left: a hit test in every frame slowed a 4x page itself)
             window.__t.push([Math.round(ts), m, add && Math.round(add.left), !!hit?.closest?.(".nb-tab")]); if (performance.now() - t0 < 1200) requestAnimationFrame(f); }; window.__strip = [Math.round(strip.left), Math.round(strip.right)]; requestAnimationFrame(f); });
         await sleep(60); await p.keyboard.press("Control+w"); await sleep(1300); // on purpose: reading the frames
         const fr = await p.evaluate(() => window.__t), strip = await p.evaluate(() => window.__strip); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });

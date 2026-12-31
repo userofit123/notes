@@ -1290,7 +1290,8 @@ let tabsBefore = null, endsBefore = null;
 const TAB_MS = 180; // (R "lively") a short, quick slide
 const endPlaces = () => [".nb-top .nb-tab-new", ".nb-top .nb-tab-list"].map((q) => [q, document.querySelector(q)?.getBoundingClientRect().left]);
 const slideFrom = (el, dx) => { el.style.transform = `translateX(${dx}px)`;
-  el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(TAB_MS), easing: EASE.out }).finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; }); };
+  const a = el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: motionMs(TAB_MS), easing: EASE.out });
+  a.finished.then(() => { el.style.transform = ""; }, () => { el.style.transform = ""; }); };
 // (the tabs are drawn again after the list of tabs changes: then each one that moved slides from where it was)
 watch(() => tabs.value.join(), () => {
   const before = tabsBefore, ends = endsBefore; tabsBefore = null; endsBefore = null;
@@ -1313,7 +1314,12 @@ watch(() => tabs.value.join(), () => {
   for (const [q, x] of ends ?? []) { const e = document.querySelector(q); if (!e || x == null || !e.getClientRects().length) continue; const dx = x - e.getBoundingClientRect().left; if (Math.abs(dx) > 0.5) { slideFrom(e, dx); slid = true; } }
   // (review) the closed tab's neighbour note opens once the slide is over: opening it can hold the page for a moment, and
   // in the middle of the slide that moment showed as one big step. Nothing sliding: it opens on the next frames
-  if (go) { if (slid) setTimeout(go, motionMs(TAB_MS) + 20); else requestAnimationFrame(() => requestAnimationFrame(go)); }
+  if (go) {
+    const anims = slid ? [...document.querySelectorAll(".nb-top .nb-tab, .nb-top .nb-tab-new, .nb-top .nb-tab-list")].flatMap((e) => e.getAnimations()) : [];
+    // (once every slide has drawn its last frame: a timer could land on a slow computer's last few frames)
+    if (anims.length) Promise.allSettled(anims.map((a) => a.finished)).then(() => requestAnimationFrame(() => requestAnimationFrame(go)));
+    else requestAnimationFrame(() => requestAnimationFrame(go));
+  }
 }, { flush: "post" });
 let tabGo = null; // the open note's hand-over, waiting for the tabs' slide (closeTab)
 // (review) a book that can't be opened: a notice with its reason (it can be closed), the page saying the same, and a way to close it
