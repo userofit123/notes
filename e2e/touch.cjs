@@ -923,7 +923,7 @@ const ctx = async (opts) => {
       await p.keyboard.press("Escape"); await calm(400);
       check(`${w}: a deleted note waits in Recently deleted and comes back`, inTrash > 0 && (await p.locator(".n-list .n-item", { hasText: "Note 30" }).count()) > 0, { inTrash });
       await p.locator(".n-list .n-item", { hasText: "Note 30" }).first().click().catch(missed()); await calm(800);
-      const asNote = await p.evaluate(() => { const t = document.querySelector(".n-read textarea.nb-title"), b = document.querySelector(".n-read .nb-body p"); const f = (x) => x && [getComputedStyle(x).fontSize, getComputedStyle(x).lineHeight]; return { title: f(t), text: f(b) }; });
+      const asNote = await p.evaluate(() => { const t = document.querySelector(".n-read textarea.nb-title"), b = document.querySelector(".n-read .nb-body p, .n-read .nb-plain .cm-line"); const f = (x) => x && [getComputedStyle(x).fontSize, getComputedStyle(x).lineHeight]; return { title: f(t), text: f(b) }; }); // (a rich note's paragraph or a Markdown note's line)
       check(`${w}: a deleted note reads at the sizes the note itself does (title and text)`, !!pk?.type?.title && JSON.stringify(pk.type) === JSON.stringify(asNote), { deleted: pk?.type, note: asNote });
     }
     await shot(p, `touch-desk-${w}`);
