@@ -1400,7 +1400,7 @@ function barLongest() {
   return barText;
 }
 function fitBar() {
-  const w = root.value?.clientWidth ?? innerWidth, more = Math.max(0, Math.ceil(barLongest() - BAR_REF));
+  const w = root.value?.clientWidth ?? innerWidth, more = Math.max(0, Math.ceil(barLongest() - BAR_REF)) + 44; // (R) + the find button
   barFold.value = !stack.value ? 0 : w >= 412 + more ? 0 : w >= 372 + more ? 1 : w >= 300 + more ? 2 : w >= 270 + more ? 3 : 4;
 }
 document.fonts?.addEventListener?.("loadingdone", () => { barFont = ""; if (stack.value) fitBar(); });
@@ -1452,30 +1452,6 @@ async function add(type = null, folder = inFolder.value, template = null) {
   await nextTick();
   // a note from a template that fills in its own title: the cursor in its body; else in its (empty) title
   if (t && noteById(id)?.title) writeIn(id, "start"); else titleEl.value?.focus({ preventScroll: true });
-}
-// (review RA-2) the find bar grows in from nothing and shrinks away (the note under it glides down and back up), and
-// while it shows, the outline column starts under it (--find-h on the note)
-// (review) the find bar takes its room at once, in one layout, and the note under it glides down that far as one piece
-// (by moving, not by the bar growing: a growing bar laid the note out again in every frame, and a busy computer skipped
-// frames, a jump of 20px and more); the bar itself fades in where it stands. Closing is the same the other way
-const underFind = (el) => { const out = []; for (let s = el.nextElementSibling; s; s = s.nextElementSibling) { const pos = getComputedStyle(s).position; if (pos !== "sticky" && pos !== "fixed" && pos !== "absolute") out.push(s); } return out; };
-function findIn(el, done) {
-  const h = el.offsetHeight;
-  readEl.value?.style.setProperty("--find-h", h + "px");
-  if (!motionMs(200)) return done();
-  for (const s of underFind(el)) animate(s, [{ transform: `translateY(${-h}px)` }, { transform: "none" }], { duration: 260, easing: EASE.out });
-  const a = animate(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: EASE.out });
-  a ? a.finished.then(() => done(), done) : done();
-}
-function findOut(el, done) {
-  readEl.value?.style.setProperty("--find-h", "0px");
-  if (!motionMs(150)) return done();
-  const h = el.offsetHeight, sibs = underFind(el);
-  // gives its room back at once, where it stands (the note takes the room in one layout and glides up into it)
-  Object.assign(el.style, { marginBottom: `${-h}px`, pointerEvents: "none" });
-  for (const s of sibs) animate(s, [{ transform: `translateY(${h}px)` }, { transform: "none" }], { duration: 240, easing: EASE.out });
-  const a = animate(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: EASE.out, fill: "forwards" });
-  a ? a.finished.then(done, done) : done();
 }
 // (review RA-1) put the cursor in a note that was just opened to write in, once its editor is there (it's made a frame or
 // two after the note opens), so what's typed lands in the note and never reaches the app's single-key shortcuts
@@ -2087,7 +2063,7 @@ const noteItems = (n, inBar) => groups(
     // (audit P-M9) share a note to another app, where the system offers sharing (a phone's browser, some computers)
     n.type !== "book" && !n.sealed && !shut(n) && typeof navigator.share === "function" && { label: "Share…", icon: "share", run: () => shareNote(n) },
     n.type !== "book" && !n.sealed && !shut(n) && !n.link && { label: "Version history", icon: "history", run: () => (versionsOf.value = n.id) },
-    !n.sealed && !shut(n) && (inBar || (desk.value && n.id === win.nitem)) && { label: n.type === "book" ? "Search in the book" : "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
+    !n.sealed && !shut(n) && !inBar && desk.value && n.id === win.nitem && { label: n.type === "book" ? "Search in the book" : "Find in note", icon: "find", hint: desk.value ? `${MOD}+F` : undefined, run: () => openFind(false) },
     n.type !== "book" && !n.sealed && !shut(n) && desk.value && n.id === win.nitem && !n.readonly && { label: "Find and replace", icon: "find", hint: `${MOD}+H`, run: () => openFind(true) },
     n.type !== "book" && !n.sealed && !shut(n) && !n.link && { label: "Save as a template", icon: "template", run: () => { saveAsTemplate(n); toast("Saved as a template", { message: "It's in your Templates folder. New notes can start from it.", key: "tpl" }); } }]],
   ["Organise", [
@@ -2238,7 +2214,7 @@ function olIn(el, done) { if (still()) return done(); el.animate([{ opacity: 0, 
 function olOut(el, done) { if (still()) return done(); el.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(-12px)" }], { duration: motionMs(PANE_MS * 0.7), easing: PANE_EASE, fill: "forwards" }).finished.then(done, done); }
 // ---- (R) Find and replace in the open note (FindBar.vue): in a rich note the editor marks the matches
 // (lib/findReplace.js); in a Markdown note being written, the match is selected in its text ----
-const findOpen = ref(false), findReplacing = ref(false), findStart = ref(""), findBar = ref(null);
+const findOpen = ref(false), findReplacing = ref(false), findStart = ref(""), findBar = ref(null), findBtn = ref(null);
 const taFind = ref({ q: "", cs: false, list: [], at: 0 });
 const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
 const findInfo = computed(() => (findOpen.value && note.value?.type === "plain" && !preview.value ? { count: taFind.value.list.length, current: taFind.value.list.length ? taFind.value.at + 1 : 0 } : editor.value?.findInfo ?? { count: 0, current: 0 }));
@@ -2264,8 +2240,21 @@ function openFind(replace = false) {
   if (sel && !sel.includes("\n") && sel.length < 80) findStart.value = sel;
   findReplacing.value = replace && canReplace.value;
   if (findOpen.value) return findBar.value?.focus();
-  findOpen.value = true;
+  const was = findFrom ?? document.activeElement; findFrom = null;
+  findBack = was?.closest?.(".nb-findbar") ? findBack : was;
+  placeFind(); findOpen.value = true;
 }
+// (a click on the find button moves the focus to it first: Esc goes back to where you were before that)
+let findFrom = null;
+function findFromHere() { findFrom = document.activeElement; }
+// (R) the find box's right edge is under its button's (measured once it opens and when the window changes size)
+let findBack = null;
+function placeFind() {
+  const btn = findBtn.value, bar = btn?.closest(".n-rbar"); if (!btn || !bar) return;
+  bar.style.setProperty("--find-r", `${Math.max(0, Math.round(bar.getBoundingClientRect().right - btn.getBoundingClientRect().right))}px`);
+}
+addEventListener("resize", () => { if (findOpen.value) placeFind(); });
+watch(barFold, () => { if (findOpen.value) nextTick(placeFind); });
 // where a place in a Markdown note's text is on the page (measured in a copy of its box)
 function taTop(ta, index) {
   const box = readEl.value; if (!box || !ta) return 0;
@@ -2283,7 +2272,8 @@ function taShow() {
   if (!ta || i == null) return;
   ta.setSelectionRange(i, i + f.q.length);
   const box = readEl.value, y = taTop(ta, i);
-  if (box && (y < box.scrollTop + BARS() + 40 || y > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: Math.max(0, y - box.clientHeight / 3), behavior: "smooth" });
+  const pop = box?.ownerDocument.querySelector(".nb-findbar"), under = pop && box ? pop.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 24 : 0;
+  if (box && (y < box.scrollTop + Math.max(BARS() + 40, under) || y > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: Math.max(0, y - box.clientHeight / 3), behavior: "smooth" });
 }
 function onFind(text, o = {}) {
   if (note.value?.type === "plain" && !preview.value) {
@@ -2295,10 +2285,20 @@ function onFind(text, o = {}) {
     taFind.value = { q: text, cs: !!o.caseSensitive, list, at };
     if (list.length) taShow();
   } else editor.value?.find(text, o);
+  clearOfFind();
+}
+// (R) the match being shown is never under the find box: the note scrolls it down below the box where it can
+function clearOfFind() {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const box = readEl.value, pop = root.value?.querySelector(".nb-findbar"), m = box?.querySelector(".nb-find-on");
+    if (!box || !pop || !m) return;
+    const a = m.getBoundingClientRect(), b = pop.getBoundingClientRect();
+    if (a.bottom > b.top && a.top < b.bottom + 4 && a.right > b.left && a.left < b.right) box.scrollBy({ top: Math.min(0, a.top - b.bottom - 24), behavior: "smooth" });
+  }));
 }
 function onFindStep(d) {
   if (note.value?.type === "plain" && !preview.value) { const f = taFind.value; if (!f.list.length) return; f.at = (f.at + d + f.list.length) % f.list.length; taShow(); }
-  else editor.value?.findStep(d);
+  else { editor.value?.findStep(d); setTimeout(clearOfFind, motionMs(320)); }
 }
 function onReplace(r, all = false) {
   if (!canReplace.value) return;
@@ -2324,7 +2324,14 @@ function onFindUndo(redo) {
   back?.focus?.({ preventScroll: true });
   const f = taFind.value; if (f.q) onFind(f.q, { caseSensitive: f.cs });
 }
-function closeFind() { findOpen.value = false; findStart.value = ""; editor.value?.find(""); taFind.value = { q: "", cs: false, list: [], at: 0 }; }
+function closeFind(back = false) {
+  if (!findOpen.value) return;
+  const inBox = !!document.activeElement?.closest?.(".nb-findbar");
+  findOpen.value = false; findStart.value = ""; editor.value?.find(""); taFind.value = { q: "", cs: false, list: [], at: 0 };
+  // (Esc, ×, the button again) back to where you were, in the note, or to the button
+  if (back && inBox) { const to = findBack?.isConnected && !findBack.closest(".nb-findbar") ? findBack : findBtn.value; to?.focus?.({ preventScroll: true }); }
+  findBack = null;
+}
 watch(() => note.value?.id, () => { if (findOpen.value) closeFind(); });
 function onReady() { if (wanted) editor.value?.focus(); wanted = false; }
 
@@ -2950,6 +2957,8 @@ onUnmounted(() => {
   removeEventListener("touchstart", holdStart); removeEventListener("touchmove", holdMove); removeEventListener("touchend", holdEnd); removeEventListener("touchcancel", holdEnd);
 });
 function deskKeys(e) {
+  // (R) Esc in the note closes the find box too (as in a code editor: it stays open while you work in the note)
+  if (e.key === "Escape" && findOpen.value && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && readEl.value?.contains(e.target) && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-spellpop")) { e.preventDefault(); closeFind(); return; }
   if (e.key === "Escape" && desk.value && detailsPanel.value && !e.ctrlKey && !e.metaKey && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-detpop") && !e.target?.closest?.(".nb-topfind")) { setDetailsPanel(false); return; }
   if (desk.value && e.ctrlKey && !e.altKey && e.key === "Tab" && root.value?.offsetParent && !document.querySelector(".menu-catch, .set-catch, .ask-catch")) { e.preventDefault(); e.stopPropagation(); stepTab(e.shiftKey ? -1 : 1); return; }
   if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && !/^[CcOoDd]$/.test(e.key)) || !root.value?.offsetParent) return;
@@ -3370,13 +3379,15 @@ function onKey(e) {
           <button v-if="desk && !overlay" class="ib nb-detbtn" :class="{ on: detailsPanel }" :aria-pressed="detailsPanel" aria-label="Details" :data-tip="`Details · ${MOD}+.`" @click="setDetailsPanel(!detailsPanel)"><Icon name="info" :size="18" /></button>
           <button v-if="note.type === 'book' && !shut(note)" class="ib nb-olbtn" aria-label="Contents" data-tip="Contents" @click="bookEl?.openPanel('contents')"><Icon name="toc" :size="18" /></button>
           <button v-if="!shut(note) && note.type !== 'book' && !(stack && barFold >= 1)" class="ib nb-olbtn" :class="{ on: showOutline }" :aria-pressed="desk && outlineRoom ? showOutline : null" :aria-haspopup="desk && outlineRoom ? null : 'menu'" :aria-label="desk && outlineRoom ? (showOutline ? 'Hide the outline' : 'Show the outline') : 'Outline'" :data-tip="desk ? `Outline · ${MOD}+Shift+O` : 'Outline'" @click="desk && outlineRoom && heads.length ? setOutline(!outlineOn) : outlineMenu($event)"><Icon name="toc" :size="18" /></button>
+          <button v-if="!source && !shut(note) && !note.sealed" ref="findBtn" class="ib nb-findbtn" :class="{ on: findOpen }" :aria-expanded="note.type === 'book' ? null : findOpen" :aria-label="note.type === 'book' ? 'Search in the book' : findOpen ? 'Close find' : 'Find in this note'" :data-tip="note.type === 'book' ? 'Search in the book' : `Find · ${MOD}+F`" @pointerdown="findFromHere" @click="findOpen ? closeFind(true) : openFind(false)"><Icon name="find" :size="18" /></button>
           <button v-if="stack && !solo" class="ib nb-recent" :aria-label="`Open notes (${recentCount})`" data-tip="Open notes" aria-haspopup="dialog" @click="openNotesOn = true"><Icon name="opennotes" :size="22" /><span v-if="recentCount" class="nb-recent-n" aria-hidden="true">{{ recentCount > 9 ? "9+" : recentCount }}</span></button>
           <button class="ib" aria-label="More for this note" data-tip="More" aria-haspopup="menu" @click="noteMenu($event, note, below($event))"><Icon name="more" :size="18" /></button>
           <input ref="picker" type="file" accept="image/*" multiple hidden @change="insertPictures($event.target.files); $event.target.value = ''" />
+          <!-- (R) find in the note: a small box under its button, over the note (it pushes and moves nothing) -->
+          <Transition name="findpop"><FindBar v-if="findOpen && !shut(note) && note.type !== 'book'" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
+                 @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind(true)" @replacing="(v) => (findReplacing = v)" @undo="onFindUndo" /></Transition>
         </div>
         </Teleport>
-        <Transition :css="false" @enter="findIn" @leave="findOut"><FindBar v-if="findOpen && !shut(note) && note.type !== 'book'" ref="findBar" :key="note.id" :info="findInfo" :replacing="findReplacing" :can-replace="canReplace" :start="findStart"
-                 @find="onFind" @step="onFindStep" @replace="(r) => onReplace(r)" @replace-all="(r) => onReplace(r, true)" @close="closeFind" @replacing="(v) => (findReplacing = v)" @undo="onFindUndo" /></Transition>
         <div v-if="desk" class="nb-oldock"><Transition :css="false" @enter="olIn" @leave="olOut">
           <nav v-if="showOutline" class="nb-outline" aria-label="Outline">
             <p class="nb-outline-h">Outline</p>

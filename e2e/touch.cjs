@@ -868,27 +868,36 @@ const ctx = async (opts) => {
       const undone = await p.evaluate(() => document.querySelector(".nb-body").textContent.includes("Line 70") && !document.querySelector(".nb-body").textContent.includes("Row 7"));
       check(`${w}: find, Replace all, and Ctrl+Z takes it back`, found === "1 of 11" && replaced && undone, { found, replaced, undone });
       await p.keyboard.press("Escape"); await calm(300);
-      // (review RA-2) the find bar: one field with one ring, and the note glides down when it opens (no jump)
+      // (R) find in the note: a button among the note's buttons opens a small box under it, over the note. Nothing else
+      // moves, in any frame, at 1x and 4x (the note's title, its first line, the formatting bar, every button in the bar)
       await p.locator(".nb-body p").first().click(); await sleep(200);
-      // (review) read by each frame's own clock, and the title's place in the page too: the note glides down as one piece
-      // (laid out once), so a busy computer doesn't make it jump (a growing bar laid it out in every frame: 0.1.25 stepped
-      // 34px at 4x)
       const findRun = async (rate) => {
         if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-        await p.evaluate(() => { window.__tops = []; const t0 = performance.now(); const f = (ts) => { const t = document.querySelector(".nb > .n-read .nb-title"); if (t) window.__tops.push([ts, Math.round(t.getBoundingClientRect().top), t.offsetTop]); if (performance.now() - t0 < 900) requestAnimationFrame(f); }; requestAnimationFrame(f); });
-        await p.keyboard.press("Control+f"); await sleep(1100); // on purpose: the frames are being read
-        const t = await p.evaluate(() => window.__tops); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-        let step = 0, raw = 0, laid = 0; for (let k = 1; k < t.length; k++) { const st = Math.abs(t[k][1] - t[k - 1][1]); raw = Math.max(raw, st); step = Math.max(step, st * 16.7 / Math.max(16.7, t[k][0] - t[k - 1][0])); if (t[k][2] !== t[k - 1][2]) laid++; }
-        return { step: Math.round(step), "biggest drawn step": raw, "times laid out": laid, from: t[0][1], to: t.at(-1)[1] };
+        await p.evaluate(() => { window.__fr = []; const t0 = performance.now(); const key = () => [".nb > .n-read .nb-title", ".nb > .n-read .nb-body p", ".nb-tools", ...[...document.querySelectorAll(".n-rbar > .ib, .n-rbar > .btn")].map((_, i) => `.n-rbar > :is(.ib, .btn):nth-of-type(${i + 1})`)];
+          const f = (ts) => { const sel = key(); window.__fr.push([ts, sel.map((q) => { const e = document.querySelector(q); if (!e) return null; const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(","); }).join("|"), (() => { const b = document.querySelector(".nb-findbar"); return b ? +getComputedStyle(b).opacity : -1; })()]); if (performance.now() - t0 < 900) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+        await p.locator(".nb-findbtn").click().catch(missed()); await sleep(1000); // on purpose: the frames are being read
+        const t = await p.evaluate(() => window.__fr); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+        const moved = t.filter((x) => x[1] !== t[0][1]).length, fades = new Set(t.map((x) => x[2]).filter((o) => o > 0 && o < 1)).size;
+        return { frames: t.length, "frames where something moved": moved, "in-between opacities": fades, end: t.at(-1)[2] };
       };
       const cdp = await c.newCDPSession(p);
-      const fr1 = await findRun(1); await p.keyboard.press("Escape"); await calm(500); await p.locator(".nb-body p").first().click(); await sleep(200);
+      const fr1 = await findRun(1); const back1 = await p.evaluate(() => document.activeElement?.getAttribute("aria-label")); await p.keyboard.press("Escape"); await calm(500);
+      const escd = await p.evaluate(() => ({ open: !!document.querySelector(".nb-findbar"), inNote: !!document.activeElement?.closest?.(".nb-body, .n-read") }));
+      await p.locator(".nb-body p").first().click(); await sleep(200);
       const fr4 = await findRun(4);
-      const step = Math.max(fr1.step, fr4.step);
-      // (the find bar's place is back to 0.1.25's, as asked in the review of ui2-main: see that block. There it covers the
-      // top of the note's title until scrolled; whether to change that is for R to decide)
-      check(`${w}: the note glides down as the find bar opens, laid out once, at 1x and 4x`, step <= 20 && [fr1, fr4].every((r) => r["times laid out"] <= 2 && r.step <= 20 && r.to > r.from), { "1x": fr1, "4x": fr4 });
-      const ring = await p.evaluate(() => { const i = document.querySelector(".nb-findbar .nb-find-in input"), s = getComputedStyle(i); return { border: s.borderTopWidth, shadow: s.boxShadow, bg: s.backgroundColor }; });
+      check(`${w}: the find button opens a small box under it; nothing else moves in any frame, at 1x and 4x; it fades in over several frames`, [fr1, fr4].every((r) => r["frames where something moved"] === 0 && r.end === 1) && fr1["in-between opacities"] >= 2 && back1 === "Find in this note", { "1x": fr1, "4x": fr4, focus: back1 });
+      check(`${w}: Esc in the find box closes it and puts you back in the note`, !escd.open && escd.inNote, escd);
+      const geo = await p.evaluate(() => { const f = document.querySelector(".nb-findbar"), btn = document.querySelector(".nb-findbtn"); if (!f || !btn) return null; const r = f.getBoundingClientRect(), br = btn.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + 30, r.top + r.height / 2); return { right: Math.round(r.right - br.right), gap: Math.round(r.top - br.bottom), w: Math.round(r.width), onTop: !!hit?.closest(".nb-findbar"), pressed: btn.classList.contains("on") }; });
+      check(`${w}: the find box sits just under its button, right edges lined up, in front of the note`, !!geo && Math.abs(geo.right) <= 1 && geo.gap >= 0 && geo.gap <= 12 && geo.onTop && geo.pressed && geo.w <= 400, geo);
+      // the button again closes it; Esc while writing in the note too (as in a code editor: it stays open while you work)
+      await p.locator(".nb-findbtn").click().catch(missed()); await calm(400); const shutByBtn = !(await p.locator(".nb-findbar").count());
+      await p.keyboard.press("Control+f"); await calm(400); await p.keyboard.type("Line 3", { delay: 20 }); await calm(300);
+      await p.locator(".nb-body p").nth(5).click(); await calm(300); const stays = !!(await p.locator(".nb-findbar").count());
+      await p.keyboard.press("Escape"); await calm(400); const shutByEsc = !(await p.locator(".nb-findbar").count());
+      const barMenu = await (async () => { await p.locator(".n-rbar .ib[aria-label='More for this note']").click().catch(missed()); await calm(350); const rows = await menuRows(); await esc(); return rows; })();
+      check(`${w}: the find button closes it again, it stays open while you write in the note, Esc in the note closes it, and the bar's ⋮ doesn't list Find twice`, shutByBtn && stays && shutByEsc && !barMenu.includes("Find in note"), { shutByBtn, stays, shutByEsc, barMenu });
+      await p.keyboard.press("Control+f"); await calm(500);
+      const ring = await p.evaluate(() => { const i = document.querySelector(".nb-findbar .nb-find-in input"); if (!i) return {}; const s = getComputedStyle(i); return { border: s.borderTopWidth, shadow: s.boxShadow, bg: s.backgroundColor }; });
       check(`${w}: the find bar is one field with one ring`, ring.border === "0px" && ring.shadow === "none", ring);
       await p.keyboard.press("Escape"); await calm(400);
       // Recently deleted: delete a note, put it back
@@ -2304,7 +2313,8 @@ const ctx = async (opts) => {
       await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1100);
       const tabsNow = () => p.evaluate(() => [...document.querySelectorAll(".nb-top .nb-tab[data-tab]")].filter((e) => (e.getClientRects().length || e.classList.contains("tab-off")) && !e.classList.contains("nb-tab-leave-active")).map((e) => ({ t: e.querySelector(".nb-tab-b").textContent.trim(), it: getComputedStyle(e.querySelector(".nb-tab-b bdi")).fontStyle === "italic" })));
       // (each row picked by its name, read at the start: an edited note moves to the top of the list)
-      const names = await p.evaluate(() => [...document.querySelectorAll(".n-items .n-item .n-title")].map((e) => e.textContent.trim()));
+      // (names that appear once in the list, so each pick is one note, and none that's locked)
+      const names = await p.evaluate(() => { const all = [...document.querySelectorAll(".n-items .n-item .n-title")].map((e) => e.textContent.trim()); return all.filter((n) => n && !/^Locked note$/.test(n) && all.indexOf(n) === all.lastIndexOf(n)); });
       const row = (i) => p.locator(".n-items .n-item").filter({ has: p.locator(".n-title", { hasText: new RegExp(`^\\s*${names[i].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`) }) }).first(), name = async (i) => names[i];
       const seen = {};
       await row(2).click(); await calm(500); seen.one = await tabsNow();
@@ -2658,10 +2668,10 @@ const ctx = async (opts) => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.addInitScript((m) => localStorage.setItem("notes:theme", JSON.stringify({ mode: m })), mode);
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1100);
-    await p.keyboard.press("Control+o"); await calm(400);
+    await p.keyboard.press("Control+p"); await calm(400); // (R's decision 17: Ctrl+O is the search now; the actions list keeps the dim)
     const a = await p.evaluate(() => { const e = document.querySelector(".pal-catch"); if (!e) return null; const m = getComputedStyle(e).backgroundColor.match(/[\d.]+/g) || []; return m.length > 3 ? +m[3] : null; });
     await p.keyboard.press("Escape"); await calm(300);
-    check(`1440 ${mode}: the quick switcher's dim is 18%, the same in light and dark`, a != null && Math.abs(a - 0.18) < 0.015, { dim: a });
+    check(`1440 ${mode}: the actions list's dim (as the quick switcher's was) is 18%, the same in light and dark`, a != null && Math.abs(a - 0.18) < 0.015, { dim: a });
     await c.close();
   }
   // 5. Explorer at 900 wide: the open folder's name keeps its first letters (whole when it fits) and ends in "…" in its
@@ -2700,15 +2710,24 @@ const ctx = async (opts) => {
     }
     check("Explorer in Work: no count line at 1024 (as in 0.1.25), the count at 1440", got[1024] === false && got[1440] === true, got);
   }
-  // the find bar on a computer opens where it did in 0.1.25: a note bar's height under the top of the note's pane
-  {
-    const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
+  // (R) find in the note on a phone: a button in the note's bar, a one-line box under the bar (Match case and Replace
+  // on the line its first button shows); nothing in the note moves; the match being shown is never under the box
+  for (const [W, H] of [[360, 760], [390, 844]]) {
+    const c = await b.newContext({ viewport: { width: W, height: H }, isMobile: true, hasTouch: true }); const p = await c.newPage();
+    p.on("pageerror", (e) => errs.push(`phone find ${W}: ` + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
-    await p.locator(".n-items .n-item", { hasText: "Long note" }).first().click().catch(missed()); await calm(900);
-    await p.keyboard.press("Control+f"); await calm(700);
-    const at = await p.evaluate(() => { const f = document.querySelector(".nb-findbar"), r = f?.closest(".n-read"); if (!f) return null; return { off: Math.round(f.getBoundingClientRect().top - r.getBoundingClientRect().top), bar: Math.round(parseFloat(getComputedStyle(f).top)) }; });
-    await p.keyboard.press("Escape"); await calm(300);
-    check("1440: the find bar opens where it did in 0.1.25 (its place not moved up under the note bar)", !!at && at.bar >= 40 && at.off >= 40, at);
+    await p.locator(".n-items .n-item", { hasText: "Long note" }).first().tap().catch(missed()); await calm(1000);
+    const before = await p.evaluate(() => [".nb > .n-read .nb-title", ".nb > .n-read .nb-body p", ".n-rbar"].map((q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return r ? [r.left, r.top, r.width].map(Math.round).join(",") : null; }).join("|"));
+    await p.locator(".nb-findbtn").tap().catch(missed()); await calm(600); await p.keyboard.type("the", { delay: 30 }); await calm(700);
+    const g = await p.evaluate(() => { const f = document.querySelector(".nb-findbar"), bar = document.querySelector(".n-rbar"), m = document.querySelector(".nb-find-on"); if (!f) return null; const r = f.getBoundingClientRect(), b = bar.getBoundingClientRect(), a = m?.getBoundingClientRect();
+      return { h: Math.round(r.height), l: Math.round(r.left), r: Math.round(innerWidth - r.right), gap: Math.round(r.top - b.bottom), under: !!a && a.bottom > r.top && a.top < r.bottom, taps: [...f.querySelectorAll("button, .nb-find-in")].filter((e) => e.getClientRects().length).map((e) => Math.round(e.getBoundingClientRect().height)), n: f.querySelector(".nb-find-n")?.textContent }; });
+    const still = await p.evaluate(() => [".nb > .n-read .nb-title", ".nb > .n-read .nb-body p", ".n-rbar"].map((q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return r ? [r.left, r.top, r.width].map(Math.round).join(",") : null; }).join("|"));
+    await p.locator(".nb-findbar .nb-find-tog").tap().catch(missed()); await calm(400);
+    const more = await p.evaluate(() => [...document.querySelectorAll(".nb-findbar button, .nb-findbar input")].map((e) => e.getAttribute("aria-label") || e.textContent.trim()));
+    await p.locator(".nb-findbar button[aria-label='Close find']").tap().catch(missed()); await calm(500);
+    const gone = !(await p.locator(".nb-findbar").count());
+    check(`${W} phone: the find button opens a one-line box under the bar (44px taps), nothing in the note moves, the match shown isn't under it`, !!g && g.h <= 64 && g.l === 8 && g.r === 8 && g.gap >= 0 && g.gap <= 8 && !g.under && g.taps.every((t) => t >= 44) && g.n === "1 of 80" && still === before, { g, moved: still !== before });
+    check(`${W} phone: its first button shows Match case and Replace; × closes it`, more.includes("Match case") && more.includes("Replace with") && gone, { more, gone });
     await c.close();
   }
   // 2. a phone's search chips (Everywhere, Titles only): a 44px tap, though their row scrolls sideways and their words
