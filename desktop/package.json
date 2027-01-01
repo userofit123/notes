@@ -34,6 +34,7 @@
       "preload.js",
       "local-server.js",
       "linux-install.js",
+      "linux-autostart.js",
       "files-allowed.js",
       "icon.png",
       "package.json"
@@ -251,6 +252,10 @@
   "overrides": {
     "electron-updater": {
       "semver": "^7.8.6"
-    }
+    },
+    "minimatch@^9.0.3": "^11.0.33",
+    "minimatch@^10.0.0": "^11.0.33",
+    "semver@~7.7.3": "^7.8.6",
+    "tar": "^8.2.4"
   }
 }

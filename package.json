@@ -159,6 +159,9 @@
   "overrides": {
     "mermaid": {
       "katex": "$katex"
+    },
+    "workbox-build": {
+      "glob": "^15.0.21"
     }
   }
 }

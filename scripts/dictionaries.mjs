@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { textOf } from "./licenses.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const dist = path.resolve(process.argv[2] ?? path.join(root, "dist"));
@@ -29,7 +30,6 @@ for (const x of list) {
     fs.writeFileSync(path.join(out, `${code}.${ext}.z`), z);
     raw += b.length; packed += z.length;
   }
-  const lic = fs.readdirSync(dir).find((f) => /^licen[cs]e/i.test(f));
-  if (lic) fs.copyFileSync(path.join(dir, lic), path.join(out, `${code}.license.txt`));
+  fs.writeFileSync(path.join(out, `${code}.license.txt`), textOf(dir) + "\n"); // (none: the build stops)
 }
 console.log(`dictionaries: ${list.length}, ${(raw / 1e6).toFixed(0)} MB → ${(packed / 1e6).toFixed(0)} MB packed`);

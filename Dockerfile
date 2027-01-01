@@ -27,7 +27,8 @@ exec "$@"
 SH
 ENV PORT=8080 DATA_DIR=/data NODE_ENV=production NOTES_IN_CONTAINER=1
 EXPOSE 8080
+# (https when Notes serves it itself; its certificate names the server, not 127.0.0.1, so here it isn't checked)
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/api/auth/status').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+  CMD node -e "const e=process.env;require(e.TLS_CERT&&e.TLS_KEY?'https':'http').get({host:'127.0.0.1',port:e.PORT||8080,path:'/api/auth/status',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
 ENTRYPOINT ["start-notes"]
 CMD ["node", "server/index.js"]

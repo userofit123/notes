@@ -44,7 +44,8 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   // The icon by the clock: its menu shows the update's state (src/core/tray.js) and its choices come as on("tray",
   // { a, v }).
   trayState: (s) => ipcRenderer.send("tray-state", s),
-  // (R) a PDF or a book opened with Notes from the computer's file manager: { name, bytes } for each, at start too
+  // (R) a PDF or a book opened with Notes from the computer's file manager: { name, bytes } for each, at start
+  // too; or { name, problem: "large" | "unreadable" } for one that can't be opened
   onOpenFile: (cb) => { ipcRenderer.on("open-file", (_e, f) => cb(f)); ipcRenderer.send("open-file-ready"); },
   on: (what, cb) => {
     if (!["open-failed", "update-progress", "win-state", "tray", "update-found"].includes(what)) return;

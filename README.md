@@ -54,8 +54,30 @@ prints the code when it starts: `docker compose logs notes | grep "setup code"`.
 network, so it can't tell who is at home. Run without a container, Notes asks only visitors from outside your own
 network (this computer, your home or office network, a private VPN) and through a proxy.
 
-Options are in [`docker-compose.yml`](docker-compose.yml), like sign-in through a login proxy (`AUTH_HEADER` with
-`TRUSTED_PROXIES`).
+If the log says the account file can't be used, your notes are safe: follow the steps in the log. `users.json.bak` is a
+copy of the account file.
+
+### Settings
+
+Set these under `environment:` in [`docker-compose.yml`](docker-compose.yml), then run `docker compose up -d`. None is
+needed to start.
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `PORT` | The port Notes listens on | `8080` |
+| `LISTEN_HOST` | The one address it listens on, like `127.0.0.1` (this computer only). Leave it out in a container | every address |
+| `DATA_DIR` | Where the account, notes and pictures are kept | `/data` in the container, `./data` outside one |
+| `NOTES_SETUP_CODE` | Your own setup code for a brand-new server | a code printed in the log |
+| `AUTH` | `off` turns sign-in off (see Sign-in off) | `on` |
+| `ALLOWED_HOSTS` | With sign-in off, the names Notes may be reached by, separated by commas | names of your own network |
+| `AUTH_HEADER` | The header in which your login proxy sends the person's name. Needs `TRUSTED_PROXIES` | Notes' own sign-in |
+| `TRUSTED_PROXIES` | The addresses or network ranges of your own proxies, separated by commas | none |
+| `BEHIND_HTTPS_PROXY` | `1`: a proxy in front does HTTPS, so there is no warning at the start | a warning |
+| `TLS_CERT` | The certificate file, for HTTPS without a proxy (see HTTPS) | plain http |
+| `TLS_KEY` | The certificate's key file | plain http |
+| `NOTES_FILES` | Folders on the server that Notes may show (see Server folders) | none |
+| `NOTES_BOOKS_GB` | How many GB all books may take together | `20` |
+| `RELEASE_TOKEN` | A GitHub token for reading the releases, only if you keep your copy of Notes in a private repository | none |
 
 ### HTTPS
 
@@ -137,7 +159,7 @@ Settings → Account can add the other one later and switch between them.
 Before changing anything, read [CONTRIBUTING.md](CONTRIBUTING.md): it lists the rules every change keeps.
 [docs/development.md](docs/development.md) sets up a development copy in Docker, with live reload and data of its own.
 
-Needs Node 22.
+Needs Node 22. One test also needs a JDK (`javac`); without one it is skipped.
 
 ```sh
 npm install
@@ -152,8 +174,11 @@ npm run build    # the web app into dist/
 Screen checks (Playwright comes with `npm install`; its browser: `npx playwright install chromium`):
 
 ```sh
-npm run build && AUTH=off DATA_DIR=$(mktemp -d) PORT=8099 node server/index.js &
+npm run build
+AUTH=off DATA_DIR=$(mktemp -d) PORT=8099 node server/index.js & SERVER=$!
+until curl -fs http://localhost:8099/ > /dev/null; do sleep 1; done   # until the server answers
 NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
+kill $SERVER
 ```
 
 GitHub runs the code checks, the tests, the build, the screen checks and an Android compile on every push to main and
@@ -194,13 +219,15 @@ debug APK, which can't update itself: Android only installs an update signed wit
 
 The GitHub Actions workflows run only when started by hand: **CI** tests and builds everything, and **Release** builds
 every installer and attaches them to a GitHub release: type a version (for example `0.2.0`) and it releases main
-as `v0.2.0`.
+as `v0.2.0`. The release stays a draft until every app is attached, and is then published in one go. If a part fails,
+nothing is public: choose *Re-run failed jobs*, or fix main and run it again with the same version.
 
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE): you may use, change and share Notes for any noncommercial purpose. Selling
 it or using it to make money is not allowed.
 
-The spelling dictionaries that come with the app are the Hunspell
+Every copy of Notes carries the licenses of the font and the libraries it is made with (Settings → About, or the file
+`licenses.txt`). The spelling dictionaries that come with the app are the Hunspell
 [dictionary packages](https://github.com/wooorm/dictionaries), each under its own licence: the app carries each one's
 licence beside it (`dictionaries/<language>.license.txt`).

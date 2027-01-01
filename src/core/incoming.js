@@ -35,7 +35,10 @@ if (typeof window !== "undefined" && "launchQueue" in window) {
 }
 // the desktop app: a file opened with Notes (at start, or while it runs) comes over from its main process
 if (typeof window !== "undefined" && window.notesApp?.onOpenFile) {
-  window.notesApp.onOpenFile(({ name, bytes }) => give({ kind: "open", files: [new File([bytes], name)] }));
+  window.notesApp.onOpenFile(async ({ name, bytes, problem }) => {
+    if (problem) (await import("../stores/notes.js")).toast(`Couldn't open ${name}`, { message: problem === "large" ? "It's larger than 500 MB." : "The file couldn't be read.", level: "warn" });
+    else give({ kind: "open", files: [new File([bytes], name)] });
+  });
 }
 // The Android app: a file opened with Notes is in the app's own cache; the plugin gives its name and where to read it
 export async function fileFromApp(item) {

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { homeHost, plainRefused, plainRefusedText } from "../src/core/serverList.js";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -25,7 +25,9 @@ test("the home network: its addresses and names, and nothing else", () => {
   for (const h of AWAY) assert.equal(homeHost(h), false, h);
 });
 
-test("the app's window keeps the very same rule (LocalNet.java)", () => {
+// (a computer without a JDK skips this one; GitHub's machines have one, so there it always runs)
+const noJava = !process.env.CI && !!spawnSync("javac", ["-version"]).error && "needs a JDK (javac), which isn't installed here; GitHub runs it";
+test("the app's window keeps the very same rule (LocalNet.java)", { skip: noJava }, () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "localnet-"));
   try {
     execFileSync("javac", ["-d", out, path.join(java, "LocalNet.java")], { stdio: ["ignore", "ignore", "pipe"] });

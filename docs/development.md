@@ -67,7 +67,7 @@ docker compose -f docker-compose.dev.yml logs web | grep "setup code" | tail -1
 ## Checks
 
 ```sh
-npm test                 # one test compiles a Java file: it needs a JDK (javac)
+npm test                 # one test compiles a Java file: skipped without a JDK (javac)
 npm run lint
 npm run typecheck        # the server's code
 npm run build

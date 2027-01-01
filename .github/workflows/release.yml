@@ -1,6 +1,9 @@
 name: Release
 # Publishes a GitHub release for a version tag (v0.2.0): the web app, the Linux packages (AppImage, deb, rpm), the
 # Windows installer and the Android APK. (No macOS app: there's no Mac to test it on.)
+# The release stays a draft, which nobody else and no installed app sees, until every app is built and attached; only then is it
+# published. If a part fails, nothing is public: use "Re-run failed jobs", or fix main and run the workflow again with the same
+# version (an unfinished draft is replaced). A published version is never changed: raise the version instead.
 # Run it from Actions › Release › Run workflow: type a version (0.2.0) to release main under the tag v0.2.0, made for
 # you, or leave it empty and choose an existing version tag under "Use workflow from".
 # The Android APK is signed when the repository has the NOTES_KEYSTORE_B64 and NOTES_KEYSTORE_PASSWORD secrets
@@ -20,6 +23,9 @@ env:
   TAG: ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 permissions:
   contents: read
+concurrency:
+  group: release-${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
+  cancel-in-progress: false
 jobs:
   web:
     permissions:
@@ -34,6 +40,11 @@ jobs:
         run: |
           test "$(node -p 'require("./package.json").version')" = "${TAG#v}" || { echo "::error::package.json says $(node -p 'require("./package.json").version'), not ${TAG#v}. Raise it on main first."; exit 1; }
           test "$(node -p 'require("./desktop/package.json").version')" = "${TAG#v}" || { echo "::error::desktop/package.json isn't ${TAG#v}."; exit 1; }
+      - name: This version isn't out yet
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          out="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')"
+          if grep -qxF -- "$TAG" <<< "$out"; then echo "::error::$TAG is already published. Raise the version."; exit 1; fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Version from the tag
@@ -94,11 +105,13 @@ jobs:
       - if: failure()
         run: cat server.log server-touch.log server-links.log server-books.log server-linked-books.log server-outside.log || true
       - run: cd dist && zip -qr "../notes-web-${TAG#v}.zip" .
-      - name: Create the GitHub release, with the web app
+      - name: Create the release as a draft, with the web app
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "Notes ${TAG#v}" --generate-notes
-          gh release upload "$TAG" notes-web-*.zip --clobber
+          # (a draft left by an earlier try may hold files of an older commit)
+          drafts="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft) | "\(.id) \(.tag_name)"')"
+          while read -r id tag; do if [ "$tag" = "$TAG" ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; fi; done <<< "$drafts"
+          gh release create "$TAG" notes-web-*.zip --draft --target "$GITHUB_SHA" --title "Notes ${TAG#v}" --generate-notes
 
   desktop:
     permissions:
@@ -135,6 +148,7 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" || { echo "::error::$TAG isn't a draft: a published release is never changed."; exit 1; }
           shopt -s nullglob
           # latest*.yml and the blockmaps are what the desktop app reads to update itself (electron-updater)
           gh release upload "$TAG" desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.rpm desktop/dist/*.exe desktop/dist/latest*.yml desktop/dist/*.blockmap --clobber
@@ -190,4 +204,32 @@ jobs:
           printf '{"version":"%s","url":"%s","sha256":"%s","signed":%s}\n' "$V" "$URL" "$(sha256sum "$APK" | cut -d' ' -f1)" "$SIGNED" > android-latest.json
       - name: Upload the APK
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release upload "$TAG" notes-*.apk android-latest.json --clobber
+        run: |
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" || { echo "::error::$TAG isn't a draft: a published release is never changed."; exit 1; }
+          gh release upload "$TAG" notes-*.apk android-latest.json --clobber
+
+  # Only when every app is built and attached does the release go public, all at once
+  publish:
+    permissions:
+      contents: write
+    needs: [web, desktop, android]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Every file is there
+        run: |
+          V="${TAG#v}"
+          gh release view "$TAG" --json assets --jq '.assets[].name' > files.txt
+          cat files.txt
+          gh release download "$TAG" --pattern 'latest*.yml' --pattern android-latest.json --dir lists --clobber
+          # the installers, the lists the apps read to update themselves, and every file those lists name
+          missing=0
+          has() { grep -qxF -- "$1" files.txt || { echo "::error::$TAG has no $1"; missing=1; }; }
+          for f in "notes-web-$V.zip" latest.yml latest-linux.yml android-latest.json; do has "$f"; done
+          for e in AppImage deb rpm exe apk; do grep -q "\.$e\$" files.txt || { echo "::error::$TAG has no .$e file"; missing=1; }; done
+          for f in $(sed -nE 's/^ *-? *(url|path): *//p' lists/latest*.yml) "$(jq -r '.url | split("/") | last' lists/android-latest.json)"; do has "$f"; done
+          exit $missing
+      - name: Publish the release
+        run: gh release edit "$TAG" --draft=false --latest

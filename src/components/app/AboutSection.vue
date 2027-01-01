@@ -26,6 +26,20 @@ async function copyErrors() {
   try { await navigator.clipboard.writeText(`Notes ${update.app || desk.version || ""}\n${errorText()}`); toast("Copied", { key: "errors", life: 1800 }); }
   catch { toast("Couldn't copy it", { level: "warn" }); }
 }
+// The licenses of the font and libraries, from the app's own files (scripts/licenses.mjs)
+const made = ref(""), madeOpen = ref(false);
+async function showMade() {
+  if (madeOpen.value) { madeOpen.value = false; return; }
+  try {
+    if (!made.value) {
+      const r = await fetch(new URL("licenses.txt", document.baseURI));
+      // (a server answers a file it doesn't have with the page)
+      if (!r.ok || /text\/html/.test(r.headers.get("content-type") ?? "")) throw new Error(String(r.status));
+      made.value = await r.text();
+    }
+    madeOpen.value = true;
+  } catch { toast("Couldn't read the licenses", { message: "Try again when Notes is connected.", level: "warn", key: "licenses" }); }
+}
 const ERR = { private: "Notes' releases can't be read without a GitHub token.", token: "GitHub refused the token.", unreachable: "GitHub isn't answering just now." };
 </script>
 
@@ -100,6 +114,8 @@ const ERR = { private: "Notes' releases can't be read without a GitHub token.", 
         <li><a :href="REPO" target="_blank" rel="noopener"><Icon name="external" :size="15" />The code on GitHub</a><small>userofit123/notes</small></li>
         <li><a :href="update.url || REPO + '/releases'" target="_blank" rel="noopener"><Icon name="external" :size="15" />What's new</a><small>Release notes for every version</small></li>
         <li><a :href="REPO + '/blob/main/LICENSE'" target="_blank" rel="noopener"><Icon name="external" :size="15" />License</a><small>PolyForm Noncommercial 1.0.0: free to use, change and share, not to sell</small></li>
+        <li><button type="button" :aria-expanded="madeOpen" aria-controls="ab-made" @click="showMade"><Icon name="file" :size="15" />Font and library licenses</button><small>The work of others that Notes is made with</small>
+          <pre v-if="madeOpen" id="ab-made" class="ab-made" tabindex="0" aria-label="Font and library licenses">{{ made }}</pre></li>
       </ul>
     </section>
   </div>
@@ -109,7 +125,9 @@ const ERR = { private: "Notes' releases can't be read without a GitHub token.", 
 .ab-links { list-style: none; margin: 0; padding: 0; display: grid; }
 .ab-links li { display: grid; gap: 1px; padding: 10px 0; }
 .ab-links li + li { border-top: 1px solid var(--ol); }
-.ab-links a { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--acc); font-weight: var(--fw-medium); text-decoration: none; }
-.ab-links a:hover { text-decoration: underline; }
+.ab-links :is(a, button) { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--acc); font-weight: var(--fw-medium); text-decoration: none; }
+.ab-links button { padding: 0; border: 0; background: none; font-family: inherit; font-size: inherit; line-height: inherit; cursor: pointer; }
+.ab-links :is(a, button):hover { text-decoration: underline; }
+.ab-made { margin: 10px 0 0; padding: 12px; max-height: 320px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--ol); border-radius: var(--r-sm); color: var(--tx2); font-size: var(--fs-small); line-height: 1.5; user-select: text; }
 .ab-links small { color: var(--tx2); font-size: var(--fs-small); padding-inline-start: 23px; }
 </style>

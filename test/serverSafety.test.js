@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -388,4 +389,30 @@ test("a sign-in that never finishes arriving is let go after 30 seconds", async 
   const got = await Promise.all(["setup", "login"].map((p) => raw(s.port, `POST /api/auth/${p} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\n{`, 40_000)));
   for (const g of got) assert.match(g, /^HTTP\/1\.1 408 /);
   assert.ok(Date.now() - from < 38_000, "and the connection is closed");
+});
+
+test("asked to stop, the server finishes the save under way, lets the live pages go and leaves by itself", { skip: process.platform === "win32" }, async (t) => {
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    const s = await startServer(t);
+    const live = http.get({ host: "127.0.0.1", port: s.port, path: "/api/events", agent: false });
+    const ended = new Promise((r) => live.on("response", (res) => { res.resume(); res.on("end", () => r(true)); res.on("error", () => r(false)); }));
+    live.on("error", () => {});
+    await new Promise((r) => live.on("response", r));
+    const body = JSON.stringify({ note: { id: uuid(1), title: "Kept", type: "rich", body: "<p>to the end</p>", at: Date.now(), created: Date.now() }, base: 0 });
+    const save = http.request({ host: "127.0.0.1", port: s.port, path: "/api/notebook/note", method: "PUT", agent: new http.Agent({ keepAlive: true }), headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } });
+    const answer = new Promise((ok, no) => { save.on("response", (r) => { r.resume(); ok(r.statusCode); }); save.on("error", no); });
+    save.write(body.slice(0, 20));
+    await new Promise((r) => setTimeout(r, 300));
+    const gone = new Promise((r) => s.proc.once("exit", (code, sig) => r({ code, sig })));
+    const at = Date.now();
+    s.proc.kill(signal);
+    assert.equal(await ended, true, "the live page is let go");
+    await assert.rejects(s.ask("GET", "/api/auth/status"), "nothing new is taken");
+    save.end(body.slice(20));
+    assert.equal(await answer, 200, signal);
+    assert.deepEqual(await gone, { code: 0, sig: null }, signal);
+    assert.ok(Date.now() - at < 4000, "without waiting for a connection nobody uses");
+    const again = await startServer(t, {}, { data: s.data });
+    assert.match((await again.ask("POST", "/api/notebook/read", { body: { ids: [uuid(1)] } })).body, /to the end/);
+  }
 });

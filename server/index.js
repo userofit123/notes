@@ -33,7 +33,7 @@ const ALLOWED = hostList(process.env.ALLOWED_HOSTS), OWN = ownNames();
 const hostOk = (req) => hostAllowed(req.headers.host, { allowed: ALLOWED, own: OWN });
 const auth = createAuth(DATA, { log: authLog, hostOk, fromApp: (req) => fromApp(req), ended: () => closeEnded() });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
-  ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
+  ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8" };
 
 // Live updates: every open page keeps one of these open. Each one belongs to a person; a change to someone's
 // notes goes only to them.
@@ -252,6 +252,19 @@ async function answer(req, res) {
   if (pack?.buf) return res.end(pack.buf);
   fs.createReadStream(pack?.file ?? file).on("error", () => res.destroy()).pipe(res);
 }
+// Asked to stop (docker stop, an update, Ctrl+C): nothing new is taken, the live connections end, and what is under way,
+// like a note being saved, finishes first. Docker ends a container by force after 10 seconds, so this waits 8 at most.
+let stopping = false;
+function stop() {
+  if (stopping) return;
+  stopping = true;
+  server.close(() => process.exit(0));
+  const letGo = () => { for (const res of listeners) res.end(); server.closeIdleConnections(); };
+  letGo();
+  setInterval(letGo, 100); // (a connection is idle only once its last answer is out)
+  setTimeout(() => process.exit(0), 8_000);
+}
+for (const s of ["SIGTERM", "SIGINT"]) process.on(s, stop);
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
 // (R) a 500 MB book may take a while to arrive on a slow connection: two hours, not Node's five minutes
 server.requestTimeout = 2 * 3_600_000;

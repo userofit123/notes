@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { VitePWA } from "vite-plugin-pwa";
+import { licenses } from "./scripts/licenses.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("package.json", import.meta.url)));
 
@@ -83,7 +85,12 @@ function prefetchPages() {
 // and Vite 8's default leaves those out), and the same CSS minifier, so the CSS comes out as it did.
 const OLD_TARGET = ["es2020", "edge88", "firefox78", "chrome87", "safari14"];
 
-export default defineConfig(({ mode }) => ({
+// (the offline copy's own code, workbox, is put in after the page is built)
+const WORKBOX = Object.keys(JSON.parse(readFileSync(new URL("node_modules/workbox-build/package.json", import.meta.url))).dependencies).filter((d) => d.startsWith("workbox-"));
+
+export default defineConfig(({ mode }) => {
+  const made = licenses([...Object.values(LIBARCHIVE), ...(mode === "android" ? [] : WORKBOX.map((d) => `node_modules/${d}/`))].map((f) => fileURLToPath(new URL(f, import.meta.url))));
+  return {
   base: "./",
   define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) },
   // In development, /api goes to the server (npm start)
@@ -91,10 +98,12 @@ export default defineConfig(({ mode }) => ({
   // (books) a module file kept as an asset (PDF.js's worker is .mjs) is named .js, so every server and the Android
   // app's own file server send it as a script
   build: { ...(mode === "android" ? { outDir: "dist-android" } : {}), target: OLD_TARGET, cssTarget: OLD_TARGET, cssMinify: "esbuild", rollupOptions: { output: { assetFileNames: (a) => (/\.mjs$/.test(a.names?.[0] ?? a.name ?? "") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") } } },
-  plugins: mode === "android" ? [vue(), libarchive(), foliateGuards()] : [prefetchPages(),
+  worker: { plugins: () => [made.worker] },
+  plugins: mode === "android" ? [vue(), libarchive(), foliateGuards(), made.page] : [prefetchPages(),
     vue(),
     libarchive(),
     foliateGuards(),
+    made.page,
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: false, // src/core/swUpdate.js registers it, and loads a new build as soon as it is there
@@ -126,4 +135,5 @@ export default defineConfig(({ mode }) => ({
         runtimeCaching: [{ urlPattern: ({ url }) => url.pathname.endsWith(".mjs") && url.pathname.includes("/assets/"), handler: "CacheFirst", options: { cacheName: "notes-workers", expiration: { maxEntries: 4 } } }] },
     }),
   ],
-}));
+  };
+});

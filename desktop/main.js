@@ -4,10 +4,10 @@ const { app, BrowserWindow, ipcMain, nativeTheme, shell, clipboard, Menu, screen
 const QUICK_KEY = "CommandOrControl+Alt+N"; // a new note from anywhere (below)
 const path = require("path");
 const fs = require("fs");
-const os = require("os");
 const { spawn } = require("child_process");
 const local = require("./local-server.js");
 const linuxInstall = require("./linux-install.js");
+const linuxAutostart = require("./linux-autostart.js");
 
 const NAME = "Notes";
 app.setName(NAME);
@@ -80,7 +80,8 @@ function createWindow() {
   for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "focus", "blur"]) win.on(ev, tell);
   // Kept running: closing the window only hides it (Quit is in the icon's menu by the clock).
   win.on("close", (e) => { if (settings().keepRunning && tray && !quitting) { e.preventDefault(); win.hide(); } });
-  win.on("closed", () => (win = null));
+  win.on("closed", () => { win = null; openReady = false; });
+  win.webContents.on("did-navigate", () => { openReady = false; }); // (a page loaded again says it is ready again)
   win.loadFile(INDEX);
 }
 
@@ -224,18 +225,14 @@ ipcMain.handle("files-write", async (e, p, bytes, mtime) => {
 });
 
 // Start with the computer. Windows and Mac: the system's login items. Linux: a file in ~/.config/autostart.
-const linuxAutostart = path.join(os.homedir(), ".config", "autostart", "notes.desktop");
+const startFile = () => process.env.APPIMAGE ?? process.execPath;
 function getAutostart() {
-  if (process.platform === "linux") return fs.existsSync(linuxAutostart);
+  if (process.platform === "linux") return linuxAutostart.isOn();
   return app.getLoginItemSettings({ args: ["--hidden"] }).openAtLogin;
 }
 function setAutostart(on) {
-  if (process.platform === "linux") {
-    if (!on) { fs.rmSync(linuxAutostart, { force: true }); return getAutostart(); }
-    const exec = process.env.APPIMAGE ?? process.execPath;
-    fs.mkdirSync(path.dirname(linuxAutostart), { recursive: true });
-    fs.writeFileSync(linuxAutostart, `[Desktop Entry]\nType=Application\nName=${NAME}\nExec="${exec}" --hidden\nIcon=notes\nX-GNOME-Autostart-enabled=true\n`);
-  } else app.setLoginItemSettings({ openAtLogin: on, args: ["--hidden"] });
+  if (process.platform === "linux") linuxAutostart.set(on, startFile());
+  else app.setLoginItemSettings({ openAtLogin: on, args: ["--hidden"] });
   return getAutostart();
 }
 
@@ -439,23 +436,26 @@ ipcMain.handle("update-install", async (e) => {
 // opened again while it runs (Linux, Windows): the open window comes forward
 // (R) "Open with" Notes: a PDF or a book from the file manager opens in the reader (src/core/incoming.js). The file
 // comes as the program's argument (at start, or to the copy already running), or as macOS's open-file. Only these
-// kinds are read, and nothing larger than a book may be (500 MB)
+// kinds are read, and nothing larger than a book may be (500 MB); the page says so when a file can't be opened
 const OPEN_EXT = /\.(pdf|epub|mobi|prc|pdb|azw|azw3|kf8|fb2|fb2\.zip|fbz|cbz|cbr|cb7|xtc|xtch|htmlz|txtz)$/i;
-let openReady = false;
+let openReady = false; // the main window's page is there and listening; until then files wait in openQueue
 const openQueue = [];
 const opensIn = (argv) => argv.slice(1).filter((a) => !a.startsWith("-") && OPEN_EXT.test(a) && path.isAbsolute(a));
 function openWith(files) {
   for (const f of files) openQueue.push(f);
   if (!openReady || !win || win.isDestroyed()) return;
   for (const f of openQueue.splice(0)) {
+    let bytes = null, problem = "";
     try {
       const st = fs.statSync(f);
-      if (!st.isFile() || st.size > 500 * 1024 * 1024) continue;
-      win.webContents.send("open-file", { name: path.basename(f), bytes: fs.readFileSync(f) });
-    } catch { /* gone, or not readable */ }
+      if (!st.isFile()) continue;
+      if (st.size > 500 * 1024 * 1024) problem = "large"; else bytes = fs.readFileSync(f);
+    } catch { problem = "unreadable"; }
+    win.webContents.send("open-file", { name: path.basename(f), bytes, problem });
   }
 }
-ipcMain.on("open-file-ready", (e) => { if (!fromApp(e)) return; openReady = true; openWith([]); });
+// (a note's own window loads the same page and says it too: files go to the main window, so only its word counts)
+ipcMain.on("open-file-ready", (e) => { if (!fromApp(e) || e.sender !== win?.webContents) return; openReady = true; openWith([]); });
 openWith(opensIn(process.argv));
 app.on("open-file", (e, f) => { e.preventDefault(); if (OPEN_EXT.test(f)) { openWith([f]); if (app.isReady()) showWindow(); } });
 app.on("second-instance", (_e, argv) => { showWindow(); openWith(opensIn(argv)); });
@@ -465,6 +465,7 @@ app.on("before-quit", () => local.stop());
 app.on("will-quit", () => { try { globalShortcut.unregisterAll(); } catch {} });
 
 app.whenReady().then(async () => {
+  if (process.platform === "linux" && app.isPackaged) linuxAutostart.repair(startFile());
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
   // A new note from anywhere: Ctrl+Alt+N (Command+Option+N on a Mac) brings Notes up on a new note, ready to type in.
   // (If another app holds that key, the icon menu's New note still does it.)
