@@ -7,15 +7,12 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { finder } from "./fold.js";
 
 export const findKey = new PluginKey("find");
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// every match in the document: [{ from, to }]. Found as the search finds (lib/fold.js). exact: only words written the
-// very same way, which is what Replace changes.
+// every match in the document: [{ from, to }]. Found as the search finds (lib/fold.js). exact: accents count, which
+// is what Replace changes.
 export function matchesIn(doc, query, { caseSensitive = false, exact = false } = {}) {
   const out = [];
   if (!query) return out;
-  const re = new RegExp(esc(query), caseSensitive ? "g" : "gi");
-  const places = (text) => (exact ? [...text.matchAll(re)].map((m) => [m.index, m.index + m[0].length]) : finder(text, { caseSensitive })(query));
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     // the block's text, and where each character of it is in the document
@@ -25,7 +22,7 @@ export function matchesIn(doc, query, { caseSensitive = false, exact = false } =
       if (child.isText) { for (let i = 0; i < child.text.length; i++) at.push(pos + 1 + offset + i); text += child.text; }
       else { at.push(-1); text += "\ufffc"; } // a picture or a line break: no match runs through it
     });
-    for (const [i, j] of places(text)) {
+    for (const [i, j] of finder(text, { caseSensitive, exact })(query)) {
       const a = at[i], z = at[j - 1];
       if (a < 0 || z < 0 || text.slice(i, j).includes("\ufffc")) continue;
       out.push({ from: a, to: z + 1 });

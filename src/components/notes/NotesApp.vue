@@ -18,7 +18,7 @@ import { forApp, typing } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
 import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
 import { finder, fold } from "../../lib/fold.js";
-import { linkChoices, linksTo, mdLinkQuery } from "../../lib/noteLinkFind.js";
+import { linkChoices, linksTo, mdLinkQuery, nameRank } from "../../lib/noteLinkFind.js";
 import { tagsOf, tagTree, under, retag } from "../../lib/tags.js";
 import { toast, notes, dismissToast } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
@@ -27,7 +27,7 @@ import { accounts, activeAccount, thisDevice } from "../../core/accounts.js";
 import { animate, moves, motionMs, EASE } from "../../core/motion.js";
 import { ownChecker, spelling, mistakes, suggestions, addWord, ignoreWord, WORD } from "../../core/spell.js";
 import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
-import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName, reviveFolder } from "../../stores/notebook.js";
+import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName, reviveFolder, reviveDeleted } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
 import { ancestors, canNest, descendants, roomInside, canTakeFolders } from "../../lib/folders.js";
@@ -834,10 +834,15 @@ async function removeFolder(f) {
       toast(`“${f.name}” deleted`, { message: `Its ${what} ${inside.length + subs === 1 ? "is" : "are"} now in ${to ? folderName(to) : "All notes"}.` });
     } else {
       const was = inside.map((n) => ({ ...n }));
+      // the deepest folders first; a copy of each is kept, outermost first, to put them back
+      const deepest = [...below].sort((a, b) => ancestors(folders.value, b).length - ancestors(folders.value, a).length);
+      const dirs = JSON.parse(JSON.stringify([f, ...[...deepest].reverse().map(folderOf).filter(Boolean)]));
       for (const n of inside) deleteNote(n.id);
-      for (const id of [...below].sort((a, b) => ancestors(folders.value, b).length - ancestors(folders.value, a).length)) deleteFolder(id);
+      for (const id of deepest) deleteFolder(id);
       deleteFolder(f.id);
-      toast(`“${f.name}” and ${what} deleted`, { message: linkedHere ? "The linked files are still on the disk." : undefined, action: { label: "Restore notes", run: () => { for (const n of was) undelete(n); } } });
+      toast(`“${f.name}” and ${what} deleted`, { message: linkedHere ? "The linked files are still on the disk." : undefined, action: { label: "Restore notes", run: async () => {
+        if (!(await reviveDeleted(dirs, was))) toast(`“${f.name}” couldn't be put back`, { message: "The server can't be reached right now. Your notes are back, and the folders are in Recently deleted.", level: "warn" });
+      } } });
     }
   }
   if (win.nbox.id === f.id || below.has(win.nbox.id)) pick(f.parent && folderOf(f.parent) ? f.parent : null);
@@ -924,7 +929,7 @@ async function flatten(f) {
     // (the removal has usually reached the server by now: the folder is taken out of Recently deleted first)
     if (removed) {
       try { await reviveFolder(copy); }
-      catch { return toast(`“${copy.name}” couldn't be put back`, { message: "The server can't be asked right now. The folder is in Recently deleted, and what was in it stays where it is.", level: "warn" }); }
+      catch { return toast(`“${copy.name}” couldn't be put back`, { message: "The server can't be reached right now. The folder is in Recently deleted, and what was in it stays where it is.", level: "warn" }); }
     }
     putBack(was, subs.map((x) => x.id)); for (const [id, folder] of notesWere) editNote(id, { folder }, { touch: false });
   } } });
@@ -2518,12 +2523,8 @@ function taShow() {
 function onFind(text, o = {}) {
   if (note.value?.type === "plain" && !preview.value) {
     const ta = area.value; if (!ta) return;
-    // (found as the search finds; with Replace shown, only words written the very same way: lib/fold.js)
-    const list = [];
-    if (o.exact) {
-      const hay = o.caseSensitive ? ta.value : ta.value.toLowerCase(), needle = o.caseSensitive ? text : text.toLowerCase();
-      if (needle) for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) list.push([i, i + needle.length]);
-    } else list.push(...finder(ta.value, o)(text));
+    // (found as the search finds; with Replace shown, accents count: lib/fold.js)
+    const list = finder(ta.value, o)(text);
     const from = ta.selectionStart, at = Math.max(0, list.findIndex(([i]) => i >= from));
     taFind.value = { q: text, cs: !!o.caseSensitive, exact: !!o.exact, list, at };
     if (list.length) taShow(); else ta.showFind?.(null);
@@ -3056,8 +3057,8 @@ const dqRows = computed(() => {
   const low = fold(t);
   // (R, decision 17: the quick switcher folded into this search) a note whose name is what you typed comes first, then
   // names that start with it, then names with all its words, then the rest that has them in its words
-  const ws = low.split(/\s+/), rank = (n) => { const ti = fold(titleOf(n)); return ti === low ? 0 : ti.startsWith(low) ? 1 : ws.every((w) => ti.includes(w)) ? 2 : 3; };
-  const notes = findNotes(visible.value.filter((n) => !shut(n)), t).map((n, i) => [rank(n), i, n]).sort((a, z) => a[0] - z[0] || a[1] - z[1]).slice(0, 30).map(([, , n]) => ({ k: "n", id: n.id, n }));
+  // (within each, a name with the accents as typed comes before one without them)
+  const notes = findNotes(visible.value.filter((n) => !shut(n)), t).map((n, i) => [nameRank(titleOf(n), t), i, n]).sort((a, z) => a[0] - z[0] || a[1] - z[1]).slice(0, 30).map(([, , n]) => ({ k: "n", id: n.id, n }));
   const fs = folders.value.filter((f) => !folderShut(f.id) && fold(f.name).includes(low)).slice(0, 8).map((f) => ({ k: "f", id: f.id, f }));
   const ts = dqTagList.value.filter((x) => fold(x.path).includes(low.replace(/^#/, ""))).slice(0, 8).map((x) => ({ k: "t", id: "tag-" + x.path, t: x }));
   return [...notes, ...fs, ...ts];

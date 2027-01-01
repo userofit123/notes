@@ -4,7 +4,8 @@ import { Schema } from "@tiptap/pm/model";
 import { findNotes, hitText, markWords } from "../src/lib/notebook.js";
 import { finder } from "../src/lib/fold.js";
 import { matchesIn } from "../src/lib/findReplace.js";
-import { linkChoices } from "../src/lib/noteLinkFind.js";
+import { linkChoices, nameRank } from "../src/lib/noteLinkFind.js";
+import { bookPlaces } from "../src/lib/bookSearch.js";
 
 const note = (body, id = "a") => ({ id, body, title: "" });
 const found = (body, q) => findNotes([note(body)], q).length === 1;
@@ -16,7 +17,7 @@ test("search finds accented words typed without the accent, however the accent w
   assert.ok(found("İndex", "index"), "a capital written with a dot");
   assert.ok(found("Άλφα", "αλφα"));
   assert.ok(found("Ёлка", "елка"));
-  assert.ok(found("שָׁלוֹם", "שלום"), "Hebrew without its vowel points");
+  assert.ok(found("\u05e9\u05b8\u05c1\u05dc\u05d5\u05b9\u05dd", "\u05e9\u05dc\u05d5\u05dd"), "Hebrew without its vowel points");
   assert.ok(found("مُحَمَّد", "محمد"), "Arabic without its marks");
   assert.equal(linkChoices([note("")], "cafe", "z", () => "Café").length, 1);
 });
@@ -54,4 +55,36 @@ test("searching 5,000 accented notes stays quick", () => {
   const t = performance.now();
   for (const q of ["c", "cr", "cre", "crem", "creme"]) findNotes(notes, q);
   assert.ok((performance.now() - t) / 5 < 100, "a key typed");
+});
+
+test("with Replace shown accents count, however they were written", () => {
+  const text = "a cafe\u0301, a café and a cafe";
+  const words = (q, o) => finder(text, { exact: true, ...o })(q).map(([a, z]) => text.slice(a, z));
+  assert.deepEqual(words("cafe"), ["cafe"]);
+  assert.deepEqual(words("café"), ["cafe\u0301", "café"], "typed as one sign, found written as two");
+  assert.deepEqual(words("cafe\u0301"), ["cafe\u0301", "café"]);
+  assert.deepEqual(words("CAFE", { caseSensitive: true }), []);
+  // a capital that takes two letters to write small: what follows it is still where it was
+  assert.deepEqual(finder("İzmir and Ankara", { exact: true })("ankara"), [[10, 16]]);
+  assert.deepEqual(finder("ΟΔΟΣ", { exact: true })("οδος"), [[0, 4]]);
+  assert.deepEqual(finder("οδος", {})("ΟΔΟΣ"), [[0, 4]]);
+});
+
+test("a name with the accents as typed comes before one without them", () => {
+  const notes = [{ id: "plain", title: "Cafe", at: 1 }, { id: "accent", title: "Café", at: 2 }, { id: "inside", title: "My cafe", at: 3 }];
+  const ids = (q) => linkChoices(notes, q, "z", (n) => n.title).map((n) => n.id);
+  assert.deepEqual(ids("Cafe"), ["plain", "accent", "inside"]);
+  assert.deepEqual(ids("Café"), ["accent", "plain", "inside"]);
+  assert.ok(nameRank("Cafe", "cafe") < nameRank("Café", "cafe"));
+  assert.ok(nameRank("Café", "cafe\u0301") < nameRank("Cafe", "café"));
+  assert.ok(nameRank("Café", "cafe") < nameRank("Cafe au lait", "cafe"), "the whole name still comes first");
+});
+
+test("search inside a book finds words without their accents, at their own places", () => {
+  const strs = ["Za żółtym café, İzmir:\n   cre\u0301me", " bru\u0302lée and sm\u00adorgas", "bord"];
+  const at = (q) => bookPlaces(strs, q).map((p) => { const [a, i, z, j] = p.at; return a === z ? strs[a].slice(i, j) : strs[a].slice(i) + strs.slice(a + 1, z).join("") + strs[z].slice(0, j); });
+  assert.deepEqual(at("cafe"), ["café"]);
+  assert.deepEqual(at("creme brulee"), ["cre\u0301me bru\u0302lée"]);
+  assert.deepEqual(at("smorgasbord"), ["sm\u00adorgasbord"]);
+  assert.equal(bookPlaces(strs, "creme")[0].match, "cre\u0301me");
 });

@@ -46,14 +46,16 @@ let view = null, book = null, pdf = null;
 const bookDir = ref("ltr");
 
 // the dark of the reader follows Notes' own unless a look is chosen
-const dark = ref(document.documentElement.classList.contains("dark"));
-const themeObs = new MutationObserver(() => { dark.value = document.documentElement.classList.contains("dark"); });
+// (data-mode: what core/theme.js shows right now, whether chosen, the device's or the hour's)
+const isDark = () => document.documentElement.dataset.mode === "dark";
+const dark = ref(isDark());
+const themeObs = new MutationObserver(() => { dark.value = isDark(); });
 const tone = computed(() => (look.look === "auto" ? (dark.value ? "dark" : "light") : look.look));
 const COLORS = { light: ["#fdfcfa", "#1b1b1f", "#3b5bdb"], sepia: ["#f4ecd8", "#4a3b2a", "#8a4b12"], dark: ["#141418", "#dddad3", "#8fb3ff"] };
 
 // ---- opening ----
 onMounted(async () => {
-  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode"] });
   addEventListener("keydown", onKey);
   try {
     const file = await props.file();
@@ -73,6 +75,7 @@ onBeforeUnmount(() => {
   themeObs.disconnect(); fitObs?.disconnect();
   removeEventListener("keydown", onKey);
   clearTimeout(hideT);
+  searchRun++;
   try { view?.close(); view?.remove(); book?.destroy?.(); } catch {}
   try { pdf?.viewer?.cleanup?.(); pdf?.doc?.destroy(); } catch {}
 });
@@ -97,6 +100,8 @@ async function openFoliate(file) {
   // a word found by search: foliate rings it in red; here it gets the soft yellow marker a search in a note has
   Overlayer.outline = (rects) => Overlayer.highlight(rects, { color: "#f5c542", padding: 1 });
 
+  // a page drawn again gets the marks of what the search found on it
+  view.addEventListener("create-overlay", (e) => { for (const m of marks.get(e.detail.index) ?? []) view.addAnnotation(m); });
   view.addEventListener("relocate", (e) => onRelocate(e.detail));
   // a tap in the page's margin, outside the book's own frame, turns or shows the bars as a tap on the text does
   view.addEventListener("click", (e) => { if (state.value === "open" && !e.composedPath().some((n) => n?.tagName === "IFRAME")) tapAt(e.clientX); });
@@ -375,16 +380,32 @@ watch(panel, async (p) => {
 const query = ref("");
 const found = reactive({ list: [], busy: false, done: false, count: 0, current: 0 });
 let searchRun = 0;
+const marks = new Map(); // chapter → what is marked in it
+function clearFound() {
+  for (const list of marks.values()) for (const m of list) view?.deleteAnnotation(m);
+  marks.clear();
+}
 async function search() {
   const q = query.value.trim();
   const run = ++searchRun;
   Object.assign(found, { list: [], busy: !!q, done: false, count: 0, current: 0 });
-  if (!q) { view?.clearSearch?.(); pdf?.bus.dispatch("find", { type: "", query: "", highlightAll: false }); return; }
+  clearFound();
+  if (!q) { pdf?.bus.dispatch("find", { type: "", query: "", highlightAll: false }); return; }
   if (pdf) { pdf.bus.dispatch("find", { source: null, type: "", query: q, caseSensitive: false, entireWord: false, highlightAll: true, findPrevious: false, matchDiacritics: false }); return; }
-  for await (const r of view.search({ query: q })) {
+  const { textWalker } = await import("foliate-js/text-walker.js");
+  const { bookPlaces } = await import("../../lib/bookSearch.js");
+  for (const [index, section] of book.sections.entries()) {
     if (run !== searchRun) return;
-    if (r === "done") break;
-    if (r.subitems) for (const s of r.subitems) { if (found.list.length < 300) found.list.push({ cfi: s.cfi, part: r.label, pre: s.excerpt.pre, match: s.excerpt.match, post: s.excerpt.post }); }
+    if (!section.createDocument) continue;
+    const doc = await section.createDocument();
+    if (run !== searchRun) return;
+    const hits = [...textWalker(doc, function* (strs, range) { for (const p of bookPlaces(strs, q)) yield { ...p, cfi: view.getCFI(index, range(...p.at)) }; })];
+    if (!hits.length) continue;
+    // (foliate's own name for a search's mark, which it draws with Overlayer.outline)
+    marks.set(index, hits.map((h) => ({ value: "foliate-search:" + h.cfi })));
+    for (const m of marks.get(index)) view.addAnnotation(m);
+    const part = view.getProgressOf(index)?.tocItem?.label ?? "";
+    for (const h of hits) if (found.list.length < 300) found.list.push({ cfi: h.cfi, part, pre: h.pre, match: h.match, post: h.post });
   }
   if (run === searchRun) Object.assign(found, { busy: false, done: true, count: found.list.length });
 }

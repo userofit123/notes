@@ -9,5 +9,5 @@ test("writing that no dictionary covers is no word to the spelling checker", () 
 });
 test("mixed text keeps being checked for the writings that have a dictionary", () => {
   assert.deepEqual(words("I use アプリ daily, 我用app写 ตัวอย่าง words"), ["I", "use", "daily", "app", "words"]);
-  assert.deepEqual(words("don't l’eau Привет שלום مرحبا Καλημέρα cafe\u0301 हिन्दी 한글 п’ять"), ["don't", "l’eau", "Привет", "שלום", "مرحبا", "Καλημέρα", "cafe\u0301", "हिन्दी", "한글", "п’ять"]);
+  assert.deepEqual(words("don't l’eau Привет \u05e9\u05dc\u05d5\u05dd مرحبا Καλημέρα cafe\u0301 हिन्दी 한글 п’ять"), ["don't", "l’eau", "Привет", "\u05e9\u05dc\u05d5\u05dd", "مرحبا", "Καλημέρα", "cafe\u0301", "हिन्दी", "한글", "п’ять"]);
 });

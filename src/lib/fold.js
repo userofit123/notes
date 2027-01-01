@@ -7,7 +7,12 @@ const LEFT_OUT = /(?<=[\p{sc=Latin}\p{sc=Greek}][\u0300-\u036f]*)[\u0300-\u036f]
 const PLAIN = /^[\x00-\x7f]*$/;
 // marks that are still there after folding and make the letter before them another one
 const ANOTHER = /^[\u0300-\u036f\u3099\u309a]/;
-const taken = (s, cs) => (cs ? s.normalize("NFD") : s.normalize("NFD").toLowerCase()).replace(LEFT_OUT, "");
+// (the two small sigmas are one letter: which of them a capital becomes depends on where it stands)
+const lower = (s) => s.toLowerCase().replace(/ς/g, "σ");
+const apart = (s, cs) => (cs ? s.normalize("NFD") : lower(s.normalize("NFD")));
+const taken = (s, cs) => apart(s, cs).replace(LEFT_OUT, "");
+// a text with its accents kept, however each was written: a match on this is ranked above a folded one
+export const spelled = (text) => lower(String(text ?? "").normalize("NFC"));
 
 // a text as it is searched: two folded texts are compared with includes / startsWith / ===
 export function fold(text) {
@@ -17,7 +22,8 @@ export function fold(text) {
 
 // Where something typed is found in a text, as places in the text as written (for marking, selecting and moving there):
 // finder(text)(typed) → [[from, to], …]. A match is whole letters, with the signs on them.
-export function finder(text, { caseSensitive = false } = {}) {
+// exact: accents count (what Replace changes); only the way a letter and its accent were written doesn't matter.
+export function finder(text, { caseSensitive = false, exact = false } = {}) {
   const s = String(text ?? "");
   let hay = "", from = null, to, opens, closes;
   if (PLAIN.test(s)) hay = caseSensitive ? s : s.toLowerCase();
@@ -27,11 +33,11 @@ export function finder(text, { caseSensitive = false } = {}) {
     const at = [];
     for (let i = 0, ch; i < s.length; i += ch.length) {
       ch = String.fromCodePoint(s.codePointAt(i));
-      const parts = caseSensitive ? ch.normalize("NFD") : ch.normalize("NFD").toLowerCase();
+      const parts = apart(ch, caseSensitive);
       for (let k = 0; k < parts.length; k++) at.push([i, i + ch.length, k === 0, k === parts.length - 1]);
       all += parts;
     }
-    const out = new Set([...all.matchAll(LEFT_OUT)].map((m) => m.index));
+    const out = new Set(exact ? [] : [...all.matchAll(LEFT_OUT)].map((m) => m.index));
     from = []; to = []; opens = []; closes = [];
     for (let k = 0; k < all.length; k++) {
       const [a, z, first, last] = at[k], n = from.length - 1;
@@ -41,12 +47,14 @@ export function finder(text, { caseSensitive = false } = {}) {
     }
   }
   return (typed) => {
-    const needle = taken(String(typed ?? ""), caseSensitive), found = [];
+    const needle = (exact ? apart : taken)(String(typed ?? ""), caseSensitive), found = [];
+    // what may not follow a match, as it would make its last letter another one
+    const more = exact ? /^\p{M}/u : ANOTHER;
     if (!needle) return found;
     for (let i = hay.indexOf(needle); i >= 0;) {
       const end = i + needle.length;
       if (!from) { found.push([i, end]); i = hay.indexOf(needle, end); }
-      else if (opens[i] && closes[end - 1] && !ANOTHER.test(hay[end] ?? "")) { found.push([from[i], to[end - 1]]); i = hay.indexOf(needle, end); }
+      else if (opens[i] && closes[end - 1] && !more.test(String.fromCodePoint(hay.codePointAt(end) ?? 32))) { found.push([from[i], to[end - 1]]); i = hay.indexOf(needle, end); }
       else i = hay.indexOf(needle, i + 1);
     }
     return found;

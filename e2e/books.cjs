@@ -7,6 +7,7 @@
 //  - a PDF page fits its pane; picture pages keep room from the pane's edges; an Xteink file shows one page at a time
 //  - keys turn pages, Contents jumps, search finds words and marks them softly (not red rings)
 //  - Sepia and Dark fill the whole page (no light frame round the text), and the look and the place stay after a reload
+//  - "Like Notes" is dark whenever Notes is, also when that changes while the book is open (computer and phone)
 //  - the book's bar says its kind and size, not when it was saved
 //  - a phone: the bars go while reading, a tap on an edge or a swipe turns, a tap in the middle brings the bars back
 //  - "Open with" Notes: a file from outside shows at once, nothing is added until Save to Notes, then it's in the list
@@ -114,6 +115,18 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const after = await where(p), tone = await p.evaluate(() => document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk")?.className ?? "");
     check("1440: the place in the book and its look stay after a reload", before && after === before && /bk-dark/.test(tone), { before, after, tone });
     await shot(p, "books-dark");
+    // Like Notes: light and dark with Notes itself, while the book is open
+    await p.locator('.n-read [data-tip="Text and look"]:visible').first().click(); await sleep(500);
+    await p.locator(".n-read .nb-bookpage:not(.asleep) .bk-panel").getByRole("radio", { name: "Like Notes", exact: true }).click(); await sleep(400);
+    await p.keyboard.press("Escape");
+    const like = {};
+    for (const scheme of ["dark", "light", "dark"]) {
+      await p.emulateMedia({ colorScheme: scheme }); await sleep(1200);
+      like[scheme] = await p.evaluate(() => [document.documentElement.dataset.mode, document.querySelector(".n-read .nb-bookpage:not(.asleep) .bk").classList.contains("bk-dark")]);
+    }
+    check("1440: Like Notes turns dark and light with Notes while the book is open", String(like.dark) === "dark,true" && String(like.light) === "light,false", like);
+    await shot(p, "books-like-notes-dark-computer");
+    await p.emulateMedia({ colorScheme: "light" });
 
     // Open with Notes: shown at once, nothing added until Save to Notes
     const n0 = await p.locator(".n-list .n-item.n-book").count();
@@ -235,6 +248,10 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     await p.touchscreen.tap(w / 2, mid); await sleep(700);
     check(`${w}: a tap in the middle brings the bars back`, (await barTop()) >= 0, await barTop());
     await shot(p, `books-phone-${w}`);
+    await p.emulateMedia({ colorScheme: "dark" }); await sleep(1200);
+    check(`${w}: Like Notes is dark when Notes is`, await p.evaluate(() => !!document.querySelector(".nb > .n-read .bk.bk-dark")), await p.evaluate(() => document.querySelector(".nb > .n-read .bk")?.className));
+    await shot(p, `books-like-notes-dark-phone-${w}`);
+    await p.emulateMedia({ colorScheme: "light" }); await sleep(600);
     // closing the book: its bar stays put (it only fades) while the page slides away, as with a note (it jumped to the
     // middle of the screen: the book's own place rule put the leaving page back in the row)
     {

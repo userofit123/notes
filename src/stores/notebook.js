@@ -599,6 +599,18 @@ export async function reviveFolder(was) {
   rekeep();
 }
 
+// Undo of deleting a folder with what is in it: the folders come back (given outermost first), then each note in its
+// folder. false: a folder couldn't be put back (reviveFolder); the notes come back all the same.
+export async function reviveDeleted(folders, notes) {
+  let all = true;
+  for (const f of folders) await reviveFolder(f).catch(() => { all = false; });
+  for (const n of notes) {
+    undelete(n);
+    if (notebook.folders.some((f) => f.id === n.folder && !f.gone)) editNote(n.id, { folder: n.folder }, { touch: false });
+  }
+  return all;
+}
+
 // ---- (R) Where imported and linked notes go when no folder was chosen: a folder "Imported" and one "Linked", made when
 // first needed. Each has a known id (not a random one), so two devices that make it while offline make the same folder,
 // and it's found again under another name or inside another folder. A top folder with that name already there is used

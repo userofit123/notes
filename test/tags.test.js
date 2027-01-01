@@ -29,6 +29,10 @@ test("renaming a tag changes it wherever it is a tag, quoted too, and nowhere el
   const html = '<p>#idea, “#idea” &quot;#idea</p><pre><code>"#idea"</code></pre><p><a href="https://x.test/ #idea">x</a></p>';
   assert.equal(retag(html, "idea", "thought"), '<p>#thought, “#thought” &quot;#thought</p><pre><code>"#idea"</code></pre><p><a href="https://x.test/ #idea">x</a></p>');
 });
+test("a link's target stays when the link has a title", () => {
+  const md = '[x](#work "t") [y]( #work \'#work\' ) [z](<#work> "t") (#work) [1](#work and more)';
+  assert.equal(retag(md, "work", "job"), '[x](#work "t") [y]( #work \'#job\' ) [z](<#work> "t") (#job) [1](#job and more)');
+});
 test("removing a tag takes only the #", () => {
   assert.equal(retag('"#a/b" and <code>#a/b</code> (#a)', "a", null), '"a/b" and <code>#a/b</code> (a)');
 });

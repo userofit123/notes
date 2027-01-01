@@ -9,7 +9,7 @@ const cache = new Map();
 // a rich note's code (<pre>, <code>) and a Markdown note's code (``` and `…`) are left out
 const noCode = (body) => String(body ?? "").replace(/<pre[\s\S]*?<\/pre>/gi, " ").replace(/<code[\s\S]*?<\/code>/gi, " ").replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
 // where tags are not read in a note as written: code, a web address, a link's target, and the marks of a rich note
-const NOT_TEXT = /<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/[^\s<]+|\]\([^)\s]*\)|<\/?[a-z][^<>]*>/gi;
+const NOT_TEXT = /<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/[^\s<]+|\]\(\s*(?:<[^<>\n]*>|[^)\s]*)(?=\s*\)|\s+["'(])|<\/?[a-z][^<>]*>/gi;
 // A tag, and the tags inside it, renamed in a note's words as written; to = null takes only the # off, so the words
 // stay. What isn't a tag (above) is left as it is.
 export function retag(body, tag, to) {
