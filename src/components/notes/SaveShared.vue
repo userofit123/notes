@@ -1,5 +1,5 @@
 <script setup>
-// (R, Round B) "Save to Notes": what another app shared (text, a link, pictures), saved as a new note in a folder of
+// (R, Round B) "Save to Notes": what another app shared (text, a link, pictures, a file of text), saved as a new note in a folder of
 // your choice, or added to the end of a note you pick. A window over the app (a sheet on a phone), like Settings.
 import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
@@ -77,7 +77,7 @@ async function addTo(n) {
         <div class="ss-what">
           <p v-if="preview" class="ss-text" dir="auto">{{ preview }}<template v-if="text.trim().length > 240">…</template></p>
           <p v-if="pics.length" class="ss-pics"><Icon name="image" :size="16" />{{ pics.length === 1 ? "1 picture" : `${pics.length} pictures` }}</p>
-          <p v-if="item.skipped" class="ss-skip">{{ item.skipped === 1 ? "1 file was left out" : `${item.skipped} files were left out` }}: Notes takes text, links and pictures up to 10 MB.</p>
+          <p v-if="item.skipped" class="ss-skip">{{ item.skipped === 1 ? "1 file was left out" : `${item.skipped} files were left out` }}: Notes takes links, text up to 1 MB and pictures up to 10 MB.</p>
         </div>
         <div class="seg ss-seg" role="tablist" aria-label="Save as">
           <button role="tab" :aria-selected="mode === 'new'" :class="{ on: mode === 'new' }" @click="mode = 'new'">New note</button>

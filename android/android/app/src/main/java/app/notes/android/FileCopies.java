@@ -20,7 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
 class FileCopies {
     interface Source { InputStream open() throws IOException; }
     /** Why there is no copy, in words for the person. */
-    static final class Refused extends IOException { Refused(String why) { super(why); } }
+    static class Refused extends IOException { Refused(String why) { super(why); } }
+    private static final class NoRoom extends Refused { NoRoom() { super("There isn't enough free space on this phone to open it."); } }
 
     private static final long KEEP_MS = 30L * 24 * 3600 * 1000, TRUST_MS = 10L * 60 * 1000, READING_MS = 30L * 60 * 1000;
     private final File dir;
@@ -47,8 +48,7 @@ class FileCopies {
             boolean same = had != null && (known ? had.equals(to) : lately && (mtime <= 0 || had.equals(to)));
             if (!same) {
                 try { copy(source, size, to); made.put(id, now()); }
-                catch (Refused e) { throw e; }
-                catch (IOException e) { if (had == null || !had.exists()) throw e; to = had; if (mtime <= 0) made.put(id, now()); }
+                catch (IOException e) { if (e instanceof Refused && !(e instanceof NoRoom)) throw e; if (had == null || !had.exists()) throw e; to = had; if (mtime <= 0) made.put(id, now()); }
                 if (had != null && !had.equals(to)) had.delete();
             } else to = had;
             used.put(id, now());
@@ -113,7 +113,7 @@ class FileCopies {
     private synchronized void makeRoom(long need) throws Refused {
         if (free() - need >= keepFree) return;
         for (File f : oldest()) { f.delete(); if (free() - need >= keepFree) return; }
-        throw noRoom();
+        throw new NoRoom();
     }
     // The same, until all of them together fit in maxAll
     private synchronized void trim() {
@@ -134,7 +134,6 @@ class FileCopies {
     }
     private File[] all() { File[] l = dir.listFiles(); return l == null ? new File[0] : l; }
     private static Refused tooBig() { return new Refused("It's larger than 500 MB."); }
-    private static Refused noRoom() { return new Refused("There isn't enough free space on this phone to open it."); }
 
     private static String idOf(String key) {
         try {

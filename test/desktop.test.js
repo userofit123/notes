@@ -57,8 +57,8 @@ test("(R) the desktop app: a book in a picked folder can be read where it is, in
   assert.throws(() => readPart(big, 0, 9 * 1024 * 1024), /at once/, "no more than 8 MB at a time");
 });
 
-test("Linux: the computer's start file of another app is never rewritten", { skip: process.platform !== "linux" }, (t) => {
-  const { a, file, home } = autostartIn(t);
+test("Linux: the computer's start file of another app is never rewritten, and never counts as Notes' own", { skip: process.platform !== "linux" }, (t) => {
+  const { a, file: own, old: file, home } = autostartIn(t);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (const other of [
     '[Desktop Entry]\nName=Notes\nExec="other-notes" --tray\n',
@@ -68,8 +68,21 @@ test("Linux: the computer's start file of another app is never rewritten", { ski
   ]) {
     fs.writeFileSync(file, other);
     a.repair(path.join(home, "Notes.AppImage"));
+    assert.equal(a.isOn(), false);
+    a.set(true, path.join(home, "Notes.AppImage"));
+    assert.ok(a.isOn() && fs.existsSync(own));
+    a.set(false);
+    assert.ok(!a.isOn() && !fs.existsSync(own));
     assert.equal(fs.readFileSync(file, "utf8"), other);
   }
+  // the one an earlier Notes wrote there: on, and off means off
+  const was = `[Desktop Entry]\nType=Application\nName=Notes\nExec="${home}/Notes.AppImage" --hidden\nIcon=notes\n`;
+  fs.writeFileSync(file, was);
+  assert.equal(a.isOn(), true);
+  a.set(true, path.join(home, "Notes.AppImage"));
+  assert.ok(fs.existsSync(own) && !fs.existsSync(file), "never started twice");
+  a.set(false); fs.writeFileSync(file, was); a.set(false);
+  assert.equal(a.isOn(), false);
 });
 
 test("Linux: a path with %, $, backslash or quotes is written as the desktop entry rules say", { skip: process.platform !== "linux" }, (t) => {
@@ -77,31 +90,37 @@ test("Linux: a path with %, $, backslash or quotes is written as the desktop ent
   const dir = path.join(home, 'a%f $HOME `x` "q" b\\c');
   const p = path.join(dir, "Notes.AppImage"), exec = () => /^Exec=.*$/m.exec(fs.readFileSync(file, "utf8"))[0];
   a.set(true, p);
-  assert.equal(exec(), `Exec="${home}/a%%f \\\\$HOME \\\\\`x\\\\\` \\\\"q\\\\" b\\\\\\\\c/Notes.AppImage" --hidden`);
+  assert.equal(exec(), `Exec=nice -n 0 "${home}/a%%f \\\\$HOME \\\\\`x\\\\\` \\\\"q\\\\" b\\\\\\\\c/Notes.AppImage" --hidden`);
   fs.mkdirSync(dir); fs.writeFileSync(p, "");
   const before = fs.readFileSync(file, "utf8");
   a.repair(path.join(home, "other"));
   assert.equal(fs.readFileSync(file, "utf8"), before, "read back, the program is still there");
   fs.rmSync(p); a.repair(path.join(home, "100% new"));
-  assert.equal(exec(), `Exec="${home}/100%% new" --hidden`);
+  assert.equal(exec(), `Exec=nice -n 0 "${home}/100%% new" --hidden`);
   // a file an older version wrote, with the path as it was
   fs.writeFileSync(file, `[Desktop Entry]\nName=Notes\nExec="${home}/Old %f $HOME apps/gone" --hidden\n`);
   a.repair(p);
-  assert.match(exec(), /a%%f .*Notes\.AppImage" --hidden$/);
+  assert.match(exec(), /^Exec=nice -n 0 ".*a%%f .*Notes\.AppImage" --hidden$/);
+  // one that names a program still there, but in a way no launcher finds: written so that it starts
+  const sure = path.join(home, "50% off"); fs.writeFileSync(sure, "");
+  fs.writeFileSync(file, `[Desktop Entry]\nName=Notes\nExec="${home}/50%% off" --hidden\n`);
+  a.repair(p);
+  assert.equal(exec(), `Exec=nice -n 0 "${home}/50%% off" --hidden`);
 });
 
 function autostartIn(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-")), was = process.env.HOME;
   process.env.HOME = home;
   t.after(() => { process.env.HOME = was; fs.rmSync(home, { recursive: true, force: true }); });
-  return { home, a: require("../desktop/linux-autostart.js"), file: path.join(home, ".config/autostart/notes.desktop") };
+  const at = (name) => path.join(home, ".config/autostart", name);
+  return { home, a: require("../desktop/linux-autostart.js"), file: at("io.github.userofit123.notes.desktop"), old: at("notes.desktop") };
 }
 
 test("Linux: after an update gives the program a new name, the computer's start finds it again", { skip: process.platform !== "linux" }, (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-")), was = process.env.HOME;
   process.env.HOME = home;
   t.after(() => { process.env.HOME = was; fs.rmSync(home, { recursive: true, force: true }); });
-  const a = require("../desktop/linux-autostart.js"), file = path.join(home, ".config/autostart/notes.desktop");
+  const a = require("../desktop/linux-autostart.js"), file = path.join(home, ".config/autostart/io.github.userofit123.notes.desktop");
   const old = path.join(home, "Notes-0.1.27.AppImage"), now = path.join(home, "My $& apps", "Notes-0.1.28.AppImage");
   a.repair(now);
   assert.equal(a.isOn(), false, "off stays off");

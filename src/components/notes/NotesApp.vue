@@ -77,7 +77,9 @@ const warmEd = ref(false);
 // when you last pointed, typed or touched (the early fetching of pages waits for a quiet moment)
 let lastInput = performance.now();
 // (review) nothing on each move of a finger or the mouse: the mouse counts when it comes onto something new
-for (const t of ["pointerdown", "pointerover", "keydown", "wheel", "touchstart"]) addEventListener(t, (e) => (lastInput = e.timeStamp), { capture: true, passive: true });
+const INPUTS = ["pointerdown", "pointerover", "keydown", "wheel", "touchstart"], onInput = (e) => (lastInput = e.timeStamp);
+for (const t of INPUTS) addEventListener(t, onInput, { capture: true, passive: true });
+onUnmounted(() => { for (const t of INPUTS) removeEventListener(t, onInput, true); });
 const warmDone = () => requestAnimationFrame(() => (warmEd.value = false));
 // solo: a note in a window of its own (its menu's "Open in a new window"): only that note, nothing around it.
 const props = defineProps({ win: Object, solo: { type: String, default: null } });
@@ -315,7 +317,9 @@ const tree = computed(() => view.value === "tree" && desk.value);
 function setView(v, from) {
   view.value = v; localStorage.setItem(VIEW, v); if (v !== "panel" && win.nlevel === 0) win.nlevel = 1;
 }
-addEventListener("notes:view", (e) => setView(e.detail)); // (Settings, Notes)
+const onView = (e) => setView(e.detail);
+addEventListener("notes:view", onView); // (Settings, Notes)
+onUnmounted(() => removeEventListener("notes:view", onView));
 // a link to another note (a [[link]] from Obsidian): it opens here
 const openNoteLink = (e) => { if (noteById(e.detail)) open(e.detail); else toast("That note isn't here any more", { level: "warn" }); };
 addEventListener("notes:open-note", openNoteLink);
@@ -719,7 +723,9 @@ async function pick(id) {
   if (fromDrawer) { await nextTick(); requestAnimationFrame(() => requestAnimationFrame(() => { keepDrawer = false; listInSkip = false; drawer.value = false; })); }
 }
 // locked again (Notes was away): a locked folder that's open goes back to All notes, a locked note closes
-addEventListener("notes:relock", () => { if (inFolder.value && folderShut(inFolder.value)) win.nbox = { kind: "all" }; });
+const onRelock = () => { if (inFolder.value && folderShut(inFolder.value)) win.nbox = { kind: "all" }; };
+addEventListener("notes:relock", onRelock);
+onUnmounted(() => removeEventListener("notes:relock", onRelock));
 async function addFolder(parent = null) {
   const name = await askText(parent ? `New folder in “${folderName(parent)}”` : "New folder", "", "Make", { placeholder: "Folder name" });
   if (!name) return null;
@@ -1431,7 +1437,9 @@ function fitBar() {
   const w = root.value?.clientWidth ?? innerWidth, more = Math.max(0, Math.ceil(barLongest() - BAR_REF)) + 84; // (R) + the find button (its 44px, and the room the place and edit time keep)
   barFold.value = !stack.value ? 0 : w >= 412 + more ? 0 : w >= 372 + more ? 1 : w >= 300 + more ? 2 : w >= 270 + more ? 3 : 4;
 }
-document.fonts?.addEventListener?.("loadingdone", () => { barFont = ""; if (stack.value) fitBar(); });
+const fontsCame = () => { barFont = ""; if (stack.value) fitBar(); };
+document.fonts?.addEventListener?.("loadingdone", fontsCame);
+onUnmounted(() => document.fonts?.removeEventListener?.("loadingdone", fontsCame));
 watch(() => theme.fnt, () => { barFont = ""; nextTick(() => { if (stack.value) fitBar(); }); });
 // (review) a phone: every open note, the one you just left too (going back to the list doesn't close it)
 const openIds = computed(() => (stack.value ? win.recent.filter((x) => noteById(x)) : tabs.value));
@@ -2458,7 +2466,9 @@ function placeFind() {
   const btn = findBtn.value, bar = btn?.closest(".n-rbar"); if (!btn || !bar) return;
   bar.style.setProperty("--find-r", `${Math.max(0, Math.round(bar.getBoundingClientRect().right - btn.getBoundingClientRect().right))}px`);
 }
-addEventListener("resize", () => { if (findOpen.value) placeFind(); });
+const findResized = () => { if (findOpen.value) placeFind(); };
+addEventListener("resize", findResized);
+onUnmounted(() => removeEventListener("resize", findResized));
 // (review) the find box never covers the note's title: where the title (its words) would be under the box, the note
 // glides down just that far while the box is open (room at its top, laid out once, moved as one piece), and back up
 // when it closes. Scrolled down past the title, nothing moves (and on closing the room goes where it can't be seen)

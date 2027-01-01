@@ -63,6 +63,9 @@ final class FileCopiesCheck {
             is("offline, little room", r.get("one", 2, 300, AWAY).length(), 300L);
             is("all being read", fails(r, "five", 1, said, of(900, 1)), "There isn't enough free space on this phone to open it.");
             is("and they stay", d.list().length, 3);
+            // the file changed and there is no room for the new one: the copy there is opens, as when it's away
+            is("changed, no room", r.get("one", 3, said, of(900, 2)).length(), 300L); is("and it stays", first(r.have("one")), (byte) 1);
+            is("changed, too big", fails(r, "one", 4, 2000, of(1, 1)), "It's larger than 500 MB.");
             r.clear(); is("cleared", d.list().length, 0);
             is("signed out meanwhile", fails(r, "six", 1, 10, () -> { r.clear(); return of(10, 1).open(); }), "io"); is("not kept", d.list().length, 0);
         }

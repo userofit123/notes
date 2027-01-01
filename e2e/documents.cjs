@@ -21,6 +21,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   p.on("pageerror", (e) => errs.push(e.message));
   p.on("console", (m) => /linked (file|page):/.test(m.text()) && errs.push(m.text()));
   await p.route("**/*", (r) => { const u = r.request().url(); if (u.startsWith(base) || /^(blob|data):/.test(u)) return r.fallback(); outside.push(u); return r.fulfill({ status: 200, contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg'/>" }); });
+  await p.route(base + "/__own.js*", (r) => r.fulfill({ contentType: "text/javascript", body: "parent.ran.push(new URL(document.currentScript.src).search.slice(1))" }));
   await p.route(base + "/__documents", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'self' 'wasm-unsafe-eval'\"><title>documents</title>" }));
   await p.goto(base + "/__documents");
   await p.evaluate(async () => {
@@ -322,7 +323,8 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   const bookPages = async () => {
     const B = await import("/src/lib/bookOpen.js"), c = new OffscreenCanvas(3, 2); c.getContext("2d").fillRect(0, 0, 3, 2);
     const png = new Uint8Array(await (await c.convertToBlob()).arrayBuffer()), far = "http://far.example.org/", X = 'xmlns="http://www.w3.org/1999/xhtml"';
-    const asks = (n) => `<img src="${far}${n}-img"/><img srcset="${far}${n}-set 1x" src="a.png"/><div style="background:url(${far}${n}-css)">x</div><video poster="${far}${n}-poster" src="${far}${n}-video"></video><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="9" height="9" xlink:href="${far}${n}-svg"/></svg>`;
+    const asks = (n) => `<img src="${far}${n}-img"/><img srcset="${far}${n}-set 1x" src="a.png"/><div style="background:url(${far}${n}-css)">x</div><video poster="${far}${n}-poster" src="${far}${n}-video"></video><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="9" height="9" xlink:href="${far}${n}-svg"/></svg><script src="${location.origin}/__own.js?${n}"></script><script>parent.ran.push("${n}")</script>`;
+    window.ran = [];
     const item = (id, href, type) => `<item id="${id}" href="${href}" media-type="${type}"/>`;
     const epub = await T.zip({ mimetype: "application/epub+zip", "META-INF/container.xml": '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="b.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
       "b.opf": `<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>B</dc:title></metadata><manifest>${item("p", "p.xhtml", "application/xhtml+xml") + item("s", "s.svg", "image/svg+xml") + item("c", "c.css", "text/css") + item("a", "a.png", "image/png")}</manifest><spine><itemref idref="p"/><itemref idref="s"/></spine></package>`,
@@ -350,6 +352,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     // (and the same page with no rule does ask: this check would see it)
     await new Promise((ok) => { const f = document.createElement("iframe"); f.onload = ok; f.src = URL.createObjectURL(new Blob([own("control")], { type: "application/xhtml+xml" })); document.body.append(f); });
     await new Promise((ok) => setTimeout(ok, 800));
+    out.ran = window.ran;
     return out;
   };
   const askedBy = (list) => { const control = list.filter((u) => u.includes("/control-")); return { control: control.length, other: list.filter((u) => !control.includes(u)) }; };
@@ -357,17 +360,21 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   const books = await p.evaluate(bookPages), asked = askedBy(outside);
   check("a book asks nothing of the web", asked.control > 2 && !asked.other.length, asked);
   check("a book's own words, pictures and styles are shown", shown(books), books);
+  // (the page without the rule does run the one that comes from the address Notes itself is at)
+  const still = (x) => x.ran.length > 0 && x.ran.every((n) => n === "control");
+  check("nothing in a book runs, wherever it comes from", still(books), books.ran);
   // (Firefox reads pages its own way: the same there, where it's installed)
   const fox = await require("playwright").firefox.launch().catch(() => null);
   if (!fox) console.log("--   Firefox isn't installed: books weren't checked in it");
   else {
     const q = await (await fox.newContext()).newPage(), far = [];
     await q.route("**/*", (r) => { const u = r.request().url(); if (u.startsWith(base) || /^(blob|data):/.test(u)) return r.fallback(); far.push(u); return r.fulfill({ status: 200, contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg'/>" }); });
+    await q.route(base + "/__own.js*", (r) => r.fulfill({ contentType: "text/javascript", body: "parent.ran.push(new URL(document.currentScript.src).search.slice(1))" }));
     await q.route(base + "/__documents", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>documents</title>" }));
     await q.goto(base + "/__documents");
     await q.evaluate(async () => { const JSZip = (await import("/node_modules/.vite/deps/jszip.js").catch(() => import("jszip"))).default; window.T = { zip: async (files) => { const z = new JSZip(); for (const [k, v] of Object.entries(files)) z.file(k, v); return new Uint8Array(await (await z.generateAsync({ type: "blob" })).arrayBuffer()); } }; });
     const got = await q.evaluate(bookPages), asks = askedBy(far);
-    check("Firefox: a book asks nothing of the web, and is shown", asks.control > 2 && !asks.other.length && shown(got), [asks, got]);
+    check("Firefox: a book asks nothing of the web, runs nothing, and is shown", asks.control > 2 && !asks.other.length && shown(got) && still(got), [asks, got]);
     await fox.close();
   }
   check("no page errors", !errs.length, errs);
