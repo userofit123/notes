@@ -13,7 +13,8 @@ const emit = defineEmits(["find", "step", "replace", "replaceAll", "close", "rep
 const phone = document.documentElement.classList.contains("phone");
 const q = ref(props.start ?? ""), r = ref(""), cs = ref(false), qEl = ref(null), rEl = ref(null);
 onMounted(() => nextTick(() => { qEl.value?.focus(); qEl.value?.select(); }));
-watch([q, cs], () => emit("find", q.value, { caseSensitive: cs.value }), { immediate: true });
+// (with Replace shown, only words written the very same way are found: "All" must not change an accented word too)
+watch([q, cs, () => !!(props.replacing && props.canReplace)], ([text, caseSensitive, exact]) => emit("find", text, { caseSensitive, exact }), { immediate: true });
 defineExpose({ focus: () => { qEl.value?.focus(); qEl.value?.select(); } });
 // Ctrl+Z right after a Replace takes the replace back in the note (the fields' own undo has nothing to undo there)
 let replaced = false;

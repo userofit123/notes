@@ -2,6 +2,7 @@
 // a phone's browser), any browser, and the desktop app (whose computer checker fetched its dictionaries from Google).
 // Every choice here is this device's own: on or off, the languages, and the words you added.
 import { reactive, watch } from "vue";
+import { WORD } from "../lib/writings.js";
 
 // (review) every dictionary there is (the Hunspell "dictionary-*" packages, wooorm/dictionaries), not a short list:
 // "code@major", where the code is the package's name after "dictionary-" (en is US English)
@@ -93,5 +94,4 @@ export async function addWord(word) {
 }
 export function ignoreWord(word) { ignored.add(word); spelling.ver++; }
 export function forgetWords() { spelling.words.splice(0); known.clear(); loaded = ""; spelling.ver++; if (ownChecker()) ready(); }
-// a word, as the checker sees words: letters and marks, with an apostrophe inside (don't, l'eau), not digits
-export const WORD = /[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu;
+export { WORD };

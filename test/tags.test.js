@@ -21,3 +21,14 @@ import { tagRanges } from "../src/lib/tags.js";
 test("where the tags are in a line, for marking them", () => {
   assert.deepEqual(tagRanges("see #work/plan, and https://x.com/#no"), [{ from: 4, to: 14, tag: "work/plan" }]);
 });
+
+import { retag } from "../src/lib/tags.js";
+test("renaming a tag changes it wherever it is a tag, quoted too, and nowhere else", () => {
+  const md = '#idea "#idea" \'#Idea/next\' #ideas a#idea `#idea` https://x.test/#idea [go](#idea)\n```\n"#idea in code"\n```';
+  assert.equal(retag(md, "idea", "thought"), '#thought "#thought" \'#thought/next\' #ideas a#idea `#idea` https://x.test/#idea [go](#idea)\n```\n"#idea in code"\n```');
+  const html = '<p>#idea, “#idea” &quot;#idea</p><pre><code>"#idea"</code></pre><p><a href="https://x.test/ #idea">x</a></p>';
+  assert.equal(retag(html, "idea", "thought"), '<p>#thought, “#thought” &quot;#thought</p><pre><code>"#idea"</code></pre><p><a href="https://x.test/ #idea">x</a></p>');
+});
+test("removing a tag takes only the #", () => {
+  assert.equal(retag('"#a/b" and <code>#a/b</code> (#a)', "a", null), '"a/b" and <code>#a/b</code> (a)');
+});

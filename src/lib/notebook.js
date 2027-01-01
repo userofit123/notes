@@ -1,4 +1,5 @@
 // Small rules of the Notes app, shared by its store, its editor and the tests.
+import { finder, fold } from "./fold.js";
 
 // A picture in a note is written as ![name](note-image:<id>): the note's text stays small, the picture is kept beside it.
 export const PICTURE = "note-image:";
@@ -56,21 +57,30 @@ export const snippet = (n) => {
 const RTL_FIRST = /^[^\p{L}]*[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
 // (outline review) the search drop-down: the words around the first match in a note's text, and a text split into
 // pieces with the words searched for marked ([{ t, m }])
+const wordsOf = (raw) => String(raw ?? "").trim().split(/\s+/).filter((w) => w.length > 1);
+// (the drop-down is drawn again on every key: each note's text is read for searching once)
+const read = new Map();
 export function hitText(n, raw) {
-  const words = String(raw ?? "").trim().toLowerCase().split(/\s+/).filter((w) => w.length > 1);
-  const text = plainText(String(n.body ?? "").slice(0, 20000)).replace(/\s+/g, " ").trim();
-  const low = text.toLowerCase(); const at = Math.min(...words.map((w) => low.indexOf(w)).filter((i) => i >= 0));
+  const body = String(n.body ?? "").slice(0, 20000);
+  let r = read.get(body);
+  if (!r) { const text = plainText(body).replace(/\s+/g, " ").trim(); r = { text, find: finder(text) }; if (read.size > 200) read.clear(); read.set(body, r); }
+  const { text, find } = r, at = Math.min(...wordsOf(raw).map((w) => find(w)[0]?.[0] ?? Infinity));
   if (!Number.isFinite(at)) return null;
   // from the start of the word found, so the line reads that word's way and the word is always in sight
   const from = text.lastIndexOf(" ", at) + 1; const s = text.slice(from, from + 110);
   return (from ? "…" : "") + s + (from + 110 < text.length ? "…" : "");
 }
 export function markWords(text, raw) {
-  const words = String(raw ?? "").trim().toLowerCase().split(/\s+/).filter((w) => w.length > 1).slice(0, 6);
-  const s = String(text ?? "");
-  if (!words.length || !s) return [{ t: s, m: false }];
-  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
-  return s.split(re).filter(Boolean).map((t) => ({ t, m: words.includes(t.toLowerCase()) }));
+  const s = String(text ?? ""), find = finder(s), out = [];
+  let done = 0;
+  for (const [a, z] of wordsOf(raw).slice(0, 6).flatMap(find).sort((x, y) => x[0] - y[0])) {
+    if (a < done) continue;
+    if (a > done) out.push({ t: s.slice(done, a), m: false });
+    out.push({ t: s.slice(a, z), m: true });
+    done = z;
+  }
+  if (done < s.length || !out.length) out.push({ t: s.slice(done), m: false });
+  return out;
 }
 export const textDir = (s) => (RTL_FIRST.test(String(s ?? "")) ? "rtl" : "ltr");
 export const nameOf = (n) => n.title?.trim().replace(/^#{1,6}\s+/, "") || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
@@ -82,11 +92,11 @@ const found = new Map();
 function searchText(n) {
   const k = `${n.title ?? ""}\n${n.body ?? ""}`;
   let t = found.get(k);
-  if (t === undefined) { t = `${n.title ?? ""}\n${plainText(n.body)}`.toLowerCase(); if (found.size > 6000) found.clear(); found.set(k, t); }
+  if (t === undefined) { t = fold(`${n.title ?? ""}\n${plainText(n.body)}`); if (found.size > 6000) found.clear(); found.set(k, t); }
   return t;
 }
 export function findNotes(list, raw) {
-  const words = String(raw ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const words = fold(raw).split(/\s+/).filter(Boolean);
   if (!words.length) return list;
   return list.filter((n) => { const t = searchText(n); return words.every((w) => t.includes(w)); });
 }

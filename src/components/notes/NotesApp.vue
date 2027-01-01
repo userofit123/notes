@@ -17,8 +17,9 @@ import { haptic } from "../../core/haptic.js";
 import { forApp, typing } from "../../lib/appKeys.js";
 import { ago } from "../../lib/when.js";
 import { byEdited, findNotes, losesWords, nameOf, snippet, textDir, hitText, markWords } from "../../lib/notebook.js";
+import { finder, fold } from "../../lib/fold.js";
 import { linkChoices, linksTo, mdLinkQuery } from "../../lib/noteLinkFind.js";
-import { tagsOf, tagTree, under } from "../../lib/tags.js";
+import { tagsOf, tagTree, under, retag } from "../../lib/tags.js";
 import { toast, notes, dismissToast } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
@@ -26,10 +27,10 @@ import { accounts, activeAccount, thisDevice } from "../../core/accounts.js";
 import { animate, moves, motionMs, EASE } from "../../core/motion.js";
 import { ownChecker, spelling, mistakes, suggestions, addWord, ignoreWord, WORD } from "../../core/spell.js";
 import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
-import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName } from "../../stores/notebook.js";
+import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName, reviveFolder } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
-import { ancestors, canNest, descendants, roomInside } from "../../lib/folders.js";
+import { ancestors, canNest, descendants, roomInside, canTakeFolders } from "../../lib/folders.js";
 import { effective, ownSet, DIRS, dirLabels } from "../../lib/settings.js";
 import FolderSettings from "./FolderSettings.vue";
 import NoteDetails from "./NoteDetails.vue";
@@ -607,13 +608,11 @@ function tagClick(t) { showTag(t.path); nextTick(() => setTimeout(() => navScrol
 // (audit D-M4) take a tag off every note that has it: the words stay, only the # goes ("#draft" becomes "draft"),
 // so nothing written is lost; the tag's own tags inside it go the same way. Undo puts every note back.
 async function removeTag(t) {
-  const esc = t.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(^|[\\s(\\[{,;:!?“‘>])#(${esc}(?:/[\\p{L}\\p{N}_-]+)*)(?=$|[^\\p{L}\\p{N}_=/-])`, "giu");
   const hit = all.value.filter((x) => !shut(x) && !x.link && !x.readonly && tagsOf(x.body).some((k) => tagKey(k) === tagKey(t.path) || tagKey(k).startsWith(tagKey(t.path) + "/")));
   if (!hit.length) return;
   if (!(await ask(`Remove #${t.path} from ${hit.length} ${hit.length === 1 ? "note" : "notes"}?`, "The word stays in each note; only the # goes, so the note is no longer tagged.", "Remove tag"))) return;
   const was = hit.map((n) => ({ id: n.id, body: n.body }));
-  for (const n of hit) { const body = n.body.replace(re, (m, pre, name) => `${pre}${name}`); if (body !== n.body) editNote(n.id, { body }); }
+  for (const n of hit) { const body = retag(n.body, t.path, null); if (body !== n.body) editNote(n.id, { body }); }
   if (tagOn(t.path)) goTop();
   toast(`Removed #${t.path}`, { message: `From ${hit.length} ${hit.length === 1 ? "note" : "notes"}.`, key: "tag", action: { label: "Undo", run: () => { for (const w of was) editNote(w.id, { body: w.body }); } } });
 }
@@ -621,12 +620,9 @@ async function renameTag(t) {
   const name = await askText(`Rename #${t.path}`, "Every note with this tag gets the new name, and so do the tags inside it.", "Rename", { value: t.path, placeholder: "Tag name" });
   const to = String(name ?? "").trim().replace(/^#+/, "").replace(/\s+/g, "-").replace(/\/+$/, "");
   if (!to || to === t.path || !/^[\p{L}][\p{L}\p{N}_-]*(\/[\p{L}\p{N}_-]+)*$/u.test(to)) { if (to && to !== t.path) toast("That can't be a tag", { message: "A tag starts with a letter, and holds letters, digits, - and _, with / between levels.", level: "warn" }); return; }
-  const esc = t.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // (only where a tag can start: after a space, a bracket, a stop or a tag's end; never in a web address or a link to a note)
-  const re = new RegExp(`(^|[\\s(\\[{,;:!?“‘>])#${esc}(?=$|[^\\p{L}\\p{N}_=-])`, "giu");
   let changed = 0;
   for (const n of all.value.filter((x) => !shut(x) && !x.link && !x.readonly && tagsOf(x.body).some((k) => tagKey(k) === tagKey(t.path) || tagKey(k).startsWith(tagKey(t.path) + "/")))) {
-    const body = n.body.replace(re, (m, pre) => `${pre}#${to}`);
+    const body = retag(n.body, t.path, to);
     if (body !== n.body) { editNote(n.id, { body }); changed++; }
   }
   if (tagOn(t.path) || tagBox.value?.toLowerCase().startsWith(tagKey(t.path) + "/")) win.nbox = { kind: "tag", tag: to + (tagBox.value.slice(t.path.length) || "") };
@@ -812,7 +808,7 @@ async function removeFolder(f) {
   } else {
     const places = [{ value: f.parent && folderOf(f.parent) ? f.parent : "", label: f.parent && folderOf(f.parent) ? pathName(f.parent) : "All notes (no folder)" },
       { value: "", label: "All notes (no folder)" },
-      ...folderRows(false).filter(({ f: x }) => x.id !== f.id && !below.has(x.id) && x.id !== f.parent).map(({ f: x }) => ({ value: x.id, label: pathName(x.id) }))]
+      ...folderRows(false).filter(({ f: x }) => x.id !== f.id && !below.has(x.id) && x.id !== f.parent && canTakeFolders(folders.value, f.id, x.id)).map(({ f: x }) => ({ value: x.id, label: pathName(x.id) }))]
       .filter((p, i, a) => a.findIndex((q) => q.value === p.value) === i);
     const gone = [copies ? `${plural(copies, "note", "notes")} in Notes` : "", links ? `${plural(links, "linked note", "linked notes")} (only the links: the files stay on the disk)` : ""].filter(Boolean).join(" and ");
     const got = await askChoice(`Delete the folder “${f.name}”?`, `It has ${what} in it.${linkNote} What should happen to them?`, "Delete folder", {
@@ -909,7 +905,7 @@ async function flatten(f) {
     ], choice: "remove", danger: false,
   });
   if (!got) return;
-  const was = placeOf([f.id, ...subs.map((x) => x.id), ...subsOf(to).map((x) => x.id)]), notesWere = notesHere.map((n) => [n.id, n.folder]);
+  const was = placeOf([f.id, ...subs.map((x) => x.id), ...subsOf(to).map((x) => x.id)]), copy = JSON.parse(JSON.stringify(f)), notesWere = notesHere.map((n) => [n.id, n.folder]);
   // they take this folder's place among its neighbours, in their own order
   let after = f.id;
   for (const c of subs) { placeFolder(c.id, to, { after }); after = c.id; }
@@ -917,8 +913,12 @@ async function flatten(f) {
   const removed = got.choice === "remove";
   if (removed) deleteFolder(f.id);
   if (inFolder.value === f.id && removed) pick(to);
-  toast(`Flattened “${f.name}”`, { message: `Its ${what} ${subs.length + notesHere.length === 1 ? "is" : "are"} now in ${to ? folderName(to) : "the top level"}.`, action: { label: "Undo", run: () => {
-    if (removed) saveFolder(f.name, f.id, { parent: was[0].parent, order: was[0].order, set: ownSet("folder", f), gone: false });
+  toast(`Flattened “${f.name}”`, { message: `Its ${what} ${subs.length + notesHere.length === 1 ? "is" : "are"} now in ${to ? folderName(to) : "the top level"}.`, action: { label: "Undo", run: async () => {
+    // (the removal has usually reached the server by now: the folder is taken out of Recently deleted first)
+    if (removed) {
+      try { await reviveFolder(copy); }
+      catch { return toast(`“${copy.name}” couldn't be put back`, { message: "The server can't be asked right now. The folder is in Recently deleted, and what was in it stays where it is.", level: "warn" }); }
+    }
     putBack(was, subs.map((x) => x.id)); for (const [id, folder] of notesWere) editNote(id, { folder }, { touch: false });
   } } });
 }
@@ -1048,7 +1048,7 @@ const list = computed(() => {
     let pool = visible.value.filter((n) => !shut(n));
     if (qScope.value === "here" && inFolder.value) pool = pool.filter((n) => inTree(n.folder, inFolder.value));
     else if (qScope.value === "here" && tagBox.value) pool = pool.filter((n) => under(tagsOf(n.body), tagBox.value));
-    if (qScope.value === "titles") { const ws = q.value.trim().toLowerCase().split(/\s+/); return pool.filter((n) => ws.every((w) => titleOf(n).toLowerCase().includes(w))); }
+    if (qScope.value === "titles") { const ws = fold(q.value).trim().split(/\s+/); return pool.filter((n) => ws.every((w) => fold(titleOf(n)).includes(w))); }
     return findNotes(pool, q.value);
   }
   const mine = tagBox.value ? (x) => !shut(x) && under(tagsOf(x.body), tagBox.value) : pinnedBox.value ? (x) => x.pinned : everyBox.value ? () => true : browse.value ? (x) => (x.folder && folderOf(x.folder) ? x.folder : null) === inFolder.value : (x) => !inFolder.value || x.folder === inFolder.value;
@@ -1220,7 +1220,7 @@ const listMenu = (e) => openMenu(e, [
 // A folder's own folders, above its notes: in every view (R: "I should see all subfolders in it, and all the notes in it,
 // both in their own section"), except the tree, which shows them in the sidebar.
 // (R) the phone's search looks in folders too: the folders whose names match come first, above the notes
-const qFolders = computed(() => { const t = q.value.trim().toLowerCase(); return t ? folders.value.filter((f) => !f.gone && !folderShut(f.id) && f.name.toLowerCase().includes(t)).slice(0, 8) : []; });
+const qFolders = computed(() => { const t = fold(q.value).trim(); return t ? folders.value.filter((f) => !f.gone && !folderShut(f.id) && fold(f.name).includes(t)).slice(0, 8) : []; });
 const subList = computed(() => (q.value.trim() ? qFolders.value : pinnedBox.value || everyBox.value || tagBox.value ? [] : browse.value ? (inFolder.value ? subsOf(inFolder.value) : tops.value) : inFolder.value && !tree.value ? subsOf(inFolder.value) : []));
 const summary = (f) => { const n = countIn(f.id), s = subsOf(f.id).length; return [s ? `${s} ${s === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); };
 // Kept on this device or not: the note's own choice, else its folder's, else the account's (Settings, Notes)
@@ -2419,7 +2419,7 @@ function olOut(el, done) { if (still()) return done(); el.animate([{ opacity: 1,
 // ---- (R) Find and replace in the open note (FindBar.vue): in a rich note the editor marks the matches
 // (lib/findReplace.js); in a Markdown note being written, the match is selected in its text ----
 const findOpen = ref(false), findReplacing = ref(false), findStart = ref(""), findBar = ref(null), findBtn = ref(null);
-const taFind = ref({ q: "", cs: false, list: [], at: 0 });
+const taFind = ref({ q: "", cs: false, exact: false, list: [], at: 0 }); // (list: [from, to] of each match)
 const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
 const findInfo = computed(() => (findOpen.value && note.value?.type === "plain" && !preview.value ? { count: taFind.value.list.length, current: taFind.value.list.length ? taFind.value.at + 1 : 0 } : editor.value?.findInfo ?? { count: 0, current: 0 }));
 const canReplace = computed(() => !!note.value && !viewing.value && !note.value.readonly && !source.value);
@@ -2499,19 +2499,22 @@ function taTop(ta, index) {
 function taShow() {
   const ta = area.value, f = taFind.value, i = f.list[f.at];
   if (!ta || i == null) return;
-  ta.setSelectionRange(i, i + f.q.length); ta.showFind(i, i + f.q.length);
-  const box = readEl.value, y = taTop(ta, i);
+  ta.setSelectionRange(...i); ta.showFind(...i);
+  const box = readEl.value, y = taTop(ta, i[0]);
   const pop = box?.ownerDocument.querySelector(".nb-findbar"), under = pop && box ? pop.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 24 : 0;
   if (box && (y < box.scrollTop + Math.max(BARS() + 40, under) || y > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: Math.max(0, y - box.clientHeight / 3), behavior: "smooth" });
 }
 function onFind(text, o = {}) {
   if (note.value?.type === "plain" && !preview.value) {
     const ta = area.value; if (!ta) return;
-    const hay = o.caseSensitive ? ta.value : ta.value.toLowerCase(), needle = o.caseSensitive ? text : text.toLowerCase();
+    // (found as the search finds; with Replace shown, only words written the very same way: lib/fold.js)
     const list = [];
-    if (needle) for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) list.push(i);
-    const from = ta.selectionStart, at = Math.max(0, list.findIndex((i) => i >= from));
-    taFind.value = { q: text, cs: !!o.caseSensitive, list, at };
+    if (o.exact) {
+      const hay = o.caseSensitive ? ta.value : ta.value.toLowerCase(), needle = o.caseSensitive ? text : text.toLowerCase();
+      if (needle) for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + needle.length)) list.push([i, i + needle.length]);
+    } else list.push(...finder(ta.value, o)(text));
+    const from = ta.selectionStart, at = Math.max(0, list.findIndex(([i]) => i >= from));
+    taFind.value = { q: text, cs: !!o.caseSensitive, exact: !!o.exact, list, at };
     if (list.length) taShow(); else ta.showFind?.(null);
   } else editor.value?.find(text, o);
   clearOfFind();
@@ -2534,14 +2537,14 @@ function onReplace(r, all = false) {
   if (note.value?.type === "plain" && !preview.value) {
     const ta = area.value, f = taFind.value; if (!ta || !f.list.length) return;
     let text = ta.value;
-    if (all) for (const i of [...f.list].reverse()) text = text.slice(0, i) + r + text.slice(i + f.q.length);
-    else { const i = f.list[f.at]; text = text.slice(0, i) + r + text.slice(i + f.q.length); }
+    if (all) for (const [i, j] of [...f.list].reverse()) text = text.slice(0, i) + r + text.slice(j);
+    else { const [i, j] = f.list[f.at]; text = text.slice(0, i) + r + text.slice(j); }
     // as typing would (one step the note's own Undo takes back), then back to the find bar
     const back = document.activeElement; ta.replace(0, ta.value.length, text);
     editNote(note.value.id, { body: ta.value }); back?.focus?.({ preventScroll: true });
     // (audit E-4) on to the match after the new words, not the old one again (with "cat" → "cats", the "cat" in "cats")
-    const after = all ? 0 : f.list[f.at] + r.length; onFind(f.q, { caseSensitive: f.cs });
-    const nl = taFind.value.list, k = nl.findIndex((i) => i >= after); taFind.value.at = all ? 0 : k < 0 ? 0 : k;
+    const after = all ? 0 : f.list[f.at][0] + r.length; onFind(f.q, { caseSensitive: f.cs, exact: f.exact });
+    const nl = taFind.value.list, k = nl.findIndex(([i]) => i >= after); taFind.value.at = all ? 0 : k < 0 ? 0 : k;
   } else if (all) editor.value?.replaceEvery(r); else editor.value?.replaceOne(r);
 }
 // Ctrl+Z in the find bar right after a Replace: the note takes it back
@@ -2550,12 +2553,12 @@ function onFindUndo(redo) {
   if (note.value?.type === "plain" && !preview.value) { const ta = area.value; if (!ta) return; if (redo) ta.redo(); else ta.undo(); editNote(note.value.id, { body: ta.value }); }
   else editor.value?.history(redo);
   back?.focus?.({ preventScroll: true });
-  const f = taFind.value; if (f.q) onFind(f.q, { caseSensitive: f.cs });
+  const f = taFind.value; if (f.q) onFind(f.q, { caseSensitive: f.cs, exact: f.exact });
 }
 function closeFind(back = false) {
   if (!findOpen.value) return;
   const inBox = !!document.activeElement?.closest?.(".nb-findbar");
-  findOpen.value = false; findStart.value = ""; editor.value?.find(""); area.value?.showFind?.(null); taFind.value = { q: "", cs: false, list: [], at: 0 };
+  findOpen.value = false; findStart.value = ""; editor.value?.find(""); area.value?.showFind?.(null); taFind.value = { q: "", cs: false, exact: false, list: [], at: 0 };
   // (Esc, ×, the button again) back to where you were, in the note, or to the button
   if (back && inBox) { const to = findBack?.isConnected && !findBack.closest(".nb-findbar") ? findBack : findBtn.value; to?.focus?.({ preventScroll: true }); }
   findBack = null;
@@ -3039,13 +3042,13 @@ useBack(() => dqShow.value, () => closeDq());
 const dqTagList = computed(() => { const out = []; const walk = (xs) => xs.forEach((t) => { out.push(t); walk(t.kids); }); walk(tagTop.value); return out; });
 const dqRows = computed(() => {
   const t = dq.value.trim(); if (!t) return [];
-  const low = t.toLowerCase();
+  const low = fold(t);
   // (R, decision 17: the quick switcher folded into this search) a note whose name is what you typed comes first, then
   // names that start with it, then names with all its words, then the rest that has them in its words
-  const ws = low.split(/\s+/), rank = (n) => { const ti = titleOf(n).toLowerCase(); return ti === low ? 0 : ti.startsWith(low) ? 1 : ws.every((w) => ti.includes(w)) ? 2 : 3; };
+  const ws = low.split(/\s+/), rank = (n) => { const ti = fold(titleOf(n)); return ti === low ? 0 : ti.startsWith(low) ? 1 : ws.every((w) => ti.includes(w)) ? 2 : 3; };
   const notes = findNotes(visible.value.filter((n) => !shut(n)), t).map((n, i) => [rank(n), i, n]).sort((a, z) => a[0] - z[0] || a[1] - z[1]).slice(0, 30).map(([, , n]) => ({ k: "n", id: n.id, n }));
-  const fs = folders.value.filter((f) => !folderShut(f.id) && f.name.toLowerCase().includes(low)).slice(0, 8).map((f) => ({ k: "f", id: f.id, f }));
-  const ts = dqTagList.value.filter((x) => x.path.toLowerCase().includes(low.replace(/^#/, ""))).slice(0, 8).map((x) => ({ k: "t", id: "tag-" + x.path, t: x }));
+  const fs = folders.value.filter((f) => !folderShut(f.id) && fold(f.name).includes(low)).slice(0, 8).map((f) => ({ k: "f", id: f.id, f }));
+  const ts = dqTagList.value.filter((x) => fold(x.path).includes(low.replace(/^#/, ""))).slice(0, 8).map((x) => ({ k: "t", id: "tag-" + x.path, t: x }));
   return [...notes, ...fs, ...ts];
 });
 const dqNotes = computed(() => dqRows.value.filter((r) => r.k === "n").length);

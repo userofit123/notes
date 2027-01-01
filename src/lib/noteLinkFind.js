@@ -1,10 +1,11 @@
+import { fold } from "./fold.js";
 // Finding notes to link to and the notes that link here: plain lookups, no editor (noteLinks.js is the editor's part)
 // The notes to offer for what's typed after [[: names that start with it first, then names that hold it, most
 // recently edited first; never the note itself. Shut (locked) notes show by name only if their name is readable.
 export function linkChoices(notes, query, self, nameOf, max = 8) {
-  const q = String(query ?? "").trim().toLowerCase();
+  const q = fold(query).trim();
   const ok = notes.filter((n) => !n.gone && n.id !== self);
-  const hit = (n) => { const t = nameOf(n).toLowerCase(); return !q ? 1 : t.startsWith(q) ? 2 : t.includes(q) ? 1 : 0; };
+  const hit = (n) => { const t = fold(nameOf(n)); return !q ? 1 : t.startsWith(q) ? 2 : t.includes(q) ? 1 : 0; };
   return ok.map((n) => [hit(n), n]).filter(([h]) => h).sort((a, b) => b[0] - a[0] || (b[1].at ?? 0) - (a[1].at ?? 0)).slice(0, max).map(([, n]) => n);
 }
 

@@ -3,6 +3,7 @@
 // dictionaries/<code>.aff.z and .dic.z beside the page): nothing is fetched from outside, and each is read only when
 // its language is chosen, then kept in the browser's cache.
 import nspell from "nspell";
+import { WRITINGS } from "./writings.js";
 
 const spellers = new Map(); // code → { sp, rtl }
 let personal = [];
@@ -27,7 +28,8 @@ async function unpack(r) {
 
 // which dictionaries a word belongs to, by its alphabet: a word is only looked up in the dictionaries written in it
 const SCRIPT = { he: "Hebrew", fa: "Arabic", ru: "Cyrillic", uk: "Cyrillic", bg: "Cyrillic", mk: "Cyrillic", sr: "Cyrillic", mn: "Cyrillic", el: "Greek", "el-polyton": "Greek", ka: "Georgian", hy: "Armenian", hyw: "Armenian", ko: "Hangul", ne: "Devanagari" };
-const scriptOf = (w) => { for (const s of ["Hebrew", "Arabic", "Cyrillic", "Greek", "Georgian", "Armenian", "Hangul", "Devanagari"]) if (new RegExp(`\\p{Script=${s}}`, "u").test(w)) return s; return "Latin"; };
+// (Latin last: a word with a letter of another writing in it is that writing's)
+const scriptOf = (w) => WRITINGS.find((s) => s !== "Latin" && new RegExp(`\\p{Script=${s}}`, "u").test(w)) ?? "Latin";
 const fits = (code, w) => (SCRIPT[code] ?? "Latin") === scriptOf(w);
 
 function correct(w) {

@@ -8,6 +8,17 @@ const TAG = /(^|[\s([{,;:!?"'“‘])#([\p{L}][\p{L}\p{N}_-]*(?:\/[\p{L}\p{N}_-]
 const cache = new Map();
 // a rich note's code (<pre>, <code>) and a Markdown note's code (``` and `…`) are left out
 const noCode = (body) => String(body ?? "").replace(/<pre[\s\S]*?<\/pre>/gi, " ").replace(/<code[\s\S]*?<\/code>/gi, " ").replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
+// where tags are not read in a note as written: code, a web address, a link's target, and the marks of a rich note
+const NOT_TEXT = /<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>|```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/[^\s<]+|\]\([^)\s]*\)|<\/?[a-z][^<>]*>/gi;
+// A tag, and the tags inside it, renamed in a note's words as written; to = null takes only the # off, so the words
+// stay. What isn't a tag (above) is left as it is.
+export function retag(body, tag, to) {
+  const skip = [...String(body).matchAll(NOT_TEXT)].map((m) => [m.index, m.index + m[0].length]);
+  const esc = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // (where a tag can start, as above, and after a rich note's own marks)
+  const re = new RegExp(`(^|[\\s([{,;:!?"'“‘>])#(${esc})(?![\\p{L}\\p{N}_-])`, "giu");
+  return String(body).replace(re, (m, pre, name, at) => (skip.some(([a, z]) => at + pre.length >= a && at + pre.length < z) ? m : pre + (to === null ? name : "#" + to)));
+}
 export function tagsOf(body) {
   const key = String(body ?? "");
   if (cache.has(key)) return cache.get(key);

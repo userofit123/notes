@@ -10,6 +10,7 @@ import { toast } from "../../stores/notes.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { phone } from "../../core/device.js";
 import { byEdited, nameOf, snippet } from "../../lib/notebook.js";
+import { fold } from "../../lib/fold.js";
 import { sharedBody, sharedTitle } from "../../core/incoming.js";
 import { chainOf } from "../../lib/settings.js";
 
@@ -31,8 +32,8 @@ const preview = computed(() => text.value.trim().slice(0, 240));
 const folderMenu = (e) => openMenu(e, [{ label: "All notes", icon: !where.value ? "check" : "inbox", run: () => (where.value = null) },
   ...notebook.folders.filter((f) => !f.gone && !f.link).sort((a, z) => folderPath(a.id).localeCompare(folderPath(z.id))).map((f) => ({ label: folderPath(f.id), icon: where.value === f.id ? "check" : "folder", run: () => (where.value = f.id) }))], { at: e.currentTarget.getBoundingClientRect() });
 const choices = computed(() => {
-  const q = search.value.trim().toLowerCase();
-  return notebook.notes.filter((n) => !n.gone && !n.link && !n.readonly && !isShut(n) && !n.sealed && (!q || nameOf(n).toLowerCase().includes(q))).sort(byEdited).slice(0, 30);
+  const q = fold(search.value).trim();
+  return notebook.notes.filter((n) => !n.gone && !n.link && !n.readonly && !isShut(n) && !n.sealed && (!q || fold(nameOf(n)).includes(q))).sort(byEdited).slice(0, 30);
 });
 // the pictures, put in this device's store (they go to the server with the note)
 async function pictures() {

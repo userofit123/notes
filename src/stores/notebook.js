@@ -523,6 +523,29 @@ export function deleteFolder(id) {
   later(100);
 }
 
+// Undo of a folder's deletion (Flatten): the same folder comes back. A deletion already sent is taken back on the
+// server first (it waits in Recently deleted, and the server refuses to have it made again), then here. was: a copy of
+// the folder from before it was deleted. Throws when the server has the deletion and can't be asked.
+export async function reviveFolder(was) {
+  const find = () => notebook.folders.find((f) => f.id === was.id);
+  if (noServer()) localStorage.setItem(TRASH_FOLDERS, JSON.stringify(localTrash().filter((x) => x.id !== was.id)));
+  else {
+    // a round under way may be sending the deletion: it finishes first
+    while (running) await running.catch(() => {});
+    const waiting = find();
+    // (taken out meanwhile, so no round sends the deletion while the server is asked)
+    if (waiting?.gone) notebook.folders = notebook.folders.filter((f) => f !== waiting);
+    try { await call("notebook/trash/restore", { method: "POST", body: { id: was.id, kind: "folder", from: page } }); }
+    // (404: the server never had the deletion. Still waiting here: it may well not have, and is told again either way)
+    catch (e) { if (e.status !== 404 && !waiting) throw e; }
+  }
+  const have = find(), back = { ...was, gone: false, dirty: !noServer() };
+  if (have) Object.assign(have, back); else notebook.folders.push(back);
+  keepFolder(find());
+  if (!noServer()) { mark(UNSENT, "1"); later(100); }
+  rekeep();
+}
+
 // ---- (R) Where imported and linked notes go when no folder was chosen: a folder "Imported" and one "Linked", made when
 // first needed. Each has a known id (not a random one), so two devices that make it while offline make the same folder,
 // and it's found again under another name or inside another folder. A top folder with that name already there is used
