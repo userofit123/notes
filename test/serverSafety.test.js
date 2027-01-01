@@ -67,6 +67,17 @@ test("a file that can't be written or read fails that one request, not the serve
   assert.doesNotMatch(s.log(), /the server goes on/);
 });
 
+test("a test server whose port is taken starts on another one, and never answers for someone else's", async (t) => {
+  const other = http.createServer((req, res) => res.end("someone else"));
+  let port;
+  do { other.close(); await new Promise((ok) => other.listen(0, "127.0.0.1", ok)); port = other.address().port; } while (port < 20000 || port >= 50000);
+  t.after(() => other.close());
+  t.mock.method(Math, "random", () => (port - 20000 + 0.5) / 30000, { times: 1 });
+  const s = await startServer(t);
+  assert.notEqual(s.port, port);
+  assert.equal((await s.ask("GET", "/api/auth/status")).json.mode, "off");
+});
+
 test("a damaged account file: nobody signs in or signs up, the log says what to do, and a copy is used when there is one", async (t) => {
   const first = await startServer(t, ON);
   const made = await first.ask("POST", "/api/auth/setup", { body: me });

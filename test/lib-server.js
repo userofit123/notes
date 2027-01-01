@@ -9,14 +9,23 @@ import http from "node:http";
 const root = path.resolve(import.meta.dirname, "..");
 
 export async function startServer(t, env = {}, { data = fs.mkdtempSync(path.join(os.tmpdir(), "notes-srv-")), web } = {}) {
-  const port = 20000 + Math.floor(Math.random() * 30000);
-  let out = "";
-  const srv = spawn(process.execPath, [path.join(root, "server", "index.js")], {
-    env: { ...process.env, AUTH: "off", DATA_DIR: data, PORT: String(port), LISTEN_HOST: "127.0.0.1", ...(web ? { WEB_DIR: web } : {}), ...env },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  srv.stdout.on("data", (c) => (out += c)); srv.stderr.on("data", (c) => (out += c));
-  t.after(() => srv.kill());
+  // A port taken at random may be in use, by another server or by either end of any connection: then another one is
+  // tried. Nothing is asked before this server says it listens, so another server on the port is never taken for it.
+  let port, srv, out, closed;
+  for (let tries = 1; ; tries++) {
+    port = 20000 + Math.floor(Math.random() * 30000);
+    out = ""; closed = false;
+    srv = spawn(process.execPath, [path.join(root, "server", "index.js")], {
+      env: { ...process.env, AUTH: "off", DATA_DIR: data, PORT: String(port), LISTEN_HOST: "127.0.0.1", ...(web ? { WEB_DIR: web } : {}), ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    srv.stdout.on("data", (c) => (out += c)); srv.stderr.on("data", (c) => (out += c));
+    srv.on("close", () => (closed = true)); // (everything it said has arrived)
+    const child = srv; t.after(() => child.kill());
+    for (let i = 0; i < 600 && !closed && !/^Notes on /m.test(out); i++) await new Promise((r) => setTimeout(r, 100));
+    if (/^Notes on /m.test(out)) break;
+    if (!out.includes("EADDRINUSE") || tries === 5) throw new Error((closed ? "server stopped: " : "server didn't start: ") + out);
+  }
   const ask = (method, p, { headers = {}, body, raw = false } = {}) => new Promise((ok, no) => {
     const data = body === undefined ? null : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === "string" ? body : JSON.stringify(body));
     const h = { host: `127.0.0.1:${port}`, ...(data ? { "content-type": "application/json", "content-length": data.length } : {}), ...headers };
@@ -26,9 +35,6 @@ export async function startServer(t, env = {}, { data = fs.mkdtempSync(path.join
     });
     r.on("error", no); if (data) r.write(data); r.end();
   });
-  for (let i = 0; i < 100; i++) {
-    try { await ask("GET", "/api/auth/status"); break; } catch { if (srv.exitCode !== null) throw new Error("server stopped: " + out); await new Promise((r) => setTimeout(r, 100)); }
-  }
   return { port, data, ask, log: () => out, proc: srv };
 }
 

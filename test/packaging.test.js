@@ -21,7 +21,8 @@ test("a release is a draft until every app is built and attached, and one last j
   assert.match(job("web"), /gh release create "\$TAG" [^\n]*--draft/);
   const last = job("publish");
   assert.match(last, /needs: \[web, desktop, android\]/);
-  assert.match(last, /gh release edit "\$TAG" --draft=false --latest/);
+  assert.match(last, /gh release edit "\$TAG" --draft=false --latest="\$latest"/);
+  assert.match(last, /concurrency:\n {6}group: release-publish\n/, "two versions don't pick the latest at once");
   assert.ok(last.indexOf("Every file is there") < last.indexOf("--draft=false"), "looked at first");
   assert.equal(flow.match(/gh release create/g).length, 1);
   assert.equal(flow.match(/--draft=false/g).length, 1);
@@ -29,17 +30,24 @@ test("a release is a draft until every app is built and attached, and one last j
 });
 
 // The step scripts themselves, with a stand-in for GitHub's gh: it answers from files and writes down what it's told
-function runStep(t, name, { assets = [], lists = {}, releases = [] } = {}) {
+function runStep(t, name, { assets = [], lists = {}, releases = [], refs = [], tagObjects = {} } = {}) {
   const d = tmp(t), log = path.join(d, "log");
   fs.writeFileSync(path.join(d, "assets"), assets.map((a) => a + "\n").join(""));
   fs.writeFileSync(path.join(d, "releases.json"), JSON.stringify(releases));
+  fs.writeFileSync(path.join(d, "refs.json"), JSON.stringify(refs));
+  fs.writeFileSync(path.join(d, "tags.json"), JSON.stringify(tagObjects));
   fs.mkdirSync(path.join(d, "src")); for (const [f, s] of Object.entries(lists)) fs.writeFileSync(path.join(d, "src", f), s);
   fs.writeFileSync(path.join(d, "gh"), `#!/bin/bash
 echo "$*" >> "${log}"
 case "$1 $2" in
-  "release view") case "$*" in *isDraft*) jq -r --arg t "$3" '.[] | select(.tag_name == $t) | .draft' "${d}/releases.json" ;; *) cat "${d}/assets" ;; esac ;;
+  "release view") case "$*" in *assets*) cat "${d}/assets" ;; *) jq --arg t "$3" '.[] | select(.tag_name == $t) | {isDraft: .draft, targetCommitish: (.target // "abc")}' "${d}/releases.json" | jq -r "\${@: -1}" ;; esac ;;
   "release download") mkdir -p lists; cp "${d}"/src/* lists/ ;;
-  api*) case "$*" in *DELETE*) ;; *) jq -r "\${@: -1}" "${d}/releases.json" ;; esac ;;
+  api*) case "$*" in
+    *DELETE*) ;;
+    *matching-refs*) jq -r "\${@: -1}" "${d}/refs.json" ;;
+    */git/tags/*) jq --arg s "\${2##*/}" '.[$s]' "${d}/tags.json" | jq -r "\${@: -1}" ;;
+    *) jq -r "\${@: -1}" "${d}/releases.json" ;;
+  esac ;;
 esac
 `, { mode: 0o755 });
   // (the stand-in under gh's own name inside the script, whatever PATH a shell's start-up files set: never the real one)
@@ -74,6 +82,44 @@ test("a failed release can be tried again; one that is out is never changed", { 
     assert.notEqual(late.code, 0, s); assert.doesNotMatch(late.asked, /release upload/, s);
     assert.match(runStep(t, s, { releases: draft }).asked, /release upload v1\.2\.3/, s);
   }
+});
+
+test("a tag that is there already has to name the commit being built", { skip: noTools }, (t) => {
+  const step = (refs, tagObjects) => runStep(t, "This version isn't out yet", { refs, tagObjects });
+  const ref = (type, sha, name = "v1.2.3") => ({ ref: "refs/tags/" + name, object: { type, sha } });
+  const on = step([ref("commit", "abc")]);
+  assert.equal(on.code, 0, on.out);
+  const behind = step([ref("commit", "old")]);
+  assert.notEqual(behind.code, 0);
+  assert.match(behind.out, /::error::The tag v1\.2\.3 is on another commit/);
+  // an annotated tag, and a tag of that tag: the commit under them counts
+  const objects = { t1: { object: { type: "commit", sha: "abc" } }, t2: { object: { type: "tag", sha: "t1" } }, t3: { object: { type: "commit", sha: "old" } } };
+  for (const sha of ["t1", "t2"]) { const r = step([ref("tag", sha)], objects); assert.equal(r.code, 0, r.out); }
+  assert.notEqual(step([ref("tag", "t3")], objects).code, 0);
+  // GitHub also answers with longer names that start the same
+  assert.equal(step([ref("commit", "old", "v1.2.30")]).code, 0);
+});
+
+test("a run of an older commit never adds to, or publishes, a newer draft", { skip: noTools }, (t) => {
+  const newer = [{ id: 7, tag_name: "v1.2.3", draft: true, target: "newer" }];
+  for (const s of ["Upload the installers", "Upload the APK", "Publish the release"]) {
+    const r = runStep(t, s, { releases: newer });
+    assert.notEqual(r.code, 0, s);
+    assert.doesNotMatch(r.asked, /release (upload|edit)/, s);
+  }
+});
+
+test("\"latest\" goes only to the highest version", { skip: noTools }, (t) => {
+  const publish = (...others) => {
+    const r = runStep(t, "Publish the release", { releases: [{ id: 7, tag_name: "v1.2.3", draft: true }, ...others.map(([tag_name, draft = false], i) => ({ id: i + 1, tag_name, draft }))] });
+    assert.equal(r.code, 0, r.out);
+    return /release edit v1\.2\.3 --draft=false --latest=(\w+)/.exec(r.asked)?.[1];
+  };
+  assert.equal(publish(), "true", "the first release");
+  assert.equal(publish(["v1.2.2"], ["v0.9.0"]), "true");
+  assert.equal(publish(["v1.2.10"]), "false", "1.2.10 is higher than 1.2.3");
+  assert.equal(publish(["v1.3.0"], ["v1.2.2"]), "false");
+  assert.equal(publish(["v2.0.0", true]), "true", "a draft isn't out");
 });
 
 test("every package in a build, and every dictionary, has its license text, or the build stops", (t) => {

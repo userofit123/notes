@@ -29,7 +29,8 @@ a web app you can install from the browser, desktop apps for Linux and Windows, 
   save a note as any of them (PDF through printing). Old Word (.doc) and PDF files are read only.
 - **Files that stay where they are:** browse folders on the server (see Server folders below) or on your device, and
   either copy a file in as a note or link it: a linked file stays in its place, Notes shows it, and your changes are
-  saved back to it. A whole folder can be linked.
+  saved back to it. A whole folder can be linked. Editing a linked Word, OpenDocument, RTF or web page file changes only
+  what you edited; Notes asks first if something can't be kept. Books can't load anything from the web.
 - **Nothing is lost:** a note changed on two devices at once keeps both versions.
 - **Built for phones too:** one pane at a time with Back, menus on a long press.
 - **Light and dark,** colours, wallpapers and motion of your choice.

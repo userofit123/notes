@@ -57,6 +57,46 @@ test("(R) the desktop app: a book in a picked folder can be read where it is, in
   assert.throws(() => readPart(big, 0, 9 * 1024 * 1024), /at once/, "no more than 8 MB at a time");
 });
 
+test("Linux: the computer's start file of another app is never rewritten", { skip: process.platform !== "linux" }, (t) => {
+  const { a, file, home } = autostartIn(t);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const other of [
+    '[Desktop Entry]\nName=Notes\nExec="other-notes" --tray\n',
+    '[Desktop Entry]\nName=Other Notes\nExec="/opt/Other Notes/gone" --tray\n',
+    '[Desktop Entry]\nName=Other Notes\nExec="/opt/Other Notes/gone" --hidden\n',
+    '[Desktop Entry]\nName=Notes\nExec="other-notes" --hidden\n',
+  ]) {
+    fs.writeFileSync(file, other);
+    a.repair(path.join(home, "Notes.AppImage"));
+    assert.equal(fs.readFileSync(file, "utf8"), other);
+  }
+});
+
+test("Linux: a path with %, $, backslash or quotes is written as the desktop entry rules say", { skip: process.platform !== "linux" }, (t) => {
+  const { a, file, home } = autostartIn(t);
+  const dir = path.join(home, 'a%f $HOME `x` "q" b\\c');
+  const p = path.join(dir, "Notes.AppImage"), exec = () => /^Exec=.*$/m.exec(fs.readFileSync(file, "utf8"))[0];
+  a.set(true, p);
+  assert.equal(exec(), `Exec="${home}/a%%f \\\\$HOME \\\\\`x\\\\\` \\\\"q\\\\" b\\\\\\\\c/Notes.AppImage" --hidden`);
+  fs.mkdirSync(dir); fs.writeFileSync(p, "");
+  const before = fs.readFileSync(file, "utf8");
+  a.repair(path.join(home, "other"));
+  assert.equal(fs.readFileSync(file, "utf8"), before, "read back, the program is still there");
+  fs.rmSync(p); a.repair(path.join(home, "100% new"));
+  assert.equal(exec(), `Exec="${home}/100%% new" --hidden`);
+  // a file an older version wrote, with the path as it was
+  fs.writeFileSync(file, `[Desktop Entry]\nName=Notes\nExec="${home}/Old %f $HOME apps/gone" --hidden\n`);
+  a.repair(p);
+  assert.match(exec(), /a%%f .*Notes\.AppImage" --hidden$/);
+});
+
+function autostartIn(t) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-")), was = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { process.env.HOME = was; fs.rmSync(home, { recursive: true, force: true }); });
+  return { home, a: require("../desktop/linux-autostart.js"), file: path.join(home, ".config/autostart/notes.desktop") };
+}
+
 test("Linux: after an update gives the program a new name, the computer's start finds it again", { skip: process.platform !== "linux" }, (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "home-")), was = process.env.HOME;
   process.env.HOME = home;
@@ -71,7 +111,7 @@ test("Linux: after an update gives the program a new name, the computer's start 
   a.repair(now);
   assert.equal(fs.readFileSync(file, "utf8"), before, "the program it names is still there");
   fs.rmSync(old); a.repair(now);
-  assert.equal(fs.readFileSync(file, "utf8"), before.replace(old, () => now), "only the program changes");
+  assert.equal(fs.readFileSync(file, "utf8"), before.replace(old, () => now.replace("$", () => "\\\\$")), "only the program changes");
   a.set(false, now);
   assert.equal(a.isOn(), false);
   assert.match(fs.readFileSync(path.join(root, "main.js"), "utf8"), /app\.isPackaged\) linuxAutostart\.repair\(/, "on every start");

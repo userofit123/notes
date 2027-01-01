@@ -114,7 +114,7 @@ const ERR = { private: "Notes' releases can't be read without a GitHub token.", 
         <li><a :href="REPO" target="_blank" rel="noopener"><Icon name="external" :size="15" />The code on GitHub</a><small>userofit123/notes</small></li>
         <li><a :href="update.url || REPO + '/releases'" target="_blank" rel="noopener"><Icon name="external" :size="15" />What's new</a><small>Release notes for every version</small></li>
         <li><a :href="REPO + '/blob/main/LICENSE'" target="_blank" rel="noopener"><Icon name="external" :size="15" />License</a><small>PolyForm Noncommercial 1.0.0: free to use, change and share, not to sell</small></li>
-        <li><button type="button" :aria-expanded="madeOpen" aria-controls="ab-made" @click="showMade"><Icon name="file" :size="15" />Font and library licenses</button><small>The work of others that Notes is made with</small>
+        <li><button type="button" :aria-expanded="madeOpen" aria-controls="ab-made" @click="showMade"><Icon name="file" :size="15" />Font and library licenses<Icon name="chevron" :size="14" class="ab-chev" :class="{ down: madeOpen }" /></button><small>The work of others that Notes is made with</small>
           <pre v-if="madeOpen" id="ab-made" class="ab-made" tabindex="0" aria-label="Font and library licenses">{{ made }}</pre></li>
       </ul>
     </section>
@@ -127,6 +127,8 @@ const ERR = { private: "Notes' releases can't be read without a GitHub token.", 
 .ab-links li + li { border-top: 1px solid var(--ol); }
 .ab-links :is(a, button) { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--acc); font-weight: var(--fw-medium); text-decoration: none; }
 .ab-links button { padding: 0; border: 0; background: none; font-family: inherit; font-size: inherit; line-height: inherit; cursor: pointer; }
+.ab-links .ab-chev { margin-inline-start: -2px; transition: transform calc(160ms * var(--motion-scale, 1)) var(--ease-out); }
+.ab-links .ab-chev.down { transform: rotate(90deg); }
 .ab-links :is(a, button):hover { text-decoration: underline; }
 .ab-made { margin: 10px 0 0; padding: 12px; max-height: 320px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--ol); border-radius: var(--r-sm); color: var(--tx2); font-size: var(--fs-small); line-height: 1.5; user-select: text; }
 .ab-links small { color: var(--tx2); font-size: var(--fs-small); padding-inline-start: 23px; }

@@ -45,6 +45,13 @@ jobs:
         run: |
           out="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')"
           if grep -qxF -- "$TAG" <<< "$out"; then echo "::error::$TAG is already published. Raise the version."; exit 1; fi
+          # A tag that is there already stays where it is, and the release would go out under it: it has to name the
+          # commit being built
+          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq '.[] | select(.ref == "refs/tags/'"$TAG"'") | "\(.object.type) \(.object.sha)"')"
+          read -r type sha <<< "$ref" || true
+          # (an annotated tag names a tag object, which names the commit)
+          while [ "$type" = "tag" ]; do obj="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq '"\(.object.type) \(.object.sha)"')"; read -r type sha <<< "$obj"; done
+          if [ -n "$sha" ] && [ "$sha" != "$GITHUB_SHA" ]; then echo "::error::The tag $TAG is on another commit ($sha) than the one being built ($GITHUB_SHA). Raise the version, or delete the tag first."; exit 1; fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - name: Version from the tag
@@ -63,6 +70,7 @@ jobs:
           NOTES_URL=http://localhost:8099/ node e2e/smoke.cjs
           NOTES_URL=http://localhost:8099/ node e2e/backup.cjs
           node e2e/files.cjs
+          node e2e/documents.cjs
           node e2e/second-device.cjs
           node e2e/still.cjs
       # The touch gate: with a real finger on phones (360, 390, sideways) and a mouse on computers, on a server of its
@@ -148,7 +156,9 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" || { echo "::error::$TAG isn't a draft: a published release is never changed."; exit 1; }
+          state="$(gh release view "$TAG" --json isDraft,targetCommitish --jq '"\(.isDraft) \(.targetCommitish)"')"
+          test "${state%% *}" = "true" || { echo "::error::$TAG isn't a draft: a published release is never changed."; exit 1; }
+          test "${state#* }" = "$GITHUB_SHA" || { echo "::error::The draft of $TAG was made by a run of another commit (${state#* }). Nothing is uploaded."; exit 1; }
           shopt -s nullglob
           # latest*.yml and the blockmaps are what the desktop app reads to update itself (electron-updater)
           gh release upload "$TAG" desktop/dist/*.AppImage desktop/dist/*.deb desktop/dist/*.rpm desktop/dist/*.exe desktop/dist/latest*.yml desktop/dist/*.blockmap --clobber
@@ -205,7 +215,9 @@ jobs:
       - name: Upload the APK
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" || { echo "::error::$TAG isn't a draft: a published release is never changed."; exit 1; }
+          state="$(gh release view "$TAG" --json isDraft,targetCommitish --jq '"\(.isDraft) \(.targetCommitish)"')"
+          test "${state%% *}" = "true" || { echo "::error::$TAG isn't a draft: a published release is never changed."; exit 1; }
+          test "${state#* }" = "$GITHUB_SHA" || { echo "::error::The draft of $TAG was made by a run of another commit (${state#* }). Nothing is uploaded."; exit 1; }
           gh release upload "$TAG" notes-*.apk android-latest.json --clobber
 
   # Only when every app is built and attached does the release go public, all at once
@@ -213,6 +225,10 @@ jobs:
     permissions:
       contents: write
     needs: [web, desktop, android]
+    # one at a time across versions, so two that finish together can't both take themselves for the highest
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -232,4 +248,11 @@ jobs:
           for f in $(sed -nE 's/^ *-? *(url|path): *//p' lists/latest*.yml) "$(jq -r '.url | split("/") | last' lists/android-latest.json)"; do has "$f"; done
           exit $missing
       - name: Publish the release
-        run: gh release edit "$TAG" --draft=false --latest
+        run: |
+          target="$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)"
+          test "$target" = "$GITHUB_SHA" || { echo "::error::The draft of $TAG was made by a run of another commit ($target). Nothing is published."; exit 1; }
+          # "Latest", which the installed apps update to, goes only to the highest version: an older one may finish last
+          out="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')"
+          highest="$(printf '%s\n%s\n' "$out" "$TAG" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+          latest=false; if [ "$highest" = "$TAG" ]; then latest=true; fi
+          gh release edit "$TAG" --draft=false --latest="$latest"
