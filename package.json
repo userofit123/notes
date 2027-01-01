@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/inter": "^6.0.1",
     "@resvg/resvg-js": "^2.6.2",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-heading": "^3.35.3",
@@ -153,7 +153,7 @@
     "@tiptap/suggestion": "^3.35.3",
     "katex": "^0.19.5",
     "lowlight": "^3.3.0",
-    "mermaid": "^11.17.2",
+    "mermaid": "^13.0.0",
     "nspell": "^2.1.5"
   },
   "overrides": {
