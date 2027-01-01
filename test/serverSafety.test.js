@@ -273,6 +273,21 @@ test("when the copy of the account file can't be saved, no older one stays, and 
   assert.match(said.join(), /spare copy/);
 });
 
+test("a damaged account file that can't be put back keeps its copy for the next start", async (t) => {
+  const s = await startServer(t, ON);
+  await s.ask("POST", "/api/auth/setup", { body: me });
+  s.proc.kill();
+  const f = path.join(s.data, "users.json"), newer = { ...me, password: "the newer password" };
+  await ensurePassword(s.data, me.name, newer.password);
+  fs.writeFileSync(f, "[{ cut");
+  fs.mkdirSync(f + ".tmp"); // (in the way of writing the file, as a full disk is)
+  (await startServer(t, ON, { data: s.data })).proc.kill();
+  fs.rmdirSync(f + ".tmp");
+  const again = await startServer(t, ON, { data: s.data });
+  assert.equal((await again.ask("POST", "/api/auth/login", { body: newer })).status, 200);
+  assert.equal((await again.ask("POST", "/api/auth/login", { body: me })).status, 401);
+});
+
 test("an account file that holds no account beside a copy that does is damaged, not new", async (t) => {
   const s = await startServer(t, ON);
   await s.ask("POST", "/api/auth/setup", { body: me });
@@ -290,7 +305,7 @@ test("an account file that holds no account beside a copy that does is damaged, 
 
 test("a linked file is never readable by more people after it's saved: its access list stays", { skip: process.platform !== "linux" }, (t) => {
   const f = path.join(mkdir("notes-acl-"), "a.md"), list = () => execFileSync("getfacl", ["-cp", f], { encoding: "utf8" });
-  for (const [mode, rules] of [[0o600, "u:65534:rw,g::---"], [0o644, "u:65534:---"]]) {
+  for (const [mode, rules] of [[0o600, "u:65534:rw,g::---"], [0o644, "u:65534:rw"]]) {
     fs.writeFileSync(f, "old"); fs.chmodSync(f, mode);
     try { execFileSync("setfacl", ["-b", f]); execFileSync("setfacl", ["-m", rules, f]); } catch { return t.skip("no access lists here"); }
     const before = list();
@@ -299,10 +314,19 @@ test("a linked file is never readable by more people after it's saved: its acces
   }
 });
 
+test("a file everyone may read is swapped for the new one, never half written", { skip: process.platform === "win32" }, () => {
+  const f = path.join(mkdir("notes-swap-"), "a.md");
+  fs.writeFileSync(f, "old"); fs.chmodSync(f, 0o644);
+  const was = fs.statSync(f).ino;
+  replaceFile(f, Buffer.from("new words"));
+  assert.notEqual(fs.statSync(f).ino, was);
+  assert.equal(modeOf(f), 0o644); assert.equal(fs.readFileSync(f, "utf8"), "new words");
+});
+
 test("when neither the new words nor the old ones can be written, the new ones are kept and the error says where", () => {
   const d = mkdir("notes-torn-"), f = path.join(d, "a.md"), real = fs.writeSync;
   for (const back of [true, false]) {
-    fs.writeFileSync(f, "the old words"); fs.chmodSync(f, 0o644);
+    fs.writeFileSync(f, "the old words"); fs.chmodSync(f, 0o664); // (one that is written over itself)
     let n = 0;
     fs.writeSync = (...a) => {
       if (typeof a[4] !== "number") return Reflect.apply(real, fs, a);

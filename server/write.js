@@ -5,15 +5,24 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-const flushFolder = (dir) => { try { const d = fs.openSync(dir, "r"); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* not on every system */ } };
+export const flushFolder = (dir) => { try { const d = fs.openSync(dir, "r"); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* not on every system */ } };
+
+// A new file, every byte of it on the disk. If that fails (a full disk), nothing of it stays.
+export function writeFile(to, data) {
+  const fd = fs.openSync(to, "w", 0o600);
+  try { try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
+  catch (e) { try { fs.rmSync(to, { force: true }); } catch {} throw e; }
+}
+// The file as it is now stays beside it as .bak
+export function keepCopy(file) { try { fs.rmSync(file + ".bak", { force: true }); fs.linkSync(file, file + ".bak"); } catch { /* the first save */ } }
 
 // Written beside, then swapped in, so a crash never leaves half a file; synced to the disk before it's swapped in, and the
 // folder after, so a power cut never leaves an empty file in its place (BP-5). Only the server's own user can read it.
 // keepOld: the file as it was stays beside it as .bak.
 export function writeSafe(to, data, { keepOld = false } = {}) {
-  const tmp = to + ".tmp", fd = fs.openSync(tmp, "w", 0o600);
-  try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  if (keepOld) { try { fs.rmSync(to + ".bak", { force: true }); fs.linkSync(to, to + ".bak"); } catch { /* the first save */ } }
+  const tmp = to + ".tmp";
+  writeFile(tmp, data);
+  if (keepOld) keepCopy(to);
   fs.renameSync(tmp, to);
   flushFolder(path.dirname(to));
 }
@@ -29,9 +38,11 @@ function overwrite(file, bytes) {
 }
 
 // A file already there (its real path, not a link to it) gets new contents and keeps its permissions, owner and group:
-// nobody can read it who couldn't before. The new contents are first written in full beside it, where only this user can
-// read them. A file that's only its owner's is then replaced by that copy. Any other is written over itself: it may have
-// an access list (ACL) or, on Windows, permissions of its own, which Node can't see, and a new file would lose them.
+// nobody can read it who couldn't before (but for the case "not covered" below). The new contents are first written in full beside it, where only this user can
+// read them. It then replaces the file, unless the group has a right that everyone else lacks: such a file is written
+// over itself, as it may have an access list (ACL), which Node can't see and a new file would lose. So is any file on
+// Windows, for its permissions of its own. Not covered: a list that only shuts out one named person on a file everyone
+// may read is lost when the file is replaced.
 // A file this user may not write to is refused.
 export function replaceFile(file, bytes, { platform = process.platform } = {}) {
   const was = fs.statSync(file), mode = was.mode & 0o7777;
@@ -43,7 +54,7 @@ export function replaceFile(file, bytes, { platform = process.platform } = {}) {
     let same = false;
     try {
       fs.writeFileSync(fd, bytes);
-      if (platform !== "win32" && !(mode & 0o077)) {
+      if (platform !== "win32" && !((mode >> 3) & ~mode & 0o007)) {
         const now = () => fs.fstatSync(fd);
         // (the permissions after the owner, which clears some of them)
         try { if (now().uid !== was.uid || now().gid !== was.gid) fs.fchownSync(fd, was.uid, was.gid); fs.fchmodSync(fd, mode); } catch { /* not allowed: seen below */ }

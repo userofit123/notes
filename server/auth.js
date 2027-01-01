@@ -45,13 +45,13 @@ export function proxyList(spec) {
 
 // The accounts, in users.json: { users, problem }. Only a file that isn't there means a new server. One that is there but
 // can't be read is a problem, never "no accounts yet": whoever came next could make the first account and read the notes.
-// Each save leaves a second copy, users.json.bak: a file cut short by a power cut is put back from that. The copy from
-// before goes first, so there's never one with an older password.
+// Each save leaves a second copy, users.json.bak: a file cut short by a power cut is put back from that. When the new copy
+// can't be written the one from before goes, so it doesn't keep an older password. When users.json itself can't be
+// written, the copy stays: it may be the only good one.
 const saveUsers = (f, users, warn = (m) => console.warn(m)) => {
   const text = JSON.stringify(users, null, 1);
-  fs.rmSync(f + ".bak", { recursive: true, force: true });
   writeSafe(f, text);
-  try { writeSafe(f + ".bak", text); } catch (e) { warn(`Notes: the account is saved, but the spare copy of it (users.json.bak) couldn't be (${e.code ?? e.message}).`); }
+  try { writeSafe(f + ".bak", text); } catch (e) { fs.rmSync(f + ".bak", { recursive: true, force: true }); warn(`Notes: the account is saved, but the spare copy of it (users.json.bak) couldn't be (${e.code ?? e.message}).`); }
 };
 function readUsers(f, warn = (m) => console.warn(m)) {
   const list = (p) => { const l = JSON.parse(fs.readFileSync(p, "utf8")); if (!Array.isArray(l) || l.some((u) => typeof u?.id !== "string")) throw new Error("not a list of accounts"); return l; };
