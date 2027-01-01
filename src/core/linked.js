@@ -1,10 +1,11 @@
 import { reactive, watch } from "vue";
 import { MAX_DEPTH, roomInside } from "../lib/folders.js";
 import { api, call, token, noServer, deviceId } from "./server.js";
-import { notebook, noteById, addNote, saveFolder, placeOf } from "../stores/notebook.js";
+import { notebook, noteById, addNote, saveFolder, placeOf, isShut } from "../stores/notebook.js";
 import { toast } from "../stores/notes.js";
 import { blobBase64, base64Bytes } from "../lib/saveFile.js";
 import { ask } from "./ask.js";
+import { vault } from "./vault.js";
 import { isBookName, kindOfName, bookBody, titleFromName, cantSay, KINDS, MAX_BOOK } from "../lib/books.js";
 import { RangeFile, urlReader } from "./rangeFile.js";
 import { dropCopies } from "./fileCopies.js";
@@ -87,6 +88,8 @@ export async function readFile(l) {
   if (l.where === "server") {
     const res = await fetch(api(`files/read?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}`), { headers: token() ? { authorization: "Bearer " + token() } : {} });
     if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "The file isn't there any more." : "The server couldn't read the file."), { status: res.status });
+    // (without it, it isn't Notes that answered but a page in its place, as a Wi-Fi's sign-in: never taken for the file)
+    if (!res.headers.get("x-mtime")) throw new Error("The server couldn't read the file.");
     return { bytes: new Uint8Array(await res.arrayBuffer()), mtime: Number(res.headers.get("x-mtime")) || 0 };
   }
   if (desktop()) { const r = await desktop().read(l.path); if (!r) throw new Error("Notes isn't allowed to open this file any more. Link it again."); return { bytes: r.bytes, mtime: r.mtime }; }
@@ -131,10 +134,10 @@ export async function bookFrom(l) {
 addEventListener("notes:linked-back", (e) => { if (mtimes.has(e.detail)) openLinked(e.detail, { again: true }); });
 // Saves the bytes back: { ok, mtime } or { ok: false, changed: true } (it changed since it was read)
 // Only the words of a note the file was read into, never of one that is empty here because its words aren't on the page
-// (thin, sealed: after a sync, or locked) or whose file was never read (no mtime).
-async function writeFile(l, blob, mtime) {
-  const n = notebook.notes.find((x) => !x.gone && x.link && sameLink(x.link, l.where, l.root, l.path));
-  if (mtime === undefined || n?.thin || n?.sealed) return { ok: false, error: "Notes hasn't read this file yet, so it wasn't changed. Open it again." };
+// (thin, sealed: after a sync, or locked) or whose file was never read (no mtime). n: the very note that is saved, as two
+// can be linked to the same file.
+async function writeFile(l, blob, mtime, n) {
+  if (mtime === undefined || n.thin || n.sealed) return { ok: false, error: "Notes hasn't read this file yet, so it wasn't changed. Open it again." };
   if (l.where === "server") {
     try { const r = await call(`files/write?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}&mtime=${mtime || 0}`, { method: "PUT", body: blob }); return { ok: true, mtime: r.mtime }; }
     catch (e) { return e.status === 409 ? { ok: false, changed: true } : { ok: false, error: e.status === 403 ? "This server folder is read only." : "The server couldn't save the file." }; }
@@ -201,6 +204,15 @@ export async function refreshFolder(id) {
 
 // ---- opening and saving ----
 const mtimes = new Map(), timers = new Map(), formats = new Map(), kept = new Map(); // (kept: each file as it was read, lib/docFiles.js writeBack)
+const unsaved = new Set(); // notes with words typed here that their file doesn't have yet
+// A file is read again over words that never got into it: they stay, as a note of their own beside it (locked as it is)
+function keepTyped(n, file) {
+  clearTimeout(timers.get(n.id));
+  if (!unsaved.delete(n.id) || n.thin || n.sealed || n.body === file) return;
+  const title = `${n.title || n.link.name} (not saved to the file)`, id = addNote({ title, body: n.body, type: n.type, folder: n.folder, set: n.set, lock: n.lock });
+  if (vault.own.has(n.id)) vault.own = new Map([...vault.own, [id, vault.own.get(n.id)]]);
+  toast("What you typed is kept", { message: `${n.link.name} was opened again. Your words that weren't saved to it are in a note next to it, “${title}”.`, level: "warn", life: 20000 });
+}
 // Reads a linked note's file into it (on opening it). false: it can't be read here (and why, in linked.why).
 export async function openLinked(id, { again = false } = {}) {
   const n = noteById(id);
@@ -215,9 +227,12 @@ export async function openLinked(id, { again = false } = {}) {
     const { addPicture } = await import("../stores/notebook.js");
     const { bytes, mtime } = await readFile(n.link);
     const got = await read(bytes, { name: n.link.name, keep: true, picture: async (blob, nm) => addPicture(new File([blob], nm || "Picture", { type: blob.type || "image/png" })) });
-    const format = fmt(n.link.name);
+    const format = fmt(n.link.name), readonly = got.readonly || !!n.link.ro || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root));
+    dispatchEvent(new CustomEvent("notes:hand-in")); // (what the editor still holds)
+    if (unsaved.has(id) && !n.thin && isShut(n)) { linked.state[id] = "failed"; return true; } // (locked meanwhile: its words stay as they are)
+    keepTyped(n, got.body);
     formats.set(id, format); mtimes.set(id, mtime); kept.set(id, got.kept);
-    Object.assign(n, { body: got.body, type: got.type, thin: false, readonly: got.readonly || !!n.link.ro || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root)) });
+    Object.assign(n, { body: got.body, type: got.type, thin: false, readonly });
     // (opening only reads: "Saved to the file" waits for a save, so it never reads as if opening wrote the file)
     linked.state[id] = n.readonly ? "readonly" : "linked";
     delete linked.why[id];
@@ -259,6 +274,7 @@ async function serverReadOnly(root) {
 addEventListener("notes:linked-edit", (e) => {
   const id = e.detail, n = noteById(id);
   if (!n?.link || n.readonly) return;
+  unsaved.add(id);
   linked.state[id] = "saving";
   clearTimeout(timers.get(id));
   timers.set(id, setTimeout(() => saveLinked(id), 1200));
@@ -294,9 +310,10 @@ async function saveNow(n, force) {
   const { id } = n, { write, writeBack } = await import("../lib/docFiles.js");
   const format = formats.get(id) ?? (await formatOf(n.link.name)), was = kept.get(id);
   const made = async () => (was ? writeBack(n, format, was) : { blob: await write(n, format), lost: !["md", "txt"].includes(format), goes: ["its own spacing and layout"] });
-  let { blob, lost, goes } = await made();
-  if (lost && !agreed.has(id)) { if (!(await okToRewrite(n, goes))) return; ({ blob } = await made()); } // (edited on while it asked)
-  const r = await writeFile(n.link, blob, force ? 0 : mtimes.get(id));
+  let words = n.body, { blob, lost, goes } = await made();
+  if (lost && !agreed.has(id)) { if (!(await okToRewrite(n, goes))) return; words = n.body; ({ blob } = await made()); } // (edited on while it asked)
+  const r = await writeFile(n.link, blob, force ? 0 : mtimes.get(id), n);
+  if (r.ok && n.body === words) unsaved.delete(id);
   if (r.ok) { mtimes.set(id, r.mtime); linked.state[id] = "saved"; delete linked.why[id]; return; }
   if (r.changed) {
     linked.state[id] = "changed";

@@ -47,6 +47,17 @@ const roomFor = (size) => QUIET + Math.min((size || 0) / 10, 60_000);
 // A text longer than this goes as a file does: fetch doesn't tell how far it has got, and a slow connection that still
 // moves isn't given up
 const LONG = 20_000;
+// Something else answered in the server's place, and said all is well: a Wi-Fi sign-in page, a login service in front of
+// Notes. Nothing was saved then: what was sent waits here and is sent again, and Settings > About says why (syncNotebook).
+const notNotes = () => new Error("Something other than your Notes server answered, such as a Wi-Fi sign-in page.");
+// What Notes' own answers always have, older servers' too; every other change to the notebook is answered with ok: true
+const GIVES = { notebook: (d) => Array.isArray(d.folders) && Array.isArray(d.notes), "notebook/read": (d) => Array.isArray(d.notes), "notebook/trash": (d) => Array.isArray(d.notes),
+  "notebook/versions": (d) => Array.isArray(d.versions), "notebook/version": (d) => typeof d.body === "string", "notebook/trash/note": (d) => typeof d.body === "string",
+  "notebook/note": (d) => Number.isInteger(d.rev), "files/write": (d) => Number.isFinite(d.mtime), wallpaper: (d) => typeof d.photo === "string" };
+function fromNotes(p, method, d) {
+  const path = p.split("?")[0], gives = GIVES[path];
+  return gives ? !!d && gives(d) : (method ?? "GET") === "GET" || !path.startsWith("notebook/") || d?.ok === true;
+}
 const gaveUp = () => new DOMException("The server didn't answer in time", "TimeoutError");
 function patience(ms, giveUp) {
   let t = setTimeout(giveUp, ms);
@@ -67,7 +78,7 @@ export function sendFile(p, blob, { method = "POST", onprogress = null, headers 
     for (const [k, v] of Object.entries({ ...(token() ? { authorization: "Bearer " + token() } : {}), ...headers })) x.setRequestHeader(k, v);
     x.upload.onprogress = (e) => { wait.more(quiet); if (e.lengthComputable) onprogress?.(e.loaded / e.total); };
     x.onprogress = () => wait.more();
-    x.onload = () => { let data = {}; try { data = JSON.parse(x.responseText); } catch { /* no words with it */ } end(ok, { ok: x.status >= 200 && x.status < 300, status: x.status, data }); };
+    x.onload = () => { const fine = x.status >= 200 && x.status < 300; let data = {}; try { data = JSON.parse(x.responseText); } catch { if (fine) return end(no, notNotes()); /* (an error may come without words) */ } end(ok, { ok: fine, status: x.status, data }); };
     x.onerror = () => end(no, new TypeError("Failed to fetch"));
     x.send(blob);
   });
@@ -87,11 +98,12 @@ export async function call(p, opts = {}) {
       const r = await fetch(api(p), { ...opts, headers, body, signal: stop.signal });
       wait.more();
       const data = dataOf(r, wait);
-      res = { ok: r.ok, status: r.status, data: await (r.ok ? data : data.catch(() => ({}))) };
+      res = { ok: r.ok, status: r.status, data: await data.catch((e) => { if (!r.ok) return {}; throw e instanceof SyntaxError ? notNotes() : e; }) };
     } finally { wait.done(); }
   }
   if (res.status === 401 && !p.startsWith("auth/")) { session.status = "out"; session.user = null; }
   if (!res.ok) throw Object.assign(new Error(`server said ${res.status}`), { status: res.status, data: res.data });
+  if (!fromNotes(p, opts.method, res.data)) throw notNotes();
   return res.data;
 }
 

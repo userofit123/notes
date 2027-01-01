@@ -90,6 +90,8 @@ const isId = (v) => typeof v === "string" && ID.test(v);
 // (an id from a request is only ever looked up this way: "constructor" is in every object, and is no note)
 const own = (o, id) => (typeof id === "string" && Object.hasOwn(o, id) ? o[id] : null);
 const DAY = 86_400_000;
+// a text as a device locks it (src/core/crypto.js sealText), told from a readable one
+const CIPHER = /^(n2:)?[A-Za-z0-9+/]{56,}={0,2}$/;
 export const KEEP_DELETED = 30 * DAY;
 // (R, Round B) Version history: a note's earlier versions, kept on the server under v/<id>/ (list.json and <at>.md).
 // One version per sitting: when a save comes and the note's words were last saved more than SESSION ago, the note as it
@@ -163,14 +165,27 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     }
     // each text is where the list says: with the notes, or in Recently deleted
     const inN = new Set(names("n")), inT = new Set(names("t"));
+    let late = false;
     for (const id of Object.keys(db.notes)) if (!inN.has(id + ".md") && inT.has(id + ".md")) place(at(`t/${id}.md`), `n/${id}.md`);
-    for (const id of Object.keys(db.trash.notes)) if (!own(db.notes, id) && inN.has(id + ".md")) place(at(`n/${id}.md`), `t/${id}.md`);
+    for (const id of Object.keys(db.trash.notes)) if (!own(db.notes, id) && inN.has(id + ".md")) {
+      place(at(`n/${id}.md`), `t/${id}.md`);
+      // (it was a live note until now: an older list was put back from a backup. Its 30 days begin today)
+      if (now() - db.trash.notes[id].deleted > DAY) { db.trash.notes[id].deleted = now(); late = true; }
+    }
+    // A note's versions as their files tell, when their list is missing or damaged: nothing of the history is lost with it
+    const versionsFound = (id) => {
+      const n = own(db.notes, id) ?? own(db.trash.notes, id);
+      return names(`v/${id}`).filter((f) => /^\d+(\.\d+)?\.md$/.test(f)).map((f) => {
+        const words = fs.readFileSync(at(`v/${id}/${f}`), "utf8"), enc = CIPHER.test(words) ? n?.enc || 1 : 0;
+        return { at: Number(f.slice(0, -3)), by: null, title: enc ? "" : n?.title ?? "", type: n?.type ?? "plain", enc, lock: enc === 2 ? n?.lock ?? null : null, size: words.length, pictures: enc ? n?.pictures ?? [] : pictureIds(words) };
+      }).sort((a, z) => z.at - a.at);
+    };
     const b = {
       dir, db,
       text: (id) => fs.readFileSync(at(`n/${id}.md`), "utf8"),
       // null: the file is gone (something outside Notes removed it)
       textOrGone: (id) => { try { return b.text(id); } catch (e) { if (e.code === "ENOENT") return null; throw e; } },
-      versions: (id) => { try { const l = JSON.parse(fs.readFileSync(at(`v/${id}/list.json`), "utf8")); return Array.isArray(l) ? l : []; } catch (e) { if (e.code === "ENOENT" || e instanceof SyntaxError) return []; throw e; } }, // (only not readable now: an error, or the next save would begin the history anew)
+      versions: (id) => { let l = null; try { l = JSON.parse(fs.readFileSync(at(`v/${id}/list.json`), "utf8")); } catch (e) { if (e.code !== "ENOENT" && !(e instanceof SyntaxError)) throw e; } return Array.isArray(l) ? l : versionsFound(id); }, // (only not readable now: an error, or the next save would begin the history anew)
       // (sends: only for the device settling a change, in a 409)
       full: (id, { settling = false } = {}) => { if (!own(db.notes, id)) return null; const { wrote, sends, ...n } = db.notes[id]; return { id, ...n, ...(settling && sends ? { sends } : {}), body: b.text(id) }; },
       // One change, kept whole or not at all, whenever the server is stopped: the new files (put: path → contents; take: files
@@ -209,6 +224,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         if (sealed) keepCopy(file);
       },
     };
+    if (late) try { b.commit(); } catch (e) { console.warn(`Notes: the list of notes couldn't be saved: ${e.message}`); }
     books.set(key, b);
     if (!opened.has(key)) {
       opened.add(key);
@@ -248,13 +264,15 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   // A file no list names is left from a save that was stopped or couldn't remove it, and may be a readable copy of a
   // note that is encrypted now: it goes. Not one from the last hour, and never once the list was taken from the copy
   // before the last save (db.rescued): that one may not name everything it should.
-  const old = (b, f) => { try { const s = fs.statSync(path.join(b.dir, f)); return !b.db.rescued && now() - Math.max(s.mtimeMs, s.ctimeMs) > 3_600_000; } catch { return false; } };
+  // A note the list doesn't know at all may have been made and deleted after an older list was put back from a backup: what
+  // is left of it waits as long as Recently deleted does.
+  const old = (b, f, age = 3_600_000) => { try { const s = fs.statSync(path.join(b.dir, f)); return !b.db.rescued && now() - Math.max(s.mtimeMs, s.ctimeMs) > age; } catch { return false; } };
   function strays(b, drop) {
     const names = (d) => { try { return fs.readdirSync(path.join(b.dir, d)).filter((f) => f.endsWith(".md")); } catch { return []; } };
     const notes = b.db.notes, binned = b.db.trash.notes;
     for (const f of names("t")) {
       const id = f.slice(0, -3);
-      if (ID.test(id) && !own(binned, id) && (!own(notes, id) || fs.existsSync(path.join(b.dir, "n", f))) && old(b, `t/${f}`)) drop.push(`t/${f}`);
+      if (ID.test(id) && !own(binned, id) && (own(notes, id) ? fs.existsSync(path.join(b.dir, "n", f)) && old(b, `t/${f}`) : old(b, `t/${f}`, KEEP_DELETED))) drop.push(`t/${f}`);
     }
     for (const id of [...Object.keys(notes), ...Object.keys(binned)]) {
       const files = names(`v/${id}`);
@@ -296,7 +314,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     const pics = [];
     for (const id of ids) {
       if (!ID.test(id)) continue;
-      if (!own(b.db.notes, id) && !own(b.db.trash.notes, id)) { if (old(b, `v/${id}`)) drop.push(`v/${id}`); continue; }
+      if (!own(b.db.notes, id) && !own(b.db.trash.notes, id)) { if (old(b, `v/${id}`, KEEP_DELETED) && !["n", "t"].some((d) => fs.existsSync(path.join(b.dir, d, id + ".md")))) drop.push(`v/${id}`); continue; } // (with its text, never before it)
       // (kept: when it was made, or, when the server's clock stood wrong then (1970, before it was set), when its words were
       // written, if that's later; for one from before that was noted, its file says so: its words can be much older)
       const madeAt = (v) => { try { return Math.max(v.at, fs.statSync(path.join(b.dir, "v", id, `${v.at}.md`)).mtimeMs); } catch { return v.at; } };

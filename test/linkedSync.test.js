@@ -87,3 +87,28 @@ test("a file that was never read is never written", async () => {
   S.editNote(id, { body: "z" }); await L.saveLinked(id);
   assert.equal(disk.get("/never.md").text, WORDS);
 });
+test("two notes linked to the same file: each saves to it, and neither goes over the other", async () => {
+  const a = await open(), n = S.noteById(a.id), b = S.addNote({ title: "Twin", body: "", type: "plain", folder: null, link: { ...n.link } });
+  n.thin = true; // (the first one isn't open)
+  assert.ok(await L.openLinked(b, { again: true })); await letter(b); whole(a); assert.equal(L.linked.state[b], "saved");
+  assert.ok(await L.openLinked(a.id, { again: true })); await letter(a.id); assert.match(a.file(), /zz\s*$/);
+  S.editNote(b, { body: "over it" }); await L.saveLinked(b);
+  assert.equal(L.linked.state[b], "changed"); assert.match(a.file(), /zz\s*$/);
+});
+test("opened again after a save that was refused: what was typed stays, in a note beside it", async () => {
+  const f = await open(), n = S.noteById(f.id), file = disk.get(n.link.path), copies = () => S.notebook.notes.filter((x) => x.title === `${n.title} (not saved to the file)`);
+  disk.set(n.link.path, { text: "changed elsewhere\n", mtime: file.mtime + 5 });
+  await letter(f.id); assert.equal(L.linked.state[f.id], "changed");
+  assert.ok(await L.openLinked(f.id, { again: true }));
+  assert.match(n.body, /changed elsewhere/); assert.equal(copies().length, 1); assert.match(copies()[0].body, /A long file[^]*z\s*$/); assert.ok(!copies()[0].link);
+  // nothing typed since, or all of it saved: no copy
+  await L.openLinked(f.id, { again: true }); await letter(f.id); assert.equal(L.linked.state[f.id], "saved"); await L.openLinked(f.id, { again: true });
+  assert.equal(copies().length, 1);
+  await sync(); assert.match((await serverNote(copies()[0].id)).body, /A long file/);
+});
+test("a page in the server's place is never taken for a linked file", async () => {
+  const id = S.addNote({ title: "srv", body: "", type: "plain", folder: null, link: { where: "server", root: "Docs", path: "a.md", device: "", name: "a.md", mtime: 3 } });
+  globalThis.fetch = async (u, o) => (String(u).includes("files/read") ? new Response("<html>Sign in</html>", { status: 200, headers: { "content-type": "text/html" } }) : real(u, o));
+  try { assert.equal(await L.openLinked(id, { again: true }), false); } finally { globalThis.fetch = real; }
+  assert.equal(S.noteById(id).body, "");
+});

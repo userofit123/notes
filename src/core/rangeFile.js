@@ -127,6 +127,8 @@ export function urlReader(url, headers = () => ({})) {
   return async (start, end) => {
     const res = await fetch(url, { headers: { ...headers(), range: `bytes=${start}-${end - 1}` }, cache: "no-store" });
     if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "The file isn't on the server any more" : "The file couldn't be read"), { status: res.status });
+    // (a page in the server's place, as a Wi-Fi's sign-in: never taken for the book)
+    if (/^text\/html/i.test(res.headers?.get?.("content-type") ?? "")) throw new Error("The file couldn't be read");
     const b = new Uint8Array(await res.arrayBuffer());
     // a server that ignores ranges sends the whole file: the part that was asked for is cut out of it
     return res.status === 206 ? b : b.subarray(start, end);

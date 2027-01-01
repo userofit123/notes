@@ -914,8 +914,9 @@ export async function pictureUrl(id) {
   if (!seen.has(id)) seen.set(id, URL.createObjectURL(got.blob));
   return seen.get(id);
 }
-// A picture as the server has it. (With a time limit: one that never comes would hold up everything that waits to be sent.)
-const pictureThere = (id) => fetch(api("notebook/picture?id=" + id), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(180_000) }).catch(() => null);
+// A picture as the server has it. (With a time limit: one that never comes would hold up everything that waits to be sent.
+// A page in the server's place, as a Wi-Fi's sign-in, is no picture: null, as with no answer.)
+const pictureThere = (id) => fetch(api("notebook/picture?id=" + id), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(180_000) }).then((r) => (/^text\/html/i.test(r.headers?.get?.("content-type") ?? "") ? null : r)).catch(() => null);
 const lockedThere = new Set(); // pictures known to be locked on the server already (this visit)
 const refused = new Set(); // pictures the server had no room for: asked again when Notes is next opened, not at every save
 // key: the picture is in a locked note, so it goes locked too
@@ -1120,7 +1121,7 @@ async function sendBook(fileId, noteId) {
   try {
     const body = key ? await sealPieces(sealBytes, key, rec.blob, (p) => (bookState.sending[fileId] = p * 0.2)) : rec.blob;
     const r = await sendFile(`notebook/book?id=${fileId}&size=${rec.blob.size}${key ? "&enc=1" : ""}`, body, { onprogress: (p) => (bookState.sending[fileId] = (key ? 0.2 : 0) + p * (key ? 0.8 : 1)) });
-    if (!r.ok) throw Object.assign(new Error("not sent"), { status: r.status });
+    if (!r.ok || r.data?.ok !== true) throw Object.assign(new Error("not sent"), { status: r.status });
     await db.put("books", { ...rec, sent: true });
   } catch (e) {
     if (e.status === 413) toast("A book stays on this device only", { message: "Your server has no room left for it.", level: "warn" });

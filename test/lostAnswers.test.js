@@ -190,3 +190,50 @@ test("a note sent to a folder deleted on another device isn't left in it, also w
   await S.syncNotebook(); globalThis.fetch = real; await sync();
   assert.equal(S.noteById(id).body, "words"); assert.equal(S.noteById(id).folder ?? null, null);
 });
+
+// something else answers in the server's place and says all is well: a Wi-Fi sign-in page, a login service, an empty {}
+async function elsewhere(text, fn) {
+  const was = globalThis.XMLHttpRequest;
+  globalThis.fetch = async () => new Response(text, { status: 200, headers: { "content-type": text.startsWith("<") ? "text/html" : "application/json" } });
+  globalThis.XMLHttpRequest = class { upload = {}; open() {} setRequestHeader() {} abort() {} send() { setTimeout(() => Object.assign(this, { status: 200, responseText: text }).onload(), 1); } };
+  try { await fn(); } finally { globalThis.fetch = real; globalThis.XMLHttpRequest = was; }
+}
+for (const text of ["<!DOCTYPE html><p>Sign in to the Wi-Fi</p>", "{}", "null", '{"login":"needed"}']) test(`an answer that isn't Notes' own never counts as saved: ${text.slice(0, 20)}`, async () => {
+  const long = "word ".repeat(5_000), ids = [S.addNote({ title: "S", body: "short" }), S.addNote({ title: "L", body: long })], gone = S.addNote({ title: "G", body: "goes" });
+  await sync();
+  const fresh = [];
+  await elsewhere(text, async () => {
+    S.editNote(ids[0], { body: "short, and new" }); S.editNote(ids[1], { body: long + "and new" });
+    fresh.push(S.addNote({ title: "FS", body: "fresh" }), S.addNote({ title: "FL", body: long + "fresh" }));
+    await S.syncNotebook();
+    for (const id of [...ids, ...fresh]) assert.ok(S.noteById(id).dirty, `${S.noteById(id).title} still waits to be sent`);
+    assert.match(S.notebook.syncError, /other than your Notes server/, "and it's said");
+    for (const body of ["x", "x".repeat(30_000)]) for (const [p, method] of [["notebook/note", "PUT"], ["notebook/picture?id=1", "POST"], ["notebook/book?id=1", "POST"], ["notebook/settings", "PUT"], ["notebook/vault", "PUT"], ["notebook/folder", "PUT"], ["notebook/delete", "POST"], ["notebook/trash/empty", "POST"], ["notebook/trash/restore", "POST"], ["notebook/trash/seal", "POST"], ["notebook/version/seal", "POST"], ["files/write?root=a", "PUT"]])
+      await assert.rejects(call(p, { method, body: { body } }), /other than your Notes server/, `${p}, ${body.length}`);
+    S.deleteNote(gone); S.saveSettings({ sort: "name", encrypt: false }); await S.syncNotebook();
+    assert.ok(S.notebook.notes.some((n) => n.id === gone), "its deletion still waits");
+  });
+  await sync();
+  assert.equal((await serverNote(ids[0])).body, "short, and new"); assert.equal((await serverNote(ids[1])).body, long + "and new");
+  assert.equal(S.noteById(ids[1]).body, long + "and new");
+  assert.equal((await serverNote(fresh[0])).body, "fresh"); assert.equal((await serverNote(fresh[1])).body, long + "fresh");
+  assert.equal(await serverNote(gone), null);
+});
+test("a long note answered by a page in the server's place keeps its new words", async () => {
+  const long = "word ".repeat(5_000), id = S.addNote({ title: "Long one", body: long }); await sync();
+  await elsewhere("<html>Sign in</html>", async () => { S.editNote(id, { body: long + "new" }); await S.syncNotebook(); });
+  await sync();
+  assert.equal(S.noteById(id).body, long + "new"); assert.equal((await serverNote(id)).body, long + "new");
+});
+test("a book or picture isn't taken as sent, nor read, from a page in the server's place", async () => {
+  const pic = await S.addPicture(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])], "p.png", { type: "image/png" }));
+  const id = S.addNote({ title: "P", body: `![](${pic})` });
+  await elsewhere("<html>", async () => {
+    await S.syncNotebook();
+    assert.equal(Object.values(await idbDump())[0].pictures.find((p) => pic.endsWith(p.id)).sent, false);
+    assert.equal(await S.pictureBlob("00000000-0000-4000-8000-000000000777"), null);
+    const { urlReader } = await import("../src/core/rangeFile.js");
+    await assert.rejects(urlReader("http://x/b")(0, 4));
+  });
+  await sync(); assert.equal(Object.values(await idbDump())[0].pictures.find((p) => pic.endsWith(p.id)).sent, true); assert.ok((await serverNote(id)).body);
+});

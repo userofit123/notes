@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { Readable } from "node:stream";
-import { createNotebook, SESSION, VERSION_AGE } from "../server/notebook.js";
+import { createNotebook, KEEP_DELETED, SESSION, VERSION_AGE } from "../server/notebook.js";
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const DAY = 86_400_000;
@@ -291,7 +291,46 @@ test("a version or deleted text no list names goes when tidying, once it's an ho
   fs.writeFileSync(list, "{half"); at(2 * 3_600_000);
   assert.ok(fs.existsSync(stray[0]), "a list that can't be read says nothing"); fs.writeFileSync(list, was);
   at(2 * 3_600_000);
-  assert.deepEqual(stray.filter((f) => fs.existsSync(f)), []); assert.deepEqual(kept.filter((f) => !fs.existsSync(f)), []);
+  assert.deepEqual(stray.filter((f) => fs.existsSync(f)), [stray[1]], "one of a note the list doesn't know waits 30 days"); assert.deepEqual(kept.filter((f) => !fs.existsSync(f)), []);
+  at(KEEP_DELETED + DAY); assert.ok(!fs.existsSync(stray[1]));
+});
+test("a history whose list is missing or damaged keeps every version, also after the next save and tidying", async () => {
+  const locked = Buffer.alloc(90, 7).toString("base64");
+  for (const bad of [null, "", "{half", "null", "{}"]) {
+    const clock = later(0), dir = mkdir(), s = open(dir, clock), list = path.join(s.me, "v", id(1), "list.json");
+    for (let i = 0; i < 5; i++) { assert.equal((await s.put({ id: id(1), title: "Diary", body: `words ${i}` }, i)).status, 200); clock.t += SESSION * 2; }
+    const at = (await all(s)).versions[id(1)].map((v) => v.at); assert.equal(at.length, 4);
+    if (bad === null) fs.rmSync(list); else fs.writeFileSync(list, bad);
+    clock.t += DAY; s.n.tidy();
+    const found = (await all(s)).versions[id(1)];
+    assert.deepEqual(found.map((v) => [v.at, v.title, v.enc, v.body]), at.map((t, i) => [t, "Diary", 0, `words ${3 - i}`]), `${bad}`);
+    await s.put({ id: id(1), title: "Diary", body: "new" }, 5); clock.t += DAY; s.n.tidy();
+    assert.deepEqual((await all(open(dir, clock))).versions[id(1)].map((v) => v.body), ["words 4", "words 3", "words 2", "words 1", "words 0"], `${bad}`);
+    // one locked on a device is known as that, and the readable ones still go when the note is locked
+    fs.writeFileSync(path.join(path.dirname(list), `${at[0]}.md`), locked); fs.rmSync(list);
+    await s.put({ id: id(1), body: locked, enc: 1 }, 6);
+    assert.deepEqual((await all(s)).versions[id(1)].map((v) => [v.enc, v.body]), [[1, locked]]);
+    assert.deepEqual(fs.readdirSync(path.dirname(list)).sort(), [`${at[0]}.md`, "list.json"].sort());
+  }
+});
+test("an older list put back from a backup: notes made, deleted or put back since keep their text for 30 days", async () => {
+  const clock = later(0), dir = mkdir(), s = open(dir, clock), f = path.join(s.me, "index.json");
+  await s.put({ id: id(1), title: "a", body: "one" }, 0); await s.ask("POST /api/notebook/delete", { id: id(1), base: 1 });
+  const backup = fs.readFileSync(f);
+  clock.t += 20 * DAY; await s.ask("POST /api/notebook/trash/restore", { id: id(1), kind: "note" });
+  await s.put({ id: id(2), title: "b", body: "two" }, 0); clock.t += SESSION * 2; await s.put({ id: id(2), title: "b", body: "two, more" }, 1);
+  await s.ask("POST /api/notebook/delete", { id: id(2), base: 2 });
+  clock.t = Date.now() + 31 * DAY; fs.writeFileSync(f, backup);
+  // (the files' own times are the real ones: as if they were written the day the list was put back)
+  const real = fs.statSync, day = clock.t; fs.statSync = (...a) => { const r = real(...a); if (r) { r.mtimeMs = day; r.ctimeMs = day; } return r; };
+  const t = (i) => path.join(s.me, "t", id(i) + ".md");
+  try {
+    clock.t += DAY; open(dir, clock).n.tidy(); open(dir, clock).n.tidy();
+    assert.equal(fs.readFileSync(t(2), "utf8"), "two, more"); assert.equal(fs.readdirSync(path.join(s.me, "v", id(2))).length, 2);
+    assert.equal(fs.readFileSync(t(1), "utf8"), "one"); assert.deepEqual((await all(open(dir, clock))).trash.notes.map((n) => n.body), ["one"]);
+    clock.t += KEEP_DELETED + DAY; const again = open(dir, clock); again.n.tidy(); again.n.tidy();
+    assert.ok(![t(1), t(2), path.join(s.me, "v", id(2))].some((x) => fs.existsSync(x)), "and then they go");
+  } finally { fs.statSync = real; }
 });
 test("after a start from the copy of the list nothing unnamed is removed, nor after the next start", async () => {
   const dir = mkdir(), { stray } = await leftovers(dir);
