@@ -7,7 +7,7 @@ import { toast } from "../stores/notes.js";
 // the previous person's setup is cleared from this device first.
 const LAST = "notes:user";
 // Kept on this device per person; cleared when another person signs in, and on sign-out.
-const PERSONAL = ["notes:theme", "notes:where", "notes:offline"];
+const PERSONAL = ["notes:theme", "notes:where", "notes:offline", "notes:held"];
 const WIPE = "notes:wipe";
 // What one account (core/accounts.js) keeps apart from the others: the personal keys, plus where its server is,
 // this device's key for it, and who used it last.

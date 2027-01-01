@@ -1,5 +1,7 @@
 <script setup>
 import { ref } from "vue";
+import { arriving } from "../../core/arrive.js";
+import { arrivalName } from "../../stores/notebook.js";
 import { importFiles } from "../../core/importFiles.js";
 import { makeBackup, putBack, exportMarkdown } from "../../core/backup.js";
 import { saveFile, readFile } from "../../lib/saveFile.js";
@@ -66,7 +68,9 @@ async function addFiles(e) {
   if (!files.length) return;
   busy.value = "files"; say("files", "");
   try {
-    const ids = await importFiles(files);
+    const to = await arriving("import");
+    if (!to) return;
+    const ids = await importFiles(files, { folder: to });
     const skipped = files.length - ids.length;
     say("files", `${ids.length} ${ids.length === 1 ? "note" : "notes"} added.${skipped ? ` ${skipped} ${skipped === 1 ? "file" : "files"} couldn't be read.` : ""}`, !!skipped);
   } finally { busy.value = ""; }
@@ -97,7 +101,7 @@ async function addFiles(e) {
 
     <section class="set-sec" aria-labelledby="bk-in">
       <h3 id="bk-in">Add notes from files</h3>
-      <p class="muted set-note">Markdown, text, Word, OpenDocument, RTF, HTML or PDF files, each one a note of its own, and books (EPUB, Kindle, FictionBook, comic books, Xteink). You can pick several at once.</p>
+      <p class="muted set-note">Markdown, text, Word, OpenDocument, RTF, HTML or PDF files, each one a note of its own, and books (EPUB, Kindle, FictionBook, comic books, Xteink). You can pick several at once. They go into the folder <b>{{ arrivalName("import") }}</b>.</p>
       <div class="set-acts">
         <label class="btn tonal sm bk-file" :class="{ off: !!busy }"><Icon name="upload" :size="15" />{{ busy === "files" ? "Adding…" : "Choose files" }}<input type="file" multiple :accept="ACCEPT" :disabled="!!busy" @change="addFiles" /></label>
       </div>

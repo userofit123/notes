@@ -97,9 +97,9 @@ export function sniff(head, name = "") {
   return null;
 }
 
-// A zip book's kind from its entries' names (and, for EPUB, whether it carries DRM): names are [{ filename }].
-// encryption: the text of META-INF/encryption.xml, if there is one.
-export function zipKind(names, { byName = null, encryption = "" } = {}) {
+// A zip book's kind from its entries' names (and, for EPUB, whether it carries DRM).
+// encryption, mimetype: the text of META-INF/encryption.xml and of mimetype, if they are there.
+export function zipKind(names, { byName = null, encryption = "", mimetype = "" } = {}) {
   const has = (re) => names.some((n) => re.test(n));
   // Adobe (rights.xml), Readium LCP (license.lcpl), Apple FairPlay (sinf.xml), Barnes & Noble: copy-protected. Only font
   // obfuscation (IDPF, Adobe) is not: those are the book's own fonts, which the reader unscrambles.
@@ -109,7 +109,12 @@ export function zipKind(names, { byName = null, encryption = "" } = {}) {
     const fonts = new Set(["http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"]);
     if (algos.some((a) => !fonts.has(a))) return { drm: true };
   }
-  if (has(/^META-INF\/container\.xml$/i) || has(/^mimetype$/)) return { kind: "epub" };
+  if (has(/^word\/document\.xml$/)) return { doc: "docx" }; // (a Word file, not a book: its pictures don't make it a comic)
+  if (has(/^META-INF\/container\.xml$/i) || /^\W*application\/epub\+zip/i.test(mimetype)) return { kind: "epub" };
+  // (R) other programs' files are zips with pictures too, and no comics: Office and its kin ([Content_Types].xml),
+  // OpenDocument and what else says its own type, Apple's (.iwa), and apps (Android, Java)
+  if (mimetype && !/comicbook/i.test(mimetype)) return /^application\/vnd\.oasis\.opendocument\.text\s*$/.test(mimetype) ? { doc: "odt" } : null;
+  if (has(/^(\[Content_Types\]\.xml|ppt\/presentation\.xml|xl\/workbook\.(xml|bin)|AndroidManifest\.xml|META-INF\/manifest\.xml)$/) || has(/\.iwa$/i) || (!byName && has(/^META-INF\/MANIFEST\.MF$/))) return null;
   if (has(/\.fb2$/i)) return { kind: "fbz" };
   if (byName === "htmlz" || (has(/^index\.html?$/i) && has(/^metadata\.opf$/i))) return { kind: "htmlz" };
   if (byName === "txtz" || (has(/^index\.(txt|md|markdown|textile)$/i) && has(/^metadata\.opf$/i))) return { kind: "txtz" };

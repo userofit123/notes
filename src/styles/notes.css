@@ -2102,8 +2102,11 @@ html.phone :is(.set, .fb, .rd, .vh, .nb-qscope) :is(.ib, .btn.sm, .seg > button,
    changes, so nothing on the tab bar moves or changes size */
 .nb.desk .nb-top .nb-tab { transition: background-color var(--d-hover, 120ms) ease, color var(--d-hover, 120ms) ease; }
 @media (hover: hover) and (pointer: fine) { .nb.desk .nb-top .nb-tab:not(.on):not(.dragging):hover { background: var(--hover); color: var(--tx); } }
-/* (R) the preview tab (the one a single click in the list reuses): its title in italics, nothing else about it changes */
+/* (R) the preview tab (the one a single click in the list reuses): its title in italics and the tab a dashed outline, not
+   filled, as italics alone read the same as a tab of its own (and say nothing in Arabic); no size changes */
 .nb.desk .nb-top .nb-tab.preview .nb-tab-b bdi { font-style: italic; }
+.nb.desk .nb-top .nb-tab.preview { outline: 1px dashed color-mix(in srgb, var(--tx2) 55%, transparent); outline-offset: -1px; }
+.nb.desk .nb-top .nb-tab.preview.on { background: none; outline-color: var(--acc); }
 /* (R, decision 7) a picture from another site waits to be asked for: its place is a clear picture-shaped box (an image
    icon, where it's from, "Tap to show"), as wide as a picture would be, so it's plain where a picture is */
 .nb-pic.ask { display: block; width: min(100%, 420px); }

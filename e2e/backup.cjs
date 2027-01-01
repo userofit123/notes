@@ -19,7 +19,7 @@ const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000
     const r = await fetch(url, { method, headers: { "content-type": type }, body: bin ? new Uint8Array(body) : body });
     return r.json().catch(() => ({}));
   }, [method, url, Array.isArray(body) ? body : body && JSON.stringify(body), type, Array.isArray(body)]);
-  await p.goto(URL); await p.waitForSelector(".nb");
+  await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");
   // a note with a picture, from another device
   const pid = "12345678-1234-4123-8123-123456789abc", nid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   await api("POST", `api/notebook/picture?id=${pid}`, [...PNG], "image/png");

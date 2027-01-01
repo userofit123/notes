@@ -71,7 +71,7 @@ const drawn = (p) => p.waitForFunction(() => document.querySelector(".nb-drawn s
         await c.addInitScript((mode) => { localStorage.setItem("notes:theme", JSON.stringify({ mode })); }, mode);
         const p = await c.newPage();
         await p.clock.install({ time: new Date("2026-12-31T12:00:00Z") }); await p.clock.resume();
-        await p.goto(URL); await p.waitForSelector(".nb"); await p.evaluate(() => document.fonts.ready); await sleep(2000);
+        await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await p.evaluate(() => document.fonts.ready); await sleep(2000);
         await snap(p, `${t}-list`);
         const tapOrClick = (loc) => (ctxOpts.hasTouch ? loc.first().tap() : loc.first().click());
         await frames(p, `${t}-note-open`, () => tapOrClick(p.locator(".n-list .n-item", { hasText: "Everything drawn" })));

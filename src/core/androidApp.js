@@ -37,6 +37,8 @@ if (cap?.getPlatform?.() === "android" && !window.notesApp) {
   P("App")?.addListener?.("backButton", () => { if (!backNow()) P("App")?.exitApp?.(); });
   P("NotesBars")?.addListener?.("insets", pad);
   P("NotesBars")?.insets?.().then(pad, () => {});
+  // the keyboard, for the blank note Notes opens on (a web view shows it by itself only after a tap)
+  window.notesKeyboardUp = () => P("NotesBars")?.keyboard?.()?.catch?.(() => {});
   // The clock and the navigation buttons go light on a dark look and dark on a light one (theme.js).
   window.notesBars = (bg, dark) => {
     const c = /^#[0-9a-f]{3}$/i.test(bg) ? "#" + [...bg.slice(1)].map((x) => x + x).join("") : bg;

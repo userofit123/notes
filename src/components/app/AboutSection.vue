@@ -99,9 +99,10 @@ const ERR = { private: "Notes' releases can't be read without a GitHub token.", 
         </form>
       </template>
     </section>
-    <section v-if="errorLog.lines.length || notebook.syncError" class="set-sec" aria-labelledby="ab-err">
+    <section v-if="errorLog.lines.length || notebook.syncError || notebook.unread" class="set-sec" aria-labelledby="ab-err">
       <h3 id="ab-err">Problems on this device</h3>
       <p v-if="notebook.syncError" class="set-warn"><Icon name="info" :size="16" /><span><b>Notes can't sync just now.</b> {{ notebook.syncError }} Your changes are kept on this device meanwhile.</span></p>
+      <p v-if="notebook.unread" class="set-warn"><Icon name="info" :size="16" /><span><b>The server can't read {{ notebook.unread === 1 ? "one" : notebook.unread }} of your notes.</b> Its log says which {{ notebook.unread === 1 ? "file" : "files" }}. Your other notes sync as usual.</span></p>
       <p class="muted set-note">{{ errorLog.lines.length === 1 ? "One thing" : `${errorLog.lines.length} things` }} went wrong here lately, the newest at {{ new Date(errorLog.lines.at(-1)?.at ?? Date.now()).toLocaleString() }}. Copy them for a bug report; they stay on this device.</p>
       <div class="set-acts">
         <button class="btn tonal sm" @click="copyErrors"><Icon name="copy" :size="15" />Copy details</button>

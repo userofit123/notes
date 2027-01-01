@@ -79,7 +79,7 @@ function createWindow() {
   const tell = () => { if (win && !win.isDestroyed()) win.webContents.send("win-state", { max: win.isMaximized() || win.isFullScreen(), focused: win.isFocused() }); };
   for (const ev of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "focus", "blur"]) win.on(ev, tell);
   // Kept running: closing the window only hides it (Quit is in the icon's menu by the clock).
-  win.on("close", (e) => { if (settings().keepRunning && tray && !quitting) { e.preventDefault(); win.hide(); } });
+  win.on("close", (e) => { if (settings().keepRunning && tray && !quitting) { e.preventDefault(); win.hide(); win.webContents.send("win-hidden"); } });
   win.on("closed", () => { win = null; openReady = false; });
   win.webContents.on("did-navigate", () => { openReady = false; }); // (a page loaded again says it is ready again)
   win.loadFile(INDEX);

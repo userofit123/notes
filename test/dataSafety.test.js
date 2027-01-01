@@ -62,12 +62,13 @@ test("P-C1: a sync with 3,000 notes and nothing new doesn't freeze the app", asy
 test("P-M5: a folder renamed on another device doesn't rewrite every note kept here", async () => {
   const f = S.saveFolder("Work");
   await S.syncNotebook();
-  await settle(1500); // (the writes of the tests before have finished)
   // renamed on another device: only the folder comes back
   await fetch("api/notebook/folder", { method: "PUT", body: JSON.stringify({ id: f, name: "Work (old)" }) });
   let writes = 0;
   const realPut = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function (...a) { if (this.name === "notes") writes++; return realPut.apply(this, a); };
+  for (let last = -1; last !== writes;) { last = writes; await settle(1500); } // (the writes of the tests before have finished)
+  writes = 0;
   try { await S.syncNotebook(); await settle(100); } finally { IDBObjectStore.prototype.put = realPut; }
   assert.equal(S.notebook.folders.find((x) => x.id === f).name, "Work (old)");
   assert.ok(writes < 10, `${writes} of ${S.notebook.notes.length} notes were written again for a folder's new name`);

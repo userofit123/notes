@@ -36,8 +36,8 @@ const kept = (() => { try { return JSON.parse(localStorage.getItem(WHERE)) ?? {}
 // A note in a window of its own (#note=<id>): only that note, and nothing about it is kept as where the app was left.
 const solo = /^#note=([0-9a-f-]{36})$/.exec(location.hash)?.[1] ?? null;
 const win = reactive(solo ? { nbox: { kind: "all" }, nitem: solo, nlevel: 2, nnew: false, tabs: [], recent: [] }
-  : { nbox: kept.nbox ?? { kind: "all" }, nitem: kept.nitem ?? null, nlevel: kept.nlevel ?? 1, nnew: false, tabs: kept.tabs ?? [], recent: kept.recent ?? [], split: kept.split ?? null });
-if (!solo) watch(() => [win.nbox, win.nitem, win.nlevel, win.tabs, win.recent, win.split], () => localStorage.setItem(WHERE, JSON.stringify({ nbox: win.nbox, nitem: win.nitem, nlevel: win.nlevel, tabs: win.tabs, recent: win.recent, split: win.split })), { deep: true });
+  : { nbox: kept.nbox ?? { kind: "all" }, nitem: kept.nitem ?? null, nlevel: kept.nlevel ?? 1, nnew: false, tabs: kept.tabs ?? [], recent: kept.recent ?? [], split: kept.split ?? null, preview: kept.preview ?? null });
+if (!solo) watch(() => [win.nbox, win.nitem, win.nlevel, win.tabs, win.recent, win.split, win.preview], () => localStorage.setItem(WHERE, JSON.stringify({ nbox: win.nbox, nitem: win.nitem, nlevel: win.nlevel, tabs: win.tabs, recent: win.recent, split: win.split, preview: win.preview })), { deep: true });
 
 // Settings: null when shut, else the tab to open on ("" = where it was last left).
 const settings = ref(null);

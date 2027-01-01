@@ -431,14 +431,15 @@ async function spellItemsAt(x, y) {
   return [...(list.length ? list.slice(0, 4).map((s) => ({ label: s, icon: "spell", run: put(s) })) : [{ note: "No suggestions" }]),
     { label: `Add “${word}” to your words`, icon: "plus", run: () => addWord(word) }, { label: "Ignore", icon: "blank", run: () => ignoreWord(word) }];
 }
-addEventListener("pagehide", flush, true);
-onBeforeUnmount(() => removeEventListener("pagehide", flush, true));
+// (the store asks for it before it takes in another device's change, locks, or the page goes away)
+addEventListener("notes:hand-in", flush);
+onBeforeUnmount(() => removeEventListener("notes:hand-in", flush));
 
 // Changed from outside (another device): shown, with the cursor about where it was.
 watch(() => props.body, (md) => {
   const ed = editor.value;
   if (!ed || (doc ? tidyHtml(md) : tidy(md)) === known) return;
-  // only the part that differs is put in (lib/quietChange.js)
+  // only the parts that differ are put in (lib/quietChange.js)
   let next = null;
   ed.chain().setMeta("preventDispatch", true).setContent(md, { contentType: kindOf(md), emitUpdate: false }).command(({ tr }) => { next = tr.doc; return true; }).run();
   const tr = quietChange(ed.state, next);
@@ -712,7 +713,9 @@ async function pasteHere(plain = false) {
 const selectAll = () => editor.value?.chain().focus().selectAll().run();
 const history = (redo) => (redo ? editor.value?.commands.redo() : editor.value?.commands.undo());
 const focusKeep = () => editor.value?.commands.focus();
-defineExpose({ spellItemsAt, focus, find, findStep, replaceOne: touching(replaceOne), replaceEvery: touching(replaceEvery), findInfo, textItems, pasteHere: touching(pasteHere), selectAll, focusKeep, history: touching(history), touch });
+// text typed before the editor was there, put in at the cursor as typing would (NotesApp's toBody)
+function write(text) { const c = editor.value?.chain(); text.split("\n").forEach((t, i) => { if (i) c?.splitBlock(); if (t) c?.insertContent({ type: "text", text: t }); }); c?.run(); }
+defineExpose({ spellItemsAt, focus, write: touching(write), find, findStep, replaceOne: touching(replaceOne), replaceEvery: touching(replaceEvery), findInfo, textItems, pasteHere: touching(pasteHere), selectAll, focusKeep, history: touching(history), touch });
 </script>
 
 <template>

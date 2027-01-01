@@ -41,7 +41,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const c = await b.newContext({ viewport: { width: 1440, height: 860 } });
     await c.addInitScript(launchQueue);
     const p = await c.newPage(); watch(p, "1440");
-    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1500);
     await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(500);
     await p.locator(".nb-top .nb-newmore").click(); await sleep(300);
     const [fc] = await Promise.all([p.waitForEvent("filechooser"), p.getByRole("menuitem", { name: /Import files or books/ }).click()]);
@@ -147,7 +147,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     // another device: a fresh browser on the same server
     const c2 = await b.newContext({ viewport: { width: 1440, height: 860 } });
     const p2 = await c2.newPage(); watch(p2, "second device");
-    await p2.goto(URL); await p2.waitForSelector(".nb"); await sleep(2500);
+    await p2.goto(URL + "?e2e"); await p2.waitForSelector(".nb"); await sleep(2500);
     await p2.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(500);
     const synced = {};
     for (const k of ["EPUB", "PDF", "CBZ"]) { await p2.locator(".n-list .n-item.n-book", { hasText: k }).first().click(); synced[k] = await ready(p2) && !(await p2.locator(".n-read .nb-bookpage:not(.asleep) .bk-cant").count()); }
@@ -159,7 +159,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
   {
     const c = await b.newContext({ viewport: { width: 1440, height: 860 } });
     const p = await c.newPage(); watch(p, "1440 tabs");
-    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1500);
     const ids = {};
     // (R's decision 9) a single click opens one preview tab that the next click reuses: a double click gives each book its own tab
     for (const k of ["EPUB", "PDF", "CBZ"]) { await p.locator(".n-list .n-item.n-book", { hasText: k }).first().dblclick(); await ready(p); await sleep(1200); ids[k] = await p.evaluate(() => document.querySelector(".nb-tab.on")?.dataset.tab); }
@@ -198,7 +198,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
   for (const w of [360, 390]) {
     const c = await b.newContext({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     const p = await c.newPage(); watch(p, `${w} next book`);
-    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1500);
     await p.locator(".n-list .n-item.n-book", { hasText: "EPUB" }).first().tap(); await ready(p); await sleep(4200);
     await p.goBack().catch(() => {}); await sleep(900);
     const fo = p.evaluate(() => new Promise((res) => { const out = []; const t0 = performance.now();
@@ -215,7 +215,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const c = await b.newContext({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     await c.addInitScript(launchQueue);
     const p = await c.newPage(); watch(p, `${w}`);
-    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1500);
     await p.locator(".n-list .n-item.n-book", { hasText: "EPUB" }).first().tap(); await ready(p);
     const barTop = () => p.evaluate(() => Math.round(document.querySelector(".n-read .n-rbar")?.getBoundingClientRect().top ?? 0));
     await sleep(3200);
@@ -264,7 +264,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
     const c = await b.newContext(phone ? { viewport: { width: w, height: h }, isMobile: true, hasTouch: true } : { viewport: { width: w, height: h } });
     await c.route("**/notebook/book?**", (r) => r.fulfill({ status: 404, body: "Not found" }));
     const p = await c.newPage(); watch(p, String(w));
-    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1800);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1800);
     const bad = {};
     for (const kind of ["EPUB", "PDF", "CBZ", "XTC", "FB2", "HTMLZ", "TXTZ"]) {
       const row = p.locator(".n-list :is(.n-item, .nb-tile).n-book, .n-list .nb-tile:has(.bkc-tile)").filter({ hasText: new RegExp(kind + "$") }).first();
@@ -277,7 +277,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
       await (phone ? closeBtn.tap() : closeBtn.click()).catch(() => {}); await sleep(1200);
       const gone = await p.evaluate(() => ![...document.querySelectorAll(".bk-cant")].some((e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden"));
       if (!(/missing on the server/i.test(seen.page ?? "") && seen.icon && seen.close && seen.notice?.error && seen.notice?.close && gone)) bad[kind] = { ...seen, gone };
-      if (!gone || phone) { await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500); }
+      if (!gone || phone) { await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1500); }
       await p.evaluate(() => document.querySelectorAll(".toast button").forEach((b) => b.click())); await sleep(300);
     }
     check(`${w}: a book whose file is missing on the server says so (notice and page) and can be closed, every kind`, !Object.keys(bad).length, bad);
@@ -301,7 +301,7 @@ const launch = (p, file) => p.evaluate(([b64, name]) => { const bin = atob(b64),
       };
     });
     const p = await c.newPage(); watch(p, "old web view");
-    await p.goto(URL); await p.waitForSelector(".nb"); await sleep(1500);
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1500);
     await launch(p, sample(/Document\.pdf$/));
     const ok = await ready(p);
     const got = await p.evaluate(() => ({ cant: !!document.querySelector(".obk .bk-cant"), page: !!document.querySelector(".obk canvas"), workers: window.__oldWorkers ?? 0 }));

@@ -48,7 +48,7 @@ if (window === window.top && location.protocol === "file:") contextBridge.expose
   // too; or { name, problem: "large" | "unreadable" } for one that can't be opened
   onOpenFile: (cb) => { ipcRenderer.on("open-file", (_e, f) => cb(f)); ipcRenderer.send("open-file-ready"); },
   on: (what, cb) => {
-    if (!["open-failed", "update-progress", "win-state", "tray", "update-found"].includes(what)) return;
+    if (!["open-failed", "update-progress", "win-state", "win-hidden", "tray", "update-found"].includes(what)) return;
     ipcRenderer.on(what, (_e, data) => cb(data));
   },
 });

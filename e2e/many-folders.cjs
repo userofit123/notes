@@ -30,7 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
       const p = await c.newPage(); p.setDefaultTimeout(20000);
       p.on("pageerror", (e) => errs.push(`${rate}x: ${e.message}`));
-      await p.goto(URL); await p.waitForSelector(".nb"); await p.waitForFunction(() => document.querySelectorAll(".n-list .n-item").length > 5); await sleep(1500);
+      await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await p.waitForFunction(() => document.querySelectorAll(".n-list .n-item").length > 5); await sleep(1500);
       const cdp = await c.newCDPSession(p);
       await p.locator(".nb-side-btn:visible").first().tap(); await sleep(1500);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate }); await sleep(500);

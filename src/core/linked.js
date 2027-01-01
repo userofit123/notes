@@ -1,7 +1,7 @@
 import { reactive } from "vue";
-import { roomInside } from "../lib/folders.js";
+import { MAX_DEPTH, roomInside } from "../lib/folders.js";
 import { api, call, token, noServer, deviceId } from "./server.js";
-import { notebook, noteById, addNote, saveFolder } from "../stores/notebook.js";
+import { notebook, noteById, addNote, saveFolder, placeOf } from "../stores/notebook.js";
 import { toast } from "../stores/notes.js";
 import { blobBase64, base64Bytes } from "../lib/saveFile.js";
 import { ask } from "./ask.js";
@@ -19,6 +19,14 @@ const desktop = () => window.notesApp?.files ?? null;
 export const deviceName = () => (window.notesApp?.android ? "your phone" : window.notesApp?.desktop ? "your computer" : "this browser");
 export const canLinkHere = () => !!(android() || desktop());
 const here = (l) => l.where === "server" || l.device === deviceId;
+// Android can give a picked file or folder without a name (another app's): the end of its address, if that reads as one
+function nameInUri(uri, folder) {
+  let s = String(uri);
+  try { s = decodeURIComponent(s); } catch { /* as it is */ }
+  s = s.split(/[/:]/).filter(Boolean).pop() ?? "";
+  if (folder) return s || "Folder";
+  return /\.[a-z0-9]{1,8}$/i.test(s) ? s : "File";
+}
 
 // ---- the places ----
 export async function serverRoots() { if (noServer()) return []; try { return (await call("files")).roots; } catch { return []; } }
@@ -43,11 +51,24 @@ export async function pickOnDevice(folder = false) {
     // (R) files: the same picker as Import files (NotesFilesPlugin.pick). A file Android won't keep for Notes from there
     // is picked once more in Android's document picker; one from another app is kept as far as that app allows.
     const r = await android().pick({ folder, link: true });
-    const items = r.items ?? [], gone = items.filter((x) => !folder && !x.kept), ro = items.filter((x) => !folder && x.kept === "r");
-    const names = (l) => l.map((x) => `“${x.name ?? x}”`).join(", ");
+    const items = (r.items ?? []).map((x) => ({ ...x, name: x.name?.trim() || nameInUri(x.uri, folder) })), gone = items.filter((x) => !folder && !x.kept), ro = items.filter((x) => !folder && x.kept === "r");
+    const names = (l) => l.map((x) => `“${(x.name ?? x) || "a file with no name"}”`).join(", ");
     if (gone.length || r.dropped?.length) toast([...gone, ...(r.dropped ?? [])].length === 1 ? "A file wasn't linked" : "Some files weren't linked", { message: `${names([...gone, ...(r.dropped ?? [])])}: Android didn't let Notes keep ${[...gone, ...(r.dropped ?? [])].length === 1 ? "it" : "them"}. Link from Files, or tap the file again when Notes asks.`, level: "warn", life: 12000 });
     if (ro.length) toast(ro.length === 1 ? `“${ro[0].name}” is linked read only` : `${ro.length} files are linked read only`, { message: "The app you picked from lets Notes read it but not save to it. To save your edits to the file, link it from Files.", life: 10000 });
-    const got = items.filter((x) => folder || x.kept).map((x) => ({ name: x.name, root: folder ? x.uri : "", path: folder ? "" : x.uri, dir: folder, size: x.size, mtime: x.mtime, ...(x.kept === "r" ? { ro: true } : {}) }));
+    const usable = items.filter((x) => folder || x.kept);
+    if (!folder) {
+      // a name with no ending Notes knows: the file itself says what it is, or it isn't linked, and that's said
+      const { nameFor, OPENS } = await import("./importFiles.js");
+      const no = [];
+      for (const x of usable) {
+        let why = OPENS;
+        const name = await nameFor(x.name, async () => (await bookFrom({ where: "device", path: x.uri, name: x.name })).file).catch((e) => { why = e?.message ?? OPENS; return null; });
+        if (name) x.name = name; else no.push({ x, why });
+      }
+      if (no.length) toast(no.length === 1 ? `“${no[0].x.name}” wasn't linked` : `${no.length} files weren't linked`, { message: no.length === 1 ? no[0].why : `${names(no.map((n) => n.x))}. ${OPENS}`, level: "warn", life: 12000 });
+      for (const n of no) usable.splice(usable.indexOf(n.x), 1);
+    }
+    const got = usable.map((x) => ({ name: x.name, root: folder ? x.uri : "", path: folder ? "" : x.uri, dir: folder, size: x.size, mtime: x.mtime, ...(x.kept === "r" ? { ro: true } : {}) }));
     if (folder && got.length) localStorage.setItem("notes:device-folders", JSON.stringify([...JSON.parse(localStorage.getItem("notes:device-folders") ?? "[]").filter((r) => r.root !== got[0].root), { name: got[0].name, root: got[0].root, path: "" }]));
     return got;
   }
@@ -88,10 +109,14 @@ export async function bookFrom(l) {
     if (desktop()) { const { bytes, mtime } = await readFile(l); return { file: new File([bytes], name, { type }), mtime }; } // (an older desktop app)
     throw new Error("This file is on another device.");
   }
-  const first = await part(0, 0);
+  // (R) on Android a file of another app that can't be read in pieces (one from a server) is copied to the phone first
+  // (FileCopies.java), which can take a while: said when it does
+  const wait = android() && setTimeout(() => toast(`Getting “${name}”…`, { message: "The app it comes from only hands it over whole, so Notes copies it to this phone first.", key: "getting:" + l.path, life: 8000 }), 1500);
+  let first;
+  try { first = await part(0, 0); } finally { clearTimeout(wait); }
   if (!first) throw new Error("Notes isn't allowed to open this file any more. Link it again.");
   if (first.size > MAX_BOOK) throw new Error("It's larger than 500 MB.");
-  return { file: new RangeFile({ size: first.size, name, type, read: async (s, e) => { const r = await part(s, e); if (!r) throw new Error("The file can't be read any more."); return r.bytes; } }), mtime: first.mtime ?? 0 };
+  return { file: new RangeFile({ size: first.size, name, type, read: async (s, e) => { const r = await part(s, e); if (!r) throw new Error("The file can't be read any more."); if (r.copied && r.size !== first.size) throw new Error("The file has changed. Open it again."); return r.bytes; } }), mtime: first.mtime ?? 0 };
 }
 // Saves the bytes back: { ok, mtime } or { ok: false, changed: true } (it changed since it was read)
 async function writeFile(l, blob, mtime) {
@@ -107,11 +132,16 @@ async function writeFile(l, blob, mtime) {
 // ---- linking ----
 const formatOf = async (name) => (await import("../lib/docFiles.js")).formatOf(name);
 const typeOf = (f) => (f === "md" || f === "txt" || f === "doc" ? "plain" : "rich");
-// A file as a linked note in a folder (or none). Gives its id.
+// The note or folder a file or folder is linked as already (it stays where it is in Notes)
+const sameLink = (l, where, root, path) => !!l && l.where === where && l.root === root && l.path === path && l.device === (where === "device" ? deviceId : "");
+export const linkedNote = (where, item, root = item.root) => notebook.notes.find((n) => !n.gone && sameLink(n.link, where, root, item.path)) ?? null;
+export const linkedFolder = (where, item) => notebook.folders.find((f) => !f.gone && sameLink(f.link, where, item.root, item.path ?? "")) ?? null;
+// A file as a linked note in a folder (an id, or what core/arrive.js gives; or none). Gives its id.
 export async function linkFile(where, item, { folder = null, root = item.root } = {}) {
   const link = { where, root, path: item.path, device: where === "device" ? deviceId : "", name: item.name, mtime: item.mtime ?? 0, ...(item.ro ? { ro: true } : {}) };
-  const have = notebook.notes.find((n) => !n.gone && n.link && n.link.where === where && n.link.root === root && n.link.path === item.path && n.link.device === link.device);
+  const have = linkedNote(where, item, root);
   if (have) return have.id;
+  folder = placeOf(folder);
   // (R) a book (EPUB, PDF, Kindle, comics, Xteink…) opens in the reader, read from where it is
   if (isBookName(item.name)) return addNote({ title: titleFromName(item.name), body: "", type: "book", folder, link });
   const format = await formatOf(item.name);
@@ -119,15 +149,16 @@ export async function linkFile(where, item, { folder = null, root = item.root } 
 }
 // A folder as a linked folder: its files show in it, as linked notes, each time it's opened
 export async function linkFolder(where, item, { parent = null } = {}) {
-  const dev = where === "device" ? deviceId : "";
-  const have = notebook.folders.find((f) => !f.gone && f.link && f.link.where === where && f.link.root === item.root && f.link.path === (item.path ?? "") && f.link.device === dev);
+  const have = linkedFolder(where, item);
   if (have) { await refreshFolder(have.id); return have.id; }
-  const id = saveFolder(item.name.slice(0, 80), undefined, { parent, link: { where, root: item.root, path: item.path ?? "", device: where === "device" ? deviceId : "", name: item.name, mtime: 0 } });
+  const id = saveFolder(item.name.slice(0, 80), undefined, { parent: placeOf(parent), link: { where, root: item.root, path: item.path ?? "", device: where === "device" ? deviceId : "", name: item.name, mtime: 0 } });
   await refreshFolder(id);
   return id;
 }
 // A linked folder opened: new files in it become linked notes (its own folders become folders in it, each filled in
-// when it is opened, as deep as src/lib/folders.js allows)
+// when it is opened, as deep as src/lib/folders.js allows; deeper ones are said, once)
+const saidDeep = new Set();
+const dirOf = (p) => (/[\\/]/.test(p) ? p.replace(/[\\/][^\\/]*$/, "") : "");
 export async function refreshFolder(id) {
   const f = notebook.folders.find((x) => x.id === id);
   if (!f?.link || !here(f.link)) return;
@@ -142,8 +173,15 @@ export async function refreshFolder(id) {
       { const { hide: _h, ...lk } = f.link; saveFolder(it.name.slice(0, 80), undefined, { parent: f.id, link: { ...lk, path: it.path, name: it.name } }); }
     }
   }
+  if (!saidDeep.has(f.id) && !roomInside(notebook.folders, f.id) && items.some((x) => x.dir && !hidden.has(x.path))) {
+    saidDeep.add(f.id);
+    toast(`The folders in “${f.name}” aren't shown`, { message: `Notes shows folders ${MAX_DEPTH} levels deep. They are still on the disk.`, level: "warn", life: 10000 });
+  }
   const there = new Set(items.map((x) => x.path));
-  for (const n of notebook.notes) if (!n.gone && n.link && n.folder === f.id) n.missing = !there.has(n.link.path);
+  // (a file from somewhere else that was linked into this folder isn't one of the folder's own, so it isn't missing.
+  // Android's addresses don't say which folder a file is in: there, the same picked folder counts)
+  const ours = (l) => l.where === f.link.where && l.root === f.link.root && (!!android() || dirOf(l.path) === (f.link.path || (f.link.where === "server" ? "" : f.link.root)));
+  for (const n of notebook.notes) if (!n.gone && n.link && n.folder === f.id) n.missing = ours(n.link) && !there.has(n.link.path);
 }
 
 // ---- opening and saving ----

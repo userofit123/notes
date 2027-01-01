@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { createNotebook, pictureIds as serverIds, pictureType } from "../server/notebook.js";
+import { createNotebook, pictureIds as serverIds, pictureType, VERSION_AGE } from "../server/notebook.js";
 import { findNotes, losesWords, nameOf, pictureIds, plainText, safeLink, safePicture, settle, snippet, typedLink } from "../src/lib/notebook.js";
 import { throughRich } from "../src/lib/noteFormat.js";
 
@@ -95,7 +95,9 @@ test("pictures: only real ones, only their owner's, and gone a day after the las
   t += 3 * 86_400_000; n.tidy(); assert.ok(fs.existsSync(file), "in use: stays");
   await ask("me", "PUT /api/notebook/note", { note: note({ body: "" }), base: 1 });
   t += 3_600_000; n.tidy(); assert.ok(fs.existsSync(file), "an hour later an undo still finds it");
-  t += 86_400_000; n.tidy(); assert.ok(!fs.existsSync(file));
+  t += 86_400_001; n.tidy(); assert.ok(fs.existsSync(file), "the note's earlier version still shows it");
+  t += VERSION_AGE; n.tidy(); // (that version goes)
+  t += 86_400_001; n.tidy(); assert.ok(!fs.existsSync(file));
   assert.equal(pictureType(Buffer.from("GIF89a....")), "image/gif");
 });
 
@@ -229,7 +231,7 @@ test("layout choices kept on the server are only the known ones, within their li
 
 test("Recently deleted: a deleted note and folder wait 30 days, come back where they were, then go for good", async () => {
   let t = 1_000_000;
-  const { ask, dir } = make({ now: () => t });
+  const { ask, n, dir } = make({ now: () => t });
   const f = id(50);
   assert.equal((await ask("me", "PUT /api/notebook/folder", { id: f, name: "Work" })).status, 200);
   await ask("me", "PUT /api/notebook/note", { note: note({ id: id(51), title: "Plan", body: "The plan", folder: f }), base: 0 });
@@ -250,7 +252,7 @@ test("Recently deleted: a deleted note and folder wait 30 days, come back where 
   await ask("me", "POST /api/notebook/delete", { id: id(52), base: (await ask("me", "GET /api/notebook")).data.notes.find((n) => n.id === id(52)).rev });
   assert.equal((await ask("you", "GET /api/notebook/trash")).data.notes.length, 0);
   t += 31 * 86_400_000;
-  await ask("me", "PUT /api/notebook/note", { note: note({ id: id(53) }), base: 0 }); // any change tidies
+  n.tidy(); // (every six hours)
   assert.equal((await ask("me", "GET /api/notebook/trash")).data.notes.length, 0);
   assert.equal(fs.existsSync(path.join(dir, "notebook", "me", "t", id(52) + ".md")), false);
   // empty: everything at once

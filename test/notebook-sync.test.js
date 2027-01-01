@@ -16,6 +16,7 @@ globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v)
 await import("vue"); // before the page below is made up: Vue looks for a real one
 globalThis.window = globalThis;
 globalThis.addEventListener ??= () => {};
+globalThis.dispatchEvent ??= () => true;
 globalThis.document ??= { addEventListener() {}, visibilityState: "visible", documentElement: { classList: { toggle() {}, add() {}, remove() {} }, style: {} } };
 globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {} });
 globalThis.navigator ??= { userAgent: "node" };
@@ -40,6 +41,14 @@ const { addPicture, editNote, newNote, notebook, noteById, saveFolder, syncNoteb
 const { notes } = await import("../src/stores/notes.js");
 const said = (title) => notes.toasts.filter((t) => t.title === title).length;
 const onServer = async () => (await (await fetch("api/notebook")).json());
+
+// (a picture goes with an XMLHttpRequest: src/core/server.js sendFile)
+globalThis.XMLHttpRequest = class {
+  upload = {};
+  open(method, url) { this.method = method; this.url = url; }
+  setRequestHeader() {}
+  send(body) { fetch(this.url, { method: this.method, body }).then(async (r) => { this.status = r.status; this.responseText = JSON.stringify(await r.json()); this.onload(); }, () => this.onerror()); }
+};
 
 test("a folder the server has no room for doesn't hold back the notes, and goes out once there is room", async () => {
   await ensureNotebook();

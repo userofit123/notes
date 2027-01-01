@@ -1,7 +1,7 @@
 import { ownSet } from "../lib/settings.js";
 import { reactive } from "vue";
 import { askPassword, ask } from "./ask.js";
-import { notebook, saveVault, saveFolder, saveSettings, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey } from "../stores/notebook.js";
+import { notebook, ensureNotebook, saveVault, saveFolder, saveSettings, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey } from "../stores/notebook.js";
 import { vault, createVault, useVault, newRecovery, newKey, recoveryCode, keepGen, unlockVault, checkPassword, rewrap, makeOwnLock, openOwnLock, bioUnlock, bioEnroll, bioCheck, relockAll } from "./vault.js";
 import { noServer } from "./server.js";
 import { toast } from "../stores/notes.js";
@@ -80,6 +80,7 @@ export async function changePassword() {
 }
 // Forgot the password: the recovery code unlocks the key, then a new password is made, with a new key (M-6).
 export async function useRecoveryCode() {
+  await ensureNotebook();
   const code = await askPassword({ title: "Use your recovery code", text: "The code you saved when you made your Notes password: five groups of five letters and digits.", yes: "Next", placeholder: "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
     check: async (c) => (await unlockVault(notebook.vault, c, { recovery: true })) || "That code isn't right." });
   if (code === null) return;
@@ -121,6 +122,7 @@ export async function turnOnFingerprint() {
 // ---- Notes, a folder or a note, locked ----
 // Unlocks Notes itself (the lock screen).
 export async function unlockApp(pw) {
+  await ensureNotebook(); // (the lock screen shows before the notes are read)
   const ok = pw === "bio" ? await bioUnlock(notebook.vault) : await unlockVault(notebook.vault, pw);
   if (ok) { vault.appLocked = false; await unsealAll(); }
   return ok;

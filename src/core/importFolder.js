@@ -6,10 +6,11 @@
 // pictures; [[Note]], [[Note|words]] and [[Note#part]] become links to those notes (#note=<id>, they open in Notes).
 //
 // copyTree(entries, { name, parent }): entries are [{ rel: "Folder/Sub/Note.md", file: () => Promise<File> }] (the
-// path inside the copied folder). Gives { folder, notes, skipped }.
+// path inside the copied folder). Gives { folder, notes, skipped, deeper }
+// (deeper: how many notes came from folders deeper than Notes goes, so they are in the deepest one).
 import { addNote, addPicture, addBook, saveFolder, editNote, notebook } from "../stores/notebook.js";
 import { isBookName } from "../lib/books.js";
-import { MAX_DEPTH, levelOf } from "../lib/folders.js";
+import { MAX_DEPTH, levelOf, roomInside } from "../lib/folders.js";
 import { list, readFile, bookFrom } from "./linked.js";
 
 const PICTURES = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
@@ -26,7 +27,9 @@ const WIKI = /(!?)\[\[([^\]\n|#^]+)(#[^\]\n|]*)?(?:\|([^\]\n]*))?\]\]/g;
 export async function copyTree(entries, { name, parent = null, onProgress = null } = {}) {
   const { canOpen, read } = await import("../lib/docFiles.js");
   entries = entries.filter((e) => !hidden(e.rel));
-  const top = saveFolder(String(name || "Copied folder").slice(0, 80), undefined, { parent });
+  // (into a folder at the deepest level: no folder fits in it, so the notes go straight in it)
+  const fits = roomInside(notebook.folders, parent);
+  const top = fits ? saveFolder(String(name || "Copied folder").slice(0, 80), undefined, { parent }) : parent;
   const room = MAX_DEPTH - levelOf(notebook.folders, top); // how many levels may go under it
   const folders = new Map([["", top]]);
   const folderFor = (dir) => {
@@ -49,6 +52,7 @@ export async function copyTree(entries, { name, parent = null, onProgress = null
   };
   // first the notes, each where its file was
   const made = [], byName = new Map(), skipped = [];
+  const tooDeep = (rel) => !fits || rel.split("/").length - 1 > room;
   const docs = entries.filter((e) => !PICTURES.test(e.rel) && !isBookName(base(e.rel)) && canOpen(base(e.rel)));
   // (R) books in the folder come along too, each in its own place
   const books = entries.filter((e) => isBookName(base(e.rel)));
@@ -95,7 +99,7 @@ export async function copyTree(entries, { name, parent = null, onProgress = null
     } catch (err) { skipped.push(`${base(e.rel)} (${err?.message ?? "couldn't be read"})`); }
   }
   onProgress?.(docs.length, docs.length);
-  return { folder: top, notes: made.length, skipped };
+  return { folder: top, notes: made.length, skipped, deeper: made.filter((m) => tooDeep(m.rel)).length };
 }
 
 // The entries of a folder on the server or this device (the desktop and Android apps), walked through its folders.

@@ -72,6 +72,17 @@ public class NotesBarsPlugin extends Plugin {
     @PluginMethod
     public void insets(PluginCall call) { call.resolve(sizes()); }
 
+    /** Shows the keyboard for the field the page has just put the cursor in. */
+    @PluginMethod
+    public void keyboard(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            View web = getBridge().getWebView();
+            web.requestFocus();
+            new WindowInsetsControllerCompat(getActivity().getWindow(), web).show(WindowInsetsCompat.Type.ime());
+            call.resolve();
+        });
+    }
+
     /** { bg, dark }: the bars' colour on old phones, and light or dark clock and buttons. */
     @PluginMethod
     public void set(PluginCall call) {

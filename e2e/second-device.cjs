@@ -26,7 +26,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     p.setDefaultTimeout(8000);
     p.on("pageerror", (e) => { if (!/check error from the test/.test(e.message)) errs.push(e.message); });
     p.on("console", (m) => m.type() === "error" && !/Failed to load resource|ERR_|check error from the test|Unexpected error/.test(m.text()) && errs.push("console: " + m.text().slice(0, 300)));
-    await p.goto(URL); await p.waitForSelector(".nb");
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb");
     await p.waitForFunction(() => document.querySelectorAll(".n-list .n-item").length > 2, null, { timeout: 10000 });
     await sleep(800);
     const banner = async () => { const t = await p.locator(".nb-sealed").textContent().catch(() => ""); return Number(/(\d+) notes are/.exec(t)?.[1] ?? (/A note is/.test(t) ? 1 : 0)); };
@@ -41,7 +41,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // (review, 0.1.22 kept it) while searching on a phone the banner stays: a search can't look into encrypted notes
     { const ph = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
       ph.on("pageerror", (e) => errs.push("phone: " + e.message));
-      await ph.goto(URL); await ph.waitForSelector(".nb"); await ph.waitForFunction(() => document.querySelectorAll(".n-list .n-item").length > 2, null, { timeout: 10000 }); await sleep(800);
+      await ph.goto(URL + "?e2e"); await ph.waitForSelector(".nb"); await ph.waitForFunction(() => document.querySelectorAll(".n-list .n-item").length > 2, null, { timeout: 10000 }); await sleep(800);
       const phoneBanner = async () => { const t = await ph.locator(".nb-sealed").textContent().catch(() => ""); return Number(/(\d+) notes are/.exec(t)?.[1] ?? (/A note is/.test(t) ? 1 : 0)); };
       const before = await phoneBanner();
       await ph.locator("button[aria-label^='Search notes']").tap(); await sleep(400); await ph.locator(".n-search input").fill("note"); await sleep(600);

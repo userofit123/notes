@@ -38,25 +38,55 @@ export const session = reactive({ status: "unknown", user: null, mode: null, via
 // the first account (server/auth.js). needed: it asks for one here.
 export const setup = reactive({ code: "", needed: false });
 
+// A request that never gets an answer (a phone that changed network while it was on its way) is given up, as if the
+// server were away: what it carried is still here, and is sent again. Each sign of life starts the wait over.
+const QUIET = 45_000;
+const gaveUp = () => new DOMException("The server didn't answer in time", "TimeoutError");
+function patience(ms, giveUp) {
+  let t = setTimeout(giveUp, ms);
+  return { more: (next = QUIET) => { clearTimeout(t); t = setTimeout(giveUp, next); }, done: () => clearTimeout(t) };
+}
+// The answer, as it comes in: a long one over a slow connection may take its time.
+async function dataOf(res, wait) {
+  if (!res.body?.getReader) return res.json();
+  const r = res.body.getReader(), d = new TextDecoder();
+  for (let s = ""; ;) { const { done, value } = await r.read(); if (done) return JSON.parse(s + d.decode()); wait.more(); s += d.decode(value, { stream: true }); }
+}
+// A file (a picture, a book) is sent with an XMLHttpRequest, which tells how far it has got (onprogress: 0 to 1).
+export function sendFile(p, blob, { method = "POST", onprogress = null, headers = {} } = {}) {
+  return new Promise((ok, no) => {
+    const x = new XMLHttpRequest(), end = (fn, v) => { wait.done(); fn(v); };
+    const wait = patience(QUIET, () => { x.abort(); no(gaveUp()); });
+    x.open(method, api(p));
+    for (const [k, v] of Object.entries({ ...(token() ? { authorization: "Bearer " + token() } : {}), ...headers })) x.setRequestHeader(k, v);
+    x.upload.onprogress = (e) => { wait.more(); if (e.lengthComputable) onprogress?.(e.loaded / e.total); };
+    x.onload = () => { let data = {}; try { data = JSON.parse(x.responseText); } catch { /* no words with it */ } end(ok, { ok: x.status >= 200 && x.status < 300, status: x.status, data }); };
+    x.onerror = () => end(no, new TypeError("Failed to fetch"));
+    x.send(blob);
+  });
+}
 
 export async function call(p, opts = {}) {
   if (noServer()) throw Object.assign(new Error("no server"), { status: 0 });
   if (refusedPlain()) throw plainError();
   // (the device's own id: Settings > Devices, and this device's own reminder settings)
   const headers = { ...(opts.body !== undefined && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : {}), ...(token() ? { authorization: "Bearer " + token() } : {}), "x-notes-device": deviceId };
-  const res = await fetch(api(p), {
-    ...opts,
-    headers,
-    body: opts.body === undefined ? undefined : opts.body instanceof Blob ? opts.body : JSON.stringify(opts.body),
-  });
-  if (res.status === 401 && !p.startsWith("auth/")) { session.status = "out"; session.user = null; }
-  if (!res.ok) {
-    const err = new Error(`server said ${res.status}`);
-    err.status = res.status;
-    err.data = await res.json().catch(() => ({}));
-    throw err;
+  let res;
+  if (opts.body instanceof Blob) res = await sendFile(p, opts.body, { method: opts.method, headers });
+  else {
+    const body = opts.body === undefined ? undefined : JSON.stringify(opts.body), stop = new AbortController();
+    // (fetch doesn't tell how far it has got: a long note gets the time a slow connection needs, 10 KB a second)
+    const wait = patience(QUIET + (body?.length ?? 0) / 10, () => stop.abort(gaveUp()));
+    try {
+      const r = await fetch(api(p), { ...opts, headers, body, signal: stop.signal });
+      wait.more();
+      const data = dataOf(r, wait);
+      res = { ok: r.ok, status: r.status, data: await (r.ok ? data : data.catch(() => ({}))) };
+    } finally { wait.done(); }
   }
-  return res.json();
+  if (res.status === 401 && !p.startsWith("auth/")) { session.status = "out"; session.user = null; }
+  if (!res.ok) throw Object.assign(new Error(`server said ${res.status}`), { status: res.status, data: res.data });
+  return res.data;
 }
 
 // One id per device, so a device ignores its own changes when the server announces them.

@@ -103,8 +103,11 @@ export function losesWords(before, after) {
   return [...wordCount(before)].some(([w, n]) => (now.get(w) ?? 0) < n);
 }
 
+// (the name given here, unless it's as it was, or was only cleared while the other device gave it one)
+const pickTitle = (base, mine, theirs) => ((mine.title ?? "") === (base.title ?? "") || (!mine.title?.trim() && (theirs.title ?? "") !== (base.title ?? "")) ? theirs.title : mine.title);
 // The same note changed here and on another device. base: the copy both started from. One side only: that side wins.
 // Both changed the text: both are kept, the other device's as a note of its own ({ mine, copy }).
+// Both changed the name only, or one of them the text too: the name given here stays, and wasNamed is the other one.
 export function settle(base, mine, theirs, { label = "" } = {}) {
   const pick = (k) => ((mine[k] ?? null) !== (base?.[k] ?? null) ? mine[k] : theirs[k]);
   const meta = { folder: pick("folder") ?? null, pinned: !!pick("pinned"), type: pick("type") };
@@ -113,9 +116,10 @@ export function settle(base, mine, theirs, { label = "" } = {}) {
   const there = !base || theirs.body !== base.body || (theirs.title ?? "") !== (base.title ?? "");
   if (same || !here) return { note: { ...mine, ...meta, title: theirs.title, body: theirs.body, at: Math.max(mine.at ?? 0, theirs.at ?? 0) }, copy: null };
   if (!there) return { note: { ...mine, ...meta }, copy: null };
+  const named = (n) => (n.title ?? "") !== (base?.title ?? "") && !!n.title?.trim(), both = named(mine) && named(theirs) && mine.title !== theirs.title;
   // only one of the two changed the name, the other the text: both fit in one note
-  if (base && mine.body === base.body) return { note: { ...mine, ...meta, body: theirs.body }, copy: null };
-  if (base && theirs.body === base.body && (mine.title ?? "") === (base.title ?? "")) return { note: { ...mine, ...meta, title: theirs.title }, copy: null };
+  if (base && mine.body === base.body) return { note: { ...mine, ...meta, title: pickTitle(base, mine, theirs), body: theirs.body }, copy: null, ...(both ? { wasNamed: theirs.title } : {}) };
+  if (base && theirs.body === base.body) return { note: { ...mine, ...meta, title: pickTitle(base, mine, theirs) }, copy: null, ...(both ? { wasNamed: theirs.title } : {}) };
   // (CS-2) both changed the words: the version that reached the server first keeps the note's name and place (on the
   // device that wrote it nothing changes under the person's eyes); the late one, written here, becomes a copy beside
   // it, named for where and when it was written ("Bread (conflict copy, Android phone, 23:04)")

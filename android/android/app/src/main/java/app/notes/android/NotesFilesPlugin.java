@@ -194,7 +194,7 @@ public class NotesFilesPlugin extends Plugin {
 
     // { uri } → { base64, mtime, size, name }
     // (R) { uri, offset, length } → the same, with only that part of the file (a book, read in pieces: src/core/linked.js
-    // bookFrom); length 0 gives only its size and when it changed
+    // bookFrom); length 0 gives only its size and when it changed. copied: true when it's read from a copy
     @PluginMethod
     public void read(PluginCall call) {
         if (call.getData().has("offset")) { readPart(call); return; }
@@ -210,43 +210,85 @@ public class NotesFilesPlugin extends Plugin {
             }
             o.put("base64", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP));
             call.resolve(o);
-        } catch (Exception e) { call.reject("Couldn't read the file. It may have moved, or Notes may no longer be allowed to open it."); }
+        } catch (Exception e) { call.reject(UNREAD); }
     }
 
     private static final long BOOK_MAX = 500L * 1024 * 1024;
     private static final int PART_MAX = 8 * 1024 * 1024;
-    private void readPart(PluginCall call) {
+    private static final String UNREAD = "Couldn't read the file. If it's on a server, check the connection. It may also have moved, or Notes may no longer be allowed to open it.";
+    // (R) files that can't be read in pieces where they are (one on a server, shown by another app): read from a copy.
+    // Away from the plugins' own thread, as getting one can take minutes and everything else would wait for it.
+    private final java.util.concurrent.ExecutorService readers = java.util.concurrent.Executors.newCachedThreadPool();
+    private final java.util.Set<String> copied = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private FileCopies copies;
+
+    @Override
+    public void load() {
+        copies = new FileCopies(new java.io.File(getContext().getCacheDir(), "linked"), BOOK_MAX, 2 * BOOK_MAX, 200L * 1024 * 1024);
+        readers.execute(copies::tidy);
+    }
+
+    private void readPart(PluginCall call) { readers.execute(() -> readPartNow(call)); }
+
+    private void readPartNow(PluginCall call) {
         try {
-            Uri u = Uri.parse(call.getString("uri"));
-            JSObject o = describe(u);
-            long size = o.has("size") ? o.getLong("size") : -1;
-            if (size < 0) {
-                try (android.content.res.AssetFileDescriptor fd = getContext().getContentResolver().openAssetFileDescriptor(u, "r")) { if (fd != null) size = fd.getLength(); }
-            }
-            if (size < 0) { call.reject("Couldn't tell how big the file is."); return; }
-            if (size > BOOK_MAX) { call.reject("It's larger than 500 MB."); return; }
-            o.put("size", size);
+            String key = call.getString("uri");
+            Uri u = Uri.parse(key);
             // (Capacitor's getLong gives its default for a number that fits an int, so every piece came from the start
             // of the file: read as JSON numbers, whatever their size)
-            long offset = Math.max(0, Math.min(size, call.getData().optLong("offset", 0L)));
-            int length = (int) Math.max(0, Math.min(size - offset, call.getData().optLong("length", 0L)));
+            long from = Math.max(0, call.getData().optLong("offset", 0L)), want = Math.max(0, call.getData().optLong("length", 0L));
+            java.io.File copy = want > 0 && copied.contains(key) ? copies.have(key) : null; // (a book being read: its app isn't asked again)
+            JSObject o = copy != null ? new JSObject() : describe(u);
+            long size = -1;
+            if (copy == null) {
+                if (!copied.contains(key)) size = sizeInPlace(u, o.optLong("size", -1), want == 0);
+                if (size > BOOK_MAX) { call.reject("It's larger than 500 MB."); return; }
+                if (size < 0) {
+                    try { copy = copies.get(key, o.optLong("mtime", 0), o.optLong("size", 0), () -> getContext().getContentResolver().openInputStream(u)); }
+                    catch (SecurityException e) { copies.drop(key); throw e; } // (no longer allowed: the copy goes too)
+                    copied.add(key);
+                }
+            }
+            if (copy != null) { size = copy.length(); o.put("copied", true); }
+            o.put("size", size);
+            long offset = Math.min(size, from);
+            long length = Math.min(size - offset, want);
             if (length > PART_MAX) { call.reject("Too much at once."); return; }
-            byte[] out = new byte[length];
+            byte[] out = new byte[(int) length];
             if (length > 0) {
-                try (android.os.ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(u, "r")) {
+                if (copy != null) { try (java.io.FileInputStream in = new java.io.FileInputStream(copy)) { fill(in, out, offset); } }
+                else try (android.os.ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(u, "r")) {
                     if (pfd == null) throw new java.io.IOException("no file");
-                    try (java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor())) {
-                        java.nio.channels.FileChannel ch = in.getChannel();
-                        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(out);
-                        long at = offset;
-                        while (b.hasRemaining()) { int r = ch.read(b, at); if (r <= 0) break; at += r; }
-                        if (b.hasRemaining()) throw new java.io.IOException("cut short");
-                    }
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor())) { fill(in, out, offset); }
                 }
             }
             o.put("base64", Base64.encodeToString(out, Base64.NO_WRAP));
             call.resolve(o);
-        } catch (Exception e) { call.reject("Couldn't read the file. It may have moved, or Notes may no longer be allowed to open it."); }
+        } catch (FileCopies.Refused e) { call.reject(e.getMessage()); }
+        catch (Exception e) { call.reject(UNREAD); }
+    }
+
+    private static void fill(java.io.FileInputStream in, byte[] out, long at) throws java.io.IOException {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(out);
+        while (b.hasRemaining()) { int r = in.getChannel().read(b, at); if (r <= 0) throw new java.io.IOException("cut short"); at += r; }
+    }
+
+    // How big a file is, when it can be read in pieces where it is; else -1. said: what its app says, which some do for
+    // files they only hand over from start to end. tryIt: its last byte is read, to know.
+    private long sizeInPlace(Uri u, long said, boolean tryIt) {
+        try {
+            long size = said;
+            if (size <= 0) {
+                try (android.content.res.AssetFileDescriptor fd = getContext().getContentResolver().openAssetFileDescriptor(u, "r")) { size = fd != null ? fd.getLength() : -1; }
+            }
+            if (size > 0 && size <= BOOK_MAX && tryIt) {
+                try (android.os.ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(u, "r")) {
+                    if (pfd == null) return -1;
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(pfd.getFileDescriptor())) { fill(in, new byte[1], size - 1); }
+                }
+            }
+            return size;
+        } catch (Exception e) { return -1; }
     }
 
     // { uri, base64, mtime } → { ok, mtime } or { ok: false, error: "changed" } when it changed since it was read

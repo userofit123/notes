@@ -170,6 +170,7 @@ export async function openOwnLock(lock, password) {
 // ---- locking again ----
 let away = 0;
 export function relockAll() {
+  dispatchEvent(new CustomEvent("notes:locking")); // (what was just typed is kept while its key is still here)
   vault.open = new Set();
   vault.own = new Map();
   lockKeyAway();

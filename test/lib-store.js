@@ -77,7 +77,8 @@ globalThis.XMLHttpRequest ??= class {
   upload = {};
   open(method, url) { this.method = method; this.url = url; }
   setRequestHeader() {}
-  send(body) { fetch(this.url, { method: this.method, body }).then((r) => { this.status = r.status; this.onload?.(); }, () => this.onerror?.()); }
+  abort() { this.onload = this.onerror = null; }
+  send(body) { fetch(this.url, { method: this.method, body }).then(async (r) => { this.status = r.status; this.responseText = JSON.stringify(await r.json().catch(() => ({}))); this.onload?.(); }, () => this.onerror?.()); }
 };
 globalThis.location ??= new URL("http://x/");
 export const onServer = async () => (await (await fetch("api/notebook")).json());

@@ -60,6 +60,9 @@ function bridges(kind) {
 
 (async () => {
   await bigReady;
+  // a comic as another app can hand it over on Android: no name, and no ending in its address
+  fs.mkdirSync(path.join(DIR, "Other"));
+  fs.copyFileSync(path.join(SHELF, "Picture Story.cbz"), path.join(DIR, "Other", "document-17"));
   const before = hashAll(DIR);
   const b = await chromium.launch();
   for (const kind of ["android", "desktop"]) {
@@ -67,7 +70,7 @@ function bridges(kind) {
     const c = await b.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
     let picks = [];
     const item = (f) => { const st = fs.statSync(f); return st.isDirectory() ? { uri: f, doc: f, name: path.basename(f), dir: true } : { uri: f, name: path.basename(f), size: st.size, mtime: Math.round(st.mtimeMs) }; };
-    await c.exposeFunction("__pick", (folder) => (folder ? [item(SHELF)] : picks.map((f) => item(path.join(SHELF, f)))));
+    await c.exposeFunction("__pick", (folder) => (folder ? [item(SHELF)] : picks.map((f) => { const x = item(path.join(SHELF, f)); if (!x.name.includes(".")) delete x.name; return x; })));
     await c.exposeFunction("__list", (dir) => fs.readdirSync(dir).filter((n) => !n.startsWith(".")).map((n) => item(path.join(dir, n))));
     // the real apps: a whole file up to 30 MB; a part (the fix) up to 8 MB at a time, with the file's size
     await c.exposeFunction("__read", (f, offset, length) => {
@@ -119,6 +122,16 @@ function bridges(kind) {
       await back();
     }
     check(`${tag}: Link files on a book opens it in the reader (XTC, EPUB, CBZ)`, Object.values(opened).every((s) => s === "reader"), opened);
+
+    if (phone) {
+      picks = ["../Other/document-17"];
+      await files();
+      await t(p.locator(".fb-act", { hasText: "Link files" }).first()); 
+      const said = await p.getByText("“File.cbz” is linked").first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+      const got = await waitShown();
+      check(`${tag}: a comic picked with no name is linked and opens in the reader`, said && got === "reader", { said, got });
+      await back();
+    }
 
     // Link a folder
     await files();

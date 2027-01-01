@@ -3,7 +3,7 @@
 // them. With no server (a phone's own account) it is the only copy; with one, notes open and can be written offline.
 const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 export const notebookPrefix = (account = read("notes:accounts")?.active ?? "here") => `notes-notebook:${account}:`;
-const nameNow = () => notebookPrefix() + (localStorage.getItem("notes:user") ?? "local");
+export const nameNow = () => notebookPrefix() + (localStorage.getItem("notes:user") ?? "local");
 
 // versions: a note's earlier versions on a device with no server (stores/notebook.js, Version history)
 // books: (R) book files kept on this device (core/books.js)

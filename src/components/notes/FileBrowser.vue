@@ -4,7 +4,10 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
-import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, canLinkHere, deviceName, readFile, bookFrom } from "../../core/linked.js";
+import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, linkedNote, linkedFolder, canLinkHere, deviceName, readFile, bookFrom } from "../../core/linked.js";
+import { arriving } from "../../core/arrive.js";
+import { notebook, arrivalName, arrivalFolder } from "../../stores/notebook.js";
+import { MAX_DEPTH, roomInside } from "../../lib/folders.js";
 import { importFiles, pickFiles } from "../../core/importFiles.js";
 import { copyTree, entriesOf, pickFolderInBrowser } from "../../core/importFolder.js";
 import { toast } from "../../stores/notes.js";
@@ -15,10 +18,19 @@ import { phone } from "../../core/device.js";
 // Link (it stays where it is, Notes shows it and saves changes back to it). Files or a whole folder, either way: a copied
 // folder keeps the folders in it (Obsidian too: src/core/importFolder.js). Each way is a block holding its own buttons
 // (R: "the blocks could be buttons themselves or have buttons in them").
+// folder: the folder it was opened for (its menu): everything goes in there. Without one: "Imported" and "Linked".
 const props = defineProps({ folder: { type: String, default: null } });
 const emit = defineEmits(["close", "open", "folder"]);
 useBack(() => true, () => emit("close"));
 const box = ref(null);
+const target = computed(() => notebook.folders.find((f) => f.id === props.folder && !f.gone) ?? null);
+// no folder fits in the one it goes to: the one it was opened for, or "Imported" and "Linked", moved down to the deepest level
+const noRoom = (f) => !!f && !roomInside(notebook.folders, f.id);
+const fullImport = computed(() => noRoom(target.value ?? arrivalFolder("import"))), full = computed(() => noRoom(target.value ?? arrivalFolder("link")));
+const nameOfFolder = (id) => notebook.folders.find((f) => f.id === id)?.name ?? null;
+const isIn = (id) => (nameOfFolder(id) ? `In “${nameOfFolder(id)}”. ` : "");
+// (linked before: it stays where it was put, and that's said)
+const already = (name, id) => toast(`“${name}” was linked already`, { message: nameOfFolder(id) ? `It's in “${nameOfFolder(id)}”.` : "It's in no folder." });
 const tab = ref(noServer() ? "device" : "server");
 const roots = ref({ server: [], device: [] });
 const at = ref(null); // { where, root, name, trail: [{ name, path }] }
@@ -51,30 +63,42 @@ async function copy(it) {
     // (R) a book is read in pieces, so one over the documents' 30 MB comes in too
     const { isBookName } = await import("../../lib/books.js");
     const file = isBookName(it.name) ? (await bookFrom(l)).file : new File([(await readFile(l)).bytes], it.name);
-    const ids = await importFiles([file], { folder: props.folder });
-    if (ids.length) { toast(`Imported “${it.name}” into Notes`); emit("open", ids[0]); }
+    const to = await arriving("import", props.folder);
+    const ids = to ? await importFiles([file], { folder: to }) : [];
+    if (ids.length) emit("open", ids[0]);
   } catch (e) { toast("It wasn't imported", { message: e?.message ?? "", level: "error" }); }
   busy.value = false;
 }
 async function link(it) {
-  const id = await linkFile(at.value.where, { ...it, root: at.value.root }, { folder: props.folder, root: at.value.root });
-  toast(`“${it.name}” is linked`, { message: "It stays where it is. Changes you make in Notes are saved back to it." });
+  const have = linkedNote(at.value.where, it, at.value.root);
+  if (have) { already(it.name, have.folder); emit("open", have.id); return; }
+  const to = await arriving("link", props.folder);
+  if (!to) return;
+  const id = await linkFile(at.value.where, it, { folder: to, root: at.value.root });
+  toast(`“${it.name}” is linked`, { message: `${isIn(to())}The file stays where it is. Changes you make in Notes are saved back to it.` });
   emit("open", id);
 }
-async function linkHere() {
-  const name = at.value.trail.at(-1)?.name ?? at.value.name;
-  await linkFolder(at.value.where, { name, root: at.value.root, path: path.value }, { parent: null });
-  toast(`The folder “${name}” is linked`, { message: "Its files show in Notes, and stay where they are." });
-  emit("close");
+async function linkWhole(where, item) {
+  const have = linkedFolder(where, item);
+  if (have) { already(item.name, have.parent); emit("folder", have.id); return; }
+  if (full.value) { toast("The folder wasn't linked", { message: `“${target.value?.name ?? arrivalName("link")}” is at level ${MAX_DEPTH}, the deepest Notes goes, so no folder fits in it.`, level: "warn" }); return; }
+  const to = await arriving("link", props.folder);
+  if (!to) return;
+  const id = await linkFolder(where, item, { parent: to });
+  toast(`The folder “${item.name}” is linked`, { message: `${isIn(to())}Its files show in Notes, and stay where they are.` });
+  emit("folder", id);
 }
+const linkHere = () => linkWhole(at.value.where, { name: at.value.trail.at(-1)?.name ?? at.value.name, root: at.value.root, path: path.value });
 // A whole folder copied in, with what's inside it: { name, done, total } while it runs
 const copying = ref(null);
 async function copyFolder(name, entries) {
-  if (!entries?.length) { toast(`“${name}” has nothing Notes can open`, { level: "warn" }); return; }
+  if (!entries?.length) { copying.value = null; toast(`“${name}” has nothing Notes can open`, { level: "warn" }); return; }
+  const to = await arriving("import", props.folder);
+  if (!to) { copying.value = null; return; }
   copying.value = { name, done: 0, total: 0 };
   try {
-    const got = await copyTree(entries, { name, parent: props.folder, onProgress: (done, total) => (copying.value = { name, done, total }) });
-    toast(`Imported “${name}” into Notes`, { message: [`${got.notes} ${got.notes === 1 ? "note" : "notes"}, in its own folders. The files stay as they were.`, got.skipped.length ? `${got.skipped.length} ${got.skipped.length === 1 ? "file wasn't" : "files weren't"} added: ${got.skipped.slice(0, 3).join(", ")}${got.skipped.length > 3 ? "…" : ""}` : ""].filter(Boolean).join(" "), level: got.skipped.length ? "warn" : "info", life: 10000 });
+    const got = await copyTree(entries, { name, parent: to(), onProgress: (done, total) => (copying.value = { name, done, total }) });
+    toast(`Imported “${name}” into Notes`, { message: [`${got.notes} ${got.notes === 1 ? "note" : "notes"}, in “${nameOfFolder(to())}”. The files stay as they were.`, got.deeper ? `Notes keeps folders ${MAX_DEPTH} levels deep: ${got.deeper} ${got.deeper === 1 ? "note" : "notes"} from deeper folders ${got.deeper === 1 ? "is" : "are"} in the deepest one.` : "", got.skipped.length ? `${got.skipped.length} ${got.skipped.length === 1 ? "file wasn't" : "files weren't"} added: ${got.skipped.slice(0, 3).join(", ")}${got.skipped.length > 3 ? "…" : ""}` : ""].filter(Boolean).join(" "), level: got.skipped.length || got.deeper ? "warn" : "info", life: 10000 });
     emit("folder", got.folder);
   } catch (e) { toast("The folder wasn't imported", { message: e?.message ?? "", level: "error" }); }
   copying.value = null;
@@ -99,22 +123,26 @@ async function pickCopyFolder() {
 async function pickLinkFolder() {
   const [f] = await pickOnDevice(true);
   if (!f) return;
-  const id = await linkFolder("device", { name: f.name, root: f.root, path: "" }, { parent: props.folder });
-  toast(`The folder “${f.name}” is linked`, { message: "Its files show in Notes, and stay where they are." });
-  emit("folder", id);
+  await linkWhole("device", { name: f.name, root: f.root, path: "" });
 }
 // this device
 async function pickCopy() {
   const { ACCEPT } = await import("../../lib/docFiles.js");
   const { pickAccept } = await import("../../lib/books.js");
-  const ids = await importFiles(await pickFiles(pickAccept(ACCEPT)), { folder: props.folder });
+  const files = await pickFiles(pickAccept(ACCEPT)), to = files.length ? await arriving("import", props.folder) : null;
+  const ids = to ? await importFiles(files, { folder: to }) : [];
   if (ids.length) emit("open", ids[0]);
 }
 async function pickLink() {
-  const got = await pickOnDevice(false);
-  let first = null;
-  for (const it of got) first ??= await linkFile("device", it, { folder: props.folder, root: "" });
-  if (first) { toast(got.length === 1 ? `“${got[0].name}” is linked` : `${got.length} files are linked`); emit("open", first); }
+  const got = await pickOnDevice(false), fresh = got.filter((it) => !linkedNote("device", it, ""));
+  if (!got.length) return;
+  if (!fresh.length) { const n = linkedNote("device", got[0], ""); already(got[0].name, n.folder); emit("open", n.id); return; }
+  const to = await arriving("link", props.folder);
+  if (!to) return;
+  const ids = [];
+  for (const it of fresh) ids.push(await linkFile("device", it, { folder: to, root: "" }));
+  toast(fresh.length === 1 ? `“${fresh[0].name}” is linked` : `${fresh.length} files are linked`, { message: `${isIn(to())}${got.length > fresh.length ? "The others were linked already, and stay where they are." : ""}`.trim() });
+  emit("open", ids[0]);
 }
 </script>
 
@@ -122,7 +150,7 @@ async function pickLink() {
   <div class="set-catch" @pointerdown.self="emit('close')">
     <section v-trap ref="box" class="set glass-pop fb" v-sheet="{ close: () => emit('close'), handle: '.set-head' }" role="dialog" aria-modal="true" aria-labelledby="fb-t" tabindex="-1" @keydown.esc.stop="emit('close')">
       <header class="set-head">
-        <h2 id="fb-t">Files</h2>
+        <h2 id="fb-t" class="fb-title">{{ target ? `Import or link into “${target.name}”` : "Files" }}</h2>
         <button class="ib sm" aria-label="Close" @click="emit('close')"><Icon name="close" :size="18" /></button>
       </header>
       <div class="set-body">
@@ -130,7 +158,11 @@ async function pickLink() {
           <button v-if="!noServer()" role="tab" :class="{ on: tab === 'server' }" :aria-selected="tab === 'server'" @click="tab = 'server'"><Icon name="server" :size="16" />On the server</button>
           <button role="tab" :class="{ on: tab === 'device' }" :aria-selected="tab === 'device'" @click="tab = 'device'"><Icon name="devices" :size="16" />On {{ deviceName() }}</button>
         </div>
-        <p v-if="!at" class="muted fb-where">{{ tab === "server" ? "Folders on your Notes server that whoever runs it has shared with Notes. Open one to copy or link what's in it." : `Files on ${deviceName()}. Notes only opens what you pick, and never moves or deletes it.` }}</p>
+        <p v-if="!at" class="muted fb-where">{{ tab === "server" ? "Folders on your Notes server that whoever runs it has shared with Notes. Open one to import or link what's in it." : `Files on ${deviceName()}. Notes only opens what you pick, and never moves or deletes it.` }}</p>
+        <p v-if="!target" class="muted fb-where">What you import goes into the folder <b>{{ arrivalName("import") }}</b>, what you link into <b>{{ arrivalName("link") }}</b>. For another folder, use “Import or link here…” in that folder's menu.</p>
+        <p v-if="!target && fullImport" class="muted fb-where">“{{ arrivalName("import") }}” is at level {{ MAX_DEPTH }}, the deepest Notes goes. The notes of a folder you import go straight into it.</p>
+        <p v-if="!target && full" class="muted fb-where">“{{ arrivalName("link") }}” is at level {{ MAX_DEPTH }}, the deepest Notes goes, so you can't link a folder into it. Files still can be.</p>
+        <p v-if="target && full" class="muted fb-where">“{{ target.name }}” is at level {{ MAX_DEPTH }}, the deepest Notes goes, so no folder fits in it. The notes of a folder you import go straight into it.</p>
         <!-- copying a folder: how far it has got -->
         <div v-if="copying" class="fb-busy" role="status" aria-live="polite">
           <span class="fb-spin" aria-hidden="true" /><span><b>Importing “{{ copying.name }}”</b><small>{{ copying.total ? `${copying.done} of ${copying.total} files` : "Looking through its folders…" }}</small></span>
@@ -147,9 +179,9 @@ async function pickLink() {
             <header><Icon name="linkfile" :size="18" /><span><b id="fb-link">Link</b><small>The files stay where they are. Notes shows them, and saves your edits back to them.</small></span></header>
             <template v-if="canLinkHere()">
               <button class="fb-act" @click="pickLink"><Icon name="file" :size="18" /><span><b>Link files</b><small>Best for files other programs use too</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
-              <button class="fb-act" @click="pickLinkFolder"><Icon name="folder" :size="18" /><span><b>Link a folder</b><small>New files in it show up in Notes</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
+              <button class="fb-act" :disabled="full" @click="pickLinkFolder"><Icon name="folder" :size="18" /><span><b>Link a folder</b><small>New files in it show up in Notes</small></span><Icon name="chevron" :size="15" class="fb-go" /></button>
             </template>
-            <p v-else class="fb-off">Linking needs the desktop or Android app. A browser can only copy files in.</p>
+            <p v-else class="fb-off">Linking needs the desktop or Android app. A browser can only import files.</p>
           </section>
         </div>
         <p v-if="!at && tab === 'device'" class="muted fb-how">Notes opens Markdown, text, web pages, Word (.docx), OpenDocument (.odt) and RTF. PDF, old Word (.doc) and books (EPUB, Kindle, FB2, comics, Xteink and more) open to read.</p>
@@ -177,7 +209,7 @@ async function pickLink() {
           </nav>
           <div class="fb-ways two">
             <button class="fb-act solo" :disabled="busy || !!copying" @click="copyHere"><Icon name="copy" :size="18" /><span><b>Import this folder</b><small>New notes, with the folders in it</small></span></button>
-            <button class="fb-act solo" :disabled="busy || !!copying" @click="linkHere"><Icon name="linkfile" :size="18" /><span><b>Link this folder</b><small>Stays here, edits saved back</small></span></button>
+            <button class="fb-act solo" :disabled="busy || !!copying || full" @click="linkHere"><Icon name="linkfile" :size="18" /><span><b>Link this folder</b><small>Stays here, edits saved back</small></span></button>
           </div>
           <div v-if="busy && !items.length" class="n-wait w-loading"><span v-for="i in 3" :key="i" class="sk" /></div>
           <p v-else-if="err" class="ask-err">{{ err }}</p>
@@ -198,6 +230,7 @@ async function pickLink() {
 .fb { width: min(640px, 100%); height: min(740px, 100%); }
 .fb .set-body { display: grid; align-content: start; gap: 14px; }
 .fb-tabs button { gap: 6px; }
+.fb-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-where { font-size: var(--fs-small); line-height: 1.5; color: var(--tx2); }
 .fb-how { font-size: var(--fs-label); line-height: 1.5; color: var(--tx2); }
 .fb-h { font-size: var(--fs-label); font-weight: var(--fw-bold); color: var(--tx2); text-transform: none; margin: 6px 0 -6px; }
