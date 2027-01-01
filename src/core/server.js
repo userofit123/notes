@@ -41,6 +41,12 @@ export const setup = reactive({ code: "", needed: false });
 // A request that never gets an answer (a phone that changed network while it was on its way) is given up, as if the
 // server were away: what it carried is still here, and is sent again. Each sign of life starts the wait over.
 const QUIET = 45_000;
+// (what was handed over last may still be on its way out of this device when the telling stops: some time for that, at
+// 10 KB a second)
+const roomFor = (size) => QUIET + Math.min((size || 0) / 10, 60_000);
+// A text longer than this goes as a file does: fetch doesn't tell how far it has got, and a slow connection that still
+// moves isn't given up
+const LONG = 20_000;
 const gaveUp = () => new DOMException("The server didn't answer in time", "TimeoutError");
 function patience(ms, giveUp) {
   let t = setTimeout(giveUp, ms);
@@ -56,10 +62,11 @@ async function dataOf(res, wait) {
 export function sendFile(p, blob, { method = "POST", onprogress = null, headers = {} } = {}) {
   return new Promise((ok, no) => {
     const x = new XMLHttpRequest(), end = (fn, v) => { wait.done(); fn(v); };
-    const wait = patience(QUIET, () => { x.abort(); no(gaveUp()); });
+    const quiet = roomFor(blob.size), wait = patience(quiet, () => { x.abort(); no(gaveUp()); });
     x.open(method, api(p));
     for (const [k, v] of Object.entries({ ...(token() ? { authorization: "Bearer " + token() } : {}), ...headers })) x.setRequestHeader(k, v);
-    x.upload.onprogress = (e) => { wait.more(); if (e.lengthComputable) onprogress?.(e.loaded / e.total); };
+    x.upload.onprogress = (e) => { wait.more(quiet); if (e.lengthComputable) onprogress?.(e.loaded / e.total); };
+    x.onprogress = () => wait.more();
     x.onload = () => { let data = {}; try { data = JSON.parse(x.responseText); } catch { /* no words with it */ } end(ok, { ok: x.status >= 200 && x.status < 300, status: x.status, data }); };
     x.onerror = () => end(no, new TypeError("Failed to fetch"));
     x.send(blob);
@@ -71,12 +78,11 @@ export async function call(p, opts = {}) {
   if (refusedPlain()) throw plainError();
   // (the device's own id: Settings > Devices, and this device's own reminder settings)
   const headers = { ...(opts.body !== undefined && !(opts.body instanceof Blob) ? { "content-type": "application/json" } : {}), ...(token() ? { authorization: "Bearer " + token() } : {}), "x-notes-device": deviceId };
+  const body = opts.body === undefined || opts.body instanceof Blob ? opts.body : JSON.stringify(opts.body);
   let res;
-  if (opts.body instanceof Blob) res = await sendFile(p, opts.body, { method: opts.method, headers });
+  if (body instanceof Blob || body?.length > LONG) res = await sendFile(p, body instanceof Blob ? body : new Blob([body], { type: "application/json" }), { method: opts.method, headers });
   else {
-    const body = opts.body === undefined ? undefined : JSON.stringify(opts.body), stop = new AbortController();
-    // (fetch doesn't tell how far it has got: a long note gets the time a slow connection needs, 10 KB a second)
-    const wait = patience(QUIET + (body?.length ?? 0) / 10, () => stop.abort(gaveUp()));
+    const stop = new AbortController(), wait = patience(roomFor(body?.length), () => stop.abort(gaveUp()));
     try {
       const r = await fetch(api(p), { ...opts, headers, body, signal: stop.signal });
       wait.more();

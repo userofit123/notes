@@ -272,3 +272,57 @@ test("after an upgrade, an earlier version goes by when it was made, though the 
   s.n.tidy(); assert.deepEqual(await bodies(), ["before"]);
   clock.t += VERSION_AGE + DAY; s.n.tidy(); assert.deepEqual(await bodies(), []);
 });
+
+// (a file's own time is the real one: the clock given to the server starts there)
+const later = (ms) => ({ t: Date.now() + ms });
+async function leftovers(dir) {
+  const clock = later(0), s = open(dir, clock), v = path.join(s.me, "v", id(1));
+  await s.put({ id: id(1), title: "a", body: "one" }, 0); clock.t += SESSION * 2; await s.put({ id: id(1), title: "a", body: "two" }, 1);
+  await s.put({ id: id(2), title: "b", body: "gone" }, 0); await s.ask("POST /api/notebook/delete", { id: id(2), base: 1 });
+  const named = fs.readdirSync(v), stray = [path.join(v, "123.md"), path.join(s.me, "t", id(9) + ".md"), path.join(s.me, "t", id(1) + ".md")];
+  for (const f of stray) fs.writeFileSync(f, "readable words");
+  return { stray, kept: [...named.map((f) => path.join(v, f)), path.join(s.me, "t", id(2) + ".md"), path.join(s.me, "n", id(1) + ".md")] };
+}
+test("a version or deleted text no list names goes when tidying, once it's an hour old", async () => {
+  const dir = mkdir(), { stray, kept } = await leftovers(dir);
+  const at = (ms) => { const s = open(dir, later(ms)); s.n.tidy(); };
+  at(50 * 60_000); assert.ok(stray.every((f) => fs.existsSync(f)), "not within the hour");
+  const list = path.join(path.dirname(stray[0]), "list.json"), was = fs.readFileSync(list);
+  fs.writeFileSync(list, "{half"); at(2 * 3_600_000);
+  assert.ok(fs.existsSync(stray[0]), "a list that can't be read says nothing"); fs.writeFileSync(list, was);
+  at(2 * 3_600_000);
+  assert.deepEqual(stray.filter((f) => fs.existsSync(f)), []); assert.deepEqual(kept.filter((f) => !fs.existsSync(f)), []);
+});
+test("after a start from the copy of the list nothing unnamed is removed, nor after the next start", async () => {
+  const dir = mkdir(), { stray } = await leftovers(dir);
+  fs.rmSync(path.join(dir, "notebook", "me", "index.json"));
+  const s = open(dir, later(2 * 3_600_000)); await s.put({ id: id(3), title: "c", body: "x" }, 0); s.n.tidy();
+  open(dir, later(3 * 3_600_000)).n.tidy();
+  // (the deleted one's own text may be back with the notes: the copy of the list is from before)
+  assert.ok(fs.existsSync(stray[0]) && fs.existsSync(stray[1]));
+});
+test("a version made while the server's clock stood at 1970 stays once the clock is right", async () => {
+  const dir = mkdir(), clock = later(0), s = open(dir, clock);
+  await s.put({ id: id(1), title: "a", body: "one" }, 0); const t = clock.t;
+  clock.t = 5_000; await s.put({ id: id(1), title: "a", body: "two", at: t }, 1, { keep: true });
+  clock.t = t + DAY; s.n.tidy();
+  assert.equal((await s.ask("GET /api/notebook/versions", undefined, "?id=" + id(1))).data.versions.length, 1);
+  clock.t = t + VERSION_AGE + DAY; s.n.tidy();
+  assert.equal((await s.ask("GET /api/notebook/versions", undefined, "?id=" + id(1))).data.versions.length, 0);
+});
+test("with a full disk Recently deleted can still be emptied", async () => {
+  for (const inTheWay of ["t/" + id(1) + ".md", "index.json.bak"]) {
+    const dir = mkdir(), s = open(dir);
+    await s.put({ id: id(1), title: "a", body: "one" }, 0); await s.put({ id: id(2), title: "b", body: "stays" }, 0); await s.ask("POST /api/notebook/delete", { id: id(1), base: 1 });
+    const real = fs.writeFileSync, f = path.join(s.me, inTheWay);
+    assert.ok(fs.existsSync(f));
+    fs.writeFileSync = (...a) => { if (fs.existsSync(f)) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); return real(...a); };
+    try {
+      await assert.rejects(s.put({ id: id(3), title: "c", body: "no room" }, 0), { code: "ENOSPC" });
+      assert.equal((await s.ask("POST /api/notebook/trash/empty", { all: true })).status, 200);
+    } finally { fs.writeFileSync = real; }
+    const again = open(dir);
+    assert.equal((await again.ask("GET /api/notebook/trash")).data.notes.length, 0); assert.ok(!fs.existsSync(path.join(s.me, "t", id(1) + ".md")));
+    assert.deepEqual((await again.ask("GET /api/notebook")).data.notes.map((n) => n.id), [id(2)]);
+  }
+});

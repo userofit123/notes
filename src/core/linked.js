@@ -126,8 +126,15 @@ export async function bookFrom(l) {
   if (first.size > MAX_BOOK) throw new Error("It's larger than 500 MB.");
   return { file: new RangeFile({ size: first.size, name, type, read: async (s, e) => { const r = await part(s, e); if (!r) throw new Error("The file can't be read any more."); if (r.copied && r.size !== first.size) throw new Error("The file has changed. Open it again."); return r.bytes; } }), mtime: first.mtime ?? 0 };
 }
+// A linked note that left Notes and is back (deleted on another device and put back): its file is read into it again, if
+// it was read before
+addEventListener("notes:linked-back", (e) => { if (mtimes.has(e.detail)) openLinked(e.detail, { again: true }); });
 // Saves the bytes back: { ok, mtime } or { ok: false, changed: true } (it changed since it was read)
+// Only the words of a note the file was read into, never of one that is empty here because its words aren't on the page
+// (thin, sealed: after a sync, or locked) or whose file was never read (no mtime).
 async function writeFile(l, blob, mtime) {
+  const n = notebook.notes.find((x) => !x.gone && x.link && sameLink(x.link, l.where, l.root, l.path));
+  if (mtime === undefined || n?.thin || n?.sealed) return { ok: false, error: "Notes hasn't read this file yet, so it wasn't changed. Open it again." };
   if (l.where === "server") {
     try { const r = await call(`files/write?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}&mtime=${mtime || 0}`, { method: "PUT", body: blob }); return { ok: true, mtime: r.mtime }; }
     catch (e) { return e.status === 409 ? { ok: false, changed: true } : { ok: false, error: e.status === 403 ? "This server folder is read only." : "The server couldn't save the file." }; }

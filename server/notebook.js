@@ -142,7 +142,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       if (got) {
         console.warn(`Notes: ${file} ${e.code === "ENOENT" ? "is missing" : "couldn't be read"}; the copy kept before the last save (index.json.bak) is used${e.code === "ENOENT" ? "" : ", and the unreadable one kept as index.json.bad"}.`);
         if (e.code !== "ENOENT") try { fs.copyFileSync(file, file + ".bad"); } catch {}
-        db = { ...db, ...got }; rescued = true;
+        db = { ...db, ...got, rescued: true }; rescued = true; // (db.rescued stays in the list: tidy)
       } else if ([...names("n"), ...names("t")].some((f) => f.endsWith(".md"))) {
         throw new Error(`The list of notes (${file}) is missing, and there are notes beside it. Put index.json back from a backup. Until then nothing is changed here, and devices keep the notes they have.`, { cause: e });
       }
@@ -180,7 +180,8 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       // memory is no longer the one on the disk: safely() forgets it, and it's read again.
       // sealed: something was encrypted: the copy kept from before (index.json.bak) would still have it readable, so it's
       // replaced too
-      commit({ put = {}, take = [], move = [], drop = [], sealed = false } = {}) {
+      // freeing: something goes for good (drop): on a full disk that is done first, to make room for the new list
+      commit({ put = {}, take = [], move = [], drop = [], sealed = false, freeing = false } = {}) {
         db.save = crypto.randomUUID(); // (so no two lists have the same fingerprint)
         const list = JSON.stringify(db), mark = markOf(list), waits = [];
         const wait = (to) => { const f = at(`w/${mark}~${to.replaceAll("/", "~")}`); waits.push([f, to]); return f; };
@@ -189,7 +190,14 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
           for (const [to, data] of Object.entries(put)) writeFile(wait(to), data);
           for (const [from, to] of take) fs.renameSync(from, wait(to));
           if (waits.length) flushFolder(at("w"));
-          writeSafe(file, list, { keepOld: !rescued });
+          try { writeSafe(file, list, { keepOld: !rescued }); }
+          catch (e) {
+            if (!freeing || !["ENOSPC", "EDQUOT"].includes(e.code)) throw e;
+            for (const f of drop) fs.rmSync(at(f), { force: true, recursive: true });
+            try { writeSafe(file, list, { keepOld: !rescued }); }
+            // (still no room: the copy of the list makes some. Not when it's the only good one; the next save makes it again.)
+            catch (e2) { if (rescued) throw e2; fs.rmSync(file + ".bak", { force: true }); writeSafe(file, list); }
+          }
         } catch (e) {
           for (const [f] of waits) try { fs.rmSync(f, { force: true }); } catch {}
           throw e;
@@ -223,7 +231,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     let changed = false;
     const put = {}, drop = [];
     // (R) Recently deleted: a note or folder waits 30 days, then goes for good
-    for (const [id, n] of Object.entries(b.db.trash.notes)) if (now() - n.deleted > KEEP_DELETED) { delete b.db.trash.notes[id]; drop.push(`t/${id}.md`); }
+    for (const [id, n] of Object.entries(b.db.trash.notes)) if (now() - n.deleted > KEEP_DELETED) { delete b.db.trash.notes[id]; drop.push(`t/${id}.md`); if (!own(b.db.notes, id)) drop.push(`v/${id}`); }
     for (const [id, f] of Object.entries(b.db.trash.folders)) if (now() - f.deleted > KEEP_DELETED) { delete b.db.trash.folders[id]; changed = true; }
     const kept = [...Object.values(b.db.notes), ...Object.values(b.db.trash.notes)]; // (a deleted note's pictures stay while it can still come back)
     // (R) a book file in no note (nor in Recently deleted) goes a day later too
@@ -234,7 +242,29 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         else if (now() - f.free > DAY) { drop.push(`${d}/${id}`); delete list[id]; }
       }
     }
+    strays(b, drop);
     if (changed || drop.length || Object.keys(put).length) b.commit({ put, drop });
+  }
+  // A file no list names is left from a save that was stopped or couldn't remove it, and may be a readable copy of a
+  // note that is encrypted now: it goes. Not one from the last hour, and never once the list was taken from the copy
+  // before the last save (db.rescued): that one may not name everything it should.
+  const old = (b, f) => { try { const s = fs.statSync(path.join(b.dir, f)); return !b.db.rescued && now() - Math.max(s.mtimeMs, s.ctimeMs) > 3_600_000; } catch { return false; } };
+  function strays(b, drop) {
+    const names = (d) => { try { return fs.readdirSync(path.join(b.dir, d)).filter((f) => f.endsWith(".md")); } catch { return []; } };
+    const notes = b.db.notes, binned = b.db.trash.notes;
+    for (const f of names("t")) {
+      const id = f.slice(0, -3);
+      if (ID.test(id) && !own(binned, id) && (!own(notes, id) || fs.existsSync(path.join(b.dir, "n", f))) && old(b, `t/${f}`)) drop.push(`t/${f}`);
+    }
+    for (const id of [...Object.keys(notes), ...Object.keys(binned)]) {
+      const files = names(`v/${id}`);
+      if (!files.length) continue;
+      let list;
+      try { list = JSON.parse(fs.readFileSync(path.join(b.dir, "v", id, "list.json"), "utf8")); } catch { continue; } // (can't be read: it says nothing about which are needed)
+      if (!Array.isArray(list)) continue;
+      const named = new Set(list.map((v) => `${v.at}.md`));
+      for (const f of files) if (!named.has(f) && old(b, `v/${id}/${f}`)) drop.push(`v/${id}/${f}`);
+    }
   }
   // The note as it was (was: its words), kept as a version before this save, when its words were last saved a sitting ago
   // and the words or name change. What to write and remove goes into files, with the rest of the save.
@@ -266,10 +296,11 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     const pics = [];
     for (const id of ids) {
       if (!ID.test(id)) continue;
-      if (!own(b.db.notes, id) && !own(b.db.trash.notes, id)) { drop.push(`v/${id}`); continue; }
-      // (kept: when it was made; for one from before that was noted, its file says so: its words can be much older)
+      if (!own(b.db.notes, id) && !own(b.db.trash.notes, id)) { if (old(b, `v/${id}`)) drop.push(`v/${id}`); continue; }
+      // (kept: when it was made, or, when the server's clock stood wrong then (1970, before it was set), when its words were
+      // written, if that's later; for one from before that was noted, its file says so: its words can be much older)
       const madeAt = (v) => { try { return Math.max(v.at, fs.statSync(path.join(b.dir, "v", id, `${v.at}.md`)).mtimeMs); } catch { return v.at; } };
-      const list = b.versions(id), keep = list.filter((v) => now() - (v.kept ?? v.at) <= VERSION_AGE || (!v.kept && now() - madeAt(v) <= VERSION_AGE));
+      const list = b.versions(id), keep = list.filter((v) => now() - Math.max(v.kept ?? 0, v.at) <= VERSION_AGE || (!v.kept && now() - madeAt(v) <= VERSION_AGE));
       if (keep.length !== list.length) {
         for (const v of list) if (!keep.includes(v)) drop.push(`v/${id}/${v.at}.md`);
         put[`v/${id}/list.json`] = JSON.stringify(keep);
@@ -367,8 +398,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       // wrote: when its words last changed here
       next.wrote = old && (relocked || (was === n.body && (old.title ?? "") === next.title)) ? old.wrote ?? old.at : now();
       // sends: the names devices gave the last few sends of this note. One whose answer got lost is told apart from another
-      // device's change by it (src/stores/notebook.js sendNote).
-      next.sends = [...(old?.sends ?? []), ...(typeof send === "string" && /^[\w-]{1,16}$/.test(send) ? [send] : [])].slice(-4);
+      // device's change by it (src/stores/notebook.js sendNote). "-": a save without a name (an app up to 0.1.27), so the
+      // name before it isn't taken for the last save.
+      next.sends = [...(old?.sends ?? []), typeof send === "string" && /^[\w-]{1,16}$/.test(send) ? send : "-"].slice(-4);
       b.db.notes[n.id] = next;
       // deleted on another device and written in on this one: it's back with this one's words, and those it was deleted
       // with (the other device may have added some) are kept as a version
@@ -547,7 +579,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const notes = all ? Object.keys(b.db.trash.notes) : kind === "note" && own(b.db.trash.notes, id) ? [id] : [];
       for (const k of notes) delete b.db.trash.notes[k];
       if (all) b.db.trash.folders = {}; else if (kind === "folder" && isId(id)) delete b.db.trash.folders[id];
-      b.commit({ drop: notes.flatMap((k) => [`t/${k}.md`, ...(own(b.db.notes, k) ? [] : [`v/${k}`])]) });
+      b.commit({ drop: notes.flatMap((k) => [`t/${k}.md`, ...(own(b.db.notes, k) ? [] : [`v/${k}`])]), freeing: true });
       told(user, { from });
       reply(200, { ok: true });
     }),

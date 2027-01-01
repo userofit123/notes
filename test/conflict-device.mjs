@@ -34,6 +34,17 @@ if (what === "setup") {
   L.net.down = true; await sync(1); if (arg) add(arg);
 } else if (what === "online") {
   await unlock(); await sync(1); if (arg) add(arg); await sync();
+} else if (what === "lost") {
+  // the save arrives and its answer doesn't; then there is no connection, and the app is closed
+  await unlock(); await sync(1);
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, o) => { const r = await real(url, o); if (o?.method === "PUT" && String(url).includes("notebook/note")) { L.net.down = true; throw new TypeError("Failed to fetch"); } return r; };
+  add(arg); await sync(1);
+} else if (what === "old") {
+  // an app up to 0.1.27, which gives its saves no name
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, o) => { if (o?.method === "PUT" && String(url).includes("notebook/note")) { const { send, ...b } = JSON.parse(o.body); o = { ...o, body: JSON.stringify(b) }; } return real(url, o); };
+  await unlock(); await sync(1); add(arg); await sync();
 } else if (what === "back") {
   await unlock(); await sync(10);
 }

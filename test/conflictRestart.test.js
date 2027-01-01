@@ -47,3 +47,8 @@ for (const encrypted of [false, true]) for (const [name, steps] of Object.entrie
     assert.match(joined, / edited on B/); assert.match(joined, / edited on C/);
   });
 }
+for (const encrypted of [false, true]) test(`${encrypted ? "an encrypted" : "a plain"} note whose save's answer got lost, closed, and changed meanwhile by an app up to 0.1.27: nobody's words are lost`, async () => {
+  const dir = scenario(["A-setup", "B-setup", "A-lost- typed on A", "B-old- a paragraph from B", "A-online- and more on A", "B-back", "A-back"], { encrypted });
+  const joined = (await words(dir, encrypted)).map((n) => n.b).join(" || ");
+  for (const w of [/ typed on A/, / a paragraph from B/, / and more on A/]) assert.match(joined, w);
+});

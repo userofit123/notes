@@ -51,6 +51,15 @@ test("a lost answer, then another device's change: that one is still settled as 
   assert.ok(words.includes("theirs B") && words.includes("mine A, more"), JSON.stringify(words));
 });
 
+test("a lost answer, then a save by an app up to 0.1.27 (no name): its words stay", async () => {
+  const id = S.addNote({ title: "Old app", body: "one" }); await sync();
+  S.editNote(id, { body: "one two" }); loseNext(); await S.syncNotebook();
+  await other({ id, title: "Old app", body: "one two\n\na paragraph" }, (await serverNote(id)).rev);
+  await sync();
+  assert.equal(S.noteById(id).body, "one two\n\na paragraph"); assert.equal((await serverNote(id)).body, "one two\n\na paragraph");
+  assert.equal(live().filter((n) => n.title.includes("Old app")).length, 1);
+});
+
 test("a lost answer, then the note is deleted: it stays deleted", async () => {
   const id = S.addNote({ title: "Away", body: "x" }); await sync();
   S.editNote(id, { body: "x y" }); loseNext(); await S.syncNotebook();
@@ -127,6 +136,27 @@ test("a file that stops on its way is given up too, one that still moves isn't",
     mock.timers.tick(50_000);
     await assert.rejects(stuck, { name: "TimeoutError" }); assert.ok(x.aborted);
   } finally { mock.timers.reset(); globalThis.XMLHttpRequest = was; }
+});
+
+test("a long note over a slow connection that still moves isn't given up, one that stops is", async () => {
+  const was = globalThis.XMLHttpRequest, wasFetch = globalThis.fetch;
+  let x, body;
+  globalThis.fetch = (u, o) => new Promise((ok, no) => o.signal.addEventListener("abort", () => no(o.signal.reason)));
+  globalThis.XMLHttpRequest = class { upload = {}; constructor() { x = this; } open() {} setRequestHeader(k, v) { (this.h ??= {})[k] = v; } send(b) { body = b; } abort() { this.aborted = true; } };
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const long = { words: "a".repeat(300_000) };
+    const moving = call("notebook/note", { method: "PUT", body: long });
+    moving.catch(() => {});
+    for (let i = 0; i < 10; i++) { mock.timers.tick(40_000); x?.upload.onprogress({ lengthComputable: true, loaded: i, total: 10 }); }
+    assert.ok(x && !x.aborted, "400 seconds, and still on its way");
+    assert.deepEqual(JSON.parse(await body.text()), long); assert.equal(x.h["content-type"], "application/json");
+    Object.assign(x, { status: 200, responseText: '{"rev":1}' }).onload();
+    assert.deepEqual(await moving, { rev: 1 });
+    const stuck = call("notebook/note", { method: "PUT", body: long });
+    mock.timers.tick(110_000);
+    await assert.rejects(stuck, { name: "TimeoutError" });
+  } finally { mock.timers.reset(); globalThis.XMLHttpRequest = was; globalThis.fetch = wasFetch; }
 });
 
 test("a deleted note the server has no room for waits in this device's Recently deleted, and can come back", async () => {
