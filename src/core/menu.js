@@ -4,6 +4,7 @@ import { haptic } from "./haptic.js";
 // The right-click menu (long press on touch, or a ⋯ button). Items: { label, icon, run, danger, hint, keys }, "-" for a
 // line, or { label, icon, items: [...] } for a submenu (opens to the side on hover, click or →). hint: the item's
 // shortcut as shown ("Ctrl+Shift+↑"); keys: the same for screen readers (aria-keyshortcuts, "Control+Shift+ArrowUp").
+// about: what the choice means, on lines of its own under the label (not in a submenu).
 // In a submenu, { note } is a quiet line, not a choice; { note, why } says why a choice isn't offered, the reason shown
 // and copied like a control that is off (lib/why.js).
 // opts.at (or e.at, from a long press): a rect (an element's getBoundingClientRect()) to open next to, centred on it.

@@ -1,6 +1,8 @@
 // A note's text as a document: its blocks, and the Word, OpenDocument and RTF made of them. lib/docFiles.js writes new
 // files with it (Save as); lib/docKeep.js makes only the changed pieces of a linked file.
 import JSZip from "jszip";
+import { nestLists } from "./nestLists.js";
+export { nestLists };
 
 // ---- blocks ----
 // A rich note's HTML as simple blocks, in reading order:
@@ -223,22 +225,6 @@ export const odtPara = (bl, env, name = null) => {
 export const ODT_LIST = { ul: "NotesBullets", ol: "NotesNumbers", todo: "NotesToDo", done: "NotesDone" };
 export const odtLists = () => Object.entries(ODT_LIST).map(([kind, name]) => `<text:list-style style:name="${name}">${LEVELS.map((l) => { const pos = `<style:list-level-properties text:space-before="${(0.6 * (l + 1)).toFixed(1)}cm" text:min-label-width="0.6cm"/>`;
   return kind === "ol" ? `<text:list-level-style-number text:level="${l + 1}" style:num-suffix="." style:num-format="1">${pos}</text:list-level-style-number>` : `<text:list-level-style-bullet text:level="${l + 1}" text:bullet-char="${SIGN[kind]}">${pos}</text:list-level-style-bullet>`; }).join("")}</text:list-style>`).join("");
-// Items in a row as lists in lists. open(item) and close() a list, start(item) and end() an item, body(item) its words
-export function nestLists(items, { open, close, start, end, body }) {
-  let out = "";
-  const at = []; // (the open lists, each with an item open in it)
-  const same = (a, b) => a.of === b.of && a.list === b.list;
-  const shut = (to) => { while (at.length > to) { out += end() + close(at.pop()); } };
-  for (const it of items) {
-    if (it.cont && at.length === it.depth + 1) { out += body(it); continue; }
-    shut(it.depth + 1);
-    if (at.length === it.depth + 1) { if (same(at[it.depth], it)) out += end() + start(it, false); else shut(it.depth); }
-    while (at.length < it.depth + 1) { const here = at.length === it.depth; out += open(it) + start(it, here); at.push(here ? it : { ...it, of: null }); }
-    out += body(it);
-  }
-  shut(0);
-  return out;
-}
 export function odtBlocks(blocks, env) {
   let out = "";
   for (let i = 0; i < blocks.length; i++) {

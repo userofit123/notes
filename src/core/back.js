@@ -172,6 +172,7 @@ export function useBackTrail(key, snap, restore, { low = false, max = 40 } = {})
     if (quiet) return;
     const step = { was: last };
     last = snap();
+    if (last === step.was) return; // (the key changed, the place didn't: a step would do nothing)
     step.entry = push(() => {
       const i = trail.indexOf(step);
       if (i >= 0) trail.splice(i, 1);

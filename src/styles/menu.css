@@ -13,6 +13,8 @@
 .ctx button:focus-visible, .ctx button.open { background: color-mix(in srgb, var(--acc) 16%, transparent); }
 @media (hover: hover) and (pointer: fine) { .ctx button:hover { background: color-mix(in srgb, var(--acc) 16%, transparent); } }
 .ctx .ctx-l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx button:has(.ctx-l > small) { padding-block: 8px; }
+.ctx .ctx-l > small { display: block; margin-top: 2px; color: var(--tx2); font-size: var(--fs-small); line-height: 1.35; white-space: normal; }
 .ctx button .icon { color: var(--tx2); flex: none; }
 .ctx .ctx-more { margin-inline-end: -4px; }
 [dir=rtl] .ctx .ctx-more { transform: scaleX(-1); }

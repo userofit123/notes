@@ -94,7 +94,7 @@ let ro, tick;
 const nowAt = ref(Date.now());
 onMounted(() => {
   ensureNotebook();
-  loadMd().catch(() => {}); loadEditor().catch(() => {}).then(() => setTimeout(() => (warmEd.value = true), 1200)); // fetched now, so the first note opens without a wait
+  loadMd().catch(() => {}); loadEditor().catch(() => {}).then(() => setTimeout(() => { warmEd.value = true; loadWhole(); }, 1200)); // fetched now, so the first note opens without a wait
   // through each async component's own loader, so once fetched it's drawn at once (with its opening motion), never a frame late
   // (review) one at a time, when the page is idle a few seconds after start, so their reading doesn't land in the middle of a
   // first slide or delete (at 1.5s it could hold a slide's start up by 30-80ms, much more on a slow phone)
@@ -1847,6 +1847,8 @@ async function renameBook(n) {
 // Print, or save as PDF from the print window: only the note is printed
 // (audit E-3) printing (or saving as PDF) lays the note out on its own, as a plain page under the body: printed inside
 // the app's fixed, scrolling panes it was cut to the first page
+let wholeNote = null, whole = null; // lib/wholeNote.js once it's here, and what it drew for the print
+const loadWhole = () => import("../../lib/wholeNote.js").then((m) => (wholeNote = m.wholeNote)).catch(() => null);
 function printSheet() {
   if (document.getElementById("print-note")) return true;
   const page = root.value?.querySelector(":scope > .n-read:not(.nb-side) .nb-page"); if (!page) return false;
@@ -1854,16 +1856,25 @@ function printSheet() {
   const copy = page.cloneNode(true);
   for (const x of copy.querySelectorAll("[contenteditable]")) x.removeAttribute("contenteditable");
   for (const x of copy.querySelectorAll(".nb-tools, .nb-pull")) x.remove();
+  // a note's Markdown being written shows only the lines in sight: the whole note goes in its place, as View shows it
+  // (its Markdown, where that can't be drawn yet)
+  const md = copy.querySelector(".nb-plain"), text = plainWriting() ? area.value.value : source.value ? sourceText.value : note.value?.body ?? "";
+  if (md) {
+    whole = source.value ? null : wholeNote?.(text, { doneLast: !!accountNow.value.doneLast }) ?? null;
+    const words = whole?.el ?? document.createElement("div");
+    if (!whole) { words.className = "nb-printmd"; words.dir = "auto"; words.textContent = text; }
+    (md.closest(".nb-plainwrap") ?? md).replaceWith(words);
+  }
   sheet.append(copy); document.body.append(sheet); document.documentElement.classList.add("printing");
   return true;
 }
-function printDone() { document.getElementById("print-note")?.remove(); document.documentElement.classList.remove("printing"); }
+function printDone() { whole?.done(); whole = null; document.getElementById("print-note")?.remove(); document.documentElement.classList.remove("printing"); }
 // the browser's own Print (its menu) gets the same copy
 addEventListener("beforeprint", printSheet); addEventListener("afterprint", printDone);
 onUnmounted(() => { removeEventListener("beforeprint", printSheet); removeEventListener("afterprint", printDone); });
 function printNote(n) {
   if (win.nitem !== n.id) open(n.id);
-  setTimeout(() => { printSheet(); window.print(); }, 300);
+  setTimeout(async () => { await loadWhole(); printSheet(); await whole?.ready; window.print(); }, 300);
 }
 watch(() => win.nnew, (v) => { if (v) { win.nnew = false; add(); } }, { immediate: true });
 
@@ -2550,6 +2561,9 @@ function closeFind(back = false) {
   findBack = null;
 }
 watch(() => note.value?.id, () => { if (findOpen.value) closeFind(); });
+// Back closes the find box first, as Escape does (a phone: without bringing the keyboard back up); the list closes it too
+useBack(() => findOpen.value, () => closeFind(desk.value));
+watch(() => stack.value && lvl.value < 2, (list) => { if (list) closeFind(); });
 function onReady() { readyEd = editor.value; intoWords(); }
 
 // Pictures in a Markdown note: put in the text where the cursor is.
@@ -3021,6 +3035,7 @@ async function openDq() {
 // switching to another tab or note (Ctrl+Tab, a click on a tab) moves on from the search too
 watch(() => win.nitem, () => { if (dqShow.value) closeDq(false); });
 function closeDq(back = true) { dqShow.value = false; dqOpen.value = false; dq.value = ""; if (back) dqBtn.value?.focus({ preventScroll: true }); }
+useBack(() => dqShow.value, () => closeDq());
 const dqTagList = computed(() => { const out = []; const walk = (xs) => xs.forEach((t) => { out.push(t); walk(t.kids); }); walk(tagTop.value); return out; });
 const dqRows = computed(() => {
   const t = dq.value.trim(); if (!t) return [];
@@ -3200,7 +3215,7 @@ onUnmounted(() => {
 function deskKeys(e) {
   // (R) Esc in the note closes the find box too (as in a code editor: it stays open while you work in the note)
   if (e.key === "Escape" && findOpen.value && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && readEl.value?.contains(e.target) && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-spellpop")) { e.preventDefault(); closeFind(); return; }
-  if (e.key === "Escape" && desk.value && detailsPanel.value && !e.ctrlKey && !e.metaKey && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-detpop") && !e.target?.closest?.(".nb-topfind")) { setDetailsPanel(false); return; }
+  if (e.key === "Escape" && desk.value && detailsPanel.value && !e.ctrlKey && !e.metaKey && !document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-sres, .nb-detpop") && !e.target?.closest?.(".nb-topfind")) { e.preventDefault(); setDetailsPanel(false); return; }
   if (desk.value && e.ctrlKey && !e.altKey && e.key === "Tab" && root.value?.offsetParent && !document.querySelector(".menu-catch, .set-catch, .ask-catch")) { e.preventDefault(); e.stopPropagation(); stepTab(e.shiftKey ? -1 : 1); return; }
   if (!desk.value || !(e.ctrlKey || e.metaKey) || e.altKey || (e.shiftKey && !/^[CcOoDd]$/.test(e.key)) || !root.value?.offsetParent) return;
   if (document.querySelector(".menu-catch, .set-catch, .ask-catch")) return;
@@ -3246,18 +3261,19 @@ function onKey(e) {
       <!-- (R) a hole in the window's drag area where the sidebar button lies over this bar: the window's drag regions are
            read in page order, so a control that comes before this bar can't take a click from it; this comes after -->
       <span class="nb-top-hole" aria-hidden="true" />
-      <!-- (R) a computer: every open note is a tab, on the top row (one tab too) -->
+      <!-- (R) a computer: every open note is a tab, on the top row (one tab too). To a screen reader it's a list: each has
+           a Close button beside it, which a list of tabs can't hold -->
       <div class="nb-tabwrap" @pointerenter="rowIn(true)" @pointerleave="rowIn(false)">
-      <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="tablist" aria-label="Open notes">
-        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), preview: t === previewTab, on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
+      <Transition name="nb-strip"><TransitionGroup v-if="(tabs.length || outs.length) && desk && !solo" tag="div" name="nb-tab" class="nb-tabs" role="list" aria-label="Open notes">
+        <div v-for="(t, ti) in tabs" :key="slotOf(t)" :data-tab="t" role="listitem" class="nb-tab" :class="{ 'tab-off': !tabShown(ti), preview: t === previewTab, on: t === win.nitem && !outside, dragging: tabDrag === t, 'drop-before': tabOver?.id === t && tabOver.before, 'drop-after': tabOver?.id === t && !tabOver.before }" draggable="true"
              @dragstart="tabDragStart($event, t)" @dragover="tabDragOver($event, t)" @drop="tabDrop($event, t)" @dragend="tabDrag = null; tabOver = null"
              @auxclick.prevent="$event.button === 1 && closeTab(t)" @contextmenu="tabMenu($event, t)">
-          <button role="tab" class="nb-tab-b" :aria-selected="t === win.nitem && !outside" :aria-description="t === previewTab ? 'Preview: the next note you click shows here. Click in the note to keep it' : undefined" @click="outside = null; open(t)" @dblclick="keepTab(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
+          <button class="nb-tab-b" :aria-current="t === win.nitem && !outside ? 'true' : undefined" :aria-description="t === previewTab ? 'Preview: the next note you click shows here. Click in the note to keep it' : undefined" @click="outside = null; open(t)" @dblclick="keepTab(t)"><bdi>{{ titleOf(noteById(t)) }}</bdi></button>
           <button class="ib nb-tab-x" :aria-label="`Close ${titleOf(noteById(t))}`" data-tip="Close" @click="closeTab(t)"><Icon name="close" :size="13" /></button>
         </div>
         <!-- (review) books opened from outside: their own tabs, marked as not in Notes yet -->
-        <div v-for="o in outs" :key="o.id" :data-tab="o.id" class="nb-tab nb-tab-out" :class="{ on: outside?.id === o.id }" @auxclick.prevent="$event.button === 1 && closeOut(o)">
-          <button role="tab" class="nb-tab-b" :aria-selected="outside?.id === o.id" :data-tip="`${outName(o)} · not in Notes yet`" @click="showOut(o)"><Icon name="book" :size="13" /><bdi>{{ outName(o) }}</bdi></button>
+        <div v-for="o in outs" :key="o.id" :data-tab="o.id" role="listitem" class="nb-tab nb-tab-out" :class="{ on: outside?.id === o.id }" @auxclick.prevent="$event.button === 1 && closeOut(o)">
+          <button class="nb-tab-b" :aria-current="outside?.id === o.id ? 'true' : undefined" :data-tip="`${outName(o)} · not in Notes yet`" @click="showOut(o)"><Icon name="book" :size="13" /><bdi>{{ outName(o) }}</bdi></button>
           <button class="ib nb-tab-x" :aria-label="`Close ${outName(o)}`" data-tip="Close" @click="closeOut(o)"><Icon name="close" :size="13" /></button>
         </div>
       </TransitionGroup></Transition>

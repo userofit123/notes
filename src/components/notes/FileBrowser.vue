@@ -53,8 +53,8 @@ const size = (b) => (b == null ? "" : b < 1024 ? `${b} B` : b < 1_048_576 ? `${M
 // A file: a tap asks what to do with it, and says what each choice means
 const fileMenu = (e, it) => openMenu(e, [
   { head: it.name },
-  { label: "Import into Notes: a note of its own, the file stays as it is", icon: "copy", run: () => copy(it) },
-  (at.value?.where === "server" || canLinkHere()) && { label: "Link: stays where it is, your edits are saved back to it", icon: "linkfile", run: () => link(it) },
+  { label: "Import into Notes", about: "A note of its own. The file stays as it is.", icon: "copy", run: () => copy(it) },
+  (at.value?.where === "server" || canLinkHere()) && { label: "Link", about: "The file stays where it is. Your edits are saved back to it.", icon: "linkfile", run: () => link(it) },
 ].filter(Boolean), { at: e.currentTarget.getBoundingClientRect() });
 async function copy(it) {
   busy.value = true;

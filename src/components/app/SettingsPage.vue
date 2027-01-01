@@ -82,8 +82,8 @@ const letGo = (el) => { el.style.cssText = ""; };
 watch(home, () => { moved.value = true; });
 watch(tab, () => { if (phone.value) return; nextTick(() => body.value?.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
   { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 120 : 180 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 0), easing: "cubic-bezier(.23, 1, .32, 1)" })); });
-// Back goes to the tab you were on before, then closes Settings.
-useBackTrail(() => tab.value, () => tab.value, (t) => pick(t));
+// Back goes to the tab you were on before, then closes Settings. (On a phone the list is the one step back from a page.)
+useBackTrail(() => (phone.value ? "" : tab.value), () => tab.value, (t) => pick(t));
 const box = ref(null), body = ref(null);
 // On a phone this is a sheet from the bottom: a drag down closes it, from its title bar always, from anywhere else
 // while the tab under the finger is scrolled to its top
@@ -133,8 +133,9 @@ function navKey(e) {
               :aria-selected="tab === t.id" :aria-controls="`set-pane-${t.id}`" :tabindex="tab === t.id ? 0 : -1" @click="pick(t.id)">
               <Icon :name="t.icon" :size="17" /><span>{{ t.label }}</span>
             </button>
-            <!-- the open page's sections only, folding open under it, along a thin line; the one in sight marked -->
-            <div class="set-parts" :class="{ open: tab === t.id }" role="presentation" :aria-hidden="tab !== t.id">
+            <!-- the open page's sections only, folding open under it, along a thin line; the one in sight marked. A shortcut
+                 for the mouse: a list of tabs holds only tabs, and a screen reader has the page's own headings -->
+            <div class="set-parts" :class="{ open: tab === t.id }" aria-hidden="true">
               <div class="set-parts-in">
                 <button v-for="p in partsOf(t)" :key="p" type="button" class="set-part" :class="{ here: tab === t.id && part === p }" tabindex="-1" @click="goPart(t, p)">{{ p }}</button>
               </div>

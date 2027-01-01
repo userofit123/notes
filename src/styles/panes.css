@@ -1,7 +1,8 @@
 /* ===== The panes: folders, the list of notes, the open note (NotesApp.vue) =====
    One pane at a time on a phone or a narrow window, side by side on a wide one. */
 .panes { display: flex; min-height: 0; min-width: 0; outline: none; }
-.panes > * { min-width: 0; min-height: 0; overflow: auto; }
+/* (not the words only a screen reader gets: a box that scrolls is a stop for the Tab key) */
+.panes > :where(:not(.sr-only)) { min-width: 0; min-height: 0; overflow: auto; }
 /* inside each pane the parts keep their own height and the pane scrolls; nothing is squeezed under the next part */
 :is(.n-nav, .n-list, .n-read) > * { flex-shrink: 0; }
 .panes h2 { font-size: var(--fs-h2); font-weight: var(--fw-bold); letter-spacing: -.02em; }

@@ -51,3 +51,19 @@ test("Escape closes what is open but never goes to another view", async () => {
   assert.equal(view.value, "b");
   console.warn = quiet;
 });
+
+test("no step is added while the places aren't followed (a phone's Settings), nor when the key changes and the place doesn't", async () => {
+  const phone = ref(true), tab = ref("look"), closed = ref(0), open = ref(true);
+  useBack(() => open.value, () => { open.value = false; closed.value++; });
+  useBackTrail(() => (phone.value ? "" : tab.value), () => tab.value, (t) => (tab.value = t));
+  await settle();
+  for (const t of ["notes", "account", "about"]) { tab.value = t; await settle(); }
+  await pressBack();
+  assert.equal(closed.value, 1, "one Back closes it");
+  const on = ref("a"), at = ref("x"), went = [];
+  useBackTrail(() => on.value + at.value, () => at.value, (v) => went.push(v));
+  on.value = "b"; await settle();
+  at.value = "y"; await settle();
+  await pressBack(); await pressBack();
+  assert.deepEqual(went, ["x"], "one step for the one move");
+});

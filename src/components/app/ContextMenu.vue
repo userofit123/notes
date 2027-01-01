@@ -87,6 +87,13 @@ async function backOut(k) {
   el.value?.querySelector(`[data-n="${k}"]`)?.focus({ preventScroll: true });
 }
 const inPlace = computed(() => !!sub.value?.inPlace);
+// The submenu beside the menu, from `y` down; higher when the rows it has now would run past the window's edge
+function beside(y) {
+  const m = el.value.getBoundingClientRect(), r = size(subEl.value);
+  const right = m.right - 4 + r.width <= innerWidth - 8;
+  const left = right ? m.right - 4 : Math.max(8, m.left - r.width + 4);
+  sub.value = { ...sub.value, left, top: Math.max(8, Math.min(y, innerHeight - r.height - 8)), origin: `top ${right ? "left" : "right"}` };
+}
 async function openSub(n, btn, focus = false) {
   const it = menu.items[n];
   if (phone()) {
@@ -101,11 +108,7 @@ async function openSub(n, btn, focus = false) {
   if (sub.value?.n === n) { if (focus) subEl.value?.querySelector("button")?.focus(); return; }
   sub.value = { n, items: it.items, left: 0, top: 0, origin: "top left" };
   await nextTick();
-  const b = btn.getBoundingClientRect(), m = el.value.getBoundingClientRect(), r = size(subEl.value);
-  const right = m.right - 4 + r.width <= innerWidth - 8;
-  const left = right ? m.right - 4 : Math.max(8, m.left - r.width + 4);
-  const top = Math.max(8, Math.min(b.top - 6, innerHeight - r.height - 8));
-  sub.value = { ...sub.value, left, top, origin: `top ${right ? "left" : "right"}` };
+  beside(btn.getBoundingClientRect().top - 6);
   if (focus) subEl.value.querySelector("button")?.focus();
 }
 // Resting on an item opens its submenu after a moment (and closes another one), so passing over doesn't flicker.
@@ -144,6 +147,7 @@ async function deeper(it) {
   sub.value = { ...sub.value, items: it.items, prev: sub.value };
   await nextTick();
   if (phone()) glideHeight(h0);
+  else beside(sub.value.top);
   (inPlace.value ? el.value : subEl.value)?.querySelector("button")?.focus({ preventScroll: true });
 }
 async function shallower() {
@@ -243,7 +247,7 @@ useBack(() => menu.open, closeMenu);
             <span v-if="it.swatch" class="icon ctx-sw" :style="{ '--sw': it.swatch }" aria-hidden="true" />
             <svg v-else-if="it.glyph" class="icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="GLYPH[it.glyph]" /></svg>
             <span v-else-if="it.icon === null" class="icon ctx-noic" aria-hidden="true" />
-            <Icon v-else :name="it.icon ?? 'app'" :size="17" /><span class="ctx-l">{{ it.label }}</span>
+            <Icon v-else :name="it.icon ?? 'app'" :size="17" /><span class="ctx-l">{{ it.label }}<small v-if="it.about">{{ it.about }}</small></span>
             <kbd v-if="it.hint" class="ctx-k" aria-hidden="true">{{ it.hint }}</kbd>
             <Icon v-if="it.checked" class="ctx-on" name="check" :size="16" />
             <Icon v-if="it.items" class="ctx-more" name="chevron" :size="15" />

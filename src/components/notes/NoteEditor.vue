@@ -10,9 +10,10 @@ import { NearCaret } from "../../lib/nearCaret.js";
 import Placeholder from "@tiptap/extension-placeholder";
 import Icon from "../Icon.vue";
 import { off } from "../../lib/why.js";
-import { formatting, documentFormatting, Picture, CodeBlock, isHtml, FONTS, SIZES, COLORS, MARKS } from "../../lib/noteFormat.js";
-import { pictureId, safeLink, safePicture, typedLink, NOTE_LINK, nameOf } from "../../lib/notebook.js";
-import { addPicture, pictureUrl } from "../../stores/notebook.js";
+import { formatting, documentFormatting, CodeBlock, isHtml, FONTS, SIZES, COLORS, MARKS } from "../../lib/noteFormat.js";
+import { safeLink, safePicture, typedLink, NOTE_LINK, nameOf } from "../../lib/notebook.js";
+import { addPicture } from "../../stores/notebook.js";
+import { Shown } from "../../lib/shownPicture.js";
 import { askText } from "../../core/ask.js";
 import { openMenu, groups } from "../../core/menu.js";
 import { phone } from "../../core/device.js";
@@ -26,6 +27,7 @@ import { MathMarks } from "../../lib/mathMarks.js";
 import { TagMarks } from "../../lib/tagMarks.js";
 import { quietChange } from "../../lib/quietChange.js";
 import { SpellMarks, spellKey } from "../../lib/spellMarks.js";
+import { wordLists } from "../../lib/wordLists.js";
 import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../core/spell.js";
 import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
 
@@ -65,54 +67,6 @@ function readTick(_node, checked) {
 
 // (R) a code block with its language list and Copy (CodeBlockView.vue)
 const CodedBlock = CodeBlock.extend({ addNodeView() { return VueNodeViewRenderer(CodeBlockView); } });
-// A picture's address in the note is only its id: the picture itself comes from this device or the server.
-// (R, decision 7) pictures from other sites show once they're asked for, for as long as the app is open
-const shownOutside = new Set();
-const outside = (url) => { try { const u = new URL(url, location.href); return /^https?:$/.test(u.protocol) && u.host !== location.host; } catch { return false; } };
-const Shown = Picture.extend({
-  addNodeView() {
-    return ({ node }) => {
-      const dom = document.createElement("span"), img = document.createElement("img");
-      dom.className = "nb-pic";
-      img.draggable = false; img.referrerPolicy = "no-referrer"; img.decoding = "async";
-      dom.append(img);
-      const fail = () => {
-        dom.classList.remove("wait"); dom.classList.add("gone"); dom.dataset.say = "This picture can't be shown right now";
-        dom.dataset.why = "The picture didn't load. It may be on another device that hasn't reached the server yet, or this device can't reach the server."; dom.dataset.whyOpen = "";
-      };
-      img.onload = () => { dom.classList.remove("wait", "gone"); delete dom.dataset.why; delete dom.dataset.whyOpen; };
-      img.onerror = fail;
-      let src;
-      const show = async (n) => {
-        img.alt = n.attrs.alt ?? "";
-        if (n.attrs.src === src) return;
-        src = n.attrs.src;
-        dom.classList.add("wait");
-        const id = pictureId(src), url = id ? await pictureUrl(id) : safePicture(src);
-        if (!url) return fail();
-        // (R, decision 7) a picture from elsewhere on the web isn't fetched by itself (that tells the other site you read
-        // the note): its place shows a clear picture-shaped box saying where it's from, and a tap shows it. Pictures kept
-        // in Notes (on the server or this device) always show
-        if (!id && outside(url) && !shownOutside.has(url)) return ask(url);
-        dom.querySelector(".nb-pic-ask")?.remove(); dom.classList.remove("ask"); img.src = url;
-      };
-      const ask = (url) => {
-        dom.classList.remove("wait", "gone"); dom.classList.add("ask");
-        let b = dom.querySelector(".nb-pic-ask");
-        if (!b) { b = document.createElement("button"); b.type = "button"; b.className = "nb-pic-ask"; b.contentEditable = "false"; dom.append(b); }
-        let host = ""; try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { /* shown without its site */ }
-        b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 3 3 3-3 5 5"/></svg><b>Picture from the web</b><small></small><span>Tap to show</span>`;
-        b.querySelector("small").textContent = host || "another site";
-        b.setAttribute("aria-label", `Show the picture from ${host || "another site"}`);
-        b.onmousedown = (e) => e.preventDefault();
-        b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); shownOutside.add(url); b.remove(); dom.classList.remove("ask"); dom.classList.add("wait"); img.src = url; };
-      };
-      show(node);
-      return { dom, update: (n) => n.type.name === "image" && (show(n), true) };
-    };
-  },
-});
-
 // Empty lines at the end aren't part of the text: the editor adds one under a picture or a table, to write on.
 const tidy = (md) => md.replace(/(?:\s|&nbsp;)+$/, "");
 // (reviewer) whatever the empty line carries (a direction, a break), it is not part of the text
@@ -298,10 +252,12 @@ const editor = useEditor({
     // nb-long: a long note, whose blocks out of sight the browser may skip (notes.css, lib/nearCaret.js)
     // (R) Notes' own checker underlines the mistakes, so the browser's own (which a phone's web view hardly shows) is off then
     attributes: (state) => ({ class: state.doc.childCount >= 40 ? "n-body nb-body nb-long" : "n-body nb-body", "aria-label": props.label, spellcheck: ownChecker() ? "false" : "true", ...(props.readonly ? {} : { role: "textbox", "aria-multiline": "true" }) }),
-    // pictures inside pasted pages: only ones with a web address (a "data:" one would put the whole picture in the text)
+    // pictures in what's pasted: Notes' own (cut or copied from a note) and ones with a web address (a "data:" one would
+    // put the whole picture in the text). Word's lists become lists
     transformPastedHTML(html) {
       const doc = new DOMParser().parseFromString(html, "text/html");
-      doc.querySelectorAll("img").forEach((i) => { if (!/^https?:/i.test(i.getAttribute("src") ?? "")) i.remove(); });
+      doc.querySelectorAll("img").forEach((i) => { if (!safePicture(i.getAttribute("src"))) i.remove(); });
+      wordLists(doc);
       return doc.body.innerHTML;
     },
     handlePaste(view, e) {
@@ -543,7 +499,7 @@ const TOOL_LIST = doc ? [
   { g: 5, t: { menu: alignMenu, items: alignItems, name: "Alignment", icon: alignNow } },
   { g: 5, t: { menu: dirMenu, items: dirItems, name: "Text direction", icon: dirNow } },
   { g: 5, t: btn("quote", "Quote", "Ctrl+Shift+B", go((c) => c.toggleBlockquote()), "blockquote") },
-  { g: 5, t: btn("code", "Code", "Ctrl+E", go((c) => c.toggleCode()), "code") },
+  { g: 5, t: btn("code", "Code", "", go((c) => c.toggleCode()), "code") },
   { g: 5, t: btn("codeblock", "Code block", "", go((c) => c.toggleCodeBlock()), "codeBlock") },
   { g: 5, t: btn("hr", "Line across", "", go((c) => c.setHorizontalRule())) },
   { g: 6, w: 76, t: { menu: fontMenu, items: fontItems, name: "Font", text: fontNow } },

@@ -39,7 +39,7 @@ const paragraphs = (text) => text.split(/\n{2,}/).map((p) => `<p>${esc(p).replac
 // to these sizes (bytes: one part's text, and all parts together), well past any real document of 30 MB.
 const MOST = { text: 60_000_000, all: 300_000_000 };
 async function unpack(b) {
-  const zip = await JSZip.loadAsync(b);
+  const zip = await JSZip.loadAsync(b).catch(() => { throw new Error("The file is damaged, or it isn't the kind its name says."); });
   let all = 0;
   const bytes = (name) => new Promise((ok, no) => {
     const f = zip.file(name);

@@ -74,6 +74,7 @@ jobs:
           node e2e/second-device.cjs
           node e2e/still.cjs
           node e2e/open-blank.cjs
+          node e2e/screens.cjs
       # The touch gate: with a real finger on phones (360, 390, sideways) and a mouse on computers, on a server of its
       # own. Every screen scrolls, every button can be tapped, the formatting bar and the settings behave. It fails
       # the release.

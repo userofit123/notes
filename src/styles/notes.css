@@ -289,6 +289,7 @@ select.fld-in:disabled { opacity: .6; }
   html.printing, html.printing body { height: auto !important; overflow: visible !important; background: #fff !important; }
   html.printing #print-note { display: block; color: #000; }
   html.printing #print-note .nb-page { position: static; width: auto; max-width: none; height: auto; overflow: visible; padding: 0; margin: 0; }
+  html.printing #print-note .nb-printmd { white-space: pre-wrap; overflow-wrap: anywhere; }
   html.printing #print-note pre, html.printing #print-note table { break-inside: auto; }
   html.printing #print-note :is(h1, h2, h3) { break-after: avoid; }
   /* the browser's own Print (not from the note's menu): the note alone, as before */
@@ -393,7 +394,7 @@ select.fld-in:disabled { opacity: .6; }
 html.phone .ctx { bottom: var(--kb, 0px); }
 
 /* ---- the phone's settings: a list of pages, then a page on its own with Back ---- */
-.set .set-list { display: grid; gap: 4px; padding: 4px 12px calc(var(--sb, 0px) + 20px); overflow-y: auto; }
+.set .set-list { display: grid; grid-auto-rows: max-content; gap: 4px; padding: 4px 12px calc(var(--sb, 0px) + 20px); overflow-y: auto; }
 .set .set-row { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 12px; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .set .set-row:active { background: color-mix(in srgb, var(--acc) 10%, transparent); }
 .set .set-row-ic { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: var(--r-sm); background: color-mix(in srgb, var(--acc) 13%, transparent); color: var(--acc); }
@@ -1617,6 +1618,9 @@ html.frameless .nb.desk .nb-top .nb-tabs { -webkit-app-region: no-drag; }
 @container nbar (max-width: 620px) { .nb.desk .nb-notebar .nb-edited, .nb.desk .nb-notebar .nb-copybtn { display: none; } .nb.desk .nb-notebar .nb-state + .ib { margin-inline-start: auto; } }
 /* Explorer is a sidebar of one panel: its header starts after the sidebar button and the view switch over it */
 .nb.desk:has(> .n-nav.gone) > .n-list .nb-lhead-d { padding-inline-start: calc(52px + 180px + 14px); }
+/* A narrow window: the folders slide over the page, so the list comes first in the row, and its header (Explorer: the view
+   switch over it) starts after the sidebar button, where the tabs start when nothing is beside them */
+.nb.desk.float:not(.browse) .nb-lhead-d, .nb.desk.float .nb-navtop.nb-xtop { padding-inline-start: 52px; }
 .nb.desk > .nb-top > .nb-topfind { width: clamp(176px, 22cqw, 240px); }
 @container ntop (max-width: 540px) { .nb.desk > .nb-top > .nb-topfind { width: 36px; } }
 /* the path takes the bar's free room (so it knows when every step fits again); Saved · Edited and the buttons sit at its end */

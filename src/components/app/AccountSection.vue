@@ -65,7 +65,7 @@ const canPassword = () => session.status === "in" && session.via === "password" 
           <p v-if="!inApp" class="set-who"><Icon name="server" :size="18" /><span v-if="!/^this server$/i.test(serverName(activeAccount()?.name))">Server nickname: <b dir="auto">{{ serverName(activeAccount()?.name) }}</b></span><span v-else>This server has no nickname yet</span>
             <button class="btn ghost sm" @click="nickname(null)"><Icon name="edit" :size="15" />Nickname</button></p>
           <template v-if="canPassword()">
-            <button v-if="!pw" class="btn ghost sm" @click="openPw"><Icon name="key" :size="15" />Change password</button>
+            <div v-if="!pw" class="set-btns"><button class="btn ghost sm" @click="openPw"><Icon name="key" :size="15" />Change password</button></div>
             <form v-else class="set-form" novalidate @submit.prevent="savePw">
               <label class="fld">Current password<input v-model="pw.old" type="password" autocomplete="current-password" /></label>
               <label class="fld">New password<input v-model="pw.next" type="password" autocomplete="new-password" /><small>At least 8 characters.</small></label>
