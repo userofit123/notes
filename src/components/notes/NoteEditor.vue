@@ -24,6 +24,7 @@ import { todayName, accountNow, notebook, noteById, newNote, editNote } from "..
 import { NoteLinks, linkChoices } from "../../lib/noteLinks.js";
 import { MathMarks } from "../../lib/mathMarks.js";
 import { TagMarks } from "../../lib/tagMarks.js";
+import { quietChange } from "../../lib/quietChange.js";
 import { SpellMarks, spellKey } from "../../lib/spellMarks.js";
 import { spelling, ownChecker, suggestions, addWord, ignoreWord } from "../../core/spell.js";
 import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
@@ -437,9 +438,11 @@ onBeforeUnmount(() => removeEventListener("pagehide", flush, true));
 watch(() => props.body, (md) => {
   const ed = editor.value;
   if (!ed || (doc ? tidyHtml(md) : tidy(md)) === known) return;
-  const { from } = ed.state.selection;
-  ed.commands.setContent(md, { contentType: kindOf(md), emitUpdate: false });
-  ed.commands.setTextSelection(Math.min(from, ed.state.doc.content.size));
+  // only the part that differs is put in (lib/quietChange.js)
+  let next = null;
+  ed.chain().setMeta("preventDispatch", true).setContent(md, { contentType: kindOf(md), emitUpdate: false }).command(({ tr }) => { next = tr.doc; return true; }).run();
+  const tr = quietChange(ed.state, next);
+  if (tr) ed.view.dispatch(tr);
   known = now(ed); touched = false; // what came in from another device is not an edit here either
 });
 // (View mode) the same editor, not editable: nothing is drawn again, the page stays where it was scrolled

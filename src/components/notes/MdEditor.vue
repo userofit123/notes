@@ -7,7 +7,7 @@
 // To the note around it, it answers as the text box it replaces did: value, selectionStart and selectionEnd,
 // setSelectionRange, focus, select; and a few more (replace, undo, redo, the place of a letter on the page).
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { Annotation, Compartment, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, keymap, placeholder as placeholderExt } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, redo as redoCmd, undo as undoCmd } from "@codemirror/commands";
 import { lineMarks } from "../../lib/mdPaint.js";
@@ -96,11 +96,15 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => { view?.destroy(); view = null; });
-// the note changed outside the editor (sync, a restore, another pane): the text follows, the cursor stays where it can
+// the note changed outside the editor (sync, a restore, another pane): only the part that differs is put in, and not as
+// a step of Undo, so the cursor and the selection stay on their words and Undo takes back only what was written here
 watch(() => props.value, (v) => {
-  if (!view) return; const now = view.state.doc.toString(); if ((v ?? "") === now) return;
-  const sel = view.state.selection.main, len = (v ?? "").length;
-  view.dispatch({ changes: { from: 0, to: now.length, insert: v ?? "" }, selection: EditorSelection.single(Math.min(sel.anchor, len), Math.min(sel.head, len)), annotations: [outside.of(true)] });
+  if (!view) return; const now = view.state.doc.toString(), next = (v ?? "").replace(/\r\n?/g, "\n"); if (next === now) return;
+  const most = Math.min(now.length, next.length);
+  let a = 0, z = 0;
+  while (a < most && now[a] === next[a]) a++;
+  while (z < most - a && now[now.length - 1 - z] === next[next.length - 1 - z]) z++;
+  view.dispatch({ changes: { from: a, to: now.length - z, insert: next.slice(a, next.length - z) }, annotations: [outside.of(true), Transaction.addToHistory.of(false)] });
 });
 watch(() => props.readonly, (r) => view?.dispatch({ effects: ro.reconfigure(EditorState.readOnly.of(!!r)) }));
 watch(() => [props.spellcheck, props.label], () => view?.dispatch({ effects: attrs.reconfigure(contentAttrs()) }));

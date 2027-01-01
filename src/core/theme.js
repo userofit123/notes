@@ -1,6 +1,6 @@
 // The look: light or dark, colour set, background, texture, surfaces, corners, font.
 // applyTheme() puts them on <html> as CSS variables and data-* attributes.
-import { reactive, ref, shallowRef, watch } from "vue";
+import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { api, token } from "./server.js";
 
 // Each colour set: [accent, accent container, on container, background, second accent, on accent], for Light and Dark.
@@ -185,8 +185,10 @@ function applyTheme() {
 }
 
 // The new look fades in where the browser can (a view transition).
-// The clock only matters when the look depends on the time; otherwise its tick changes nothing.
-const timeKey = () => (theme.mode === "schedule" || theme.byTime ? `${isDark()}|${partOfDay()}` : "");
+// The clock only matters when the look depends on the time, and then only when that changes the look (dark begins, the
+// evening's wallpaper). A computed, not a plain function: with a function the watch below ran on every tick of the
+// clock, so with dark mode on a schedule, or a wallpaper for each part of the day, the whole page faded every minute.
+const timeKey = computed(() => (theme.mode === "schedule" || theme.byTime ? `${isDark()}|${partOfDay()}` : ""));
 // Only a single change fades (a new colour set, dark mode): a slider being dragged changes it many times
 // a second, and a fade for each one would lag behind the finger and flicker.
 let lastChange = 0;
