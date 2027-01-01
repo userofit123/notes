@@ -1,6 +1,6 @@
 name: Checks
 # The code checks (npm run lint: ESLint; npm run typecheck: the server type-checked), the tests, the web app build, a first look at the app in a
-# browser (e2e/smoke.cjs, backup.cjs, files.cjs, documents.cjs, second-device.cjs, still.cjs, conflict-restart.cjs), the setup code in a container (e2e/container.cjs),
+# browser (e2e/smoke.cjs, backup.cjs, files.cjs, documents.cjs, second-device.cjs, still.cjs, open-blank.cjs, conflict-restart.cjs), the setup code in a container (e2e/container.cjs),
 # the Linux packages' file types, and the Android app compiled. About 15 minutes of Linux runner time.
 # Open with on an Android emulator (e2e/android-open.cjs, about 30 minutes more) runs when asked for only.
 # The desktop installers are built by CI and Release.
@@ -42,6 +42,7 @@ jobs:
           node e2e/documents.cjs
           node e2e/second-device.cjs
           node e2e/still.cjs
+          node e2e/open-blank.cjs
           node e2e/conflict-restart.cjs
       # (M-1) the setup code, asked in a real container: with this folder in the Node image, and in the image itself
       - name: Setup code in a container

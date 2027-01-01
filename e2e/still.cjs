@@ -3,8 +3,9 @@
 // typed in a long note are kept beside it. In a real
 // browser, on a computer and on a phone, on a server of its own (needs a build in dist/, or WEB_DIR). The minutes go by
 // on the browser's own stand-in clock. Fails (exit 1) on any failed check or page error.
-//   node e2e/still.cjs
-const { chromium, devices } = require("playwright");
+//   node e2e/still.cjs          (WEB_DIR=<folder> for another build; BROWSER=firefox)
+const { chromium, firefox, devices } = require("playwright");
+const FIREFOX = process.env.BROWSER === "firefox";
 const { spawn } = require("node:child_process");
 const fs = require("node:fs"), net = require("node:net"), os = require("node:os"), path = require("node:path");
 const ROOT = path.resolve(__dirname, ".."), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,10 +50,10 @@ function recorder() {
   const read = async (id) => (await ask("notebook/read", "POST", { ids: [id] })).notes[0];
   // the page has settled: nothing drawn for a while, by the page's clock and by the real one
   const settled = async (p) => { let was = -1, still = 0; await until(async () => { const n = await p.evaluate(() => window.__drawn); still = n === was ? still + 1 : 0; was = n; return still >= 8; }, () => p.clock.runFor(250)); };
-  const b = await chromium.launch();
+  const b = await (FIREFOX ? firefox : chromium).launch();
   try {
     const noon = new Date(2026, 0, 5, 12, 0, 0), schedule = { mode: "schedule", darkFrom: "20:00", darkTo: "07:00" };
-    for (const [where, screen] of [["computer", { viewport: { width: 1280, height: 800 } }], ["phone", devices["Pixel 7"]]]) {
+    for (const [where, screen] of [["computer", { viewport: { width: 1280, height: 800 } }], ["phone", { ...devices["Pixel 7"], ...(FIREFOX && { isMobile: undefined }) }]]) {
       for (const [look, theme] of [["as it comes", {}], ["dark on a schedule", schedule], ["a wallpaper for each part of the day", { byTime: true }]]) {
         for (const kind of look === "as it comes" ? ["rich", "rich, ending in an empty line", "Markdown"] : ["rich", "Markdown"]) {
           const type = kind === "Markdown" ? "plain" : "rich", label = `${where}, ${kind}, ${look}`, id = crypto.randomUUID(), title = `Still ${label}`;
@@ -64,7 +65,7 @@ function recorder() {
           await p.clock.install({ time: noon });
           await p.addInitScript(recorder);
           await p.addInitScript((t) => localStorage.setItem("notes:theme", JSON.stringify(t)), theme);
-          await p.goto(URL);
+          await p.goto(URL + "?e2e");
           await p.locator(".n-list, .n-nav").getByText(title, { exact: true }).first().click();
           const text = p.locator(type === "rich" ? ".ProseMirror" : ".nb-plain .cm-content"), line = text.getByText("Line 20 of the note", { exact: true });
           await line.waitFor();
@@ -92,6 +93,20 @@ function recorder() {
           await p.keyboard.press("Control+z"); await until(async () => !(await text.textContent()).includes("mine"), () => p.clock.runFor(100));
           const undone = await text.textContent();
           check(`${label}: Undo takes back what was written here, not the other device's change`, undone.includes("From elsewhere") && !undone.includes("mine"), undone.slice(0, 120));
+          // dark begins by the clock, with the cursor in the note: the colours change, the note stays as it is
+          if (look === "dark on a schedule") {
+            await line.click(); await p.clock.runFor(3000); await settled(p);
+            await p.evaluate(() => { getSelection().anchorNode.parentElement.closest("p, .cm-line").__kept = true; window.__watch(); });
+            const light = await place(), mode = () => p.evaluate(() => document.documentElement.dataset.mode), was = await mode();
+            await p.clock.fastForward("08:00:00");
+            await until(async () => (await mode()) === "dark", () => p.clock.runFor(1000));
+            await settled(p);
+            const dark = await place(), seen = await p.evaluate(() => window.__seen()), is = await mode();
+            check(`${label}: dark begins by the clock`, was === "light" && is === "dark", { was, is });
+            const touched = seen.filter((x) => /(drawn again|moves|animationstart|transitionrun): .*(nb-page|n-read|nb-title|nb-body|ProseMirror|cm-)/.test(x));
+            check(`${label}: and the open note isn't drawn again, moved or faded by itself`, !touched.length && seen.filter((x) => x === "the whole page fades").length <= 1, seen);
+            check(`${label}: and its cursor, line and place scrolled to stay`, light.same && JSON.stringify(dark) === JSON.stringify(light), { light, dark });
+          }
           await c.close();
         }
       }
@@ -104,7 +119,7 @@ function recorder() {
       p.on("pageerror", (e) => errs.push(`${label}: ${e.message}`));
       await p.clock.install({ time: noon });
       await p.addInitScript(recorder);
-      await p.goto(URL);
+      await p.goto(URL + "?e2e");
       await p.locator(".n-list, .n-nav").getByText(`Still ${label}`, { exact: true }).first().click();
       const text = p.locator(".nb-page .ProseMirror").first(), line = text.getByText("Line 5 of the note here", { exact: true });
       await line.waitFor(); await p.clock.runFor(5000); await settled(p);
