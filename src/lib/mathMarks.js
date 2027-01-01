@@ -3,7 +3,7 @@
 import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { drawMath, mathIn } from "./drawn.js";
+import { drawMath, mathNow, mathIn } from "./drawn.js";
 
 export const mathKey = new PluginKey("mathMarks");
 const shown = new Map(); // tex|block → html (drawn once)
@@ -14,8 +14,9 @@ function widget(tex, block) {
     el.className = block ? "nb-math nb-math-b" : "nb-math";
     el.setAttribute("role", "img"); el.setAttribute("aria-label", tex);
     el.contentEditable = "false";
-    const put = (r) => { if (r.html) { el.innerHTML = r.html; shown.set(k, r); } else { el.textContent = block ? `$$${tex}$$` : `$${tex}$`; el.classList.add("bad"); el.title = r.error ?? ""; } };
-    if (shown.has(k)) put(shown.get(k)); else { el.textContent = tex; drawMath(tex, block).then(put); }
+    const put = (r) => { el.classList.remove("wait"); if (r.html) { el.innerHTML = r.html; shown.set(k, r); } else { el.textContent = block ? `$$${tex}$$` : `$${tex}$`; el.classList.add("bad"); el.title = r.error ?? ""; } };
+    const now = shown.get(k) ?? mathNow(tex, block);
+    if (now) put(now); else { el.textContent = tex; el.classList.add("wait"); drawMath(tex, block).then(put); }
     return el;
   };
 }

@@ -291,6 +291,9 @@ select.fld-in:disabled { opacity: .6; }
   html.printing #print-note .nb-page { position: static; width: auto; max-width: none; height: auto; overflow: visible; padding: 0; margin: 0; }
   html.printing #print-note .nb-printmd { white-space: pre-wrap; overflow-wrap: anywhere; }
   html.printing #print-note pre, html.printing #print-note table { break-inside: auto; }
+  /* a picture the browser's own Print couldn't wait for says so, in its place */
+  html.printing #print-note .nb-pic.wait { display: inline-grid; place-items: center; padding: 8px; border: 1px solid #999; }
+  html.printing #print-note .nb-pic.wait::after { content: "This picture wasn't ready to print"; }
   html.printing #print-note :is(h1, h2, h3) { break-after: avoid; }
   /* the browser's own Print (not from the note's menu): the note alone, as before */
   html:not(.printing) body * { visibility: hidden !important; }

@@ -163,6 +163,7 @@ addEventListener("notes:locking", () => {
 });
 // Locked again: notes with a password of their own are shut (their words leave the page); the rest stay readable.
 addEventListener("notes:relock", () => {
+  freeLockedPictures(); // (first: the words emptied below are what name them)
   // (not a linked note: its words are its file's, and ones typed a moment ago may still be on their way there)
   for (const n of notebook.notes) if (n.enc === 2 && !n.sealed && !n.dirty && !n.link) Object.assign(n, { sealed: true, title: "", body: "" });
 });
@@ -939,6 +940,14 @@ async function smaller(file) {
   return webp?.type === "image/webp" ? webp : as("image/jpeg"); // Safari can't write WebP
 }
 const seen = new Map(); // picture id → its address on this page
+let relocks = 0;
+// …if it's known already: a print copy can't wait (null: not yet)
+export const pictureNow = (id) => seen.get(id) ?? null;
+// Locked again: the addresses of locked notes' pictures are freed, and asked for anew with the key.
+function freeLockedPictures() {
+  relocks++;
+  for (const n of notebook.notes) if (n.enc) for (const id of pictureIds(n.body)) if (seen.has(id)) { URL.revokeObjectURL(seen.get(id)); seen.delete(id); }
+}
 // Keeps a picked, pasted or dropped picture and gives its address for the note ("note-image:…"), or null (and says why).
 export async function addPicture(file, { quiet = false } = {}) {
   const no = (message) => { if (quiet) return null; toast(`${file.name || "The picture"} wasn't added`, { message, level: "error" }); return null; };
@@ -997,8 +1006,9 @@ export async function pictureBlob(id) { return (await pictureBlobOf(id))?.blob ?
 // A picture's address on this page: from this device, else from the server (and then kept here). null: can't be had now.
 export async function pictureUrl(id) {
   if (seen.has(id)) return seen.get(id);
-  const got = await pictureBlobOf(id);
-  if (!got) return null;
+  const was = relocks, got = await pictureBlobOf(id);
+  // (one with a password of its own, opened while Notes was locking again, isn't kept)
+  if (!got || (got.ownLocked && was !== relocks)) return null;
   if (!seen.has(id)) seen.set(id, URL.createObjectURL(got.blob));
   return seen.get(id);
 }

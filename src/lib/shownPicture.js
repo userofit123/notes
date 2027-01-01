@@ -1,6 +1,6 @@
 import { Picture } from "./noteFormat.js";
 import { pictureId, safePicture } from "./notebook.js";
-import { pictureUrl } from "../stores/notebook.js";
+import { pictureNow, pictureUrl } from "../stores/notebook.js";
 
 // A picture's address in the note is only its id: the picture itself comes from this device or the server.
 // (R, decision 7) pictures from other sites show once they're asked for, for as long as the app is open
@@ -24,8 +24,10 @@ export const Shown = Picture.extend({
         img.alt = n.attrs.alt ?? "";
         if (n.attrs.src === src) return;
         src = n.attrs.src;
-        dom.classList.add("wait");
-        const id = pictureId(src), url = id ? await pictureUrl(id) : safePicture(src);
+        // (one known already is set at once, with no wait: printing reads the page right away)
+        const id = pictureId(src), known = id ? pictureNow(id) : null;
+        if (!known) dom.classList.add("wait");
+        const url = known ?? (id ? await pictureUrl(id) : safePicture(src));
         if (!url) return fail();
         // (R, decision 7) a picture from elsewhere on the web isn't fetched by itself (that tells the other site you read
         // the note): its place shows a clear picture-shaped box saying where it's from, and a tap shows it. Pictures kept

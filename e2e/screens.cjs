@@ -77,6 +77,50 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
     if (!FF && out) await d.pdf({ path: `${out}/print-browser.pdf` });
   });
 
+  // pictures, a diagram and formulas, printed from edit mode
+  await part("pictures and drawings print from edit mode", async () => {
+    await add(d, "New Markdown note", "Drawn");
+    await d.locator("input[type=file][accept='image/*']").first().setInputFiles({ name: "Dot.png", mimeType: "image/png", buffer: Buffer.from(PNG, "base64") });
+    await d.waitForFunction(() => document.querySelector(".nb-plain .cm-content").textContent.includes("note-image:"));
+    const dot = await d.evaluate(() => /!\[[^\]]*\]\(note-image:[\w-]+\)/.exec(document.querySelector(".nb-plain .cm-content").textContent)[0]);
+    await d.locator(".nb-plain .cm-content").fill(`${dot}\n\n\`\`\`mermaid\ngraph TD; A-->B\n\`\`\`\n\n\`\`\`math\nE = mc^2\n\`\`\`\n\nInline $a^2$ here`);
+    await saved(d);
+    // opened afresh: nothing has been shown yet, only got ready
+    await d.reload(); await d.waitForSelector(".nb");
+    await d.locator(".n-item", { hasText: "Drawn" }).first().click(); await d.locator(".nb-plain .cm-content").waitFor();
+    await sleep(6000);
+    const own = await d.evaluate(() => {
+      dispatchEvent(new Event("beforeprint"));
+      const s = document.querySelector("#print-note"), got = { src: s.querySelector(".nb-pic img")?.getAttribute("src")?.slice(0, 5), diagram: !!s.querySelector(".nb-drawn.diagram svg"), formula: !!s.querySelector(".nb-drawn.math .katex"), inline: !!s.querySelector(".nb-math .katex") };
+      dispatchEvent(new Event("afterprint")); return got;
+    });
+    check("the browser's own Print has pictures and drawings", own.src === "blob:" && own.diagram && own.formula && own.inline, own);
+    await d.evaluate(() => { window.printed = 0; });
+    await d.locator("[aria-label='More for this note']").click();
+    await d.locator(".ctx button", { hasText: /^More/ }).first().click(); await d.locator(".ctx-sub button", { hasText: /^Save as/ }).click(); await d.locator(".ctx-sub button", { hasText: /PDF/ }).evaluate((e) => e.click());
+    await d.waitForFunction(() => window.printed);
+    const pdf = await d.evaluate(() => { const s = document.querySelector("#print-note"); return { pic: s.querySelector(".nb-pic img")?.naturalWidth, diagram: !!s.querySelector(".nb-drawn.diagram svg"), formula: !!s.querySelector(".nb-drawn.math .katex") }; });
+    check("the PDF item prints the diagram and the formula", pdf.pic === 1 && pdf.diagram && pdf.formula, pdf);
+    if (!FF && out) await d.pdf({ path: `${out}/print-drawn.pdf` });
+    await d.evaluate(() => dispatchEvent(new Event("afterprint")));
+  });
+
+  // a very long note: how long the print copy takes to make
+  await part("the print copy of 5,000 lines", async () => {
+    await add(d, "New Markdown note", "Huge");
+    // (pasted: typed in by the test's own fill, 5,000 lines take minutes)
+    await d.locator(".nb-plain .cm-content").click();
+    await d.evaluate(() => {
+      const t = Array.from({ length: 5000 }, (_, i) => (i % 100 === 0 ? `## Part ${i}` : i % 2 ? "" : i % 10 ? `Line ${i + 1} of the note with **words**` : `- [ ] thing ${i + 1}`)).join("\n") + "\nlast line";
+      const data = new DataTransfer(); data.setData("text/plain", t);
+      document.querySelector(".nb-plain .cm-content").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await saved(d);
+    const [ms, whole] = await d.evaluate(() => { const t = performance.now(); dispatchEvent(new Event("beforeprint")); const took = performance.now() - t; const whole = document.querySelector("#print-note .nb-body")?.textContent.includes("last line"); dispatchEvent(new Event("afterprint")); return [Math.round(took), whole]; });
+    console.log(`print copy of 5,000 lines: ${ms} ms`);
+    check("the print copy of 5,000 lines takes under 2 s", whole && ms < 2000, [ms, whole]);
+  });
+
   // ---- menus ----
   await part("every row of Save as is inside the window", async () => {
     for (const [w, h] of [[1280, 720], [1440, 900], [900, 420]]) for (const how of ["button", "right click"]) {

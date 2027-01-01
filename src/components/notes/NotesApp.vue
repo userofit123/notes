@@ -1861,8 +1861,8 @@ async function renameBook(n) {
 // Print, or save as PDF from the print window: only the note is printed
 // (audit E-3) printing (or saving as PDF) lays the note out on its own, as a plain page under the body: printed inside
 // the app's fixed, scrolling panes it was cut to the first page
-let wholeNote = null, whole = null; // lib/wholeNote.js once it's here, and what it drew for the print
-const loadWhole = () => import("../../lib/wholeNote.js").then((m) => (wholeNote = m.wholeNote)).catch(() => null);
+let wholeNote = null, getReady = null, whole = null; // lib/wholeNote.js once it's here, and what it drew for the print
+const loadWhole = () => import("../../lib/wholeNote.js").then((m) => { wholeNote = m.wholeNote; getReady = m.getReady; }).catch(() => null);
 function printSheet() {
   if (document.getElementById("print-note")) return true;
   const page = root.value?.querySelector(":scope > .n-read:not(.nb-side) .nb-page"); if (!page) return false;
@@ -1888,7 +1888,12 @@ addEventListener("beforeprint", printSheet); addEventListener("afterprint", prin
 onUnmounted(() => { removeEventListener("beforeprint", printSheet); removeEventListener("afterprint", printDone); });
 function printNote(n) {
   if (win.nitem !== n.id) open(n.id);
-  setTimeout(async () => { await loadWhole(); printSheet(); await whole?.ready; window.print(); }, 300);
+  setTimeout(async () => {
+    await loadWhole();
+    // pictures, diagrams and formulas first, so the copy has them at once (10 seconds at most)
+    await Promise.race([getReady?.(plainWriting() ? area.value.value : note.value?.body ?? ""), new Promise((r) => setTimeout(r, 10000))]);
+    printSheet(); await whole?.ready; window.print();
+  }, 300);
 }
 watch(() => win.nnew, (v) => { if (v) { win.nnew = false; add(); } }, { immediate: true });
 
@@ -2435,6 +2440,14 @@ function olOut(el, done) { if (still()) return done(); el.animate([{ opacity: 1,
 const findOpen = ref(false), findReplacing = ref(false), findStart = ref(""), findBar = ref(null), findBtn = ref(null);
 const taFind = ref({ q: "", cs: false, exact: false, list: [], at: 0 }); // (list: [from, to] of each match)
 const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
+// The browser's own Print gives no time: what it can't make at once is got ready while a Markdown note is written,
+// once the typing rests (only for a note with pictures, diagrams or formulas)
+let readyT = 0;
+watch(() => (note.value?.type === "plain" && !preview.value ? note.value.body : null), (body) => {
+  clearTimeout(readyT);
+  if (body) readyT = setTimeout(async () => { if (/note-image:|\$|(```|~~~)[ \t]*(mermaid|math|latex)/.test(body)) { await loadWhole(); getReady?.(body); } }, 1200);
+}, { immediate: true });
+onUnmounted(() => clearTimeout(readyT));
 const findInfo = computed(() => (findOpen.value && note.value?.type === "plain" && !preview.value ? { count: taFind.value.list.length, current: taFind.value.list.length ? taFind.value.at + 1 : 0 } : editor.value?.findInfo ?? { count: 0, current: 0 }));
 const canReplace = computed(() => !!note.value && !viewing.value && !note.value.readonly && !source.value);
 const phoneBook = ref(null), bookChrome = ref(true), bookEls = reactive({}), bookSize = reactive({});
