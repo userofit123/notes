@@ -5,30 +5,63 @@
 // the ones first read, and only what differs is written into the file as it was opened. What can't be placed that way
 // throws Complex: then the file's text is written anew inside the same file, and the person is asked first (core/linked.js).
 import JSZip from "jszip";
-import { MARK, isBlock, joined, docxBlocks, docxRun, docxProps, docxParaProps, docxLists, docxNums, DOCX_STYLES, W_NS, odtBlocks, odtPara, odtRun, odtWords, spanProps, odtLists, odtStyles, ODT_LIST, ODT_NS, rtfText } from "./docWrite.js";
+import { MARK, isBlock, joined, docxBlocks, docxRun, docxProps, docxParaProps, docxLists, docxNums, DOCX_STYLES, W_NS, odtBlocks, odtPara, odtRun, odtWords, spanProps, odtLists, odtStyles, ODT_LIST, ODT_NS, rtfText, clean } from "./docWrite.js";
 
 export class Complex extends Error {}
 const complex = (why) => { throw new Complex(why); };
 
 // ---- plain text: the file's own encoding, byte mark and line endings ----
-// { text, enc, bom }: enc a TextDecoder's name. exact: writing it back gives the same bytes
+// How often each letter comes in a hundred thousandth or so of a text, by its byte (from 0xC0), for the alphabets with no
+// Latin letters: a text that doesn't say what it's written in is read in the one its letters fit best
+const ONES = (n) => Array(n).fill(1), RU = [80, 16, 45, 17, 30, 85, 9, 16, 73, 12, 35, 44, 32, 67, 110, 28, 47, 55, 63, 26, 3, 10, 5, 14, 7, 4, 0.4, 19, 17, 3, 6, 20];
+const LETTERS = [
+  ["windows-1251", [...ONES(32), ...RU]], ["windows-1251", [...RU, ...ONES(32)]], // (all in capitals)
+  ["koi8-r", [6, 80, 16, 5, 30, 85, 3, 17, 10, 73, 12, 35, 44, 32, 67, 110, 28, 20, 47, 55, 63, 26, 9, 45, 17, 19, 16, 7, 3, 4, 14, 0.4, ...ONES(32)]],
+  ["windows-1253", [0.5, ...ONES(27), 20, 18, 15, 20, 0.1, 89, 7, 17, 17, 62, 4, 51, 12, 66, 40, 28, 34, 63, 4, 75, 40, 42, 40, 50, 78, 36, 8, 12, 2, 18, 0.3, 0.1, 17, 9, 8, 0]],
+  ["windows-1255", [...Array(20).fill(0.5), ...Array(12).fill(0), 60, 47, 13, 26, 99, 103, 13, 24, 12, 110, 8, 24, 74, 29, 49, 14, 29, 15, 32, 2, 17, 1, 13, 21, 56, 45, 50, 0, 0, 0, 0, 0]],
+  ["windows-1256", [0.1, 3, 3, 25, 2, 12, 4, 140, 35, 25, 40, 5, 12, 18, 8, 27, 8, 45, 6, 25, 10, 9, 7, 0.1, 11, 2, 35, 4, 1, 27, 25, 22, 0.1, 110, 0.1, 60, 60, 50, 60, 0.1, 0.1, 0.1, 0.1, 0.1, 10, 65, 0.1, 0.1, 2, 1, 1, 3, 0.1, 3, 3, 0.1, 3, 0.1, 1, 0.1, 0.1, 0.1, 0.1, 0.1]],
+];
+const LAST = [0xea, 0xed, 0xef, 0xf3, 0xf5];
+function alphabetOf(b) {
+  const plain = (c) => (c > 64 && c < 91) || (c > 96 && c < 123), count = new Float64Array(64);
+  let all = 0, words = 0, other = 0;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] < 0xc0) continue;
+    const from = i;
+    while (b[i + 1] >= 0xc0) i++;
+    const n = i - from + 1;
+    all += n;
+    if (n > 1 && !plain(b[from - 1]) && !plain(b[i + 1])) { words += n; for (let k = from; k <= i; k++) { count[b[k] - 0xc0]++; if (b[k] > 0xfa || (b[k] < 0xe0 && (k === from || b[k] > 0xd3)) || (k < i && LAST.includes(b[k]))) other++; } }
+  }
+  // (accents stand one by one among plain letters: a Latin alphabet)
+  if (words < 3 || words < all * 0.7) return "windows-1252";
+  if (words > 5 && other <= words * 0.01) return "windows-1255"; // (its five last-in-a-word letters are nowhere else)
+  const fit = (often) => often.reduce((s, x, i) => s + count[i] * Math.log(x + 0.01), 0);
+  return LETTERS.map(([enc, often]) => [fit(often), enc]).sort((x, y) => y[0] - x[0])[0][1];
+}
+// UTF-16 without its byte mark: null, or which of the two reads as text
+function utf16(b) {
+  if (b.length % 2 || !b.includes(0)) return null;
+  // eslint-disable-next-line no-control-regex -- (what no text has in it)
+  const plain = (enc) => { let t; try { t = new TextDecoder(enc, { fatal: true, ignoreBOM: true }).decode(b); } catch { return 0; } return /[\x00-\x08\x0e-\x1f\ufffd-\uffff]/.test(t) ? 0 : (t.match(/[\t\n\r -~]/g) ?? []).length; };
+  const le = plain("utf-16le"), be = plain("utf-16be");
+  return le || be ? (le >= be ? "utf-16le" : "utf-16be") : null;
+}
+// { text, enc, bom, odd }: enc a TextDecoder's name; odd: not a text Notes understands. Writing it back gives the same bytes.
 export function decoded(b, { html = false } = {}) {
   const as = (enc, skip) => ({ text: new TextDecoder(enc, { ignoreBOM: true }).decode(b.subarray(skip)), enc, bom: b.slice(0, skip) });
-  let got;
-  if (b[0] === 0xff && b[1] === 0xfe) got = as("utf-16le", 2);
-  else if (b[0] === 0xfe && b[1] === 0xff) got = as("utf-16be", 2);
-  else {
-    const skip = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
-    try { got = { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b.subarray(skip)), enc: "utf-8", bom: b.slice(0, skip) }; } catch {
-      // (a web page says what it's written in)
-      const says = html ? /charset\s*=\s*["']?\s*([\w-]+)/i.exec(new TextDecoder("windows-1252").decode(b.subarray(0, 2048)))?.[1] : null;
-      try { got = as(says && !/^utf/i.test(says) ? says : "windows-1252", 0); } catch { got = as("windows-1252", 0); }
-    }
+  if (b[0] === 0xff && b[1] === 0xfe) return as("utf-16le", 2);
+  if (b[0] === 0xfe && b[1] === 0xff) return as("utf-16be", 2);
+  const two = utf16(b), skip = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0, odd = b.includes(0);
+  if (two) return as(two, 0);
+  try { return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(b.subarray(skip)), enc: "utf-8", bom: b.slice(0, skip), odd }; } catch {
+    // (a web page says what it's written in)
+    const says = html ? /charset\s*=\s*["']?\s*([\w-]+)/i.exec(new TextDecoder("windows-1252").decode(b.subarray(0, 2048)))?.[1] : null;
+    try { return { ...as(says && !/^utf/i.test(says) ? says : alphabetOf(b), 0), odd }; } catch { return { ...as("windows-1252", 0), odd }; }
   }
-  return got;
 }
-// The bytes of a text in an encoding, or null when it can't hold every letter of it
-export function encoded(text, { enc, bom }) {
+// The bytes of a text in an encoding, or null when it can't hold every letter of it (html: such a letter as its number, &#1078;)
+export function encoded(text, { enc, bom }, { html = false } = {}) {
   let body;
   if (enc === "utf-8") body = new TextEncoder().encode(text);
   else if (enc.startsWith("utf-16")) {
@@ -37,9 +70,10 @@ export function encoded(text, { enc, bom }) {
     for (let i = 0; i < text.length; i++) dv.setUint16(i * 2, text.charCodeAt(i), enc === "utf-16le");
   } else {
     const back = new Map(), one = new TextDecoder(enc);
-    for (let i = 255; i >= 0; i--) { const c = one.decode(new Uint8Array([i])); if (c.length === 1 && c !== "\ufffd") back.set(c.charCodeAt(0), i); }
+    for (let i = 255; i >= 0; i--) { const c = one.decode(new Uint8Array([i])); if (c.length === 1 && c !== "\ufffd") back.set(c, i); }
+    if (html) text = Array.from(text, (c) => (back.has(c) ? c : `&#${c.codePointAt(0)};`)).join("");
     body = new Uint8Array(text.length);
-    for (let i = 0; i < text.length; i++) { const v = back.get(text.charCodeAt(i)); if (v === undefined) return null; body[i] = v; }
+    for (let i = 0; i < text.length; i++) { const v = back.get(text[i]); if (v === undefined) return null; body[i] = v; }
   }
   const out = new Uint8Array(bom.length + body.length);
   out.set(bom); out.set(body, bom.length);
@@ -65,20 +99,67 @@ export function spliced(raw, now) {
   return raw.slice(0, at(p)) + now.slice(p, now.length - s).replace(/\n/g, eol) + raw.slice(at(was.length - s));
 }
 
+// The items two lists share, in one order: [[place in a, place in b]] (the shortest way from one to the other, Myers;
+// where they have little in common, the items each has only once)
+export function shared(a, b, most = 1500) {
+  const [p, s] = ends(a, b), n = a.length - p - s, m = b.length - p - s, out = Array.from({ length: p }, (_, i) => [i, i]), mid = [];
+  if (n && m) {
+    const max = Math.min(n + m, most), v = new Int32Array(2 * max + 3), o = max + 1, trace = [];
+    let found = -1;
+    for (let d = 0; d <= max && found < 0; d++) {
+      trace.push(v.slice(o - d - 1, o + d + 2));
+      for (let k = -d; k <= d; k += 2) {
+        let x = k === -d || (k !== d && v[o + k - 1] < v[o + k + 1]) ? v[o + k + 1] : v[o + k - 1] + 1;
+        while (x < n && x - k < m && a[p + x] === b[p + x - k]) x++;
+        v[o + k] = x;
+        if (x >= n && x - k >= m) { found = d; break; }
+      }
+    }
+    if (found >= 0) {
+      let x = n, y = m;
+      for (let d = found; d >= 0; d--) {
+        const t = trace[d], k = x - y, was = (q) => t[q + d + 1], down = k === -d || (k !== d && was(k - 1) < was(k + 1)), px = d ? was(down ? k + 1 : k - 1) : 0, py = d ? px - (down ? k + 1 : k - 1) : 0;
+        while (x > px && y > py) mid.push([p + --x, p + --y]);
+        x = px; y = py;
+      }
+      mid.reverse();
+    } else {
+      const once = (l) => { const c = new Map(); for (let i = p; i < l.length - s; i++) c.set(l[i], c.has(l[i]) ? -1 : i); return c; };
+      const B = once(b), all = [...once(a)].flatMap(([x, i]) => (i >= 0 && B.get(x) >= 0 ? [[i, B.get(x)]] : [])), tops = [], before = new Map();
+      for (const q of all) { let lo = 0, hi = tops.length; while (lo < hi) { const c = (lo + hi) >> 1; if (tops[c][1] < q[1]) lo = c + 1; else hi = c; } before.set(q, tops[lo - 1]); tops[lo] = q; }
+      const kept = []; for (let q = tops.at(-1); q; q = before.get(q)) kept.unshift(q);
+      let i = p, j = p;
+      for (const [x, y] of [...kept, [a.length - s, b.length - s]]) {
+        if (x < i || y < j) continue;
+        const [f, l] = ends(a.slice(i, x), b.slice(j, y));
+        for (let q = 0; q < f; q++) mid.push([i + q, j + q]);
+        for (let q = l; q > 0; q--) mid.push([x - q, y - q]);
+        if (x < a.length - s) mid.push([x, y]);
+        i = x + 1; j = y + 1;
+      }
+    }
+  }
+  for (let i = s; i > 0; i--) mid.push([a.length - i, b.length - i]);
+  return out.concat(mid);
+}
+// What differs between two lists that share these: [[from, to, from, to]]
+function between(pairs, n, m) {
+  const out = [];
+  let i = 0, j = 0;
+  for (const [x, y] of [...pairs, [n, m]]) { if (x > i || y > j) out.push([i, x, j, y]); i = x + 1; j = y + 1; }
+  return out;
+}
+
 // The change between two written-out texts (was → now) put into the file's own text, so nothing else in it is written
 // another way: each changed stretch goes where its surroundings are found just once. null: one of them isn't.
 const ROOMS = [200, 60, 20, 8, 3, 0, 1000, 5000];
 function into(text, was, now) {
   const a = was.split(/(?<=\n|>)/), b = now.split(/(?<=\n|>)/), edits = [];
   const once = (t, x) => { const at = t.indexOf(x); return at >= 0 && t.indexOf(x, at + 1) < 0 ? at : -1; };
-  let at = 0;
-  const pairs = lined(a, b, (x) => x, () => false);
-  for (let i = 0; i < pairs.length;) {
-    if (pairs[i][0] === pairs[i][1]) { at += pairs[i++][0].length; continue; }
-    let x = "", y = "";
-    for (; i < pairs.length && pairs[i][0] !== pairs[i][1]; i++) { x += pairs[i][0] ?? ""; y += pairs[i][1] ?? ""; }
-    const [p, s] = ends(x, y), from = at + p, to = at + x.length - s;
-    at += x.length;
+  let at = 0, done = 0;
+  for (const [i0, i1, j0, j1] of between(shared(a, b), a.length, b.length)) {
+    for (; done < i0; done++) at += a[done].length;
+    const x = a.slice(i0, i1).join(""), y = b.slice(j0, j1).join(""), [p, s] = ends(x, y), from = at + p, to = at + x.length - s;
     let found = -1;
     for (const l of ROOMS) for (const r of ROOMS) {
       if (found >= 0 || (!l && !r && from === to)) continue;
@@ -88,7 +169,10 @@ function into(text, was, now) {
     if (found < 0) return null;
     edits.push([found, found + to - from, y.slice(p, y.length - s)]);
   }
-  edits.sort((x, y) => x[0] - y[0]);
+  return edited(text, edits);
+}
+function edited(text, edits) {
+  edits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   let out = "", done = 0;
   for (const [x, y, t] of edits) { if (x < done) return null; out += text.slice(done, x) + t; done = y; }
   return out + text.slice(done);
@@ -99,51 +183,43 @@ const LOOKS = ["b", "i", "u", "s", "code", "sup", "sub", "href", "color", "back"
 const lookOf = (r) => LOOKS.map((k) => r[k] || "").join("|");
 // a block's letters, one by one, each with its look; a picture counts as one
 const letters = (runs) => runs.flatMap((r) => { const k = lookOf(r); return r.pic ? [{ ch: "\ufffc", k: "", r, pic: r.pic }] : Array.from({ length: r.text.length }, (_, i) => ({ ch: r.text[i], k, r })); });
-const sameLetter = (x, y) => x.ch === y.ch && x.k === y.k && x.pic === y.pic;
+const sameLetter = (x, y) => x.ch === y.ch && x.pic === y.pic;
 const runsOf = (ls) => { const out = []; let was = null; for (const l of ls) { if (l.pic) { out.push(l.r); was = null; } else if (was && was.k === l.k) was.run.text += l.ch; else { was = { k: l.k, run: { ...l.r, text: l.ch } }; out.push(was.run); } } return out; };
 const shape = (b) => (b.kind === "li" ? `li ${b.list} ${b.depth} ${b.cont ? 1 : 0} ${b.align ?? ""}` : `${b.kind} ${b.align ?? ""}`);
 const keyOf = (b) => (b.kind === "table" ? "table" + JSON.stringify(b.rows.map((r) => r.map((c) => [c.head, c.blocks.map(keyOf)]))) : shape(b) + "\u0001" + JSON.stringify(runsOf(letters(b.runs)).map((r) => [r.pic || r.text, r.pic ? "" : lookOf(r)])));
-const wordsOf = (b) => (b.kind === "table" ? b.rows.flat().flatMap((c) => c.blocks.map(wordsOf)).join(" ") : b.runs.map((r) => r.text).join(""));
-const alike = (a, b, paired) => {
-  if ((a.kind === "table") !== (b.kind === "table")) return false;
-  if (paired) return true;
-  const x = wordsOf(a), y = wordsOf(b), [p, s] = ends(x, y);
-  return (p + s) * 2 >= Math.max(x.length, y.length);
-};
-// The old and the new in one order: [[old | null, new | null]], the ones that stay, changed or not, side by side
-function lined(a, b, key = keyOf, like = alike) {
-  const ka = a.map(key), kb = b.map(key), [p, s] = ends(ka, kb), out = [];
-  for (let i = 0; i < p; i++) out.push([a[i], b[i]]);
-  const A = a.slice(p, a.length - s), B = b.slice(p, b.length - s), KA = ka.slice(p, a.length - s), KB = kb.slice(p, b.length - s);
-  const gap = (x, y) => {
-    if (x.length === y.length && x.every((o, i) => (o.kind === "table") === (y[i].kind === "table") && like(o, y[i], true))) { x.forEach((o, i) => out.push([o, y[i]])); return; }
-    let at = 0;
-    for (const n of y) {
-      const hit = x.findIndex((o, i) => i >= at && i < at + 200 && like(o, n));
-      if (hit < 0) { out.push([null, n]); continue; }
-      for (; at < hit; at++) out.push([x[at], null]);
-      out.push([x[at++], n]);
-    }
-    for (; at < x.length; at++) out.push([x[at], null]);
-  };
-  const w = B.length + 1;
-  if (A.length * B.length > 4_000_000 || !A.length || !B.length) gap(A, B);
-  else {
-    const t = new Uint16Array((A.length + 1) * w);
-    for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) t[i * w + j] = KA[i] === KB[j] ? t[(i + 1) * w + j + 1] + 1 : Math.max(t[(i + 1) * w + j], t[i * w + j + 1]);
-    let i = 0, j = 0, fromI = 0, fromJ = 0;
-    while (i < A.length && j < B.length) {
-      if (KA[i] === KB[j]) { gap(A.slice(fromI, i), B.slice(fromJ, j)); out.push([A[i++], B[j++]]); fromI = i; fromJ = j; } else if (t[(i + 1) * w + j] >= t[i * w + j + 1]) i++; else j++;
-    }
-    gap(A.slice(fromI), B.slice(fromJ));
+const wordsOf = (b) => (b.kind === "table" ? b.rows.flat().flatMap((c) => c.blocks.map(wordsOf)).join(" ") : b.runs.map((r) => r.text || (r.pic ? "\ufffc" : "")).join(""));
+const close = (x, y) => { const [p, s] = ends(x, y); return !!x.trim() && !!y.trim() && (p + s) * 2 >= Math.max(x.length, y.length); };
+const isTable = (b) => b.kind === "table";
+// (what was typed or pasted, without the letters a document can't hold)
+export const cleaned = (blocks) => blocks.map((b) => (isTable(b) ? { ...b, rows: b.rows.map((r) => r.map((c) => ({ ...c, blocks: cleaned(c.blocks) }))) } : { ...b, runs: b.runs.map((r) => ({ ...r, text: clean(r.text), ...(r.href ? { href: clean(r.href) } : {}) })) }));
+// The old and the new in one order: [[old | null, new | null]]. gap(old ones, new ones, out): the pairs of a stretch that differs
+function lined(a, b, key, gap) {
+  const out = [];
+  let i = 0, j = 0;
+  for (const [x, y] of [...shared(a.map(key), b.map(key)), [a.length, b.length]]) { if (x > i || y > j) gap(a.slice(i, x), b.slice(j, y), out); if (x < a.length) out.push([a[x], b[y]]); i = x + 1; j = y + 1; }
+  return out;
+}
+// Which letter of the old each new one is (null: typed): word by word, then what a changed word still shares at its ends
+const WORDS = /\[\d+\]|[\p{L}\p{N}\p{M}]+|[^]/gu;
+function traced(a, b) {
+  const words = (ls) => [...ls.map((l) => l.ch).join("").matchAll(WORDS)].map((m) => ({ key: ls[m.index].pic ?? m[0], from: m.index, to: m.index + m[0].length }));
+  const A = words(a), B = words(b), out = Array(b.length).fill(null);
+  for (const [x, y] of shared(A.map((w) => w.key), B.map((w) => w.key))) for (let k = A[x].from; k < A[x].to; k++) out[B[y].from + k - A[x].from] = k;
+  const pairs = out.flatMap((x, y) => (x === null ? [] : [[x, y]]));
+  for (const [i0, i1, j0, j1] of between(pairs, a.length, b.length)) {
+    let [p, s] = ends(a.slice(i0, i1), b.slice(j0, j1), sameLetter);
+    // (an emoji is two halves: never between them)
+    if (p && /[\ud800-\udbff]/.test(a[i0 + p - 1].ch)) p--;
+    if (s && /[\udc00-\udfff]/.test(a[i1 - s].ch)) s--;
+    for (let k = 0; k < p; k++) out[j0 + k] = i0 + k;
+    for (let k = 1; k <= s; k++) out[j1 - k] = i1 - k;
   }
-  for (let i = s; i > 0; i--) out.push([a[a.length - i], b[b.length - i]]);
   return out;
 }
 
 // ---- a paragraph of the file ----
 // A unit: { root, nodes } the file's own nodes that hold a paragraph's words (root: the element they stand in)
-const up = (el, names) => { let e = el; while (e && !names.includes(e.localName)) e = e.parentNode?.nodeType === 1 ? e.parentNode : null; return e; };
+const up = (el, names, root = null) => { let e = el; while (e && e !== root && !names.includes(e.localName)) e = e.parentNode?.nodeType === 1 ? e.parentNode : null; return e === root ? null : e; };
 const inside = (el, names) => !!up(el.parentNode?.nodeType === 1 ? el.parentNode : null, names);
 const blank = (x) => /\s/.test(x.ch) || x.pic;
 // Which piece of the file each letter of the old block is; null when they don't match
@@ -164,8 +240,12 @@ function placed(old, items) {
   }
   return items.slice(j).every(blank) ? out : null;
 }
+const found = (unit, b, ctx) => placed(letters(b.runs), ctx.items(unit)) ?? complex("words not found");
 const KEEP_WHOLE = ["sdt", "sdtContent", "fldSimple", "note", "annotation", "frame", "text-box"];
-// The place in root right after a letter: what holds it is cut in two there, each half with the same look
+const IDS = ["id", "xml:id", "w14:paraId", "w14:textId", "value", "text:start-value"];
+// an element with nothing in it, like another: its look, not its name
+const like = (el) => { const e = el.cloneNode(false); for (const a of IDS) e.removeAttribute(a); return e; };
+// The place in an element right after a letter: what holds it is cut in two there, each half with the same look
 function cut(root, it, ctx) {
   let at = it.node ?? it.el;
   if (it.node && it.off + 1 < it.node.length) it.node.splitText(it.off + 1);
@@ -173,9 +253,7 @@ function cut(root, it, ctx) {
     const over = at.parentNode;
     if (!over || KEEP_WHOLE.includes(over.localName)) complex("inside a piece that stays whole");
     if (at.nextSibling) {
-      const half = over.cloneNode(false);
-      half.removeAttribute("id");
-      const look = ctx.look?.(over);
+      const half = like(over), look = ctx.look?.(over);
       if (look) half.append(look.cloneNode(true));
       while (at.nextSibling) half.append(at.nextSibling);
       over.after(half);
@@ -184,38 +262,153 @@ function cut(root, it, ctx) {
   }
   return at.nextSibling;
 }
+// Takes letters out of the file, and what held nothing else (an empty run, link or field) with them
+function takeOut(unit, gone, ctx) {
+  const by = new Map();
+  for (const it of gone) if (it.node) by.set(it.node, (by.get(it.node) ?? new Set()).add(it.off)); else it.el.remove();
+  for (const [node, off] of by) node.nodeValue = [...Array(node.length).keys()].map((i) => (off.has(i) ? "" : node.nodeValue[i])).join("");
+  return [...by.keys()].filter((n) => !n.nodeValue);
+}
 function patchWords(unit, was, now, ctx) {
   const a = letters(was.runs), b = letters(now.runs);
-  let [p, s] = ends(a, b, sameLetter);
-  if (p === a.length && p === b.length) return;
-  // (an emoji is two halves: never between them)
-  if (p && /[\ud800-\udbff]/.test(a[p - 1].ch)) p--;
-  if (s && /[\udc00-\udfff]/.test(a[a.length - s].ch)) s--;
-  const items = ctx.items(unit), map = placed(a, items);
-  if (!map) {
-    ctx.lost = true;
-    for (const it of items) if (it.node) it.node.nodeValue = ""; else it.el.remove();
-    ctx.start(unit, ctx.inline(now.runs, null, null));
-    return;
+  if (a.length === b.length && a.every((l, i) => sameLetter(l, b[i]) && l.k === b[i].k)) return;
+  const from = traced(a, b);
+  let map = found(unit, was, ctx), stale = a.length + 1;
+  // (a footnote's sign, [1], is one thing: there as a whole, or gone)
+  const at = new Map(from.map((x, j) => [x, j]));
+  map.forEach((it, i) => { if (it.note && !at.has(i)) map.forEach((x, k) => { if (x === it && at.has(k)) from[at.get(k)] = null; }); });
+  const jobs = [];
+  const pairs = from.flatMap((x, j) => (x === null ? [] : [[x, j]]));
+  for (const h of between(pairs, a.length, b.length)) jobs.push([...h, false]);
+  // (only the look of some words: each piece of the file by itself, so each keeps the rest of its own look)
+  for (const [x, j] of pairs) {
+    if (a[x].k === b[j].k || !map[x].node) continue;
+    const l = jobs.at(-1);
+    if (l?.[4] && l[1] === x && l[3] === j && map[l[0]].node.parentNode === map[x].node.parentNode && a[l[0]].k === a[x].k && b[l[2]].k === b[j].k) { l[1]++; l[3]++; } else jobs.push([x, x + 1, j, j + 1, true]);
   }
-  const gone = map.slice(p, a.length - s), mid = b.slice(p, b.length - s), k = mid[0]?.k;
-  const plain = mid.length && mid.every((l) => !l.pic && l.ch !== "\n" && l.k === k);
-  const fits = (i) => a[i] && a[i].k === k && map[i].node;
-  const put = !plain ? null : gone.length && fits(p) ? [map[p], 0] : p && fits(p - 1) ? [map[p - 1], 1] : fits(p) ? [map[p], 0] : null;
-  const edits = new Map(), of = (n) => edits.get(n) ?? edits.set(n, { out: new Set(), at: -1 }).get(n);
-  for (const it of gone) if (it.node) of(it.node).out.add(it.off);
-  if (put) of(put[0].node).at = put[0].off + put[1];
-  // (new pieces go in first, while the old ones still say where)
-  if (!put && mid.length) {
-    const near = gone.find((x) => x.node) ?? map[p - 1] ?? map[p] ?? null, look = gone.length ? a[p] : a[p - 1] ?? a[p] ?? null;
-    for (const [node, e] of edits) node.nodeValue = [...Array(node.length).keys()].map((i) => (e.out.has(i) ? "\ue002" : node.nodeValue[i])).join("");
-    const nodes = ctx.inline(runsOf(mid), near, look);
-    if (p) { const next = cut(unit.root, map[p - 1], ctx); for (const n of nodes) unit.root.insertBefore(n, next); } else ctx.start(unit, nodes);
-    const clean = (n) => { if (n.nodeType === 3) { if (n.nodeValue.includes("\ue002")) n.nodeValue = n.nodeValue.replaceAll("\ue002", ""); } else n.childNodes.forEach(clean); };
-    clean(unit.root);
-  } else for (const [node, e] of edits) { let t = ""; for (let i = 0; i <= node.length; i++) { if (i === e.at) t += mid.map((l) => l.ch).join(""); if (i < node.length && !e.out.has(i)) t += node.nodeValue[i]; } node.nodeValue = t; }
-  for (const it of gone) if (!it.node) it.el.remove();
+  // (from the last to the first, so the places of the ones before stay right)
+  jobs.sort((x, y) => y[0] - x[0] || y[2] - x[2]);
+  const empty = [];
+  // (a line of words among other things, as in a list's item: what is cut in two or put in belongs to it as well)
+  const line = unit.nodes?.length ? [unit.nodes[0].previousSibling, unit.nodes.at(-1).nextSibling] : null;
+  const again = () => { if (!line) return; unit.nodes = []; for (let e = line[0] ? line[0].nextSibling : unit.root.firstChild; e && e !== line[1]; e = e.nextSibling) unit.nodes.push(e); };
+  for (const [i0, i1, j0, j1, look] of jobs) {
+    if (i1 === stale) map = placed([...a.slice(0, i1), ...b.slice(j1)], ctx.items(unit)) ?? complex("words not found");
+    stale = i0;
+    const gone = map.slice(i0, i1), mid = b.slice(j0, j1), k = mid[0]?.k;
+    const plain = !look && mid.length && mid.every((l) => !l.pic && l.ch !== "\n" && l.k === k);
+    const fits = (i) => a[i] && a[i].k === k && map[i]?.node;
+    const put = !plain ? null : gone.length && fits(i0) ? [map[i0], 0] : i0 && fits(i0 - 1) ? [map[i0 - 1], 1] : fits(i1) ? [map[i1], 0] : null;
+    if (!look) {
+      if (gone.length) ctx.went.gone.push({ text: a.slice(i0, i1).map((l) => l.ch).join(""), looks: gone.map(ctx.sign) });
+      if (mid.length) { const by = put?.[0] ?? gone[0] ?? map[i0 - 1] ?? map[i1]; ctx.went.come.push({ text: mid.map((l) => l.ch).join(""), look: by ? ctx.sign(by) : null, whole: mid.length === b.length }); }
+    }
+    if (put) {
+      const [it, more] = put, t = it.node.nodeValue, words = mid.map((l) => l.ch).join(""), here = it.off + more;
+      it.node.nodeValue = t.slice(0, here) + words + t.slice(here);
+      for (const g of new Set(gone)) if (g.node === it.node && g.off >= here) g.off += words.length;
+    } else if (mid.length) {
+      ctx.check = true;
+      const last = gone.at(-1), beside = last ?? map[i0 - 1] ?? null, near = gone.find((x) => x.node) ?? map[i0 - 1] ?? map[i1] ?? null, l = gone.length ? a[i0] : a[i0 - 1] ?? a[i1] ?? null;
+      const same = mid.every((x) => (x.r.href ?? "") === (l?.r.href ?? "")), hold = beside ? ctx.holder(beside, same, unit.root) : unit.root;
+      const nodes = ctx.inline(runsOf(mid), near, l, hold);
+      if (beside) { const next = cut(hold, beside, ctx); for (const n of nodes) hold.insertBefore(n, next); } else ctx.start(unit, nodes);
+    }
+    if (gone.some((g) => !g.node)) ctx.check = true;
+    empty.push(...takeOut(unit, gone, ctx));
+    again();
+  }
+  ctx.hollow(unit, empty);
   ctx.touched?.(unit);
+}
+
+// ---- paragraphs cut in two, put together, moved ----
+// Each piece is the file's own: { ...the old block, runs, src: its unit, of: the block as it was read }
+function splitAt(piece, k, n, ctx) {
+  const unit = ctx.units[piece.src] ?? complex("a piece not found"), ls = letters(piece.runs), map = found(unit, piece, ctx);
+  if (map[k - 1] === map[k]) complex("inside one sign");
+  const made = ctx.split(unit, map[k - 1], n);
+  ctx.touched?.(unit); ctx.touched?.(made);
+  ctx.units.push(made);
+  piece.runs = runsOf(ls.slice(0, k));
+  return { ...piece, runs: runsOf(ls.slice(k)), src: ctx.units.length - 1, ...(n.cont && piece.kind === "li" ? { cont: true } : {}) };
+}
+function joinTo(one, two, ctx) {
+  const u = ctx.units[one.src], v = ctx.units[two.src];
+  if (!u || !v) complex("a piece not found");
+  // (spaces at the seam that the note doesn't show)
+  const a = ctx.items(u), b = ctx.items(v), same = (s) => (t) => s && (s.node ? s.node === t.node && s.off === t.off : s.el === t.el), x = one.runs.length ? a.findLastIndex(same(found(u, one, ctx).at(-1))) : -1, y = two.runs.length ? b.findIndex(same(found(v, two, ctx)[0])) : b.length;
+  takeOut(u, a.slice(x + 1).filter((it) => !it.pic), ctx);
+  takeOut(v, b.slice(0, Math.max(0, y)).filter((it) => !it.pic), ctx);
+  ctx.join(u, v);
+  ctx.touched?.(u);
+  one.runs = [...one.runs, ...two.runs];
+}
+// A stretch where old and new differ: which old pieces each new one is made of. out gets [piece of the file | null, new | null]
+function matched(X, Y, ctx, out) {
+  const tx = X.filter(isTable), ty = Y.filter(isTable);
+  if (tx.length && ty.length) { // (a table goes with a table, in order, and the text between them by itself)
+    let i = 0, j = 0;
+    for (const n of ty) {
+      const hit = X.findIndex((o, k) => k >= i && isTable(o) && (tx.length === ty.length || close(wordsOf(o), wordsOf(n)))), at = Y.indexOf(n);
+      if (hit < 0) continue;
+      matched(X.slice(i, hit), Y.slice(j, at), ctx, out); out.push([X[hit], n]); i = hit + 1; j = at + 1;
+    }
+    if (i) { matched(X.slice(i), Y.slice(j), ctx, out); return; }
+  }
+  for (const t of tx) out.push([t, null]);
+  const xs = X.filter((b) => !isTable(b)), ys = Y.filter((b) => !isTable(b));
+  const flat = (bs) => { const ls = [], at = []; bs.forEach((b, i) => { if (i) { ls.push({ ch: "\u2029" }); at.push([-1, 0]); } letters(b.runs).forEach((l, k) => { ls.push(l); at.push([i, k]); }); }); return { ls, at }; };
+  const a = flat(xs), b = flat(ys), size = (bl) => letters(bl.runs).filter((l) => l.pic || /\S/.test(l.ch)).length, sx = xs.map(size), sy = ys.map(size), count = new Map();
+  const from = xs.length && ys.length ? traced(a.ls, b.ls) : [];
+  from.forEach((x, q) => { const i = x === null ? -1 : a.at[x][0], j = b.at[q][0]; if (i >= 0 && j >= 0 && /\S/.test(b.ls[q].ch)) count.set(`${i} ${j}`, (count.get(`${i} ${j}`) ?? 0) + 1); });
+  const kin = (i, j) => (count.get(`${i} ${j}`) ?? 0) * 2 >= Math.max(1, Math.min(sx[i], sy[j])) && count.has(`${i} ${j}`);
+  // each new piece's letters in the old: the first and the last
+  const spans = ys.map(() => null);
+  from.forEach((x, q) => { if (x === null) return; const [i, k] = a.at[x], [j, l] = b.at[q]; if (i < 0 || j < 0 || !kin(i, j)) return; spans[j] = { first: spans[j]?.first ?? [i, k, l], last: [i, k, l] }; });
+  const kept = new Map(), linked = spans.flatMap((s, j) => (s ? [j] : [])), olds = new Map();
+  const use = (i) => { if (!olds.has(i)) olds.set(i, { piece: { ...xs[i], of: xs[i] }, cut: 0 }); return olds.get(i); };
+  for (let q = 0; q < linked.length; q++) {
+    const j = linked[q], { first, last } = spans[j], next = spans[linked[q + 1]], mine = [];
+    for (let i = first[0]; i <= last[0]; i++) if (kin(i, j)) mine.push(i);
+    // (the next new piece begins in the same old one: it's cut there)
+    for (const i of mine) {
+      const o = use(i);
+      if (i === last[0] && next?.first[0] === i) {
+        const k = last[2] < letters(ys[j].runs).length - 1 && !next.first[2] ? next.first[1] : last[1] + 1;
+        o.rest = splitAt(o.piece, k - o.cut, ys[linked[q + 1]], ctx); o.cut = k;
+      }
+      const got = o.piece;
+      if (o.rest) { o.piece = o.rest; o.rest = null; }
+      if (kept.has(j)) joinTo(kept.get(j), got, ctx); else kept.set(j, got);
+    }
+  }
+  let done = 0;
+  const gone = (to) => { for (; done < to; done++) if (!olds.has(done)) out.push([xs[done], null]); };
+  for (const n of Y) { const j = ys.indexOf(n); if (j >= 0 && kept.has(j)) { gone(spans[j].first[0]); out.push([kept.get(j), n]); } else out.push([null, n]); }
+  gone(xs.length);
+}
+function paired(olds, news, ctx) {
+  const pairs = lined(olds, news, keyOf, (x, y, out) => matched(x, y, ctx, out)), moved = new Set();
+  // what went from one place and came in another is the same piece, moved
+  const gone = pairs.filter(([, n]) => !n), fresh = pairs.filter(([o, n]) => !o && wordsOf(n).trim());
+  const take = (same) => { for (const f of fresh) { if (f[1].from) continue; const g = gone.find((x) => !moved.has(x) && same(x[0], f[1])); if (g) { moved.add(g); f[1] = { ...f[1], from: g[0] }; } } };
+  if (gone.length && fresh.length) {
+    const keys = new Map([...gone.map((x) => x[0]), ...fresh.map((x) => x[1])].map((b) => [b, keyOf(b)]));
+    take((o, n) => keys.get(o) === keys.get(n));
+    if (gone.length * fresh.length < 10_000) take((o, n) => !isTable(o) && !isTable(n) && close(wordsOf(o), wordsOf(n)));
+  }
+  // what was written in the place of another takes that one's place in the file
+  const out = [];
+  for (let i = 0; i < pairs.length;) {
+    if (pairs[i][0] && pairs[i][1]) { out.push(pairs[i++]); continue; }
+    const os = [], rest = [], ns = [];
+    for (; i < pairs.length && !(pairs[i][0] && pairs[i][1]); i++) { const x = pairs[i]; if (x[1]) ns.push(x[1]); else (moved.has(x) || isTable(x[0]) ? rest : os).push(x[0]); }
+    const free = ns.filter((n) => !n.from && !isTable(n)), said = free.filter((n) => wordsOf(n).trim()), into = new Map((said.length ? said : free).slice(0, os.length).map((n, k) => [n, os[k]]));
+    for (const n of ns) out.push([into.get(n) ?? null, n]);
+    for (const o of [...os.slice(into.size), ...rest]) out.push([o, null]);
+  }
+  return out;
 }
 
 // ---- the whole text ----
@@ -224,21 +417,25 @@ const placeOf = (b, ctx) => (b.kind === "table" ? tableOf(b, ctx) : b.src === un
 const kids = (el, names) => [...el.children].flatMap((c) => (names.includes(c.localName) ? [c] : ["thead", "tbody", "tfoot", "table-header-rows", "table-rows", "table-row-group"].includes(c.localName) ? kids(c, names) : []));
 function patchBlocks(olds, news, ctx) {
   // (an item moved to another depth or kind of list, where lists stand one in the other: taken out and put in anew)
-  const pairs = lined(olds, news).flatMap(([o, n]) => (o && n && ctx.moves?.(o, n) ? [[null, { ...n, from: o }], [o, null]] : [[o, n]])), drop = [];
+  const note = ctx.went, whole = (b, list) => { if (isTable(b)) { b.rows.flat().forEach((c) => c.blocks.forEach((x) => whole(x, list))); return; } list(b); };
+  const pairs = paired(olds, news, ctx).flatMap(([o, n]) => (o && n && ctx.moves?.(o, n) ? [[null, { ...n, from: o }], [o, null]] : [[o, n]])), drop = [], carried = new Set(pairs.map((x) => x[1]?.from).filter(Boolean));
   let prev = null, last = null; // (last: the last piece whose place in the file is known)
   for (let i = 0; i < pairs.length; i++) {
     const [o, n] = pairs[i];
-    if (!o || !n || shape(o) !== shape(n)) ctx.check = true;
+    if (!o || !n || o.of || shape(o) !== shape(n)) ctx.check = true;
+    if (!n && !carried.has(o)) whole(o, (b) => { const at = b.src === undefined ? null : placed(letters(b.runs), ctx.items(ctx.units[b.src])); if (at) note.gone.push({ text: wordsOf(b), looks: at.map(ctx.sign) }); });
+    if (!o && !n.from) whole(n, (b) => note.come.push({ text: wordsOf(b), look: null, whole: true }));
     if (!n) { if (o.kind === "table") { const t = tableOf(o, ctx); drop.push(() => t.remove()); } else { if (o.src === undefined) complex("a piece not found"); drop.push(() => ctx.remove(ctx.units[o.src], o)); } continue; }
     if (!o) {
       const batch = [n];
-      while (pairs[i + 1] && !pairs[i + 1][0]) batch.push(pairs[++i][1]);
+      while (pairs[i + 1] && !pairs[i + 1][0]) { batch.push(pairs[++i][1]); if (!batch.at(-1).from) whole(batch.at(-1), (b) => note.come.push({ text: wordsOf(b), look: null, whole: true })); }
       // (the pieces on both sides, or the nearest ones that are known in the file: those are no part of its list)
       const known = (x) => x && (x.el || x.src !== undefined || (x.kind === "table" && x.rows.flat().some((c) => c.blocks.some((y) => y.src !== undefined)))), far = (x) => (x?.kind === "li" ? { ...x, kind: "p" } : x ?? null);
       const after = pairs.slice(i + 1).map((x) => x[1] && x[0]).filter(Boolean);
       const next = known(after[0]) ? after[0] : far(after.find(known));
       const before = known(prev) ? prev : known(after[0]) ? null : far(last);
-      prev = last = ctx.insert(joined(batch), before, next, olds);
+      const at = (prev ?? last)?.of ?? prev ?? last;
+      prev = last = { ...ctx.insert(joined(batch), before, next, olds), of: olds.includes(at) ? at : undefined };
       continue;
     }
     if (keyOf(o) !== keyOf(n)) {
@@ -263,10 +460,16 @@ function patchTable(o, n, ctx) {
   }
   const trs = kids(t, ["tr", "table-row"]);
   if (trs.length !== o.rows.length || ![...o.rows, ...n.rows].every((r) => r.length === wide) || !trs.every((r) => kids(r, ["tc", "td", "th", "table-cell"]).length === wide)) complex("a table of another shape");
-  const el = new Map(o.rows.map((r, i) => [r, trs[i]])), text = (r) => JSON.stringify(r.map((c) => c.blocks.map(keyOf)));
+  const el = new Map(o.rows.map((r, i) => [r, trs[i]])), text = (r) => JSON.stringify(r.map((c) => c.blocks.map(keyOf))), words = (r) => r.map((c) => c.blocks.map(wordsOf).join());
+  const same = (x, y) => { const a = words(x), b = words(y); return a.some((c, i) => c && c === b[i]) || close(a.join(" "), b.join(" ")); };
   let last = null;
   const drop = [];
-  for (const [a, b] of lined(o.rows, n.rows, text, (x, y) => x.some((c, i) => c.blocks.map(wordsOf).join() && c.blocks.map(wordsOf).join() === y[i].blocks.map(wordsOf).join()))) {
+  const rows = lined(o.rows, n.rows, text, (x, y, out) => {
+    let at = 0;
+    for (const r of y) { const hit = x.findIndex((q, i) => i >= at && same(q, r)); if (hit < 0) { out.push([null, r]); continue; } for (; at < hit; at++) out.push([x[at], null]); out.push([x[at++], r]); }
+    for (; at < x.length; at++) out.push([x[at], null]);
+  });
+  for (const [a, b] of rows) {
     if (!b) { drop.push(el.get(a)); continue; }
     if (a) { a.forEach((c, j) => patchBlocks(c.blocks, b[j].blocks, ctx)); last = el.get(a); continue; }
     const row = (last ?? trs[0]).cloneNode(true);
@@ -283,17 +486,30 @@ export function newPictures(olds, news) {
   news.filter((b) => !have.has(keyOf(b))).forEach(look);
   return out;
 }
-// A text's shape and words, to see that a change came out as it was written (nothing empty: Word's aren't shown)
-export const outline = (blocks) => JSON.stringify(blocks.map((b) => (b.kind === "table" ? b.rows.map((r) => r.map((c) => outline(c.blocks))) : [b.kind === "li" ? `${b.list} ${b.depth}` : b.kind, b.runs.map((x) => x.text).join("").replace(/\s+/g, " ").trim()])).filter((x) => x.length !== 2 || x[1] !== ""));
+// A text's shape, words and the looks every kind of document keeps, to see that a change came out as it was written
+// (nothing empty: Word's aren't shown)
+const PLAIN = ["b", "i", "u", "s", "sup", "sub", "href"];
+const looksIn = (runs) => { const out = []; for (const r of runs) { const k = PLAIN.map((x) => r[x] || "").join("|"), t = r.pic ? "\ufffc" : r.text.replace(/\s+/g, ""); if (!t) continue; if (out.at(-1)?.[0] === k) out.at(-1)[1] += t.length; else out.push([k, t.length]); } return out; };
+export const outline = (blocks) => JSON.stringify(joined(blocks).map((b) => (b.kind === "table" ? { rows: b.rows.map((r) => r.map((c) => outline(c.blocks))) } : [b.kind === "li" ? `${b.list} ${b.depth}` : b.kind, b.runs.map((x) => x.text).join("").replace(/\s+/g, " ").trim(), looksIn(b.runs)])).filter((x) => x.rows || x[1] !== ""));
+// Words taken from one place and put in another come as typed ones: they lose a look the note doesn't show, if they had one
+function keptLooks({ gone, come }) {
+  const real = (t, whole) => t.length > (whole ? 2 : 7) || /\S\s+\S/.test(t);
+  for (const c of come) for (const g of gone) {
+    const a = c.text.trim(), b = g.text.trim();
+    if (!real(a, c.whole) || !real(b, c.whole)) continue;
+    const at = g.text.includes(a) ? [g.text.indexOf(a), a.length] : a.includes(b) ? [g.text.indexOf(b), b.length] : null;
+    if (at && g.looks.slice(at[0], at[0] + at[1]).some((l, k) => /\S/.test(g.text[at[0] + k]) && l !== (c.look ?? ""))) complex("words moved");
+  }
+}
 // Runs the change; what can't be placed is written anew as a whole, on a fresh copy (ctx() makes one)
 const anew = (c, news) => { c.whole(news); c.lost = true; c.check = false; return c; };
 async function patched(ctx, olds, news, all) {
   let c = await ctx();
   if (all) return anew(c, news);
-  try { patchBlocks(olds, news, c); } catch (e) { if (!(e instanceof Complex)) console.warn("linked file:", e); c = anew(await ctx(), news); }
+  try { patchBlocks(olds, news, c); keptLooks(c.went); } catch (e) { if (!(e instanceof Complex)) console.warn("linked file:", e); c = anew(await ctx(), news); }
   return c;
 }
-const nearest = (olds, like, at) => { const i = Math.max(0, olds.indexOf(at)); return olds.filter((o) => o.src !== undefined && like(o)).sort((x, y) => Math.abs(olds.indexOf(x) - i) - Math.abs(olds.indexOf(y) - i))[0] ?? null; };
+const nearest = (olds, like, at) => { const i = Math.max(0, olds.indexOf(at?.of ?? at)); return olds.filter((o) => o.src !== undefined && like(o)).sort((x, y) => Math.abs(olds.indexOf(x) - i) - Math.abs(olds.indexOf(y) - i))[0] ?? null; };
 
 // ---- Word ----
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", PKG = "http://schemas.openxmlformats.org/package/2006/";
@@ -302,7 +518,7 @@ const val = (el) => el?.getAttributeNS(W, "val") ?? null;
 const parse = (s) => { const d = new DOMParser().parseFromString(s, "application/xml"); return d.getElementsByTagName("parsererror").length ? null : d; };
 const pieces = (s, doc, ns) => [...parse(`<x ${ns}>${s}</x>`).documentElement.childNodes].map((n) => doc.importNode(n, true));
 const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-const written = (doc) => HEAD + new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^>]*\?>\s*/, "");
+const written = (doc) => HEAD + clean(new XMLSerializer().serializeToString(doc).replace(/^<\?xml[^>]*\?>\s*/, ""));
 const HIDDEN = ["del", "moveFrom", "txbxContent", "Fallback", "delText", "instrText"];
 function docxItems({ root }) {
   const out = [], take = (el) => {
@@ -311,6 +527,8 @@ function docxItems({ root }) {
       if (HIDDEN.includes(t) || t === "pPr" || t === "rPr") continue;
       if (t === "t") { if (c.firstChild) { c.normalize(); c.textContent.split("").forEach((ch, off) => out.push({ ch, node: c.firstChild, off })); } }
       else if (t === "drawing" || t === "pict" || t === "object") out.push({ ch: "\ufffc", pic: true, el: c });
+      // (a picture with a stand-in for older programs is one picture)
+      else if (t === "AlternateContent" && ["drawing", "pict", "object"].some((x) => [...c.getElementsByTagName("*")].some((e) => e.localName === x && !inside(e, HIDDEN)))) out.push({ ch: "\ufffc", pic: true, el: c });
       else if (t === "br" || t === "cr") out.push({ ch: "\n", el: c });
       else if (t === "tab") out.push({ ch: "\t", el: c });
       else if (t === "noBreakHyphen") out.push({ ch: "\u2011", el: c });
@@ -351,6 +569,25 @@ export function docxNumbering(numbering, styles) {
   };
 }
 const PROPS = ["rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "noProof", "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang"];
+// A paragraph's own settings stand in this order
+const PARA = ["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"];
+const setting = (pr, el) => { w(pr, el.localName)?.remove(); pr.insertBefore(el, [...pr.children].find((x) => PARA.indexOf(x.localName) > PARA.indexOf(el.localName)) ?? null); };
+const TRACKED = ["ins", "del", "moveFrom", "moveTo"];
+const ENDS = /^(bookmark|commentRange|perm)(Start|End)$/;
+// A paragraph's fields (a date, a contents list, a link): { whole: [{ runs, result }], half: the runs of one that begins or
+// ends in another paragraph, begins: one of them is a beginning }
+function fieldsOf(root) {
+  const whole = [], half = [], open = [];
+  for (const r of root.getElementsByTagNameNS(W, "r")) {
+    const sign = w(r, "fldChar")?.getAttributeNS(W, "fldCharType"), f = open.at(-1);
+    if (sign === "begin") open.push({ runs: [r], result: [], signs: [r] });
+    else if (sign === "end") { if (f) { open.pop(); f.runs.push(r); whole.push(f); if (open.length) { open.at(-1).runs.push(...f.runs); if (open.at(-1).sep) open.at(-1).result.push(...f.result); } } else half.push(r); }
+    else if (sign) { if (f) { f.sep = true; f.runs.push(r); f.signs.push(r); } else half.push(r); }
+    else if (f) { f.runs.push(r); if (f.sep) f.result.push(r); else f.signs.push(r); }
+    else if (w(r, "instrText")) half.push(r);
+  }
+  return { whole, half: [...half, ...open.flatMap((f) => f.signs)], begins: open.length > 0 };
+}
 export async function patchDocx(bytes, olds, news, pics, mime, all = false) {
   const ctx = async () => {
     const zip = await JSZip.loadAsync(bytes), main = await zip.file("word/document.xml").async("string"), part = async (name) => { const f = zip.file(name); return f ? parse(await f.async("string")) : null; };
@@ -387,48 +624,115 @@ export async function patchDocx(bytes, olds, news, pics, mime, all = false) {
       pic: (id) => { const p = pics.get(id); if (!p) { c.lost = true; return null; } zip.file(`word/media/notes-${id}.${p.ext}`, p.bytes); type("Default", "Extension", p.ext, p.type); return { rid: rel("image", `media/notes-${id}.${p.ext}`), k: ++picK, p }; } };
     const make = (blocks) => pieces(docxBlocks(blocks, env), doc, W_NS);
     const runOf = (x) => up(x?.node?.parentNode ?? x?.el ?? null, ["r"]);
-    const inline = (runs, near, look) => runs.flatMap((r) => {
+    const inline = (runs, near, look, hold = null) => runs.flatMap((r0) => {
       const base = runOf(near), pr = base && w(base, "rPr");
+      // (words of a link that stays the same stay in it)
+      const kept = r0.href && r0.href === look?.r.href && !r0.pic, link = kept ? up(base, ["hyperlink"]) : null, r = kept ? { ...r0, href: undefined } : r0;
+      const put = (nodes) => { if (!link || !hold || link.contains(hold)) return nodes; const l = link.cloneNode(false); l.append(...nodes); return [l]; };
       if (r.pic || !pr) return pieces(docxRun(r, env), doc, W_NS);
-      const own = pieces(docxProps(r), doc, W_NS), over = new Set(own.map((x) => x.localName)), was = look?.r ?? {};
-      const stay = [...pr.children].filter((x) => !over.has(x.localName) && !["b", "bCs", "i", "iCs", "strike", "u", "vertAlign"].includes(x.localName) && !(x.localName === "rStyle" && ["b", "i", "u", "s", "href", "code"].some((k) => !was[k] !== !r[k]))).map((x) => x.cloneNode(true));
+      const own = pieces(docxProps(r), doc, W_NS).filter((x) => x.nodeType === 1), over = new Set(own.map((x) => x.localName)), was = look?.r ?? {};
+      const stay = [...pr.children].filter((x) => !over.has(x.localName) && !["b", "bCs", "i", "iCs", "strike", "u", "vertAlign"].includes(x.localName) && !(x.localName === "rStyle" && ["b", "i", "u", "s", "href", "code"].some((k) => !was[k] !== !r0[k]))).map((x) => x.cloneNode(true));
       const props = [...own, ...stay].sort((x, y) => PROPS.indexOf(x.localName) - PROPS.indexOf(y.localName)).map((x) => new XMLSerializer().serializeToString(x)).join("").replaceAll(` xmlns:w="${W}"`, "");
-      return pieces(docxRun(r, env, props), doc, W_NS);
+      return put(pieces(docxRun(r, env, props), doc, W_NS));
     });
     const body = w(doc.documentElement, "body");
-    const c = { lost: false, units: docxUnits(doc), items: docxItems, make, inline, look: (el) => (el.localName === "r" ? w(el, "rPr") : null),
+    // (a text's spaces at its ends count only where it says so: the file's own words that don't are left that way)
+    const edge = (x) => /^\s|\s$/.test(x.textContent) && !x.hasAttribute("xml:space"), tight = new Set([...doc.getElementsByTagNameNS(W, "t")].filter(edge));
+    const props = (root) => { let pr = w(root, "pPr"); if (!pr) { pr = doc.createElementNS(W, "w:pPr"); root.prepend(pr); } return pr; };
+    const on = (x) => !!x && !["0", "false", "off"].includes(val(x));
+    const styleOf = (id) => [...styles.doc.getElementsByTagNameNS(W, "style")].find((s) => s.getAttributeNS(W, "styleId") === id);
+    const rightToLeft = (pr) => { let x = w(pr, "bidi"), st = val(w(pr, "pStyle")); for (let k = 0; !x && st && k < 10; k++) { const s = styleOf(st), sp = s && w(s, "pPr"); x = sp && w(sp, "bidi"); st = s && val(w(s, "basedOn")); } return on(x); };
+    // (in a right-to-left paragraph Word's left and right are the line's start and end)
+    const align = (pr, al) => { w(pr, "jc")?.remove(); if (!al) return; const jc = doc.createElementNS(W, "w:jc"); jc.setAttributeNS(W, "w:val", al === "justify" ? "both" : rightToLeft(pr) ? { left: "end", right: "start" }[al] ?? al : al); setting(pr, jc); };
+    const marked = (pr) => { const m = pr && w(pr, "rPr"); return !!m && [...m.children].some((x) => TRACKED.includes(x.localName)); };
+    // (what a removal leaves with nothing in it: a content control, a cell with no paragraph)
+    const settle = (over) => { if (over.localName === "sdtContent" && !over.children.length) { const sdt = over.parentNode, above = sdt.parentNode; sdt.remove(); settle(above); } else if (over.localName === "tc" && !w(over, "p")) over.append(doc.createElementNS(W, "w:p")); };
+    const c = { lost: false, went: { gone: [], come: [] }, units: docxUnits(doc), items: docxItems, make, inline,
+      // (what the note doesn't show of a letter's look)
+      sign: (it) => { const r = it.node && up(it.node, ["r"]), pr = r && w(r, "rPr"); return r ? [...(pr?.children ?? [])].filter((x) => !["b", "bCs", "i", "iCs", "u", "strike", "lang", "noProof"].includes(x.localName)).map((x) => new XMLSerializer().serializeToString(x)).join("") + (up(r, ["ins"]) ? "ins" : "") : ""; },
+      look: (el) => (el.localName === "r" ? w(el, "rPr") : null),
       start: ({ root }, nodes) => { const pr = w(root, "pPr"); if (pr) pr.after(...nodes); else root.prepend(...nodes); },
-      touched: ({ root }) => { for (const t of root.getElementsByTagNameNS(W, "t")) if (/^\s|\s$/.test(t.textContent)) t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve"); },
+      touched: ({ root }) => { for (const t of root.getElementsByTagNameNS(W, "t")) if (!tight.has(t) && edge(t)) t.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve"); },
+      holder: (it, same, root) => { let h = up(it.node ?? it.el, ["r"]).parentNode; if (!same) for (let l; (l = up(h, ["hyperlink"], root));) h = l.parentNode; return h; },
+      hollow: ({ root }, empty) => {
+        const runs = new Set(empty.map((n) => up(n, ["r"]))), fields = fieldsOf(root).whole.filter((f) => f.result.some((r) => runs.has(r)) && !f.result.some((r) => docxItems({ root: r }).length));
+        for (const n of empty) {
+          const t = n.parentNode, r = up(t, ["r"]);
+          t?.remove();
+          if (!r || [...r.children].some((x) => x.localName !== "rPr")) continue;
+          let over = r.parentNode;
+          r.remove();
+          while (over && over !== root && ![...over.children].some((x) => !ENDS.test(x.localName) && !/Pr$/.test(x.localName))) { const above = over.parentNode, e = over.localName === "sdtContent" ? above : over, on = e.parentNode; e.before(...[...over.children].filter((x) => ENDS.test(x.localName))); e.remove(); over = on; }
+        }
+        for (const f of fields) for (const r of f.runs) { const over = r.parentNode; r.remove(); if (over && over !== root && !over.children.length) over.remove(); }
+      },
+      split: (unit, it) => {
+        const { root } = unit, next = cut(root, it, c), p = like(root), pr = w(root, "pPr");
+        // (the second half ends the paragraph, as it did: it keeps the paragraph's own mark and a section's end)
+        if (pr) { const first = pr.cloneNode(true), m = w(first, "rPr"); w(first, "sectPr")?.remove(); if (m) [...m.children].forEach((x) => TRACKED.includes(x.localName) && x.remove()); w(pr, "pageBreakBefore")?.remove(); root.prepend(first); p.append(pr); }
+        for (let e = next; e;) { const after = e.nextSibling; p.append(e); e = after; }
+        root.after(p);
+        return { root: p };
+      },
+      join: ({ root }, { root: two }) => {
+        if (root.parentNode !== two.parentNode) complex("two places");
+        const pr = w(root, "pPr"), pr2 = w(two, "pPr"), sect = pr2 && w(pr2, "sectPr");
+        for (let e = root.nextElementSibling; e && e !== two; e = e.nextElementSibling) if (e.getElementsByTagNameNS(W, "sectPr").length) complex("two sections");
+        if ((pr && w(pr, "sectPr")) || marked(pr) || marked(pr2) || (pr2 && w(pr2, "pPrChange"))) complex("a tracked change, or two sections");
+        if (sect) setting(props(root), sect);
+        root.append(...[...two.childNodes].filter((x) => x !== pr2));
+        two.remove();
+      },
       remove: ({ root }) => {
-        const only = root.parentNode.localName === "tc" && [...root.parentNode.children].filter((x) => x.localName === "p").length === 1;
-        if (only || root.getElementsByTagNameNS(W, "sectPr").length) { [...root.children].forEach((x) => x.localName !== "pPr" && x.remove()); return; }
+        const over = root.parentNode, { half, begins } = fieldsOf(root), pr = w(root, "pPr"), next = root.nextElementSibling, before = root.previousElementSibling;
+        const only = (over.localName === "tc" && [...over.children].filter((x) => x.localName === "p").length === 1) || (pr && w(pr, "sectPr"));
+        // (a field that goes on in another paragraph keeps its beginning and its end)
+        half.forEach((r) => [...r.children].forEach((x) => x.localName === "t" && x.remove()));
         // (the ends of a bookmark or a comment may lie in other paragraphs: they stay)
-        root.before(...[...root.children].filter((x) => /^(bookmark|commentRange|perm)(Start|End)$/.test(x.localName)));
+        const ends = [...root.children].filter((x) => ENDS.test(x.localName));
+        if (only) { [...root.children].forEach((x) => x !== pr && !ends.includes(x) && x.remove()); root.append(...half); return; }
+        if (half.length) {
+          if (next?.localName === "p") { const p = w(next, "pPr"); if (p) p.after(...half); else next.prepend(...half); } else if (!begins && before?.localName === "p") before.append(...half); else complex("half a field");
+        }
+        if (ends.length) { if (next?.localName === "p" && over.localName !== "body") { const p = w(next, "pPr"); if (p) p.after(...ends); else next.prepend(...ends); } else root.before(...ends); }
         root.remove();
+        settle(over);
       },
       turn: ({ root }, o, n, all) => {
-        const pr = w(root, "pPr"), sect = pr && w(pr, "sectPr");
-        if (shape({ ...o, align: null }) === shape({ ...n, align: null }) && pr) {
-          w(pr, "jc")?.remove();
-          const jc = n.align && pieces(docxParaProps({ kind: "p", align: n.align }, env), doc, W_NS)[0].firstChild;
-          if (jc) { const after = [...pr.children].find((x) => ["textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange"].includes(x.localName)); pr.insertBefore(jc, after ?? null); }
-        } else {
-          const like = n.kind === "li" && n.list === "ol" ? null : nearest(all, (x) => shape(x) === shape(n), o), from = like && w(c.units[like.src].root, "pPr");
-          const made = from ? from.cloneNode(true) : pieces(docxParaProps(n, env), doc, W_NS)[0];
-          w(made, "sectPr")?.remove();
-          if (sect) made.append(sect);
-          if (pr) pr.replaceWith(made); else root.prepend(made);
-        }
+        const pr = w(root, "pPr");
+        if (shape({ ...o, align: null }) === shape({ ...n, align: null })) { align(props(root), n.align); return; }
+        const same = n.kind === "li" && n.list === "ol" ? null : nearest(all, (x) => shape(x) === shape(n), o), from = same && w(c.units[same.src].root, "pPr");
+        const made = from ? from.cloneNode(true) : pieces(docxParaProps({ ...n, align: null }, env), doc, W_NS)[0];
+        for (const k of ["sectPr", "pPrChange", "rPr", "bidi", "framePr", "pageBreakBefore"]) w(made, k)?.remove();
+        for (const k of ["bidi", "rPr", "sectPr", "pPrChange"]) { const x = pr && w(pr, k); if (x) setting(made, x); }
+        if (!from) align(made, n.align);
+        if (pr) pr.replaceWith(made); else root.prepend(made);
       },
       insert: (batch, prev, next, all) => {
         let at = prev ? (prev.el ?? placeOf(prev, c)) : null;
         for (const b of batch) {
           let nodes;
+          if (b.from) { // (moved: the paragraph itself, with all it has)
+            const was = placeOf(b.from, c), p = was.cloneNode(true);
+            if (!isTable(b)) {
+              if (fieldsOf(was).half.length) complex("half a field");
+              // (a bookmark or a comment that goes on in another paragraph stays where it was)
+              const mine = [...was.children], now = [...p.children], id = (x) => x.localName.replace(/(Start|End)$/, "") + x.getAttributeNS(W, "id");
+              mine.forEach((x, k) => { if (ENDS.test(x.localName)) (mine.filter((y) => ENDS.test(y.localName) && id(y) === id(x)).length === 2 ? x : now[k]).remove(); });
+              const pr = w(p, "pPr"); if (pr) w(pr, "sectPr")?.remove();
+              const unit = { root: p };
+              if (shape(b.from) !== shape(b)) c.turn(unit, b.from, b, all);
+              patchWords(unit, b.from, b, c);
+            }
+            if (at) at.after(p); else if (next) placeOf(next, c).before(p); else body.prepend(p);
+            at = p;
+            continue;
+          }
           // (a new item of a list goes on with the list beside it; a new paragraph looks like its like)
-          const beside = [prev, next].find((x) => x && !x.el && x.src !== undefined && shape(x) === shape(b)), like = b.kind === "table" ? null : b.kind === "li" ? beside : nearest(all, (x) => shape(x) === shape(b), prev ?? next);
-          if (like) {
-            const root = c.units[like.src].root, p = doc.createElementNS(W, root.nodeName), pr = w(root, "pPr")?.cloneNode(true);
-            if (pr) { w(pr, "sectPr")?.remove(); p.append(pr); }
+          const beside = [prev, next].find((x) => x && !x.el && x.src !== undefined && shape(x) === shape(b)), same = b.kind === "table" ? null : b.kind === "li" ? beside : nearest(all, (x) => shape(x) === shape(b), prev ?? next);
+          if (same) {
+            const root = c.units[same.src].root, p = doc.createElementNS(W, root.nodeName), pr = w(root, "pPr")?.cloneNode(true);
+            if (pr) { for (const k of ["sectPr", "pPrChange", "pageBreakBefore"]) w(pr, k)?.remove(); const m = w(pr, "rPr"); if (m) [...m.children].forEach((x) => TRACKED.includes(x.localName) && x.remove()); p.append(pr); }
             p.append(...inline(b.runs, docxItems({ root }).find((x) => x.node && !x.node.parentNode.parentNode.parentNode.localName.startsWith("hyper")) ?? null, null));
             nodes = [p];
           } else nodes = make([b]);
@@ -453,7 +757,7 @@ export async function patchDocx(bytes, olds, news, pics, mime, all = false) {
       } };
     return c;
   };
-  const c = await patched(ctx, olds, news, all);
+  const c = await patched(ctx, olds, joined(news), all);
   return { blob: await c.file(), lost: c.lost, check: c.check };
 }
 
@@ -463,7 +767,48 @@ function nested(ctx, names) {
   const itemAt = (el, climb) => { let it = up(el, [names.item]); for (let i = 0; i < climb && it; i++) it = up(it.parentNode, [names.item]); return it; };
   const top = (el) => { let t = el; for (let e = el.parentNode; e?.nodeType === 1 && (e.localName === names.item || names.lists.includes(e.localName)); e = e.parentNode) t = e; return t; };
   const group = (l) => (l === "done" ? "todo" : l);
-  return (batch, prev, next, all) => {
+  // (the same words with all the file has in them, moved: and then what was edited in them)
+  const carry = (b, words) => {
+    const was = ctx.units[b.from.src], from = was.nodes ?? [...was.root.childNodes];
+    words.replaceChildren(...from.map((x) => x.cloneNode(true)));
+    const unit = { root: words, nodes: [...words.childNodes] };
+    patchWords(unit, b.from, b, ctx);
+  };
+  const paras = ["p", "h", "h1", "h2", "h3", "h4", "h5", "h6"];
+  // (the nodes of one line of words, from one on)
+  const line = (e) => { const out = []; for (; e && !ctx.block?.(e); e = e.nextSibling) out.push(e); return out; };
+  const split = (unit, it, n) => {
+    const { root } = unit, next = cut(root, it, ctx), item = up(root, [names.item]), own = root.localName === names.item;
+    let words;
+    if (paras.includes(root.localName)) {
+      words = like(root);
+      if (item && n.kind === "li" && !n.cont) { const two = like(item); let e = root.nextSibling; two.append(words); while (e) { const after = e.nextSibling; two.append(e); e = after; } item.after(two); } else root.after(words);
+      for (let e = next; e;) { const after = e.nextSibling; words.append(e); e = after; }
+    } else {
+      const mine = line(next);
+      words = own && !n.cont ? like(root) : ctx.home.ownerDocument.createElement("p");
+      if (own && !n.cont) { let e = mine.length ? mine.at(-1).nextSibling : next; words.append(...mine); while (e) { const after = e.nextSibling; words.append(e); e = after; } root.after(words); } else { if (next) next.before(words); else root.append(words); words.append(...mine); }
+    }
+    const lines = line(words.firstChild);
+    if (unit.nodes) unit.nodes = unit.nodes.filter((x) => x.parentNode === root);
+    return { root: words, ...(unit.nodes ? { nodes: lines } : {}) };
+  };
+  const join = (u, v) => {
+    const one = u.root, two = v.root, i1 = up(one, [names.item]), i2 = up(two, [names.item]), mine = v.nodes ?? [...two.childNodes];
+    if (!ctx.anywhere && top(one).parentNode !== top(two).parentNode) complex("two places");
+    const last = u.nodes?.filter((x) => x.parentNode === one).at(-1);
+    if (last) last.after(...mine); else if (u.nodes) one.prepend(...mine); else one.append(...mine);
+    u.nodes?.push(...mine);
+    // (an item's further pieces, such as a list in it, go on in the item it was joined to)
+    const rest = i2 && i2 !== i1 ? [...i2.children].filter((x) => x !== two && !x.contains(two) && x.localName !== "label") : [];
+    if (rest.length) {
+      if (!i1 || i1.nextElementSibling !== i2 || [...i1.children].some((x) => names.lists.includes(x.localName))) complex("a list of another shape");
+      i1.append(...rest); i2.remove();
+      return;
+    }
+    if (i2 && i2 !== i1) { const over = i2.parentNode; i2.remove(); tidy(over, [names.item, ...names.lists]); } else if (paras.includes(two.localName)) { const over = two.parentNode; two.remove(); if (ctx.anywhere) tidy(over, ["blockquote", "div"]); } else if (ctx.anywhere) tidy(two, ["div", "blockquote"]);
+  };
+  const insert = (batch, prev, next, all) => {
     const el = (x) => (x ? x.el ?? placeOf(x, ctx) : null);
     for (const b of batch) {
       const pe = el(prev), ne = el(next), pli = prev?.kind === "li" ? prev : null, nli = next?.kind === "li" ? next : null;
@@ -477,12 +822,14 @@ function nested(ctx, names) {
         else if (pli && pli.depth === b.depth - 1 && !(nli && nli.depth > pli.depth)) { const l = names.bare(b); made = l.firstElementChild; itemAt(pe, 0).append(l); }
         else if (!pli && b.depth === 0) { const l = names.bare(b); made = l.firstElementChild; if (pe) top(pe).after(l); else if (ne) top(ne).before(l); else ctx.home.append(l); }
         else complex("a list of another shape");
-        const words = names.words(made), was = b.from && b.from.src !== undefined && letters(b.from.runs).length === letters(b.runs).length && letters(b.runs).every((l, i) => sameLetter(l, letters(b.from.runs)[i])) ? ctx.units[b.from.src] : null;
-        if (was) words.replaceChildren(...[...(was.nodes ?? was.root.childNodes)].map((x) => x.cloneNode(true))); // (moved as it was)
+        const words = names.words(made);
+        if (b.from?.src !== undefined) { const was = ctx.units[b.from.src].root; if (was.localName === words.localName && shape(b.from) === shape(b)) for (const x of was.attributes) words.setAttributeNS(x.namespaceURI, x.name, x.value); carry(b, words); }
         prev = { ...b, el: words };
         continue;
       }
-      const nodes = ctx.make([b], nearest(all, (x) => shape(x) === shape(b), prev ?? next)), T = pe && top(pe);
+      const from = b.from && (isTable(b) ? tableOf(b.from, ctx) : b.from.src !== undefined && b.kind !== "pre" && b.kind !== "hr" ? ctx.units[b.from.src].root : null), T = pe && top(pe);
+      const nodes = from && isTable(b) ? [from.cloneNode(true)] : from && shape(b.from) === shape(b) && paras.includes(from.localName) ? [from.cloneNode(false)] : ctx.make([from ? { ...b, runs: [] } : b], nearest(all, (x) => shape(x) === shape(b), prev ?? next));
+      if (from && !isTable(b)) carry(b, nodes[0].querySelector?.("p") ?? nodes[0]);
       if (T && ne && top(ne) === T && T !== pe) { // (between two items: the list goes on after it)
         if (pli.depth || nli?.depth) complex("inside a list");
         const rest = T.cloneNode(false), first = itemAt(ne, 0);
@@ -495,6 +842,7 @@ function nested(ctx, names) {
     }
     return prev;
   };
+  return { insert, split, join };
 }
 // What is left empty by a removal goes with it, up to the page, a cell or a section
 const tidy = (el, names) => { for (let e = el; e?.nodeType === 1 && names.includes(e.localName) && !e.children.length && !e.textContent.trim();) { const over = e.parentNode; e.remove(); e = over; } };
@@ -520,33 +868,49 @@ function odtItems({ root }) {
 export const odtUnits = (doc) => [...doc.getElementsByTagNameNS(T, "*")].filter((e) => (e.localName === "p" || e.localName === "h") && !inside(e, ["p", "h", ...SKIP_ODT])).map((root) => ({ root }));
 export async function patchOdt(bytes, olds, news, pics, mime, listKinds, all = false) {
   const ctx = async () => {
-    const zip = await JSZip.loadAsync(bytes), main = await zip.file("content.xml").async("string"), doc = parse(main), plain = written(doc), man = parse(await zip.file("META-INF/manifest.xml").async("string"));
+    const zip = await JSZip.loadAsync(bytes), main = await zip.file("content.xml").async("string"), doc = parse(main), plain = written(doc), list = zip.file("META-INF/manifest.xml"), man = list && parse(await list.async("string")); // (some programs leave the list of parts out)
     const named = new Set([...doc.getElementsByTagNameNS(S, "style")].map((s) => s.getAttributeNS(S, "name")));
     let n = 1; while ([...named].some((x) => x.startsWith(`Notes${n}`))) n++;
     const st = odtStyles(`Notes${n}`), added = new Set();
-    const auto = new Map([...doc.getElementsByTagNameNS(S, "style")].map((s) => [s.getAttributeNS(S, "name"), [...s.children].find((x) => x.localName === "text-properties")]));
-    const env = { style: st.style, pic: (id) => { const p = pics.get(id); if (!p) { c.lost = true; return null; } const href = `Pictures/notes-${id}.${p.ext}`; if (!added.has(id)) { added.add(id); zip.file(href, p.bytes); const e = man.createElementNS(O + "manifest:1.0", "manifest:file-entry"); e.setAttributeNS(O + "manifest:1.0", "manifest:full-path", href); e.setAttributeNS(O + "manifest:1.0", "manifest:media-type", p.type); man.documentElement.append(e); } return { href, p }; } };
+    const auto = new Map([...doc.getElementsByTagNameNS(S, "style")].map((s) => [s.getAttributeNS(S, "name"), s]));
+    const env = { style: st.style, pic: (id) => { const p = pics.get(id); if (!p) { c.lost = true; return null; } const href = `Pictures/notes-${id}.${p.ext}`; if (!added.has(id)) { added.add(id); zip.file(href, p.bytes); if (man) { const e = man.createElementNS(O + "manifest:1.0", "manifest:file-entry"); e.setAttributeNS(O + "manifest:1.0", "manifest:full-path", href); e.setAttributeNS(O + "manifest:1.0", "manifest:media-type", p.type); man.documentElement.append(e); } } return { href, p }; } };
     const styleOf = (el) => el?.getAttributeNS(T, "style-name") || null;
     const body = doc.getElementsByTagNameNS(O + "office:1.0", "text")[0];
     const kindOf = listKinds(doc);
-    const inline = (runs, near) => runs.flatMap((r) => {
-      const props = auto.get(styleOf(up(near?.node?.parentNode ?? null, ["span"])));
-      if (r.pic || !props) return pieces(odtRun(r, env), doc, ODT_NS);
+    const inline = (runs, near, look, hold = null) => runs.flatMap((r) => {
+      const name = styleOf(up(near?.node?.parentNode ?? null, ["span"]));
+      // (words of a link that stays the same stay in it)
+      const a = r.href && r.href === look?.r.href && !r.pic ? up(near?.node?.parentNode ?? null, ["a"]) : null, kept = a && hold && a.contains(hold);
+      const put = (nodes) => { if (!a || kept) return nodes; const l = a.cloneNode(false); l.append(...nodes); return [l]; };
+      if (r.pic || !name) return put(pieces(odtRun(a ? { ...r, href: undefined } : r, env), doc, ODT_NS));
       // (the font, size and colour of the words beside it, with the new words' own boldness)
-      const own = spanProps(r), mine = own ? [...pieces(own, doc, ODT_NS)[0].attributes] : [], look = props.cloneNode(false);
-      for (const a of [...look.attributes]) if (/^(font-weight|font-style|text-underline|text-line-through|text-position)/.test(a.localName) || mine.some((x) => x.localName === a.localName)) look.removeAttributeNode(a);
-      for (const a of mine) if (a.prefix !== "xmlns") look.setAttributeNS(a.namespaceURI, a.name, a.value);
-      const t = `<text:span text:style-name="${st.style(new XMLSerializer().serializeToString(look), "text")}">${odtWords(r.text)}</text:span>`;
-      return pieces(r.href ? odtRun({ text: "\u0001", href: r.href }, env).replace("\u0001", "") .replace("></text:a>", `>${t}</text:a>`) : t, doc, ODT_NS);
+      const from = auto.get(name), props = from && [...from.children].find((x) => x.localName === "text-properties");
+      const own = spanProps(r), mine = own ? [...pieces(own, doc, ODT_NS)[0].attributes] : [], now = props?.cloneNode(false) ?? doc.createElementNS(S, "style:text-properties");
+      for (const x of [...now.attributes]) if (/^(font-weight|font-style|text-underline|text-line-through|text-position)/.test(x.localName) || mine.some((y) => y.localName === x.localName)) now.removeAttributeNode(x);
+      for (const x of mine) if (x.prefix !== "xmlns") now.setAttributeNS(x.namespaceURI, x.name, x.value);
+      const t = `<text:span text:style-name="${st.style(new XMLSerializer().serializeToString(now), "text", from ? from.getAttributeNS(S, "parent-style-name") || null : name)}">${odtWords(r.text)}</text:span>`;
+      return put(pieces(r.href && !a ? odtRun({ text: "\u0001", href: r.href }, env).replace("\u0001", "").replace("></text:a>", `>${t}</text:a>`) : t, doc, ODT_NS));
     });
     const para = (b, like) => pieces(odtPara(b, env, like ? styleOf(c.units[like.src].root) : null), doc, ODT_NS);
-    const c = { lost: false, moves: (o, n) => (o.kind === "li" || n.kind === "li") && o.kind !== "table" && n.kind !== "table" && !(o.kind === n.kind && o.depth === n.depth && !o.cont === !n.cont && true), units: odtUnits(doc), items: odtItems, inline, home: body,
+    const c = { lost: false, went: { gone: [], come: [] }, sign: (it) => (it.node && styleOf(up(it.node.parentNode, ["span"]))) || "", moves: (o, n) => (o.kind === "li" || n.kind === "li") && o.kind !== "table" && n.kind !== "table" && !(o.kind === n.kind && o.depth === n.depth && !o.cont === !n.cont), units: odtUnits(doc), items: odtItems, inline, home: body,
       make: (blocks, like = null) => (like && blocks.length === 1 ? para(blocks[0], like) : pieces(odtBlocks(blocks, env), doc, ODT_NS)),
       start: ({ root }, nodes) => root.prepend(...nodes),
+      holder: (it, same, root) => { let e = it.node?.parentNode ?? it.el.parentNode; const s = e === root ? null : up(e, ["span"], root); if (s) e = s.parentNode; if (!same) for (let l; e !== root && (l = up(e, ["a"], root));) e = l.parentNode; return e; },
+      hollow: ({ root }, empty) => { for (const n of empty) { let e = n.parentNode; n.remove(); while (e && e !== root && !e.childNodes.length) { const over = e.parentNode; e.remove(); e = over; } } },
       remove: ({ root }) => { const over = root.parentNode; root.remove(); if (over.localName === "table-cell" && !over.children.length) over.append(doc.createElementNS(T, "text:p")); else tidy(over, ["list-item", "list"]); },
       turn: (unit, o, b, all) => {
         const { root } = unit, sameBut = shape({ ...o, align: null }) === shape({ ...b, align: null });
-        if (sameBut) { root.setAttributeNS(T, "text:style-name", st.style(`<style:paragraph-properties fo:text-align="${{ right: "end", left: "start" }[b.align] ?? b.align ?? "start"}"/>`, "paragraph", styleOf(root) ?? "Standard")); return; }
+        if (sameBut) {
+          const al = { right: "end", left: "start" }[b.align] ?? b.align ?? "start", was = auto.get(styleOf(root));
+          if (!was) { root.setAttributeNS(T, "text:style-name", st.style(`<style:paragraph-properties fo:text-align="${al}"/>`, "paragraph", styleOf(root) ?? "Standard")); return; }
+          // (a look of this paragraph's own: the same, with the new side)
+          const now = was.cloneNode(true), name = `Notes${n}A${auto.size}`;
+          let pr = [...now.children].find((x) => x.localName === "paragraph-properties");
+          if (!pr) { pr = doc.createElementNS(S, "style:paragraph-properties"); now.prepend(pr); }
+          pr.setAttributeNS(O + "xsl-fo-compatible:1.0", "fo:text-align", al); now.setAttributeNS(S, "style:name", name);
+          was.after(now); auto.set(name, now); root.setAttributeNS(T, "text:style-name", name);
+          return;
+        }
         if (o.kind === "li" && b.kind === "li" && o.depth === b.depth && !o.cont && !b.cont) { // (ticked, or another kind of list)
           const item = up(root, ["list-item"]), list = item.parentNode, after = list.cloneNode(false);
           if (item.nextElementSibling) { while (item.nextSibling) after.append(item.nextSibling); list.after(after); names.goOn(after); }
@@ -569,13 +933,13 @@ export async function patchOdt(bytes, olds, news, pics, mime, listKinds, all = f
         zip.file("mimetype", mime, { compression: "STORE" });
         const now = written(doc);
         zip.file("content.xml", into(main, plain, now) ?? now);
-        if (added.size) zip.file("META-INF/manifest.xml", written(man));
+        if (added.size && man) zip.file("META-INF/manifest.xml", written(man));
         return zip.generateAsync({ type: "blob", mimeType: mime, compression: "DEFLATE" });
       } };
     const names = { item: "list-item", lists: ["list"], kind: (item) => kindOf(item.parentNode)?.list ?? "ul", words: (item) => item.firstElementChild, goOn: (l) => l.setAttributeNS(T, "text:continue-numbering", "true"),
       make: (like, b) => { const item = doc.createElementNS(T, "text:list-item"), p = [...like.children].find((x) => x.localName === "p"); item.append(...pieces(odtPara({ ...b, kind: "p" }, env, styleOf(p)), doc, ODT_NS)); return item; },
       bare: (b) => pieces(odtBlocks([{ ...b, depth: 0 }], env), doc, ODT_NS)[0] };
-    c.insert = nested(c, names);
+    Object.assign(c, nested(c, names));
     return c;
   };
   const c = await patched(ctx, olds, news, all);
@@ -594,9 +958,9 @@ function htmlItems({ nodes, root }, pic) {
   (nodes ?? root.childNodes).forEach(take);
   return out;
 }
+const hasBlock = (n) => n.nodeType === 1 && (isBlock(n) || [...n.children].some(hasBlock));
 export function htmlUnits(doc, pic) {
   const out = [];
-  const hasBlock = (n) => n.nodeType === 1 && (isBlock(n) || [...n.children].some(hasBlock));
   const look = (el) => {
     let line = [], any = false;
     const flush = () => { if (htmlItems({ nodes: line }, pic).some((x) => x.ch.trim())) { out.push({ root: el, nodes: line }); any = true; } line = []; };
@@ -624,10 +988,70 @@ function runHtml(r, doc, data, was = {}) {
   if (r.href) wrap("a", (e) => e.setAttribute("href", r.href));
   return n;
 }
+// A page's text in its pieces: [{ from, to, key }], tags, comments and the words between them. The key is the same for a
+// piece however it's written (<P CLASS=a> and <p class="a">, &eacute; and é).
+const AS_WRITTEN = /^(script|style|textarea|title|xmp|iframe|noembed|noframes)$/;
+const SIGN = /&(?:#x?[\da-f]+|[a-z][a-z\d]*);?/gi, signs = new Map();
+const sign = (s) => { if (!signs.has(s)) signs.set(s, new DOMParser().parseFromString(s, "text/html").body?.textContent ?? s); return signs.get(s); };
+const said = (s) => s.replace(/\r\n?/g, "\n").replace(SIGN, sign);
+function piecesOf(s) {
+  const out = [], n = s.length, space = (k) => { while (k < n && /\s/.test(s[k])) k++; return k; };
+  const add = (from, to, key) => { if (to > from) out.push({ from, to, key }); return to; };
+  for (let i = 0; i < n;) {
+    if (s.startsWith("<!--", i)) { const z = s.indexOf("-->", i + 4); i = add(i, z < 0 ? n : z + 3, said(s.slice(i, z < 0 ? n : z + 3))); continue; }
+    if (/^<[!?]/.test(s.slice(i, i + 2))) { const z = s.indexOf(">", i), to = z < 0 ? n : z + 1, t = s.slice(i, to); i = add(i, to, /^<!doctype/i.test(t) ? "<!doctype>" : `<!--${t.slice(t[1] === "!" ? 2 : 1, -1)}-->`); continue; }
+    const m = /^<(\/?)([a-z][^\s/>]*)/i.exec(s.slice(i, i + 80));
+    if (!m) { let z = i + 1; while (z < n && !(s[z] === "<" && /[a-z/!?]/i.test(s[z + 1] ?? ""))) z++; i = add(i, z, said(s.slice(i, z))); continue; }
+    const name = m[2].toLowerCase(), has = [];
+    let k = i + m[0].length;
+    for (;;) {
+      while (k < n && /[\s/]/.test(s[k])) k++;
+      if (k >= n || s[k] === ">") { k = Math.min(n, k + 1); break; }
+      const from = k++;
+      while (k < n && !/[\s/>=]/.test(s[k])) k++;
+      const attr = s.slice(from, k).toLowerCase(), eq = space(k);
+      let v = "";
+      if (s[eq] === "=") {
+        const q = space(eq + 1);
+        if (s[q] === '"' || s[q] === "'") { const z = s.indexOf(s[q], q + 1); v = s.slice(q + 1, z < 0 ? n : z); k = z < 0 ? n : z + 1; } else { k = q; while (k < n && !/[\s>]/.test(s[k])) k++; v = s.slice(q, k); }
+      }
+      has.push(`${attr}="${said(v)}"`);
+    }
+    i = add(i, k, m[1] ? `</${name}>` : `<${[name, ...has].join(" ")}>`);
+    if (!m[1] && AS_WRITTEN.test(name)) { const end = new RegExp(`</${name}(?=[\\s/>])`, "gi"); end.lastIndex = i; const z = end.exec(s)?.index ?? n; i = add(i, z, said(s.slice(i, z))); }
+  }
+  return out;
+}
+// The change between two written-out pages (was → now) put into the page's own text, by where each piece stands in it.
+// null: it can't be told where
+function placeIn(text, was, now) {
+  const S = piecesOf(text), A = piecesOf(was), B = piecesOf(now), at = Array(A.length).fill(-1), edits = [];
+  for (const [i, k] of shared(A.map((x) => x.key), S.map((x) => x.key))) at[i] = k;
+  const cutOf = (s) => piecesOf(s).flatMap((x) => { const t = s.slice(x.from, x.to); return /^<[a-z/!?]/i.test(t) ? [[t, x.key]] : (t.match(/&(?:#x?[\da-f]+|[a-z][a-z\d]*);?|\r\n|[^]/gi) ?? []).map((c) => [c, said(c)]); });
+  for (const [i0, i1, j0, j1] of between(shared(A.map((x) => was.slice(x.from, x.to)), B.map((x) => now.slice(x.from, x.to))), A.length, B.length)) {
+    const y = j1 > j0 ? now.slice(B[j0].from, B[j1 - 1].to) : "", mine = at.slice(i0, i1).filter((k) => k >= 0);
+    if (!mine.length) {
+      if (i1 > i0 && !y) continue; // (an end the page leaves out, gone with what it ended)
+      let l = i0 - 1, r = i1;
+      if (at[l] === undefined || at[l] < 0) { if (at[r] >= 0) l = -1; else while (l >= 0 && at[l] < 0) l--; }
+      const here = l >= 0 ? S[at[l]].to : at[r] >= 0 ? S[at[r]].from : null;
+      if (here === null) return null;
+      edits.push([here, here, y]);
+      continue;
+    }
+    if (mine.at(-1) - mine[0] + 1 !== mine.length) return null;
+    const from = S[mine[0]].from, x = cutOf(text.slice(from, S[mine.at(-1)].to)), z = cutOf(y), [p, s] = ends(x.map((c) => c[1]), z.map((c) => c[1])), len = (l) => l.reduce((n, c) => n + c[0].length, 0);
+    edits.push([from + len(x.slice(0, p)), from + len(x.slice(0, x.length - s)), z.slice(p, z.length - s).map((c) => c[0]).join("")]);
+  }
+  return edited(text, edits);
+}
+const MARKED = [...TAGS.flat(), "del", "strike", "mark"];
 // text: the page as it was read. whole(): the note's own HTML, for when it can't be placed. data(picture) → its address in the file
 export function patchHtml(text, olds, news, { pic, whole, data, all = false }) {
-  const read = () => new DOMParser().parseFromString(text, "text/html");
-  const out = (doc) => (/^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(text)?.[0].trim() ?? "") + "\n" + doc.documentElement.outerHTML;
+  const read = (t = text) => new DOMParser().parseFromString(t, "text/html");
+  const said = piecesOf(text).find((x) => x.key === "<!doctype>");
+  // (what stands before and after the page itself, a comment, is a part of it too)
+  const out = (doc) => [...doc.childNodes].map((n) => (n.nodeType === 10 ? (said ? text.slice(said.from, said.to) : "") : n.nodeType === 8 ? `<!--${n.data}-->` : n.outerHTML ?? "")).join("\n");
   const ctx = () => {
     const doc = read(), make = (blocks) => {
       const box = doc.createElement("div");
@@ -646,8 +1070,19 @@ export function patchHtml(text, olds, news, { pic, whole, data, all = false }) {
     const names = { item: "li", lists: ["ul", "ol"], kind: (li) => (li.hasAttribute("data-checked") ? "todo" : li.parentNode.localName), words: (li) => li.querySelector("p") ?? li, goOn: (l, next) => { if (l.localName === "ol" && next) l.setAttribute("start", next.n); },
       make: (like, b) => { const li = like.cloneNode(false); li.removeAttribute("id"); li.removeAttribute("value"); const box = [...like.children].some((x) => x.localName === "p") ? doc.createElement("p") : li; box.append(...b.runs.map((r) => runHtml(r, doc, data))); if (box !== li) li.append(box); if (li.hasAttribute("data-checked")) li.setAttribute("data-checked", String(b.list === "done")); return li; },
       bare: (b) => { const l = doc.createElement(b.list === "ol" ? "ol" : "ul"), li = doc.createElement("li"); if (b.list === "ol" && b.n !== 1) l.setAttribute("start", b.n); if (b.list === "todo" || b.list === "done") { l.setAttribute("data-type", "taskList"); li.setAttribute("data-type", "taskItem"); li.setAttribute("data-checked", String(b.list === "done")); } li.append(...b.runs.map((r) => runHtml(r, doc, data))); l.append(li); return l; } };
-    const c = { lost: false, moves: (o, n) => (o.kind === "li" || n.kind === "li") && o.kind !== "table" && n.kind !== "table" && !(o.kind === n.kind && o.depth === n.depth && !o.cont === !n.cont && (o.list === n.list || (o.list !== "ul" && o.list !== "ol" && n.list !== "ul" && n.list !== "ol"))), units: htmlUnits(doc, pic), items: (u) => htmlItems(u, pic), make, home: doc.body, doc,
-      inline: (runs, near, look) => runs.map((r) => { let n = runHtml(r, doc, data, look?.r); for (let e = near?.node?.parentNode; e && plainTags.includes(e.localName) && !r.pic; e = e.parentNode) { const o = e.cloneNode(false); o.removeAttribute("id"); o.append(n); n = o; } return n; }),
+    const c = { lost: false, went: { gone: [], come: [] }, sign: (it) => { let t = ""; for (let e = it.node?.parentNode; e && !isBlock(e); e = e.parentNode) if (plainTags.includes(e.localName)) t += e.cloneNode(false).outerHTML; return t; },
+      moves: (o, n) => (o.kind === "li" || n.kind === "li") && o.kind !== "table" && n.kind !== "table" && !(o.kind === n.kind && o.depth === n.depth && !o.cont === !n.cont && (o.list === n.list || (o.list !== "ul" && o.list !== "ol" && n.list !== "ul" && n.list !== "ol"))), units: htmlUnits(doc, pic), items: (u) => htmlItems(u, pic), make, home: doc.body, doc, anywhere: true, block: (e) => e.localName === "hr" || hasBlock(e),
+      holder: (it, same, root) => { let hold = (it.node ?? it.el).parentNode; for (let e = hold; e && e !== root; e = e.parentNode) if (MARKED.includes(e.localName) || plainTags.includes(e.localName) || (e.localName === "a" && !same)) hold = e.parentNode; return hold; },
+      hollow: ({ root }, empty) => { for (const n of empty) { let e = n.parentNode; n.remove(); while (e && e !== root && !e.childNodes.length && !e.id && !isBlock(e)) { const over = e.parentNode; e.remove(); e = over; } } },
+      inline: (runs, near, look, hold = null) => runs.map((r) => {
+        // (words of a link that stays the same stay in it)
+        const a = r.href && r.href === look?.r.href && !r.pic ? up(near?.node?.parentNode ?? null, ["a"]) : null;
+        let n = runHtml(a ? { ...r, href: undefined } : r, doc, data, look?.r);
+        const wrap = (e) => { const o = e.cloneNode(false); o.removeAttribute("id"); o.append(n); n = o; };
+        for (let e = near?.node?.parentNode; e && e !== hold && !isBlock(e) && !r.pic; e = e.parentNode) if (plainTags.includes(e.localName)) wrap(e);
+        if (a && !(hold && a.contains(hold))) wrap(a);
+        return n;
+      }),
       start: (u, nodes) => { const first = u.nodes.find((x) => x.parentNode === u.root); if (first) first.before(...nodes); else u.root.prepend(...nodes); },
       remove: (u) => { for (const it of htmlItems(u, pic)) if (it.node) it.node.nodeValue = ""; else it.el.remove(); for (const n of u.nodes) if (n.nodeType === 1 && !n.textContent.trim() && !n.querySelector("img, script, style") && n.localName !== "img") n.remove(); tidy(u.root, ["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "li", "ul", "ol", "blockquote", "div"]); },
       turn: (u, o, b) => {
@@ -661,17 +1096,18 @@ export function patchHtml(text, olds, news, { pic, whole, data, all = false }) {
         made.append(...el.childNodes); el.replaceWith(made);
         for (const x of c.units) if (x.root === el) x.root = made;
       } };
-    c.insert = nested(c, names);
+    Object.assign(c, nested(c, names));
     return c;
   };
   let c = ctx();
-  try { if (all) complex("as a whole"); patchBlocks(olds, news, c); } catch (e) {
+  try { if (all) complex("as a whole"); patchBlocks(olds, news, c); keptLooks(c.went); } catch (e) {
     if (!(e instanceof Complex)) console.warn("linked page:", e);
     c = ctx(); c.lost = true; c.check = false; c.doc.body.innerHTML = whole();
   }
   // (a page written out again has its tags and quotes put in order, which nobody asked for: only the change goes in)
-  const now = out(c.doc);
-  return { text: into(text, out(read()), now) ?? now, lost: c.lost, check: c.check };
+  const now = out(c.doc), put = placeIn(text, out(read()), now);
+  if (put !== null && out(read(put)) === now) return { text: put, lost: c.lost, check: c.check };
+  return { text: now, lost: c.lost || "code", check: c.check };
 }
 
 // ---- RTF ----
@@ -686,17 +1122,17 @@ export function patchRtf(rtf, rec, olds, news) {
   for (let i = 0; i < a.length; i++) {
     const x = a[i].ls, y = b[i].ls;
     if (!x) continue;
-    const mine = map.slice(at, at += x.length);
-    let [p, s] = ends(x, y, sameLetter);
-    if (p === x.length && p === y.length) continue;
-    if (p && /[\ud800-\udbff]/.test(x[p - 1].ch)) p--;
-    if (s && /[\udc00-\udfff]/.test(x[x.length - s].ch)) s--;
-    const mid = y.slice(p, y.length - s), gone = mine.slice(p, x.length - s), k = mid[0]?.k;
-    if (mid.some((l) => l.pic || l.ch === "\n" || l.k !== k) || gone.some((g) => g.pic || g.ch === "\n")) return null;
-    const here = !mid.length ? 0 : gone.length && x[p].k === k ? mine[p].from : p && x[p - 1].k === k ? mine[p - 1].to : x[p]?.k === k ? mine[p].from : null;
-    if (here === null) return null;
-    for (const g of gone) edits.push([g.from, g.to, ""]);
-    if (mid.length) edits.push([here, here, rtfText(mid.map((l) => l.ch).join(""))]);
+    const mine = map.slice(at, at += x.length), from = traced(x, y), pairs = from.flatMap((k, j) => (k === null ? [] : [[k, j]]));
+    if (pairs.some(([k, j]) => x[k].k !== y[j].k)) return null;
+    for (const [i0, i1, j0, j1] of between(pairs, x.length, y.length)) {
+      const mid = y.slice(j0, j1), gone = mine.slice(i0, i1), k = mid[0]?.k;
+      if (mid.some((l) => l.pic || l.ch === "\n" || l.k !== k) || gone.some((g) => g.pic || g.ch === "\n")) return null;
+      const by = !mid.length ? null : gone.length && x[i0].k === k ? [mine[i0], "from"] : i0 && x[i0 - 1].k === k ? [mine[i0 - 1], "to"] : x[i1]?.k === k ? [mine[i1], "from"] : 0;
+      if (by === 0) return null;
+      for (const g of new Set(gone)) edits.push([g.from, g.to, ""]);
+      // (a letter's stand-in for older readers is one sign: where the file counts them another way, that's said beside it)
+      if (by) { const t = rtfText(mid.map((l) => l.ch).join("")); edits.push([by[0][by[1]], by[0][by[1]], (by[0].uc ?? 1) !== 1 && t.includes("\\u") ? `{\\uc1 ${t}}` : t]); }
+    }
   }
   // (a code word ends at the first space or sign: one is put where a letter comes to stand right after it)
   edits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);

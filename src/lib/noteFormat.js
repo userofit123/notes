@@ -102,12 +102,49 @@ export function htmlToMarkdown(html) {
   while (md.endsWith("&nbsp;")) md = md.slice(0, -6).trimEnd();
   return md;
 }
+// Markdown that would take minutes to read, or more room than there is: quotes and lists more than 50 deep, and hundreds
+// of marks in one paragraph that nothing closes ("**a **a **a…"). Those marks are words. Any other text stays the very same.
+const DEEP = 50, MANY = 200;
+export function tame(md) {
+  const text = String(md ?? "");
+  if (text.length < 400) return text;
+  let fence = null, block = [];
+  const out = [], done = () => { if (block.length) out.push(calm(block.join("\n"))); block = []; };
+  for (const line of text.split("\n")) {
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) { out.push(line); if (f && f[0] === fence[0] && f.length >= fence.length && !line.trim().slice(f.length).trim()) fence = null; continue; }
+    if (f) { done(); out.push(line); fence = f; continue; }
+    if (!line.trim()) { done(); out.push(line); continue; }
+    block.push(shallow(line));
+  }
+  done();
+  return out.join("\n");
+}
+function shallow(line) {
+  if (line.length < DEEP || /^[ \t]*([-*_])(?:[ \t]*\1)+[ \t]*$/.test(line)) return line;
+  const mark = /[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t]))/y;
+  for (let n = 0; mark.test(line); n++) if (n === DEEP) return line.slice(0, mark.lastIndex - 1) + "\\" + line.slice(mark.lastIndex - 1);
+  return line;
+}
+function calm(text) {
+  if (text.length < 400) return text;
+  const open = new Map(), put = new Set(), at = (k) => open.get(k) ?? open.set(k, []).get(k);
+  for (const m of text.matchAll(/\\[^]|<\/?[a-z][\w-]*>|\*+|_+|~+|[<>[\]]/gi)) {
+    const t = m[0], i = m.index;
+    if (t[0] === "\\") continue;
+    if (t.length > 2 && t[0] === "<") { const name = t.replace(/[</>]/g, "").toLowerCase(); if (t[1] === "/") at(name).pop(); else if (!/^(br|hr|img|input|wbr)$/.test(name)) at(name).push([i, 1]); continue; }
+    if (t === ">") at("<").pop(); else if (t === "]") at("[").pop(); else if (t === "<" || t === "[") at(t).push([i, 1]);
+    else { const before = /\S/.test(text[i - 1] ?? " "), after = /\S/.test(text[i + t.length] ?? " "); if (before && at(t).length) at(t).pop(); else if (after) at(t).push([i, t.length]); }
+  }
+  for (const l of open.values()) if (l.length > MANY) for (const [i, n] of l) for (let k = 0; k < n; k++) put.add(i + k);
+  return put.size ? Array.from({ length: text.length }, (_, i) => (put.has(i) ? `&#${text.charCodeAt(i)};` : text[i])).join("") : text;
+}
 // Markdown as a rich note's HTML (a Markdown note switched to rich, a Markdown file added as a rich note).
 export function markdownToHtml(md) {
   if (isHtml(md)) return md;
   const ext = documentFormatting();
   const m = new MarkdownManager({ extensions: ext, markedOptions: { gfm: true } });
-  return generateHTML(m.parse(String(md ?? "")), ext);
+  return generateHTML(m.parse(tame(md)), ext);
 }
 // Some HTML (a file, a page) as a rich note's: only what a rich note has stays.
 export function cleanHtml(html) {
@@ -123,5 +160,5 @@ export const noHandlers = (html) => String(html).replace(/<[a-z][^>]*/gi, (tag) 
 // A text read as rich and written back, to see what would be lost on the way (lib/notebook.js losesWords).
 export function throughRich(md) {
   const m = new MarkdownManager({ extensions: formatting(), markedOptions: { gfm: true } });
-  return m.serialize(m.parse(md));
+  return m.serialize(m.parse(tame(md)));
 }

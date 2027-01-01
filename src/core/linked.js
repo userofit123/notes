@@ -206,6 +206,7 @@ export async function openLinked(id, { again = false } = {}) {
   const n = noteById(id);
   if (!n?.link) return true;
   if (!here(n.link)) { linked.state[id] = "away"; linked.why[id] = n.link.where === "device" ? "This file is on another device. It opens there." : ""; return false; }
+  agreed.delete(id); // (opened again: a change the file can't take is asked about again)
   if (!again && !n.thin && mtimes.has(id)) return true;
   linked.state[id] = "reading";
   if (n.type === "book" || isBookName(n.link.name)) return openLinkedBook(n);
@@ -263,32 +264,40 @@ addEventListener("notes:linked-edit", (e) => {
   timers.set(id, setTimeout(() => saveLinked(id), 1200));
 });
 // A change goes into the file where it was made, and the rest of the file stays as it is (lib/docKeep.js). Where that
-// can't be done (a table or a list rebuilt, most changes of look in an RTF file), the file's text is written anew and
-// loses what Notes doesn't know: asked once per file before the first such save.
-const OKAY = "notes:linked-ok";
-const okayed = () => new Set(JSON.parse(localStorage.getItem(OKAY) ?? "[]"));
-const asking = new Set();
-async function okToRewrite(n, format) {
-  if (okayed().has(n.id)) return true;
+// can't be done (a table rebuilt, most changes of look in an RTF file), the file's text is written anew and loses what
+// Notes doesn't know, named from this very file: asked before the first such save, each time the file is opened.
+const agreed = new Set(), asking = new Set();
+globalThis.localStorage?.removeItem("notes:linked-ok"); // (an earlier version kept one yes for good)
+const KEEP = "To leave the file as it is, choose Cancel. Import into Notes then keeps your changes in a note of its own.";
+const listed = (l) => (l.length < 3 ? l.join(" and ") : `${l.slice(0, -1).join(", ")}, and ${l.at(-1)}`);
+async function okToRewrite(n, goes) {
+  if (agreed.has(n.id)) return true;
   if (asking.has(n.id)) return false;
   asking.add(n.id);
-  const goes = { rtf: "its pictures, headers, colors and fonts", html: "the page's own layout, and pictures Notes doesn't show" }[format] ?? "its own fonts, spacing, comments and footnotes";
-  const yes = await ask(`Save your changes to “${n.link.name}”?`, `Notes can't fit this change into the file as it is, so it writes the text again. Words, headings, lists, links and tables stay, but the text loses ${goes}. To keep the file as it is, choose Cancel, then Import into Notes to keep your changes in a note of its own.`, "Save to the file", { danger: false });
-  asking.delete(n.id);
-  if (yes) localStorage.setItem(OKAY, JSON.stringify([...okayed(), n.id].slice(-500)));
+  const why = goes.alphabet ? "The file's text encoding doesn't have a letter you typed. Notes can save the file as UTF-8, which has every letter, but an older program may then show its text wrong."
+    : `Notes can't fit this change into the file, so it would write the text again. The file would lose ${listed(goes)}.`;
+  const yes = await ask(`Save your changes to “${n.link.name}”?`, `${why} ${KEEP} Notes won't ask again while this file is open.`, "Save to the file", { danger: false }).finally(() => asking.delete(n.id));
+  if (yes) agreed.add(n.id);
   else { linked.state[n.id] = "failed"; linked.why[n.id] = "Not saved to the file. Use Import into Notes to keep your changes as a note."; }
   return yes;
 }
 export async function saveLinked(id, { force = false } = {}) {
   const n = noteById(id);
   if (!n?.link || n.readonly) return;
-  const { write, writeBack } = await import("../lib/docFiles.js");
+  // (whatever goes wrong, the note says so: never "Saving to the file…" for ever)
+  try { await saveNow(n, force); } catch (e) {
+    console.warn("linked file, saving:", e);
+    linked.state[id] = "failed"; linked.why[id] = "Notes couldn't write this change into the file. The file is as it was. Use Import into Notes to keep your changes as a note.";
+  }
+}
+async function saveNow(n, force) {
+  const { id } = n, { write, writeBack } = await import("../lib/docFiles.js");
   const format = formats.get(id) ?? (await formatOf(n.link.name)), was = kept.get(id);
-  const made = async () => (was ? writeBack(n, format, was) : { blob: await write(n, format), lost: !["md", "txt"].includes(format) });
-  let { blob, lost } = await made();
-  if (lost && !okayed().has(id)) { if (!(await okToRewrite(n, format))) return; ({ blob } = await made()); } // (edited on while it asked)
+  const made = async () => (was ? writeBack(n, format, was) : { blob: await write(n, format), lost: !["md", "txt"].includes(format), goes: ["its own spacing and layout"] });
+  let { blob, lost, goes } = await made();
+  if (lost && !agreed.has(id)) { if (!(await okToRewrite(n, goes))) return; ({ blob } = await made()); } // (edited on while it asked)
   const r = await writeFile(n.link, blob, force ? 0 : mtimes.get(id));
-  if (r.ok) { mtimes.set(id, r.mtime); linked.state[id] = "saved"; return; }
+  if (r.ok) { mtimes.set(id, r.mtime); linked.state[id] = "saved"; delete linked.why[id]; return; }
   if (r.changed) {
     linked.state[id] = "changed";
     linked.why[id] = "The file was changed somewhere else since Notes opened it.";

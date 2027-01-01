@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decoded, encoded, spliced, sameBytes } from "../src/lib/docKeep.js";
+import { decoded, encoded, spliced, sameBytes, shared } from "../src/lib/docKeep.js";
 import { nestLists, xml } from "../src/lib/docWrite.js";
-import { noHandlers } from "../src/lib/noteFormat.js";
+import { noHandlers, throughRich, tame } from "../src/lib/noteFormat.js";
 import { mdPaint, mdMarks } from "../src/lib/mdPaint.js";
 
 // A linked file is the person's own: what wasn't edited is written back as it was (the rest in e2e/documents.cjs)
@@ -38,4 +38,30 @@ test("marks in a very long line are still dimmed, past the first stretch too", (
   const line = "word ".repeat(3000) + "**strong** end", at = line.indexOf("**");
   assert.ok(mdMarks(line).some(([a, z, k]) => k === "b" && a === at + 2 && z === at + 8));
   assert.equal(mdPaint(line).replace(/<[^>]+>/g, ""), line + "\n");
+});
+// (each text in the alphabet it's written in, none of them saying which)
+test("a text that doesn't say its alphabet is read in the one it's in, and stays in it", () => {
+  const all = { "windows-1255": "\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd, \u05d6\u05d4 \u05de\u05e1\u05de\u05da", "windows-1251": "\u041f\u0440\u0438\u0432\u0435\u0442, \u044d\u0442\u043e \u043f\u0440\u043e\u0441\u0442\u043e\u0439 \u0442\u0435\u043a\u0441\u0442", "koi8-r": "\u041f\u0440\u0438\u0432\u0435\u0442, \u044d\u0442\u043e \u043f\u0440\u043e\u0441\u0442\u043e\u0439 \u0442\u0435\u043a\u0441\u0442", "windows-1253": "\u03ba\u03b1\u03bb\u03b7\u03bc\u03ad\u03c1\u03b1, \u03b1\u03c5\u03c4\u03cc \u03b5\u03af\u03bd\u03b1\u03b9 \u03ba\u03b5\u03af\u03bc\u03b5\u03bd\u03bf", "windows-1252": "caf\u00e9, d\u00e9j\u00e0 vu \u2014 \u201cna\u00efve\u201d" };
+  for (const [enc, text] of Object.entries(all)) {
+    const b = encoded(text, { enc, bom: new Uint8Array() }), got = decoded(b);
+    assert.equal(got.enc, enc); assert.equal(got.text, text); assert.ok(sameBytes(encoded(got.text, got), b));
+  }
+  assert.equal(String.fromCharCode(...encoded("a\u05d0\u044f", { enc: "windows-1255", bom: new Uint8Array() }, { html: true })), "a\xe0&#1103;");
+});
+test("UTF-16 without its byte mark is read as it is, and bytes that are no text are known for it", () => {
+  for (const enc of ["utf-16le", "utf-16be"]) { const b = encoded("One two\r\n\u05e9\u05dc\u05d5\u05dd \u044f", { enc, bom: new Uint8Array() }), got = decoded(b); assert.equal(got.enc, enc); assert.ok(!got.odd); assert.ok(sameBytes(encoded(got.text, got), b)); }
+  assert.ok(decoded(new Uint8Array([65, 0, 66, 1, 2, 0, 67])).odd);
+  assert.ok(!decoded(new Uint8Array([65, 66])).odd);
+});
+test("what two lists share is found in order, in long ones with little in common too", () => {
+  const same = (a, b) => shared([...a], [...b]).map(([i, j]) => (assert.equal(a[i], b[j]), a[i])).join("");
+  assert.equal(same("abcabba", "cbabac").length, 4);
+  assert.equal(same("", "abc"), ""); assert.equal(same("abc", "abc"), "abc"); assert.equal(same("axbyc", "abc"), "abc");
+  const a = Array.from({ length: 5000 }, (_, i) => `a${i}`), b = a.map((x, i) => (i % 2 ? x : x + "!"));
+  assert.ok(shared(a, b).length > 2000);
+});
+test("Markdown that nests or opens without end is read at once, and any other stays as it is", () => {
+  for (const s of ["**a ", "_a ", "~a ", "<", "> ", "+ ", "1. "]) { const t = performance.now(); throughRich(s.repeat(Math.round(20_000 / s.length))); assert.ok(performance.now() - t < 1500, s); }
+  const long = "Some **bold** words, a < b, [x](https://example.org).\n\n> > quoted\n\n```\n" + "**a < ".repeat(900) + "\n```\n\n".repeat(3);
+  assert.equal(tame(long), long); assert.equal(tame("- ".repeat(3000).trim()), "- ".repeat(3000).trim());
 });

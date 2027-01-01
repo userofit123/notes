@@ -9,7 +9,7 @@ import JSZip from "jszip";
 import { cleanHtml, htmlToMarkdown, markdownToHtml, isHtml, noHandlers } from "./noteFormat.js";
 import { plainText, pictureIds, safePicture } from "./notebook.js";
 import { toBlocks, toRtf, toDocx, toOdt, nestLists, MARK } from "./docWrite.js";
-import { decoded, encoded, sameBytes, spliced, mark, unmarked, sameBlocks, newPictures, outline, docxUnits, docxNumbering, patchDocx, odtUnits, patchOdt, htmlUnits, patchHtml, patchRtf } from "./docKeep.js";
+import { decoded, encoded, sameBytes, spliced, mark, unmarked, sameBlocks, cleaned, newPictures, outline, docxUnits, docxNumbering, patchDocx, odtUnits, patchOdt, htmlUnits, patchHtml, patchRtf } from "./docKeep.js";
 
 export const FORMATS = {
   md: { label: "Markdown", ext: "md", mime: "text/markdown", type: "plain", write: true },
@@ -69,8 +69,9 @@ export async function read(file, { name = file?.name, picture = null, keep = fal
   const rich = (marked, more = {}) => { const body = unmarked(marked); return { ...out("rich", body), ...(keep ? { kept: { bytes: b, body, blocks: toBlocks(marked), ...more } } : {}) }; };
   if (format === "md" || format === "txt") {
     const text = decoded(b), body = text.text.replace(/\r\n?/g, "\n");
-    // (a file whose bytes can't be told apart again, such as half a letter at its end, is only shown)
-    return { ...out("plain", body, keep && !sameBytes(encoded(text.text, text) ?? [], b)), ...(keep ? { kept: { bytes: b, body, text } } : {}) };
+    // (a file whose bytes can't be told apart again, such as half a letter at its end, or one that
+    // isn't a text at all, is only shown)
+    return { ...out("plain", body, keep && (!!text.odd || !sameBytes(encoded(text.text, text) ?? [], b))), ...(keep ? { kept: { bytes: b, body, text } } : {}) };
   }
   if (format === "html") {
     const text = decoded(b, { html: true }), doc = new DOMParser().parseFromString(noHandlers(text.text), "text/html");
@@ -271,7 +272,7 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
   let shown = [];
   const shut = () => shown.slice().reverse().map((t) => `</${t.split(" ")[0]}>`).join("");
   const sync = () => { const want = open(); if (want.join() === shown.join()) return; para += shut() + want.map((t) => `<${t}>`).join(""); shown = want; };
-  const put = (t, from, to) => { sync(); para += esc(t); if (rec) for (const ch of t.split("")) rec.push({ ch, from, to }); };
+  const put = (t, from, to) => { sync(); para += esc(t); if (rec) for (const ch of t.split("")) rec.push({ ch, from, to, uc: st.uc }); };
   const text = (t, from) => { if (st.inst) { st.inst.words += t; return; } if (st.skip) return; if (skipChars) { skipChars--; if (rec?.length) rec.at(-1).to = i; return; } put(t, from, i); };
   // a letter as a byte: some alphabets take two for one letter
   let half = null;
@@ -421,33 +422,48 @@ export async function write(n, format, { picture = n.link ? null : storePicture 
 }
 // A linked file's note, back into the file as it was read (kept: what read() gave with it). Only what was edited changes
 // in it: the rest of the file stays as it is, and an unchanged note gives the very same bytes. lost: something of the
-// file's own (the look of a part, a note at the foot of a page) couldn't be kept, so the person is asked first.
+// file's own couldn't be kept, so the person is asked first; goes: what that is in this file, in their words, or
+// { alphabet } when a letter isn't in the alphabet the file is written in.
 export async function writeBack(n, format, kept, { picture = storePicture } = {}) {
-  const f = FORMATS[format], out = (bytes, lost = false) => ({ blob: bytes instanceof Blob ? bytes : new Blob([bytes], { type: f.mime }), lost });
+  const f = FORMATS[format], out = (bytes, lost = false, goes = []) => ({ blob: bytes instanceof Blob ? bytes : new Blob([bytes], { type: f.mime }), lost: !!lost, goes });
   if (n.body === kept.body) return out(kept.bytes);
-  // (a letter the file's own alphabet doesn't have: the file becomes UTF-8, which has them all)
-  const coded = (text, as, bom = []) => encoded(text, as) ?? encoded(text, { enc: "utf-8", bom: new Uint8Array(bom) });
-  if (format === "md" || format === "txt") return out(coded(spliced(kept.text.text, format === "md" ? mdOf(n) : n.type === "plain" ? n.body : plainText(mdOf(n))), kept.text));
-  const html = htmlOf(n), news = toBlocks(html);
+  if (format === "md" || format === "txt") {
+    const text = spliced(kept.text.text, format === "md" ? mdOf(n) : n.type === "plain" ? n.body : plainText(mdOf(n))), bytes = encoded(text, kept.text);
+    return bytes ? out(bytes) : out(encoded(text, { enc: "utf-8", bom: new Uint8Array() }), true, { alphabet: kept.text.enc });
+  }
+  const html = htmlOf(n), news = cleaned(toBlocks(html));
   if (sameBlocks(kept.blocks, news)) return out(kept.bytes);
   const some = (ids) => picturesOf([...ids].map((id) => `note-image:${id}`).join(" "), picture, format === "html" ? null : format === "rtf" ? KINDS.slice(0, 2) : KINDS);
   if (format === "rtf") {
     const rtf = patchRtf(kept.rtf, kept.rec, kept.blocks, news);
-    return rtf === null ? out(await write(n, "rtf", { picture }), true) : out(kept.utf8 ? new TextEncoder().encode(rtf) : Uint8Array.from(rtf, (c) => c.charCodeAt(0)));
+    return rtf === null ? out(await write(n, "rtf", { picture }), true, await goesFrom(format, kept)) : out(kept.utf8 ? new TextEncoder().encode(rtf) : Uint8Array.from(rtf, (c) => c.charCodeAt(0)));
   }
   const patch = async (pics, all = false) => {
     if (format === "docx") return patchDocx(kept.bytes, kept.blocks, news, pics, f.mime, all);
     if (format === "odt") return patchOdt(kept.bytes, kept.blocks, news, pics, f.mime, odtListKinds(await (await unpack(kept.bytes)).doc("styles.xml")), all);
     const data = (id) => (pics.has(id) ? `data:${pics.get(id).type};base64,${base64(pics.get(id).bytes)}` : /^[0-9a-f-]{36}$/.test(id) ? `note-image:${id}` : id);
     const got = patchHtml(noHandlers(kept.text.text), kept.blocks, news, { pic: safePicture, data, all, whole: () => withData(cleanHtml(html), pics) });
-    // (UTF-8 with its mark: a page that says it's written in another alphabet is still read right)
-    return { blob: coded(got.text.replaceAll("data-was-on", "on"), kept.text, [0xef, 0xbb, 0xbf]), lost: got.lost, check: got.check };
+    return { blob: encoded(got.text.replaceAll("data-was-on", "on"), kept.text, { html: true }), lost: got.lost, check: got.check };
   };
   let got = await patch(await some(newPictures(kept.blocks, news)));
   // (more than words changed: the file is read again to see that it says what the note says, before it's saved)
   const good = async () => outline(toBlocks((await read(new Uint8Array(await new Blob([got.blob]).arrayBuffer()), { name: `x.${f.ext}` })).body)) === outline(news);
-  if (got.lost || (got.check && !(await good()))) got = await patch(await some(pictureIds(n.body)), true);
-  return out(got.blob, got.lost);
+  if ((got.lost && got.lost !== "code") || (got.check && !(await good()))) got = await patch(await some(pictureIds(n.body)), true);
+  return out(got.blob, got.lost, got.lost ? await goesFrom(format, kept, got.lost) : []);
+}
+// What a file has that goes when its text is written again: [words for the person]
+async function goesFrom(format, kept, lost = true) {
+  if (lost === "code") return ["the way the page's own code is written"];
+  const text = format === "rtf" ? kept.rtf : format === "html" ? kept.text.text.replace(/^[^]*?<body\b/i, "<body") : new TextDecoder().decode((await (await unpack(kept.bytes)).bytes(format === "docx" ? "word/document.xml" : "content.xml")) ?? new Uint8Array());
+  const tags = new Set(Array.from(text.matchAll(format === "rtf" ? /\\([a-z]+)/g : /<([a-z][\w:-]*)/gi), (m) => m[1].toLowerCase())), any = (...l) => l.some((x) => tags.has(x));
+  const all = { docx: [["tracked changes", any("w:ins", "w:del", "w:movefrom", "w:moveto")], ["comments", any("w:commentreference")], ["footnotes", any("w:footnotereference", "w:endnotereference")], ["text boxes", any("w:txbxcontent")],
+    ["form fields", any("w:ffdata", "w:text", "w:dropdownlist", "w:combobox", "w:date", "w14:checkbox")], ["the contents list", /<w:instrText[^>]*>\s*TOC\b/.test(text)], ["equations", any("m:omath")], ["charts", any("c:chart")],
+    ["separate sections", (text.match(/<w:sectPr\b/g) ?? []).length > 1], ["fonts and colors", any("w:rfonts", "w:color", "w:sz", "w:highlight")]],
+  odt: [["tracked changes", any("text:tracked-changes")], ["comments", any("office:annotation")], ["footnotes", any("text:note")], ["text boxes", any("draw:text-box")], ["form fields", any("form:form", "text:text-input", "text:drop-down")],
+    ["the contents list", any("text:table-of-content")], ["equations and charts", any("draw:object")], ["fonts and colors", /\s(?:style:font-name|fo:color|fo:font-size)=/.test(text)]],
+  rtf: [["tracked changes", any("revised", "deleted")], ["comments", any("annotation")], ["footnotes", any("footnote")], ["text boxes", any("shp", "do")], ["form fields", any("formfield")], ["pictures", any("pict")], ["headers and footers", any("header", "footer", "headerl", "headerr", "footerl", "footerr")], ["fonts and colors", /\\(?:cf[1-9]|fs\d)/.test(text)]],
+  html: [["scripts", any("script")], ["forms", any("form", "input", "select", "textarea", "button")], ["videos and other embedded parts", any("video", "audio", "iframe", "object", "embed", "canvas", "svg")], ["pictures Notes doesn't show", /<img\b(?![^>]*\ssrc\s*=\s*["']?(?:data:|note-image:))/i.test(text)], ["styles", /\s(?:class|style|id)\s*=/i.test(text)]] }[format];
+  return [...all.filter((x) => x[1]).map((x) => x[0]), format === "html" ? "the page's layout" : "its own spacing and layout"];
 }
 const storePicture = async (id) => (await import("../stores/notebook.js")).pictureBlob(id);
 

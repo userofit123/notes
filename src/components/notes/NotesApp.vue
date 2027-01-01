@@ -2077,6 +2077,8 @@ function found(text) {
   return s.split(re).filter(Boolean).map((t) => ({ t, m: words.includes(t.toLowerCase()) }));
 }
 const LINKSTATE = { reading: "Opening the file…", linked: "Linked to the file", saved: "Saved to the file", saving: "Saving to the file…", readonly: "Read only", changed: "Changed elsewhere", failed: "Not saved", away: "On another device" };
+// (on the phone the file's state stands under the folder's name; a book that has none to say keeps its own line)
+const lineOfFile = (n) => !!n.link && (n.type !== "book" || ["reading", "failed", "away"].includes(linked.state[n.id]));
 // a rich note's HTML, as Markdown (only when it's asked for: the converter comes with the editor)
 const asMarkdown = async (n) => (n.type === "rich" ? (await import("../../lib/noteFormat.js")).htmlToMarkdown(n.body) : n.body);
 const sourceText = ref("");
@@ -3581,7 +3583,7 @@ function onKey(e) {
           <!-- a phone: where the note is and when it changed, in its own bar (the title stays clean) -->
           <div v-if="!desk" class="nb-nwhere">
             <span class="nb-nwhere-f"><Icon v-if="lockOf(note).value !== 'none'" name="lock" :size="12" aria-label="Locked" /><Icon v-else-if="note.enc" name="shield" :size="12" aria-label="Encrypted" /><Icon v-if="!note.link && !noServer() && !offlineOf(note).value" name="cloud" :size="12" aria-label="Online only" /><bdi dir="auto">{{ pathName(note.folder) ?? "All notes" }}</bdi></span>
-            <span class="nb-nwhere-s" :class="noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="note.type === 'book'">{{ bookLine(note) }}</template><template v-else-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
+            <span class="nb-nwhere-s" :class="lineOfFile(note) ? linked.state[note.id] : noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="lineOfFile(note)"><WhyNote v-if="linked.why[note.id]" :text="LINKSTATE[linked.state[note.id]] ?? note.link.name" :why="linked.why[note.id]" /><template v-else>{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</template></template><template v-else-if="note.type === 'book'">{{ bookLine(note) }}</template><template v-else-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
           </div>
           <!-- (R) a computer: the open note's place in the note bar, under the tabs -->
           <!-- where you are: the server's nickname (a click goes to the top), then the folders; with a note open, its own place and when it changed -->
@@ -3596,10 +3598,10 @@ function onKey(e) {
             </template>
             
           </nav>
-          <span v-if="note.link" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
+          <span v-if="note.link && desk" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
           <!-- (R) a book isn't written in: its bar says what it is, not when it was saved -->
           <span v-else-if="desk && note.type === 'book'" class="nb-state nb-bookstate"><span class="nb-state-t">{{ bookLine(note) }}</span></span>
-          <span v-else-if="noteStateKey === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
+          <span v-else-if="!note.link && noteStateKey === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else-if="desk && !blankNote(note)" class="nb-state" :class="noteStateKey" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
           <!-- a computer: when the note changed, in its own bar beside its saved state (R: not in the app's top bar) -->
           <span v-if="desk && hereEdited && !hereNoEdit && noteStateKey === 'saved' && note.type !== 'book'" class="nb-edited">{{ hereEdited }}</span>

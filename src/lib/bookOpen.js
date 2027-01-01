@@ -17,23 +17,31 @@ const named = (file, kind) => (file.name?.toLowerCase().endsWith("." + KINDS[kin
 
 // A book loads nothing from the web: a picture or style on someone's site would tell them that, and when, it's read.
 // Every page of a book gets a rule of its own before it's shown: only what is in the book itself may load.
-const OWN_ONLY = "default-src 'none'; img-src blob: data:; media-src blob: data:; font-src blob: data:; style-src 'unsafe-inline' blob: data:";
+const OWN_ONLY = "default-src 'none'; img-src blob: data:; media-src blob: data:; font-src blob: data:; style-src 'unsafe-inline' blob: data:; form-action 'none'; base-uri 'none'";
 const XHTML = "http://www.w3.org/1999/xhtml", SVG = "http://www.w3.org/2000/svg";
+// (a page is a page only as the web's own XHTML: names alone, or another kind of document, could get around the rule)
+const is = (x, name, ns = XHTML) => x?.localName === name && x.namespaceURI === ns;
+const onWeb = (v) => { try { const u = new URL(v, "https://own.invalid/"); return /^(https?|ftp|wss?):$/.test(u.protocol) && u.host !== "own.invalid"; } catch { return false; } };
 export function ownOnly(doc) {
-  const root = doc.documentElement, el = (name) => doc.createElementNS(XHTML, name);
-  if (!root || root.localName !== "html") return doc;
-  let head = [...root.children].find((x) => x.localName === "head");
-  if (!head) { head = el("head"); root.prepend(head); }
-  const meta = el("meta");
-  meta.setAttribute("http-equiv", "Content-Security-Policy"); meta.setAttribute("content", OWN_ONLY);
-  head.prepend(meta);
-  if (root.firstElementChild !== head) root.prepend(head); // (the rule holds only for what comes after it)
+  if (!is(doc.documentElement, "html")) doc = new DOMParser().parseFromString(`<html xmlns="${XHTML}"><head></head><body><p>This page can't be shown.</p></body></html>`, "application/xhtml+xml");
+  const root = doc.documentElement, el = (name) => doc.createElementNS(XHTML, name), all = (name) => [...doc.getElementsByTagNameNS("*", name)];
   // (a hint to call a site ahead of time isn't a load, so no rule stops it)
-  for (const l of [...doc.getElementsByTagName("link")]) if (!/\bstylesheet\b/i.test(l.getAttribute("rel") ?? "")) l.remove();
-  for (const m of [...doc.getElementsByTagName("meta")]) if (/refresh|dns-prefetch/i.test(m.getAttribute("http-equiv") ?? "")) m.remove();
+  for (const l of all("link")) if (/\bstylesheet\b/i.test(l.getAttribute("rel") ?? "")) l.setAttribute("rel", /\balternate\b/i.test(l.getAttribute("rel")) ? "alternate stylesheet" : "stylesheet"); else l.remove();
+  for (const m of all("meta")) if ([...m.attributes].some((x) => /^http-equiv$/i.test(x.localName) && !/^\s*content-type\s*$/i.test(x.value))) m.remove();
   for (const a of doc.querySelectorAll("[ping]")) a.removeAttribute("ping");
+  // (a browser may fetch a page's pictures before it has read the rule: an address on the web is taken out as well)
+  for (const e of doc.getElementsByTagName("*")) for (const x of [...e.attributes]) {
+    const n = x.localName.toLowerCase(), link = n === "href" && !/^(image|use|feimage|link|base|script)$/i.test(e.localName);
+    if (["src", "srcset", "imagesrcset", "poster", "data", "background", "href"].includes(n) && !link && (/set$/.test(n) ? x.value.split(/[\s,]+/) : [x.value]).some(onWeb)) e.removeAttributeNode(x);
+  }
   // (a sheet named above the page itself, in <?xml-stylesheet?>, comes before the rule)
   for (const n of [...doc.childNodes]) if (n.nodeType === 7) n.remove();
+  const meta = el("meta");
+  meta.setAttribute("http-equiv", "Content-Security-Policy"); meta.setAttribute("content", OWN_ONLY);
+  let head = [...root.children].find((x) => is(x, "head"));
+  if (!head) head = el("head");
+  head.prepend(meta);
+  if (root.firstChild !== head) root.prepend(head); // (the rule holds only for what comes after it)
   return doc;
 }
 const written = (doc) => new XMLSerializer().serializeToString(doc);
@@ -71,6 +79,11 @@ async function unzipped(file) {
 async function epub(file) {
   const { EPUB } = await import("foliate-js/epub.js");
   const book = await new EPUB(await unzipped(file)).init(), pages = new Set(book.sections.map((s) => s.id));
+  // (a page under another name, application/xml or one no browser knows, is read as the page it is, so it gets the rule)
+  for (const item of book.resources.manifest) {
+    const type = String(item.mediaType ?? "").split(";")[0].trim().toLowerCase(), known = ["application/xhtml+xml", "text/html", "image/svg+xml"].includes(type);
+    if (known) item.mediaType = type; else if (pages.has(item.href) && !/^image\//.test(type)) item.mediaType = "application/xhtml+xml";
+  }
   book.transformTarget.addEventListener("data", ({ detail }) => {
     const type = detail.type;
     if (!["application/xhtml+xml", "text/html", "image/svg+xml"].includes(type)) return;

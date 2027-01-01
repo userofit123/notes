@@ -32,14 +32,14 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
       // opens a file as a linked one, changes the note, saves it back: { lost, same, out, body, again }
       round: async (u, name, edit) => {
         const got = await F.read(u, { name, keep: true }), body = edit(got.body);
-        const { blob, lost } = await F.writeBack({ type: got.type, body, link: { name } }, F.formatOf(name), got.kept, { picture: async () => null });
+        const { blob, lost, goes } = await F.writeBack({ type: got.type, body, link: { name } }, F.formatOf(name), got.kept, { picture: async () => null });
         const out = await bytes(blob), again = (await F.read(out, { name })).body;
-        return { lost, same: out.length === u.length && out.every((x, i) => x === u[i]), out, before: got.body, body, again };
+        return { lost, goes, same: out.length === u.length && out.every((x, i) => x === u[i]), out, before: got.body, body, again };
       } };
   });
 
   // ---- Save as, and opened again ----
-  const LISTS = `<h1>Head <a href="https://example.org/h?a=1&amp;b=2">link</a></h1><p>It’s “quoted” — <strong>bold</strong> <em>slanted</em> <u>under</u> <s>gone</s> x<sup>2</sup> H<sub>2</sub>O</p><ul><li><p>one</p><ol><li><p>one a</p><ul><li><p>deep</p></li><li><p>deep <a href="https://example.org/l">linked</a></p></li></ul></li><li><p>one b</p></li></ol></li><li><p>two</p></li></ul><p>Between</p><ol start="5"><li><p>five</p></li><li><p>six</p></li></ol><p>And</p><ol><li><p>first</p></li><li><p>second</p></li></ol><ul data-type="taskList"><li data-checked="true" data-type="taskItem"><p>done</p></li><li data-checked="false" data-type="taskItem"><p>to do</p></li></ul><h2>שלום עולם</h2><p>Привет мир, 你好世界, 😀 end</p><table><tbody><tr><td><p>cell</p><p>second para</p></td><td><p><a href="mailto:a@example.org">mail</a></p></td></tr><tr><td><ul><li><p>in a cell</p></li></ul></td><td><p>last</p></td></tr></tbody></table><p>End</p>`;
+  const LISTS = `<h1>Head <a href="https://example.org/h?a=1&amp;b=2">link</a></h1><p>It’s “quoted” — <strong>bold</strong> <em>slanted</em> <u>under</u> <s>gone</s> x<sup>2</sup> H<sub>2</sub>O</p><ul><li><p>one</p><ol><li><p>one a</p><ul><li><p>deep</p></li><li><p>deep <a href="https://example.org/l">linked</a></p></li></ul></li><li><p>one b</p></li></ol></li><li><p>two</p></li></ul><p>Between</p><ol start="5"><li><p>five</p></li><li><p>six</p></li></ol><p>And</p><ol><li><p>first</p></li><li><p>second</p></li></ol><ul data-type="taskList"><li data-checked="true" data-type="taskItem"><p>done</p></li><li data-checked="false" data-type="taskItem"><p>to do</p></li></ul><h2>\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd</h2><p>Привет мир, 你好世界, 😀 end</p><table><tbody><tr><td><p>cell</p><p>second para</p></td><td><p><a href="mailto:a@example.org">mail</a></p></td></tr><tr><td><ul><li><p>in a cell</p></li></ul></td><td><p>last</p></td></tr></tbody></table><p>End</p>`;
   const rounds = await p.evaluate(async (html) => {
     const { cleanHtml } = await import("/src/lib/noteFormat.js"), want = cleanHtml(html), out = { want };
     for (const f of ["docx", "odt", "rtf"]) { const u = await T.bytes(await T.F.write({ title: "", type: "rich", body: want }, f, { picture: null })); out[f] = (await T.F.read(u, { name: "x." + f })).body; }
@@ -72,12 +72,13 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
       const same = await T.round(u, "a.md", (x) => x), edit = await T.round(u, "a.md", (x) => x.replace("old word", "new\nline"));
       out[k] = { same: same.same, lost: edit.lost, want: T.latin(u), got: T.latin(edit.out) };
     }
-    out.more = T.latin((await T.round(cases.latin, "a.txt", (x) => x + "я")).out);
+    const more = await T.round(cases.latin, "a.txt", (x) => x + "я");
+    out.more = T.latin(more.out); out.moreLost = more.lost;
     return out;
   });
   check("linked text: unchanged gives the same bytes", text.crlf.same && text.utf16.same && text.latin.same, text);
   check("linked text: an edit keeps the byte mark, alphabet and line endings", text.crlf.got === text.crlf.want.replace("old word", "new\r\nline") && text.latin.got === text.latin.want.replace("old word", "new\r\nline") && text.utf16.got === text.utf16.want.replace([..."old word"].map((c) => c + "\0").join(""), [..."new\r\nline"].map((c) => c + "\0").join("")), text);
-  check("linked text: a letter its alphabet lacks makes it UTF-8", text.more.startsWith("caf\xc3\xa9") && text.more.endsWith("\xd1\x8f"), text.more);
+  check("linked text: a letter its alphabet lacks makes it UTF-8, asked first", text.moreLost && text.more.startsWith("caf\xc3\xa9") && text.more.endsWith("\xd1\x8f"), text.more);
 
   // ---- a linked web page ----
   const PAGE = `<!DOCTYPE html>\n<html lang='en'>\n<head><meta charset=utf-8><title>Page</title>\n<meta name="description" content="About">\n<link rel=stylesheet href="css/site.css"><style>p{color:red}</style></head>\n<body class=wide>\n<div id="main"><h1 onclick="go()">Top</h1>\n<p class="lead">Old word with <a href="other.html">a page</a> and <b>bold</b>.</p>\n<img src="pics/a.png" alt=A>\n<ul class=nav><li>alpha</li><li>beta</li></ul><hr>\n<table><tr><td>c1<td>c2</table></div>\n<script>var x = "<p>no</p>";</script>\n</body>\n</html>\n`;
@@ -178,6 +179,118 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   check("linked RTF: edited words are the only change in the file", docs["rtf word"].doc === docs.rwas.replace("Old word", "Old \\u1078?\\u1091?\\u1082?") && docs["rtf two"].doc === docs.rwas.replace("Old word", "Old thing").replace("six}", "sixth}") && !docs["rtf word"].lost && docs["rtf word"].ok && docs["rtf two"].ok, [docs["rtf word"], docs["rtf two"]]);
   check("linked RTF: another shape is asked about first", docs["rtf list"].lost && docs["rtf list"].ok, docs["rtf list"]);
 
+  // ---- paragraphs cut, joined, moved, typed in and undone, in every kind of document ----
+  // Each word of these files has a look of its own that the note doesn't show. After any edit every word still there has
+  // its look, nothing hidden is gone, and only the text's own part of the file is another.
+  const mix = await p.evaluate(async () => {
+    const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", O = "urn:oasis:names:tc:opendocument:xmlns:", H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    const r = (s, c) => `<w:r><w:rPr><w:color w:val="${c}"/><w:sz w:val="40"/></w:rPr><w:t xml:space="preserve">${s}</w:t></w:r>`, para = (x, pr = "") => `<w:p>${pr && `<w:pPr>${pr}</w:pPr>`}${x}</w:p>`;
+    const fc = (k) => `<w:r><w:fldChar w:fldCharType="${k}"/></w:r>`, li = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
+    const BODY = para(r("alpha beta ", "FF0000") + r("gamma delta", "00AA00"), '<w:spacing w:after="111"/>') + para(r("black single double triple", "000001")) + para("") + para(r("kept ", "000002") + `<w:ins w:id="5" w:author="x">${r("added words", "000003")}</w:ins><w:del w:id="6" w:author="x"><w:r><w:delText>struck out</w:delText></w:r></w:del>` + r(" tail", "000004"))
+      + para('<w:commentRangeStart w:id="1"/>' + r("remarked thus", "000005") + '<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r>' + r(" plus upon", "000006"), '<w:jc w:val="both"/>') + para(r("item first", "000007"), li) + para(r("item second", "000008") + r(" more", "000009"), li)
+      + para(fc("begin") + '<w:r><w:instrText xml:space="preserve"> TOC \\o </w:instrText></w:r>' + fc("separate") + r("contents line", "00000A")) + para(r("contents next", "00000B")) + para(r("contents last", "00000C") + fc("end")) + para(`<w:hyperlink r:id="rId9" w:tooltip="tip">${r("linked words", "00000D")}</w:hyperlink>` + r(" beyond that", "00000E")) + para(r("closing line", "00000F"));
+    const docxOf = (body) => T.zip({ "[Content_Types].xml": `${H}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>`,
+      "word/footnotes.xml": `${H}<w:footnotes xmlns:w="${W}"><w:footnote w:id="2"><w:p><w:r><w:t>Foot</w:t></w:r></w:p></w:footnote></w:footnotes>`,
+      "_rels/.rels": `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      "word/_rels/document.xml.rels": `${H}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/" TargetMode="External"/></Relationships>`,
+      "word/comments.xml": `${H}<w:comments xmlns:w="${W}"><w:comment w:id="1" w:author="x"><w:p><w:r><w:t>Remark</w:t></w:r></w:p></w:comment></w:comments>`, "word/numbering.xml": `${H}<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+      "word/document.xml": `${H}<w:document xmlns:w="${W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>` });
+    const sp = (s, n) => `<text:span text:style-name="C${n}">${s}</text:span>`;
+    const odt = await T.zip({ mimetype: "application/vnd.oasis.opendocument.text", "META-INF/manifest.xml": `<manifest:manifest xmlns:manifest="${O}manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`,
+      "content.xml": `<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="${O}office:1.0" xmlns:text="${O}text:1.0" xmlns:style="${O}style:1.0" xmlns:fo="${O}xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3"><office:automatic-styles>${Array.from({ length: 12 }, (_, i) => `<style:style style:name="C${i}" style:family="text"><style:text-properties fo:color="#0000${(16 + i).toString(16)}" fo:font-size="20pt"/></style:style>`).join("")}<style:style style:name="P9" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="2cm"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="P9">${sp("alpha beta ", 0) + sp("gamma delta", 1)}</text:p><text:p>${sp("black single double triple", 2)}</text:p><text:p>${sp("remarked ", 3)}<office:annotation><text:p>Remark</text:p></office:annotation>${sp("here plus upon", 4)}</text:p><text:list><text:list-item><text:p>${sp("item first", 5)}</text:p></text:list-item><text:list-item><text:p>${sp("item second", 6) + sp(" more", 7)}</text:p></text:list-item></text:list><text:p><text:a xlink:type="simple" xlink:href="https://example.org/">${sp("linked words", 8)}</text:a>${sp(" beyond that", 9)}</text:p><text:p>${sp("closing line", 10)}</text:p></office:text></office:body></office:document-content>` });
+    const c = (s, n) => `<SPAN CLASS='c${n}'>${s}</SPAN>`;
+    const PAGE = `<!-- top --><HTML><HEAD><TITLE>x</TITLE><META CHARSET=utf-8></HEAD>\n<BODY BGCOLOR=white>\n<P CLASS=lead>${c("alpha beta ", 0) + c("gamma delta", 1)}</P>\n<P>${c("black single double triple", 2)}\n<P ID=k>${c("remarked ", 3)}<!-- hidden -->${c("here plus upon", 4)}</P>\n<UL><LI>${c("item first", 5)}<LI>${c("item second", 6) + c(" more", 7)}</UL>\n<P><A HREF="https://example.org/" TITLE=t>${c("linked words", 8)}</A>${c(" beyond that", 9)}</P>\n<SCRIPT>var a = "<p>";</SCRIPT><P>${c("closing line", 10)}</P>\n</BODY>\n</HTML>\n<!-- after -->\n`;
+    // every word with its look
+    const looks = { docx: (x) => { const d = new DOMParser().parseFromString(x, "application/xml"), out = []; if (d.querySelector("parsererror")) return null; for (const t of d.getElementsByTagNameNS(W, "t")) { const R = t.parentNode, v = R.getElementsByTagNameNS(W, "color")[0]?.getAttributeNS(W, "val"); out.push([t.textContent, `${v} ${R.getElementsByTagNameNS(W, "sz").length} ${R.parentNode.localName === "ins" ? "ins" : ""}${R.closest("hyperlink") ? "link" : ""}`]); } return out; } };
+    looks.odt = (x) => { const d = new DOMParser().parseFromString(x, "application/xml"), out = []; if (d.querySelector("parsererror")) return null; const st = new Map([...d.getElementsByTagNameNS(O + "style:1.0", "style")].map((s) => [s.getAttribute("style:name"), s])); const walk = (n, look) => { for (const k of n.childNodes) if (k.nodeType === 3) out.push([k.nodeValue, look]); else if (k.localName !== "annotation") walk(k, k.localName === "span" ? [...st.get(k.getAttribute("text:style-name")).getElementsByTagName("*")].map((e) => e.getAttribute("fo:color") + e.getAttribute("fo:font-size")).join() + (k.closest("a") ? "link" : "") : look); }; walk(d.getElementsByTagNameNS(O + "office:1.0", "text")[0], ""); return out; };
+    looks.html = (x) => { const d = new DOMParser().parseFromString(x, "text/html"), out = [], w = d.createTreeWalker(d.body, 4); while (w.nextNode()) { const e = w.currentNode.parentElement; if (e.localName !== "script") out.push([w.currentNode.nodeValue, `${e.closest("span")?.className ?? ""}${e.closest("a")?.title ?? ""}`]); } return out; };
+    const words = (list) => { const out = new Map(); for (const [t, k] of list) for (const m of t.matchAll(/[a-z]{2,}/g)) out.set(m[0], [...(out.get(m[0]) ?? []), k]); return out; };
+    const hidden = { docx: [/<w:delText[^>]*>struck out/, /w:commentReference/, /<w:ins /, /fldCharType="begin"/, /fldCharType="end"/, /instrText/, /w:sectPr/, /w:after="111"/, /w:tooltip="tip"/], odt: [/Remark/, /"P9"/, /xlink:href/], html: [/<!-- top -->/, /<HTML><HEAD><TITLE>x<\/TITLE><META CHARSET=utf-8><\/HEAD>\n<BODY BGCOLOR=white>/, /<!-- hidden -->/, /<SCRIPT>var a = "<p>";<\/SCRIPT>/, /<\/BODY>\n<\/HTML>\n<!-- after -->\n$/, /CLASS="?lead/i] };
+    let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+    const edit = (body, steps, log) => {
+      const d = new DOMParser().parseFromString(body, "text/html"), was = [], ps = () => [...d.querySelectorAll("p")].filter((x) => x.textContent), blockOf = (x) => (x.parentNode.localName === "li" ? x.parentNode : x);
+      const spot = (x, at) => { const w = d.createTreeWalker(x, 4); let n; while ((n = w.nextNode())) { if (at <= n.length) return [n, at]; at -= n.length; } return null; };
+      for (let k = 0; k < steps; k++) {
+        const all = ps(), i = rnd(all.length), x = all[i], len = x.textContent.length, op = ["split", "join", "move", "type", "word", "bold", "undo"][rnd(7)];
+        if (op === "undo") { if (was.length) { d.body.innerHTML = was.pop(); log.push("undo"); } continue; }
+        was.push(d.body.innerHTML); log.push(`${op} ${i}`);
+        if (op === "split") { const at = 1 + rnd(len - 1), g = d.createRange(), B = blockOf(x), half = B.cloneNode(false), q = d.createElement("p"); if (len < 4) continue; g.setStart(...spot(x, at)); g.setEnd(x, x.childNodes.length); q.append(g.extractContents()); if (B === x) x.after(q); else { half.append(q); B.after(half); } log[log.length - 1] += ` ${at}`; }
+        else if (op === "join") { const y = all[i + 1]; if (!y) continue; x.append(...y.childNodes); const B = blockOf(y), L = B.parentNode; B.remove(); if (L.localName === "ul" && !L.children.length) L.remove(); }
+        else if (op === "move") { const B = blockOf(x); if (B !== x) { const o = B.parentNode.children[0]; if (o !== B) o.before(B); } else { const tops = [...d.body.children], to = tops[rnd(tops.length)]; if (to !== B) to.before(B); } }
+        else if (op === "type") { const [n, o] = spot(x, rnd(len + 1)); n.insertData(o, [" XX ", "Q", "\u05d0", "&<"][rnd(4)]); }
+        else if (op === "word") { const m = [...x.textContent.matchAll(/[a-z]+/g)]; if (m.length < 2) continue; const w = m[rnd(m.length)], g = d.createRange(); g.setStart(...spot(x, w.index)); g.setEnd(...spot(x, w.index + w[0].length)); g.deleteContents(); }
+        else { const w = d.createTreeWalker(x, 4).nextNode(), b = d.createElement("strong"); if (!w || w.length < 3) continue; const t = w.splitText(1 + rnd(w.length - 1)); t.replaceWith(b); b.append(t); }
+      }
+      return d.body.innerHTML.replace(/<(a|strong)[^>]*><\/\1>/g, "");
+    };
+    const out = { bad: [], asked: {}, done: {} };
+    const files = { docx: await docxOf(BODY), odt, html: new TextEncoder().encode(PAGE) };
+    for (const [f, u] of Object.entries(files)) {
+      const text = (x) => (f === "html" ? { page: new TextDecoder().decode(x) } : T.parts(x)), part = { docx: "word/document.xml", odt: "content.xml", html: "page" }[f], first = await text(u), base = words(looks[f](first[part]));
+      out.done[f] = 0; out.asked[f] = 0;
+      for (let k = 0; k < 130; k++) {
+        const log = [], got = await T.round(u, "a." + f, (x) => edit(x, 1 + (k % 4), log)), now = await text(got.out), list = looks[f](now[part]);
+        out.done[f]++;
+        if (got.lost) { out.asked[f]++; out["why " + f] = [...(out["why " + f] ?? []), log.join("; ")].slice(0, 12); continue; }
+        const say = (w) => out.bad.push([f, k, log.join("; "), w].join(" | "));
+        if (!list) { say("not readable"); continue; }
+        for (const [w, ks] of words(list)) if (base.has(w)) for (const x of ks) if (!base.get(w).includes(x)) say(`${w}: ${base.get(w)} > ${x}`);
+        const others = Object.keys({ ...first, ...now }).filter((x) => first[x] !== now[x] && x !== part); if (others.length) say("other parts: " + others);
+        const gone = /word|join/.test(log.join()) ? [] : hidden[f].filter((h) => !h.test(now[part])); if (gone.length) say("gone: " + gone.join(" "));
+        if (f === "docx" && (now[part].match(/"begin"/g) ?? []).length !== (now[part].match(/"end"/g) ?? []).length) say("half a field");
+      }
+    }
+    // ---- the single cases ----
+    const one = async (k, body, f, name = "a.docx") => { const x = typeof body === "string" ? await docxOf(body) : body, g = await T.round(x, name, f).catch((e) => ({ lost: String(e), body: "", before: "", again: "", out: x, goes: [] })); out[k] = { edited: g.body !== g.before, lost: g.lost, goes: g.goes ?? [], doc: name.endsWith("docx") ? (await T.parts(g.out))["word/document.xml"] : T.latin(g.out), body: g.body, again: g.again }; };
+    await one("toc", BODY, (x) => x.replace("<p>contents line</p>", ""));
+    await one("tocAll", BODY, (x) => x.replace("<p>contents line</p><p>contents next</p><p>contents last</p>", ""));
+    await one("sdt", para(r("before", "1")) + `<w:sdt><w:sdtPr><w:text/></w:sdtPr><w:sdtContent>${para(r("filled", "2"))}</w:sdtContent></w:sdt>` + para(`<w:sdt><w:sdtPr><w:text/></w:sdtPr><w:sdtContent>${r("inline", "3")}</w:sdtContent></w:sdt>` + r(" rest", "4")), (x) => x.replace("<p>filled</p>", "").replace("inline", ""));
+    await one("address", BODY, (x) => x.replace('href="https://example.org/"', 'href="https://example.org/\u000bnew"'));
+    await one("control", BODY, (x) => x.replace("closing", "clos\u000b\ud800ing"));
+    await one("rtl", para(r("side", "1"), "<w:bidi/>"), (x) => x.replace("<p>", '<p style="text-align: right">'));
+    await one("many", BODY, (x) => x.replace("alpha", "ALPHA").replace("delta", "DELTA"));
+    await one("asks", para(r("a b", "1") + "<w:r><w:footnoteReference w:id=\"2\"/></w:r>") + para(`<w:ins w:id="1" w:author="x">${r("c", "2")}</w:ins>`), (x) => `<blockquote>${x}</blockquote>`);
+    const oz = await T.parts(odt); delete oz["META-INF/manifest.xml"];
+    await one("bare", await T.zip(oz), (x) => x.replace("closing", "ending"), "a.odt");
+    const bytes = (s) => Uint8Array.from(s, (ch) => ch.charCodeAt(0)), R = String.raw;
+    await one("uc0", bytes(R`{\rtf1\ansi\uc0 caf\u233 {\b x} end\par}`), (x) => x.replace("caf\u00e9", "caf\u00e9\u044f!"), "a.rtf");
+    await one("uc2", bytes(R`{\rtf1\ansi\uc2 caf\u233\'c3\'a9 end\par}`), (x) => x.replace("caf\u00e9 end", "caf\u00e9\u044fto end"), "a.rtf");
+    await one("rtfTwo", bytes(R`{\rtf1\ansi one {\cf1 red} three\par}`), (x) => x.replace("one", "ONE").replace("three", "THREE"), "a.rtf");
+    return out;
+  });
+  check("a word keeps its own look through every edit, and nothing hidden is lost", !mix.bad.length, [mix.bad.length, ...mix.bad.slice(0, 8)]);
+  check("edits are placed in the file, seldom asked about", ["docx", "odt", "html"].every((f) => mix.asked[f] < mix.done[f] / 5), [mix.asked, mix.done, mix["why docx"], mix["why odt"], mix["why html"]]);
+  const n = (s, re) => (s.match(re) ?? []).length;
+  check("the first line of a contents list deleted: the list is still whole", !mix.toc.lost && n(mix.toc.doc, /"begin"/g) === 1 && n(mix.toc.doc, /"end"/g) === 1 && /TOC/.test(mix.toc.doc) && !/contents line/.test(mix.toc.doc), mix.toc);
+  check("a contents list deleted whole leaves nothing of it", !mix.tocAll.lost && !/fldChar|TOC/.test(mix.tocAll.doc), mix.tocAll);
+  check("a content control goes with the words it held", mix.sdt.edited && !mix.sdt.lost && !/w:sdt/.test(mix.sdt.doc) && /rest/.test(mix.sdt.doc), mix.sdt);
+  check("a link with a new address leaves nothing of the old one", !mix.address.lost && n(mix.address.doc, /<w:hyperlink/g) === 1 && /00000D/.test(mix.address.doc), mix.address);
+  check("letters no document can hold are left out", !mix.control.lost && mix.control.again.includes("closing line") && mix.control.doc.includes("closing"), mix.control);
+  check("to the right in a right-to-left paragraph is Word's start", /<w:jc w:val="start"\/>/.test(mix.rtl.doc), mix.rtl);
+  check("two words edited leave what stands between them alone", !mix.many.lost && /ALPHA beta /.test(mix.many.doc) && /gamma DELTA/.test(mix.many.doc), mix.many);
+  check("what would go is named from the file itself", mix.asks.lost && ["tracked changes", "footnotes", "fonts and colors"].every((x) => mix.asks.goes.includes(x)) && !mix.asks.goes.includes("comments"), mix.asks);
+  check("an OpenDocument file with no list of parts is saved", mix.bare.edited && !mix.bare.lost && mix.bare.again.includes("ending line"), mix.bare);
+  check("RTF: letters typed where the file counts stand-ins its own way", ["uc0", "uc2"].every((k) => mix[k].edited && !mix[k].lost && mix[k].again === mix[k].body), [mix.uc0, mix.uc2]);
+  check("RTF: two words edited leave the one between them alone", mix.rtfTwo.doc === String.raw`{\rtf1\ansi ONE {\cf1 red} THREE\par}`, mix.rtfTwo);
+
+  // ---- saving a linked file: what it says, and when it asks ----
+  const saving = await p.evaluate(async () => {
+    const store = {}, out = {}, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    window.notesApp = { desktop: true, files: { roots: async () => [], read: async (path) => ({ bytes: store[path], mtime: 1 }), write: async (path, bytes) => { if (path === "fails") throw new Error("no"); store[path] = bytes; return { ok: true, mtime: 1 }; } } };
+    localStorage.setItem("notes:linked-ok", "[]");
+    const L = await import("/src/core/linked.js"), A = await import("/src/core/ask.js"), N = await import("/src/stores/notebook.js");
+    const open = async (path, name, bytes) => { store[path] = bytes; const id = await L.linkFile("device", { path, name, root: "" }); await L.openLinked(id, { again: true }); localStorage.setItem("notes:linked-ok", JSON.stringify([id])); return id; };
+    const change = async (id, f) => { const n = N.noteById(id); n.body = f(n.body); const done = L.saveLinked(id); for (let k = 0; k < 40 && !A.asking.open && L.linked.state[id] !== "saved" && L.linked.state[id] !== "failed"; k++) await wait(50); return { done, asked: A.asking.open, text: A.asking.text }; };
+    const latin = Uint8Array.from("caf\xe9", (c) => c.charCodeAt(0)), a = await open("a", "a.txt", latin), one = await change(a, (x) => x + "\u044f");
+    out.first = one.asked; out.text = one.text; out.before = T.latin(store.a) === "caf\xe9"; if (one.asked) A.answer(true); await one.done;
+    L.linked.state[a] = "saving"; const two = await change(a, (x) => x + "\u044f"); out.again = two.asked; if (two.asked) A.answer(true); await two.done; out.state = L.linked.state[a];
+    store.a = latin; await L.openLinked(a, { again: true }); L.linked.state[a] = "saving"; const three = await change(a, (x) => x + "\u044f"); out.reopened = three.asked; if (three.asked) { A.answer(false); await three.done; } out.no = L.linked.state[a];
+    const b = await open("fails", "b.txt", latin); L.linked.state[b] = "saving"; const four = await change(b, (x) => x + "!").catch(() => null); await four?.done.catch(() => {}); out.failed = [L.linked.state[b], L.linked.why[b]];
+    return out;
+  });
+  check("a linked file asks before it's written another way, once while it's open, and again when it's opened again", saving.first && saving.before && /UTF-8/.test(saving.text) && !saving.again && saving.state === "saved" && saving.reopened && saving.no === "failed", saving);
+  check("a file that can't be saved says so, with why", saving.failed[0] === "failed" && !!saving.failed[1], saving.failed);
+
   // ---- files that unpack to too much, and text that took long ----
   const big = await p.evaluate(async () => {
     const out = {}, lots = new Blob(Array(100).fill(" ".repeat(1_000_000))), N = await import("/src/lib/noteFormat.js"), M = await import("/src/lib/mdPaint.js"), B = await import("/src/lib/bookOpen.js");
@@ -191,6 +304,9 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     out.tags = took(() => N.noHandlers("<a ".repeat(333_000)));
     for (const s of ["**a ", "[a](", "[", "`a ", "~~a ", "_a "]) out["line " + s] = took(() => M.mdPaint(s.repeat(Math.round(1_000_000 / s.length))));
     out.rtf = took(() => T.F.readRtf("{\\rtf1{\\stylesheet" + "{\\s1 ".repeat(60_000) + "}"));
+    for (const [k, t] of Object.entries({ bold: "**a ".repeat(10_000), less: "<".repeat(100_000), quotes: "> ".repeat(10_000), lists: "+ ".repeat(10_000), tags: "<a>".repeat(20_000), both: "***a ".repeat(8000) })) out["line md " + k] = took(() => N.markdownToHtml(t));
+    const long2 = "# Head\n\nSome **bold** and _slanted_ words, a < b, [a link](https://example.org) and `code **a`.\n\n- one\n  - two\n\n> quoted\n\n".repeat(300); out.plain = N.tame(long2) === long2;
+    const page = "<!--x-->\n".repeat(40) + "<p>one</p>", pu = new TextEncoder().encode(page); let pr; out["line comments"] = 0; { const t0 = performance.now(); pr = await T.round(pu, "a.html", (x) => x.replace("one", "two")); out["line comments"] = Math.round(performance.now() - t0); } out.comments = !pr.lost && new TextDecoder().decode(pr.out) === page.replace("one", "two");
     // a long document, and the time a change in it takes
     const long = "<p>Some words of a paragraph that goes on for a while, as they do in a book.</p>".repeat(6000), u = await T.bytes(await T.F.write({ title: "", type: "rich", body: long }, "docx"));
     const t = performance.now(), r = await T.round(u, "a.docx", (x) => x.slice(0, 200_000) + x.slice(200_000).replace("words", "letters"));
@@ -199,10 +315,11 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   });
   check("documents and books that unpack to too much are refused", ["docx", "odt", "htmlz"].every((k) => /too large/.test(big[k][0]) && big[k][1] < 15000), big);
   check("text made to be slow is read within a second or so", Object.entries(big).filter(([k]) => k === "tags" || k === "rtf" || k.startsWith("line")).every(([, v]) => v < 2500), big);
+  check("comments before a page, and long notes with nothing odd in them, stay as they are", big.plain && big.comments, big);
   check("a long document is saved back whole", !big.long[1] && big.long[2], big.long);
 
   // ---- a book asks nothing of the web ----
-  const books = await p.evaluate(async () => {
+  const bookPages = async () => {
     const B = await import("/src/lib/bookOpen.js"), c = new OffscreenCanvas(3, 2); c.getContext("2d").fillRect(0, 0, 3, 2);
     const png = new Uint8Array(await (await c.convertToBlob()).arrayBuffer()), far = "http://far.example.org/", X = 'xmlns="http://www.w3.org/1999/xhtml"';
     const asks = (n) => `<img src="${far}${n}-img"/><img srcset="${far}${n}-set 1x" src="a.png"/><div style="background:url(${far}${n}-css)">x</div><video poster="${far}${n}-poster" src="${far}${n}-video"></video><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="9" height="9" xlink:href="${far}${n}-svg"/></svg>`;
@@ -214,18 +331,45 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     const fb2 = new Blob([`<?xml version="1.0"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>F</book-title></title-info></description><body><section><p>Words</p><image l:href="${far}fb2"/></section></body></FictionBook>`]);
     const web = await T.zip({ "index.html": `<html><head><title>x</title></head><body><p>Words</p><img id="own" src="a.png">${asks("htmlz")}</body></html>`, "metadata.opf": "<x/>", "a.png": png });
     const out = {};
-    for (const [kind, data, n] of [["epub", epub, 0], ["epub", epub, 1], ["fb2", fb2, 0], ["htmlz", web, 0]]) {
+    // pages that go by another name, or whose names aren't the web's own, and a Kindle book
+    const one = (type, page) => T.zip({ mimetype: "application/epub+zip", "META-INF/container.xml": '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="b.opf" media-type="application/oebps-package+xml"/></rootfiles></container>', "b.opf": `<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>B</dc:title></metadata><manifest>${item("p", "p.xhtml", type)}</manifest><spine><itemref idref="p"/></spine></package>`, "p.xhtml": page });
+    const own = (n, head = "<head><title>P</title></head>") => `<html ${X} xmlns:h="http://www.w3.org/1999/xhtml">${head}<body><p>Words</p>${asks(n)}</body></html>`;
+    const named = { xml: await one("application/xml", own("xml")), text: await one("text/xml", own("text")), odd: await one("x/unknown", own("odd")), caps: await one("Application/XHTML+XML; charset=utf-8", own("caps")), otherHead: await one("application/xhtml+xml", own("head", '<head xmlns="urn:x"><title>P</title></head>')), refresh: await one("application/xhtml+xml", own("refresh", `<head><title>P</title><h:meta http-equiv="refresh" content="0;url=${far}refresh"/></head>`)),
+      otherRoot: await one("application/xhtml+xml", `<r xmlns="urn:x" xmlns:h="http://www.w3.org/1999/xhtml"><h:p>Words</h:p><h:img src="${far}root"/></r>`) };
+    const mobi = (() => { const text = new TextEncoder().encode(`<html><head></head><body><p>Words</p><img src="${far}kindle"/><img src="${far}kindle2" recindex="9"/></body></html>`), head = new Uint8Array(300), v = new DataView(head.buffer), str = (b, at, t) => { for (let i = 0; i < t.length; i++) b[at + i] = t.charCodeAt(i); };
+      v.setUint16(0, 1); v.setUint32(4, text.length); v.setUint16(8, 1); v.setUint16(10, 4096); str(head, 16, "MOBI"); v.setUint32(20, 232); v.setUint32(24, 2); v.setUint32(28, 65001); v.setUint32(36, 6); v.setUint32(84, 280); v.setUint32(88, 1); v.setUint32(108, 2); str(head, 280, "K"); v.setUint32(244, 0xffffffff); for (const at of [40, 44, 48, 52, 56, 60, 64, 68, 72, 76, 80]) v.setUint32(at, 0xffffffff);
+      const db = new Uint8Array(78 + 16 + 2), d = new DataView(db.buffer); str(db, 0, "K"); str(db, 60, "BOOKMOBI"); d.setUint16(76, 2); d.setUint32(78, db.length); d.setUint32(86, db.length + head.length); return new Blob([db, head, text]); })();
+    for (const [kind, data, n, name = kind + n] of [["epub", epub, 0], ["epub", epub, 1], ["fb2", fb2, 0], ["htmlz", web, 0], ["mobi", mobi, 0], ...Object.entries(named).map(([k, x]) => ["epub", x, 0, k])]) {
       const book = await B.openBook(new File([data], "b." + kind), kind), f = document.createElement("iframe");
       const url = await book.sections[n].load();
       await new Promise((ok) => { f.onload = ok; f.src = url; document.body.append(f); });
       await new Promise((ok) => setTimeout(ok, 400));
       const d = f.contentDocument, own = d.getElementById("own"), P = d.querySelector("p");
-      out[kind + n] = { words: d.body?.textContent.trim().slice(0, 5), own: own ? own.naturalWidth : null, color: P && f.contentWindow.getComputedStyle(P).color, view: d.querySelector("meta[name=viewport]")?.content };
+      out[name] = { words: d.body?.textContent.trim().slice(0, 5), own: own ? own.naturalWidth : null, color: P && f.contentWindow.getComputedStyle(P).color, view: d.querySelector("meta[name=viewport]")?.content };
     }
+    // (and the same page with no rule does ask: this check would see it)
+    await new Promise((ok) => { const f = document.createElement("iframe"); f.onload = ok; f.src = URL.createObjectURL(new Blob([own("control")], { type: "application/xhtml+xml" })); document.body.append(f); });
+    await new Promise((ok) => setTimeout(ok, 800));
     return out;
-  });
-  check("a book asks nothing of the web", !outside.length, outside);
-  check("a book's own words, pictures and styles are shown", books.epub0.words === "Words" && books.epub0.own === 3 && books.epub0.color === "rgb(1, 2, 3)" && books.epub1.words === "Drawn" && books.epub1.view === "width=10,height=20" && books.fb20.words === "Words" && books.htmlz0.own === 3, books);
+  };
+  const askedBy = (list) => { const control = list.filter((u) => u.includes("/control-")); return { control: control.length, other: list.filter((u) => !control.includes(u)) }; };
+  const shown = (x) => x.epub0.words === "Words" && x.epub0.own === 3 && x.epub0.color === "rgb(1, 2, 3)" && x.epub1.words === "Drawn" && x.epub1.view === "width=10,height=20" && ["fb20", "mobi0", "xml", "text", "odd", "caps", "otherHead", "refresh"].every((k) => x[k].words === "Words") && x.otherRoot.words === "This " && x.htmlz0.own === 3;
+  const books = await p.evaluate(bookPages), asked = askedBy(outside);
+  check("a book asks nothing of the web", asked.control > 2 && !asked.other.length, asked);
+  check("a book's own words, pictures and styles are shown", shown(books), books);
+  // (Firefox reads pages its own way: the same there, where it's installed)
+  const fox = await require("playwright").firefox.launch().catch(() => null);
+  if (!fox) console.log("--   Firefox isn't installed: books weren't checked in it");
+  else {
+    const q = await (await fox.newContext()).newPage(), far = [];
+    await q.route("**/*", (r) => { const u = r.request().url(); if (u.startsWith(base) || /^(blob|data):/.test(u)) return r.fallback(); far.push(u); return r.fulfill({ status: 200, contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg'/>" }); });
+    await q.route(base + "/__documents", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>documents</title>" }));
+    await q.goto(base + "/__documents");
+    await q.evaluate(async () => { const JSZip = (await import("/node_modules/.vite/deps/jszip.js").catch(() => import("jszip"))).default; window.T = { zip: async (files) => { const z = new JSZip(); for (const [k, v] of Object.entries(files)) z.file(k, v); return new Uint8Array(await (await z.generateAsync({ type: "blob" })).arrayBuffer()); } }; });
+    const got = await q.evaluate(bookPages), asks = askedBy(far);
+    check("Firefox: a book asks nothing of the web, and is shown", asks.control > 2 && !asks.other.length && shown(got), [asks, got]);
+    await fox.close();
+  }
   check("no page errors", !errs.length, errs);
   await b.close(); await vite.close();
   for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : ": " + v.slice(7)}`);

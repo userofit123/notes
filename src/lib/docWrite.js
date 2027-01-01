@@ -104,15 +104,16 @@ const faceOf = (r) => (r.code || /mono|menlo/i.test(r.font ?? "") ? "Consolas" :
 // the size a picture is shown at: as it is, at most the page's width (6.5 inches at 96 per inch)
 const fit = (p) => { const k = Math.min(1, 624 / p.w); return [Math.round(p.w * k), Math.round(p.h * k)]; };
 const hex = (bytes) => Array.from(bytes, (x) => x.toString(16).padStart(2, "0")).join("");
-// (characters XML can't hold are left out: one of them makes the whole document unreadable)
+// (characters XML can't hold, and half an emoji, are left out: one of them makes the whole document unreadable)
 // eslint-disable-next-line no-control-regex -- (those very characters)
-export const xml = (s) => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+export const clean = (s) => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]|\p{Surrogate}/gu, "");
+export const xml = (s) => clean(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8], level = (b) => Math.min(8, b.depth ?? 0);
 const SIGN = { ul: "•", todo: "☐", done: "☑" };
 
 // ---- RTF ----
 // eslint-disable-next-line no-control-regex -- (every character outside plain ASCII, from the first one)
-export const rtfText = (s) => String(s).replace(/[\\{}]/g, (m) => "\\" + m).replace(/\n/g, "\\line ").replace(/[^\x00-\x7f]/g, (ch) => `\\u${ch.charCodeAt(0) > 32767 ? ch.charCodeAt(0) - 65536 : ch.charCodeAt(0)}?`);
+export const rtfText = (s) => clean(s).replace(/[\\{}]/g, (m) => "\\" + m).replace(/\n/g, "\\line ").replace(/[^\x00-\x7f]/g, (ch) => `\\u${ch.charCodeAt(0) > 32767 ? ch.charCodeAt(0) - 65536 : ch.charCodeAt(0)}?`);
 // (RTF holds PNG and JPEG; sizes in twentieths of a point: 15 to a pixel)
 const picRtf = (p) => { if (!p) return ""; const [w, h] = fit(p);
   return `{\\pict\\${p.type === "image/png" ? "pngblip" : "jpegblip"}\\picw${p.w}\\pich${p.h}\\picwgoal${w * 15}\\pichgoal${h * 15} ${hex(p.bytes)}}`; };

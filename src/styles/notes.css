@@ -1122,7 +1122,10 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 .nb-nwhere-f bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nb-nwhere-f .icon { flex: none; color: var(--tx2); }
 .nb-nwhere-s { overflow: hidden; color: var(--tx2); font-size: var(--fs-label); white-space: nowrap; text-overflow: ellipsis; }
-.nb-nwhere-s.failed { color: var(--down); }
+.nb-nwhere-s.changed, .nb-nwhere-s.failed { color: var(--down); }
+.nb-nwhere-s:has(.why-note) { overflow: visible; }
+.nb-nwhere-s .why-note { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; }
+.nb-nwhere-s .why-note::after { content: ""; position: absolute; inset: -14px -10px -12px; } /* (room for a finger) */
 .nb.stack .n-rbar > .grow { display: none; }
 /* View mode: the title reads, it isn't a field */
 .nb .nb-title[readonly] { cursor: default; caret-color: transparent; }
