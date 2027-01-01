@@ -6,6 +6,8 @@ export const notebookPrefix = (account = read("notes:accounts")?.active ?? "here
 export const nameNow = () => notebookPrefix() + (localStorage.getItem("notes:user") ?? "local");
 
 // versions: a note's earlier versions on a device with no server (stores/notebook.js, Version history)
+// and words typed in a linked file that its file doesn't have yet (TYPED, stores/notebook.js keepTypedHere)
+export const TYPED = "typed:";
 // books: (R) book files kept on this device (core/books.js)
 const STORES = ["notes", "folders", "pictures", "versions", "books"];
 const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -39,10 +41,11 @@ export async function openNotebookDb() {
 // Does this database hold something that never reached its server?
 async function unsentIn(name) {
   const db = await open(name);
-  const t = db.transaction(["notes", "folders"], "readonly");
-  const [n, f] = await Promise.all([ask(t.objectStore("notes").getAll()), ask(t.objectStore("folders").getAll())]);
+  const t = db.transaction(["notes", "folders", "versions"], "readonly");
+  // (TYPED: words typed in a linked file that its file doesn't have yet)
+  const [n, f, v] = await Promise.all([ask(t.objectStore("notes").getAll()), ask(t.objectStore("folders").getAll()), ask(t.objectStore("versions").getAllKeys())]);
   db.close();
-  return [...n, ...f].some((x) => x.dirty);
+  return [...n, ...f].some((x) => x.dirty) || v.some((id) => String(id).startsWith(TYPED));
 }
 // The same for the person signed in now, without making a database for someone who has none.
 export async function hasUnsent() {

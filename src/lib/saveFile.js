@@ -3,7 +3,7 @@
 // text may be a Blob (a Word file, an OpenDocument file): it's saved as its bytes.
 export async function saveFile(name, text, mime = "application/octet-stream") {
   const files = window.notesApp?.android ? window.Capacitor?.Plugins?.NotesFiles : null;
-  if (files && text instanceof Blob) return !!(await files.save({ name, base64: await blobBase64(text), mime }))?.saved;
+  if (files && text instanceof Blob) return savePieces(files, name, text, mime);
   if (files) return !!(await files.save({ name, text, mime }))?.saved;
   const url = URL.createObjectURL(new Blob([text], { type: mime }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
@@ -14,11 +14,15 @@ export async function saveFile(name, text, mime = "application/octet-stream") {
   return true;
 }
 
-// A file the person picked, as text (at most `max` bytes).
-export function readFile(file, max = 5_000_000) {
-  if (!file) return Promise.reject(new Error("none"));
-  if (file.size > max) return Promise.reject(Object.assign(new Error("too big"), { big: true }));
-  return file.text();
+// (a piece at a time: a backup with books can be many GB, and whole it would have to fit in the phone's memory)
+const PIECE = 3 * 1024 * 1024;
+async function savePieces(files, name, blob, mime) {
+  const { id } = await files.saveStart({ name, mime });
+  if (!id) return false;
+  try { for (let at = 0; at < blob.size; at += PIECE) await files.savePiece({ id, base64: await blobBase64(blob.slice(at, at + PIECE)) }); }
+  catch (e) { await files.saveEnd({ id, failed: true }).catch(() => {}); throw e; }
+  await files.saveEnd({ id });
+  return true;
 }
 
 // A file name from a note's name: letters, digits, spaces and dashes.

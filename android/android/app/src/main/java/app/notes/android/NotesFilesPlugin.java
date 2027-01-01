@@ -34,7 +34,7 @@ public class NotesFilesPlugin extends Plugin {
     private static final String SHOW = "(?i).*(\\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)"
         + "|\\.(epub|mobi|prc|pdb|azw3?|kf8|fb2|fbz|cbz|cbr|cb7|xtch?|htmlz|txtz|kfx|kpf|azw8|lit|lrf|lrx|chm|snb|tcr|djvu?)|\\.fb2\\.zip)$";
 
-    // { name, text | base64, mime } → { saved: true } or { saved: false } when the person backed out
+    // { name, text, mime } → { saved: true } or { saved: false } when the person backed out
     @PluginMethod
     public void save(PluginCall call) {
         String name = call.getString("name", "notes.txt").replaceAll("[\\\\/:*?\"<>|]", "_");
@@ -50,12 +50,55 @@ public class NotesFilesPlugin extends Plugin {
         if (result.getResultCode() != Activity.RESULT_OK || uri == null) { call.resolve(new JSObject().put("saved", false)); return; }
         try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "wt")) {
             if (out == null) throw new java.io.IOException("no stream");
-            String b64 = call.getString("base64");
-            out.write(b64 != null ? Base64.decode(b64, Base64.NO_WRAP) : call.getString("text", "").getBytes(StandardCharsets.UTF_8));
+            out.write(call.getString("text", "").getBytes(StandardCharsets.UTF_8));
             call.resolve(new JSObject().put("saved", true));
         } catch (Exception e) {
             call.reject("Couldn't save the file.");
         }
+    }
+
+    // A file of any size, a piece at a time (src/lib/saveFile.js): saveStart { name, mime } → { id } (none: the person
+    // backed out), savePiece { id, base64 } for each piece in turn, saveEnd { id, failed }. One that failed half way is
+    // taken away again, so no part of a file is ever left looking like a whole one.
+    private final java.util.Map<String, OutputStream> saves = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @PluginMethod
+    public void saveStart(PluginCall call) {
+        String name = call.getString("name", "notes").replaceAll("[\\\\/:*?\"<>|]", "_");
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(call.getString("mime", "application/octet-stream")).putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, i, "saveStarted");
+    }
+
+    @ActivityCallback
+    private void saveStarted(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Uri uri = result.getData() != null ? result.getData().getData() : null;
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) { call.resolve(new JSObject()); return; }
+        try {
+            OutputStream out = getContext().getContentResolver().openOutputStream(uri, "wt");
+            if (out == null) throw new java.io.IOException("no stream");
+            saves.put(uri.toString(), out);
+            call.resolve(new JSObject().put("id", uri.toString()));
+        } catch (Exception e) { call.reject("Couldn't save the file."); }
+    }
+
+    @PluginMethod
+    public void savePiece(PluginCall call) {
+        try {
+            saves.get(call.getString("id")).write(Base64.decode(call.getString("base64", ""), Base64.NO_WRAP));
+            call.resolve();
+        } catch (Exception e) { call.reject("Couldn't save the file."); }
+    }
+
+    @PluginMethod
+    public void saveEnd(PluginCall call) {
+        String id = call.getString("id", "");
+        boolean failed = Boolean.TRUE.equals(call.getBoolean("failed", false));
+        try (OutputStream out = saves.remove(id)) { if (out != null) out.flush(); } catch (Exception e) { failed = true; }
+        if (!failed) { call.resolve(); return; }
+        try { DocumentsContract.deleteDocument(getContext().getContentResolver(), Uri.parse(id)); } catch (Exception e) { /* not one that can be taken away */ }
+        call.reject("Couldn't save the file.");
     }
 
     // { folder: false } → files the person picks: [{ uri, name, size, mtime, kept }]; { folder: true } → [{ uri, name, dir: true, kept }]

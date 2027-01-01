@@ -4,7 +4,7 @@ import { computed, reactive, toRaw } from "vue";
 import { dev, deviceOnly, withoutDevice, takeOver, tookOver, setDevice } from "../core/deviceSets.js";
 import { canNest, levelOf } from "../lib/folders.js";
 import { api, call, sendFile, noServer, session, token } from "../core/server.js";
-import { hasUnsent, nameNow, openNotebookDb } from "../core/notebookDb.js";
+import { TYPED, hasUnsent, nameNow, openNotebookDb } from "../core/notebookDb.js";
 import { PICTURE, byEdited, pictureIds, settle } from "../lib/notebook.js";
 import { bookIds, bookOf, bookBody, titleFromName, sniff, zipKind, cantSay, MAX_BOOK, kindOfName, KINDS } from "../lib/books.js";
 import { RangeFile, urlReader, sealPieces } from "../core/rangeFile.js";
@@ -311,6 +311,7 @@ function keep(n) {
   }).catch((e) => { notebook.state = "failed"; logError("A note couldn't be kept on this device", e); });
   return writes;
 }
+export const keepNow = (id) => keep(noteById(id));
 const sameNote = (a, b) => FIELDS.every((k) => sameVal(a[k], b[k]));
 // another tab's unsent copy of a note, taken in by this page (S-2)
 // (only an edit made after what this page has: a dirty copy this page itself left in the database, in an earlier
@@ -379,6 +380,58 @@ function leave() {
 }
 addEventListener("pagehide", leave);
 document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && leave());
+
+// ---- words typed in a linked file that its file doesn't have yet (core/linked.js) ----
+// A linked note's words are kept in its file, not here. Until the file has what was typed, it waits on this device, so
+// closing Notes (or a server that is away) never loses it: kept among the versions, each page of Notes its own, and
+// locked as the note is. rec: what core/linked.js needs to put it in the file later.
+const LAST_TYPED = () => "notes:linked-last:" + db.name;
+const lastTyped = () => { try { return JSON.parse(localStorage.getItem(LAST_TYPED()) ?? "{}"); } catch { return {}; } };
+const dropLastTyped = (id, at = Infinity) => { const all = lastTyped(); if (!all[id] || all[id].at > at) return; delete all[id]; if (Object.keys(all).length) mark(LAST_TYPED(), JSON.stringify(all)); else localStorage.removeItem(LAST_TYPED()); };
+const typedId = (id) => `${TYPED}${id}:${page}`;
+// closing: the page is going away, so it goes in localStorage too, which is written at once (as leave() does)
+export function keepTypedHere(n, rec, closing = false) {
+  const enc = encOf(n), key = keyOf(n, enc), readable = !enc || (enc === 1 && remembers());
+  if (!db || (!readable && !key)) return writes;
+  const v = { id: typedId(n.id), of: n.id, tab: page, at: Date.now(), enc: readable ? 0 : enc, pics: pictureIds(rec.body) }, text = JSON.stringify(rec);
+  if (closing && readable) mark(LAST_TYPED(), JSON.stringify({ ...lastTyped(), [v.id]: { ...v, text } }));
+  return (writes = writes.then(async () => {
+    await db.put("versions", { ...v, text: readable ? text : await sealWith(key, text) });
+    if (closing && db.kept) dropLastTyped(v.id, v.at);
+  }).catch(noted("Words typed in a linked file couldn't be kept on this device")));
+}
+export function dropTyped(row) {
+  if (!db) return writes;
+  const id = row.row ?? typedId(row);
+  dropLastTyped(id);
+  return (writes = writes.then(() => db.remove("versions", id)).catch(noted("Words typed in a linked file, now saved, couldn't be cleared")));
+}
+// What other pages of Notes left (ones that are closed; one still open saves its own). Called under the claim lock.
+async function typedRows() {
+  const locks = globalThis.navigator?.locks, held = new Set(locks?.query ? ((await locks.query()).held ?? []).map((l) => l.name) : []);
+  const rows = new Map((await db.all("versions")).filter((x) => x.id.startsWith(TYPED)).map((x) => [x.id, x]));
+  for (const x of Object.values(lastTyped())) if (!(rows.get(x.id)?.at > x.at)) rows.set(x.id, x);
+  return [...rows.values()].filter((x) => !x.id.endsWith(":" + page) && (x.tab === page || !held.has(TAB_LOCK + x.tab))).sort((a, z) => z.at - a.at);
+}
+const claimed = (fn) => (globalThis.navigator?.locks?.query ? navigator.locks.request(CLAIM(), fn) : fn());
+// The notes that have such words waiting
+export async function typedWaiting() { await writes; return db ? [...new Set((await claimed(typedRows)).map((x) => x.of))] : []; }
+// A note's, newest first, now this page's to put in the file (dropTyped once they're safe). null: they're locked and the
+// key isn't here. n: the note, or only its id when it has left Notes.
+export async function takeTyped(n) {
+  await writes;
+  const rows = await claimed(async () => {
+    const mine = (await typedRows()).filter((x) => x.of === n.id);
+    for (const x of mine) { await db.put("versions", { ...x, tab: page }); dropLastTyped(x.id, x.at); }
+    return mine;
+  });
+  const out = [];
+  for (const x of rows) {
+    try { out.push({ ...JSON.parse(!x.enc ? x.text : x.enc === 1 ? (await openNotesText(notebook.vault, x.text)).text : await openWith(keyOf(n, 2), x.text)), row: x.id }); }
+    catch { return null; }
+  }
+  return out;
+}
 
 // ---- changing ----
 export function editNote(id, patch, { touch = true } = {}) {
@@ -990,6 +1043,7 @@ async function dropPictures() {
   // a locked note whose pictures aren't known (kept by an older version) says nothing about which are used: none go
   if (live.some((n) => n.sealed && !Array.isArray(n.pics))) return;
   const used = new Set(live.flatMap((n) => (n.sealed ? n.pics : pictureIds(n.body))));
+  for (const v of await db.all("versions").catch(() => [])) if (v.id.startsWith(TYPED)) for (const id of v.pics ?? []) used.add(id);
   for (const p of await db.all("pictures").catch(() => [])) if (!used.has(p.id) && Date.now() - p.at > 86_400_000) db.remove("pictures", p.id).catch(noted("Something deleted couldn't be cleared from this device"));
 }
 
@@ -1015,6 +1069,24 @@ export async function bookKind(file) {
 }
 // A file as a new book in this folder: { id } or { error } (what to tell the person)
 export async function addBook(file, { folder = null, kind = null } = {}) {
+  const kept = await keepBookFile(file, kind);
+  if (kept.error) return kept;
+  const id = addNote({ title: titleFromName(file.name), body: bookBody(kept), type: "book", folder: placeOf(folder) });
+  describeBook(id, kept.blob, kept.kind, file.name);
+  return { id, kind: kept.kind };
+}
+// A book whose file is gone (put back from a backup without its books) gets it again: {} or { error }. Its name stays.
+export async function giveBookFile(id, file) {
+  const was = bookOf(noteById(id)?.body);
+  if (!was) return { error: "This book isn't in Notes any more." };
+  const kept = await keepBookFile(file);
+  if (kept.error) return kept;
+  editNote(id, { body: bookBody({ ...was, file: kept.file, kind: kept.kind, size: kept.size }) }, { touch: false });
+  if (!was.cover) describeBook(id, kept.blob, kept.kind, file.name, { title: false });
+  return {};
+}
+// Keeps a picked file as a book's: { file (its id), kind, size, blob } or { error }
+async function keepBookFile(file, kind = null) {
   await ensureNotebook();
   if (!file?.size) return { error: "The file is empty." };
   if (file.size > MAX_BOOK) return { error: "It's larger than 500 MB." };
@@ -1024,12 +1096,35 @@ export async function addBook(file, { folder = null, kind = null } = {}) {
   // (kept as a Blob of its own, not the picked file, which can go when the page forgets it)
   const blob = file instanceof RangeFile ? await file.blob() : new Blob([file], { type: KINDS[got.kind].mime });
   try { await db.put("books", { id: fileId, blob, kind: got.kind, size: blob.size, at: Date.now(), sent: false }); } catch { return { error: "There's no room left on this device." }; }
-  const id = addNote({ title: titleFromName(file.name), body: bookBody({ file: fileId, kind: got.kind, size: blob.size }), type: "book", folder: placeOf(folder) });
-  describeBook(id, blob, got.kind, file.name);
-  return { id, kind: got.kind };
+  return { file: fileId, kind: got.kind, size: blob.size, blob };
+}
+// ---- books in a backup (core/backup.js) ----
+// A book's file as a Blob that is on the disk, not in memory: this device's own, or the server's, kept here for the
+// while (dropPictures clears it a day later, clearSpool before the next backup)
+const SPOOL = "backup:";
+export async function bookForBackup(n) {
+  const f = await bookFile(n, { keep: false });
+  if (!(f instanceof RangeFile)) return f;
+  const id = SPOOL + crypto.randomUUID();
+  await db.put("books", { id, blob: await f.blob(), size: f.size, at: Date.now(), sent: true });
+  return (await db.get("books", id)).blob;
+}
+export async function clearSpool() { for (const b of await db.all("books").catch(() => [])) if (b.id.startsWith(SPOOL)) await db.remove("books", b.id).catch(() => {}); }
+// Is a book's file anywhere it can be read from? true, false, or null: the server can't say now
+export async function bookThere(fileId) {
+  await ensureNotebook();
+  if ((await db.get("books", fileId).catch(() => null))?.blob) return true;
+  if (noServer()) return false;
+  const res = await bookAsked(fileId);
+  return res?.ok ? true : res?.status === 404 ? false : null;
+}
+// A book's file put back from a backup, under its own id (as putPicture). It's sent after the note that names it.
+export async function putBookFile(id, blob, kind) {
+  await db.put("books", { id, blob, kind, size: blob.size, at: Date.now(), sent: false });
+  sendWaitingBooks();
 }
 // The book's own title, author and cover, read from the file (the note keeps them, as a name, a line and a picture)
-async function describeBook(id, blob, kind, name) {
+async function describeBook(id, blob, kind, name, { title = true } = {}) {
   try {
     const { bookInfo } = await import("../lib/bookOpen.js");
     const info = await bookInfo(blob, kind, name);
@@ -1037,11 +1132,11 @@ async function describeBook(id, blob, kind, name) {
     if (!b) return;
     let cover = null;
     if (info.cover) { const src = await addPicture(new File([info.cover], "Cover", { type: info.cover.type || "image/jpeg" }), { quiet: true }); cover = src ? src.slice(PICTURE.length) : null; }
-    editNote(id, { ...(info.title ? { title: info.title.slice(0, 200) } : {}), body: bookBody({ ...b, cover, author: info.author }) }, { touch: false });
+    editNote(id, { ...(title && info.title ? { title: info.title.slice(0, 200) } : {}), body: bookBody({ ...b, cover, author: info.author }) }, { touch: false });
   } catch { /* the name of the file stays */ }
 }
 // The book's file, to read: from this device, else from the server in pieces (null: not here and no server now)
-export async function bookFile(n) {
+export async function bookFile(n, { keep = true } = {}) {
   await ensureNotebook();
   // (R) a linked book: read where it is (core/linked.js)
   if (n?.link) return (await import("../core/linked.js")).linkedBook(n.id);
@@ -1050,7 +1145,7 @@ export async function bookFile(n) {
   const name = `${n.title || "Book"}.${KINDS[b.kind]?.ext[0] ?? "book"}`, type = KINDS[b.kind]?.mime ?? "";
   const here = await db.get("books", b.file).catch(() => null);
   if (here?.blob) return new File([here.blob], name, { type });
-  if (noServer()) return null;
+  if (noServer()) throw Object.assign(new Error("This book's file isn't on this device. If you have the file, add it here."), { cant: true, missing: true });
   const enc = n.enc || encOf(n);
   let key = enc ? await bookKeys(n, enc) : null;
   if (enc && !key) return null;
@@ -1060,10 +1155,10 @@ export async function bookFile(n) {
   // (review) its file gone from the server: say so plainly, never a blank page (a first byte is read to know)
   try { await f.slice(0, Math.min(1, b.size || 1)).bytes(); }
   catch (e) {
-    throw Object.assign(new Error(e?.status === 404 ? "This book's file is missing on the server, so it can't be opened here. It may still be on the device that added it." : "The server can't be reached now, so this book can't be opened here."), { cant: true, missing: e?.status === 404 });
+    throw Object.assign(new Error(e?.status === 404 ? "This book's file is missing on the server, so it can't be opened here. It may still be on the device that added it. If you have the file, add it here." : "The server can't be reached now, so this book can't be opened here."), { cant: true, missing: e?.status === 404 });
   }
   // kept here once it's opened, when the note is kept on this device (never one with a password of its own, unlocked)
-  if (keptHere(n) && enc !== 2) keepBook(b.file, f, b.kind);
+  if (keep && keptHere(n) && enc !== 2) keepBook(b.file, f, b.kind);
   return f;
 }
 const bookReader = (fileId) => urlReader(new URL(api("notebook/book?id=" + fileId), location.href).href, () => (token() ? { authorization: "Bearer " + token() } : {}));
@@ -1074,8 +1169,9 @@ async function bookKeys(n, enc) {
   return key && enc === 1 ? [key, ...(await oldKeys(notebook.vault).catch(() => []))] : key;
 }
 // What the server has of a book's file: { enc: "1" locked on a device, "0" as it came, null an older server } (null: not there)
+const bookAsked = (fileId) => fetch(api("notebook/book?id=" + fileId), { headers: { ...(token() ? { authorization: "Bearer " + token() } : {}), range: "bytes=0-0" }, cache: "no-store" }).catch(() => null);
 async function bookOnServer(fileId) {
-  const res = await fetch(api("notebook/book?id=" + fileId), { headers: { ...(token() ? { authorization: "Bearer " + token() } : {}), range: "bytes=0-0" }, cache: "no-store" }).catch(() => null);
+  const res = await bookAsked(fileId);
   if (!res?.ok) return null;
   return { enc: res.headers.get("x-book-enc") ?? null };
 }

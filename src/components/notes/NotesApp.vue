@@ -47,6 +47,7 @@ import { bookOf, bookShown, KINDS, sizeText, pickAccept, isBookName, cantSay } f
 import { bookFile, addBook, bookHere, bookState, bookKind, addNote } from "../../stores/notebook.js";
 // (R) the reader loads only when a book is opened (foliate-js, PDF.js)
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
+const AddBookFile = defineAsyncComponent(() => import("./AddBookFile.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes, forgetFile } from "../../core/linked.js";
 import { isShut, lockOf, mayAsk } from "../../stores/notebook.js";
 import { theme } from "../../core/theme.js";
@@ -3662,8 +3663,8 @@ function onKey(e) {
         <!-- (R) a book: the reader, in the note's place -->
         <template v-else-if="note.type === 'book' && !note.sealed && desk"><!-- the book's page: in the live books below --></template>
         <div v-else-if="note.type === 'book' && !note.sealed" :key="'bk' + note.id" class="nb-bookpage">
-          <BookReader v-if="bookOf(note.body)?.kind" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)" @cant="bookCant" @broken="note.link && forgetFile(note)">
-            <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(note.id)">Close</button></template>
+          <BookReader v-if="bookOf(note.body)?.kind" :key="bookOf(note.body).file" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)" @cant="bookCant" @broken="note.link && forgetFile(note)">
+            <template #cant="{ missing }"><AddBookFile v-if="missing && !note.link" :id="note.id" /><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(note.id)">Close</button></template>
           </BookReader>
           <div v-else class="n-empty nb-thin"><Icon name="info" :size="28" /><p><b>This book can't be read here.</b></p></div>
         </div>
@@ -3684,8 +3685,8 @@ function onKey(e) {
              shown is in its place; the others wait off the screen at the size they had, so nothing is laid out again -->
         <div v-if="liveBooks.length" class="nb-books">
           <div v-for="b in liveBooks" :key="'bk' + b.id" class="nb-bookpage" :class="{ asleep: b.id !== note.id }" :style="b.id !== note.id && bookSize[b.id] ? { width: bookSize[b.id].w + 'px', height: bookSize[b.id].h + 'px' } : null" :aria-hidden="b.id !== note.id ? 'true' : null" :inert="b.id !== note.id || null">
-            <BookReader :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)" @cant="bookCant" @broken="b.link && forgetFile(b)">
-              <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(b)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(b.id)">Close</button></template>
+            <BookReader :key="bookOf(b.body).file" :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)" @cant="bookCant" @broken="b.link && forgetFile(b)">
+              <template #cant="{ missing }"><AddBookFile v-if="missing && !b.link" :id="b.id" /><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(b)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(b.id)">Close</button></template>
             </BookReader>
           </div>
         </div>

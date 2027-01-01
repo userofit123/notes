@@ -1,10 +1,12 @@
 <script setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { arriving } from "../../core/arrive.js";
-import { arrivalName } from "../../stores/notebook.js";
+import { arrivalName, notebook, todayName } from "../../stores/notebook.js";
 import { importFiles } from "../../core/importFiles.js";
-import { makeBackup, putBack, exportMarkdown } from "../../core/backup.js";
-import { saveFile, readFile } from "../../lib/saveFile.js";
+import { makeBackup, openBackup, putBack, booksHere, exportMarkdown } from "../../core/backup.js";
+import { setPref } from "../../core/prefs.js";
+import { sizeText } from "../../lib/books.js";
+import { saveFile } from "../../lib/saveFile.js";
 import Icon from "../Icon.vue";
 
 // Settings > Backup: every note, folder and picture in one file that can be put back (here or on another device), and
@@ -16,18 +18,25 @@ const ACCEPT = ref(".md,.txt");
 // (R) books too: importFiles adds them as books
 Promise.all([import("../../lib/docFiles.js"), import("../../lib/books.js")]).then(([d, b]) => (ACCEPT.value = b.pickAccept(d.ACCEPT))).catch(() => {});
 const say = (k, text, bad = false) => (msg.value = { ...msg.value, [k]: { text, bad } });
+const many = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
+// (R) With books or without them: this device remembers the last choice. They can add many GB, so how much is said first.
+const books = computed(booksHere);
+const withBooks = computed(() => notebook.prefs?.backupBooks !== false);
+const step = ref(""); // the book going in or coming back now: "2 of 5"
+const onBook = (i, of) => (step.value = ` ${i} of ${many(of, "book")}`);
 // (the backup itself and putting one back: core/backup.js)
 async function backup() {
   busy.value = "backup"; say("backup", "");
   try {
-    const r = await makeBackup();
-    const day = new Date().toISOString().slice(0, 10);
-    if (await saveFile(`notes-backup-${day}.json`, r.data, "application/json")) {
-      const left = [r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
-      say("backup", `Saved ${r.notes} ${r.notes === 1 ? "note" : "notes"}.${left.length ? ` ${left.join("; ")}.` : ""}`, left.length > 0);
+    const size = books.value.size, r = await makeBackup({ books: withBooks.value, onBook }), zip = r.data instanceof Blob;
+    step.value = "";
+    if (await saveFile(`notes-backup-${todayName()}.${zip ? "zip" : "json"}`, r.data, zip ? "application/zip" : "application/json")) {
+      const out = r.noFile && !zip && !withBooks.value, left = [r.noFile && !out && `the ${r.noFile === 1 ? "file of 1 book" : `files of ${r.noFile} books`} couldn't be read, so only ${r.noFile === 1 ? "its name is" : "their names are"} in it`, r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
+      const text = left.join("; ");
+      say("backup", `Saved ${many(r.notes, "note")}${r.books ? ` and ${many(r.books, "book")}` : ""}.${out ? ` Without books: ${r.noFile === 1 ? "the file of 1 book isn't" : `the files of ${r.noFile} books aren't`} in it (${sizeText(size)}), only ${r.noFile === 1 ? "its name" : "their names"}.` : ""}${r.linkedBooks ? ` ${many(r.linkedBooks, "linked book")} ${r.linkedBooks === 1 ? "stays where it is, so its file isn't" : "stay where they are, so their files aren't"} in it.` : ""}${text ? ` ${text[0].toUpperCase()}${text.slice(1)}.` : ""}`, left.length > 0);
     }
-  } catch { say("backup", "Couldn't make the backup. Try again.", true); }
-  finally { busy.value = ""; }
+  } catch (e) { say("backup", e?.name === "QuotaExceededError" ? "There isn't enough room on this device to make the backup with books. Make room, or choose Without books." : "Couldn't make the backup. Try again.", true); }
+  finally { busy.value = ""; step.value = ""; }
 }
 
 // (R, decision 18) every note as a Markdown file, folders as folders, in one .zip
@@ -35,8 +44,7 @@ async function exportMd() {
   busy.value = "md"; say("md", "");
   try {
     const r = await exportMarkdown();
-    const day = new Date().toISOString().slice(0, 10);
-    if (await saveFile(`notes-markdown-${day}.zip`, r.blob, "application/zip")) {
+    if (await saveFile(`notes-markdown-${todayName()}.zip`, r.blob, "application/zip")) {
       const left = [r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.books && `${r.books} ${r.books === 1 ? "book isn't" : "books aren't"} in it (${r.books === 1 ? "it has" : "they have"} ${r.books === 1 ? "its" : "their"} own ${r.books === 1 ? "file" : "files"})`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
       say("md", `Saved ${r.notes} ${r.notes === 1 ? "note" : "notes"} as Markdown files.${left.length ? ` ${left.join("; ")}.` : ""}`, false);
     }
@@ -50,15 +58,14 @@ async function restore(e) {
   if (!file) return;
   busy.value = "restore"; say("restore", "");
   try {
-    let b;
-    try { b = JSON.parse(await readFile(file, 500_000_000)); } catch (err) { throw Object.assign(err, { notBackup: !err.big }); }
-    const { added, same, badPictures } = await putBack(b);
-    say("restore", `${added} ${added === 1 ? "note" : "notes"} put back.${same ? ` ${same} ${same === 1 ? "was" : "were"} already here.` : ""}${badPictures ? ` ${badPictures} ${badPictures === 1 ? "picture" : "pictures"} in it couldn't be read.` : ""}`, !!badPictures);
+    const { b, fileOf } = await openBackup(file);
+    const { added, same, badPictures, books: back, noFile } = await putBack(b, { fileOf, onBook });
+    say("restore", `${added} ${added === 1 ? "note" : "notes"} put back.${back ? ` ${many(back, "book file")} came with ${added === 1 ? "it" : "them"}.` : ""}${noFile ? ` ${noFile === 1 ? "1 book has no file here. Open it" : `${noFile} books have no file here. Open one`} to add its file again.` : ""}${same ? ` ${same} ${same === 1 ? "was" : "were"} already here.` : ""}${badPictures ? ` ${badPictures} ${badPictures === 1 ? "picture" : "pictures"} in it couldn't be read.` : ""}`, !!badPictures);
   } catch (err) {
     // (only a file that isn't one is called that: anything else that went wrong is said as it is, S-5)
-    say("restore", err.big ? "That file is too big." : err.notBackup || err.message === "not a backup" ? "That file isn't a Notes backup." : "Part of the backup couldn't be put back. Try again: what's already here isn't added twice.", true);
+    say("restore", err.big ? "That file is too big." : err.notBackup || err.message === "not a backup" ? "That file isn't a Notes backup, or it's damaged." : "Part of the backup couldn't be put back. Try again: what's already here isn't added twice.", true);
   }
-  finally { busy.value = ""; }
+  finally { busy.value = ""; step.value = ""; }
 }
 
 // Files as notes, the same way as Files > Copy files: every kind Notes opens, each named after its file (S-19)
@@ -82,9 +89,15 @@ async function addFiles(e) {
     <section class="set-sec" aria-labelledby="bk-all">
       <h3 id="bk-all">Everything</h3>
       <p class="muted set-note">One file with every note, folder and picture. Putting it back adds its notes next to the ones here: nothing here is changed.</p>
+      <div v-if="books.count" class="srow">
+        <span class="lbl"><b>Books</b><small class="wrap">{{ withBooks ? `${many(books.count, "book")}, which ${books.count === 1 ? "adds" : "add"} ${sizeText(books.size)}.` : `${many(books.count, "book")} (${sizeText(books.size)}) left out. The backup has only ${books.count === 1 ? "its name" : "their names"}.` }}</small></span>
+        <div class="seg" role="radiogroup" aria-label="Books in the backup">
+          <button v-for="(l, v) in ['With books', 'Without books']" :key="v" role="radio" :disabled="!!busy" :class="{ on: withBooks === !v }" :aria-checked="withBooks === !v" @click="setPref('backupBooks', !v)">{{ l }}</button>
+        </div>
+      </div>
       <div class="set-acts">
-        <button class="btn tonal sm" :disabled="!!busy" @click="backup"><Icon name="download" :size="15" />{{ busy === "backup" ? "Making the backup…" : "Download a backup" }}</button>
-        <label class="btn ghost sm bk-file" :class="{ off: !!busy }"><Icon name="upload" :size="15" />{{ busy === "restore" ? "Putting it back…" : "Put a backup back" }}<input type="file" accept=".json,application/json" :disabled="!!busy" @change="restore" /></label>
+        <button class="btn tonal sm" :disabled="!!busy" @click="backup"><Icon name="download" :size="15" />{{ busy === "backup" ? `Making the backup…${step}` : "Download a backup" }}</button>
+        <label class="btn ghost sm bk-file" :class="{ off: !!busy }"><Icon name="upload" :size="15" />{{ busy === "restore" ? `Putting it back…${step}` : "Put a backup back" }}<input type="file" accept=".json,application/json,.zip,application/zip" :disabled="!!busy" @change="restore" /></label>
       </div>
       <p v-if="msg.backup?.text" :class="msg.backup.bad ? 'err' : 'muted set-note'" role="status">{{ msg.backup.text }}</p>
       <p v-if="msg.restore?.text" :class="msg.restore.bad ? 'err' : 'muted set-note'" role="status">{{ msg.restore.text }}</p>

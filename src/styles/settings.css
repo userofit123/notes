@@ -67,6 +67,7 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
    (Appearance). In a card, a hairline above every row after the first, even with a note between them. */
 .set .srow { min-height: 48px; padding-block: 8px; }
 .set .lbl b { font-size: var(--fs-body); font-weight: var(--fw-regular); }
+.set .set-sec > .srow { padding-inline: 0; } /* (straight in the card: in line with its words) */
 .set .set-sec > .set-row ~ .set-row { border-top: 1px solid var(--ol); }
 /* the account list's rows line up with the card's title and buttons (their highlight reaches past them) */
 .set .set-accts li { margin-inline: -10px; }

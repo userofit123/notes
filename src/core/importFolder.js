@@ -19,8 +19,13 @@ const base = (rel) => rel.split("/").pop();
 const stem = (name) => name.replace(/\.[^.]+$/, "");
 const key = (s) => s.trim().toLowerCase().replace(/\\/g, "/");
 
-// The properties block Obsidian (and other Markdown tools) keep at the top
-export const withoutProperties = (md) => md.replace(/^\uFEFF?---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?:\n|$)/, "");
+// The properties block Obsidian (and other Markdown tools) keep at the top: only names with a value, a list or more lines
+// of it under them. A note that merely starts with a dividing line keeps all its words.
+const PROPERTY = /^[^\s:#>*+[\]{}"'`|-][^\s:]*(?: [^\s:]+)?:(?:\s|$)/;
+export const withoutProperties = (md) => md.replace(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, (all, block) => {
+  const lines = block.split("\n").filter((l) => l.trim());
+  return PROPERTY.test(lines[0] ?? "") && lines.every((l) => PROPERTY.test(l) || /^(\s+\S|- |-$|#)/.test(l)) ? "" : all;
+});
 // [[Target]], [[Target|Words]], [[Target#Part]], ![[Picture.png|300]]: what each names
 const WIKI = /(!?)\[\[([^\]\n|#^]+)(#[^\]\n|]*)?(?:\|([^\]\n]*))?\]\]/g;
 

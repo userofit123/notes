@@ -1,7 +1,7 @@
 import { reactive, watch } from "vue";
 import { MAX_DEPTH, roomInside } from "../lib/folders.js";
 import { api, call, token, noServer, deviceId } from "./server.js";
-import { notebook, noteById, addNote, saveFolder, placeOf, isShut } from "../stores/notebook.js";
+import { notebook, noteById, addNote, saveFolder, placeOf, isShut, keepTypedHere, keepNow, dropTyped, takeTyped, typedWaiting } from "../stores/notebook.js";
 import { toast } from "../stores/notes.js";
 import { blobBase64, base64Bytes } from "../lib/saveFile.js";
 import { ask } from "./ask.js";
@@ -205,39 +205,92 @@ export async function refreshFolder(id) {
 // ---- opening and saving ----
 const mtimes = new Map(), timers = new Map(), formats = new Map(), kept = new Map(); // (kept: each file as it was read, lib/docFiles.js writeBack)
 const unsaved = new Set(); // notes with words typed here that their file doesn't have yet
-// A file is read again over words that never got into it: they stay, as a note of their own beside it (locked as it is)
+// Until the file has them, the words typed wait on this device (stores/notebook.js keepTypedHere), with what says whether
+// the file is still the one they were typed in: the file as it was last read or saved (file), and as it was last sent
+// there without an answer yet (sent: Notes may have closed in between). Each: { sum, pics, body }.
+const inFile = new Map(), sent = new Map(), declined = new Set(), keeping = new Map();
+const picsIn = (body) => [...String(body ?? "").matchAll(/note-image:([0-9a-f-]{36})/g)].map((m) => m[1]);
+// (two FNV-1a sums and the length: the page has no crypto on a server without https)
+function sumOf(bytes) { let a = 0x811c9dc5, b = 0x1b873593; for (const x of bytes) { a = Math.imul(a ^ x, 0x01000193); b = Math.imul(b ^ x, 0x01000197); } return `${bytes.length}:${a >>> 0}:${b >>> 0}`; }
+function keepWords(id, closing = false) {
+  clearTimeout(keeping.get(id)); keeping.delete(id);
+  const n = noteById(id);
+  if (!n?.link || !unsaved.has(id) || n.thin || n.sealed) return null;
+  const s = sent.get(id), f = inFile.get(id);
+  return keepTypedHere(n, { title: n.title, name: n.link.name, folder: n.folder, type: n.type, body: n.body, file: f && { sum: f.sum, pics: f.pics }, sent: s && { sum: s.sum, pics: s.pics, all: s.body === n.body }, no: declined.has(id) }, closing);
+}
+function wordsSaved(id) { unsaved.delete(id); clearTimeout(keeping.get(id)); keeping.delete(id); dropTyped(id); }
+// Words that can't go into their file any more stay, as a note of their own beside it (locked as it is)
+function besideFile(n, w) {
+  const name = w.name ?? n.link.name, title = `${w.title || name} (not saved to the file)`, id = addNote({ title, body: w.body, type: w.type, folder: n.folder, set: n.set, lock: n.lock });
+  if (vault.own.has(n.id)) vault.own = new Map([...vault.own, [id, vault.own.get(n.id)]]);
+  keepNow(id); // (on this device before what it was made from goes)
+  toast("What you typed is kept", { message: `Your words that weren't saved to ${name} are in a note next to it, “${title}”.`, level: "warn", life: 20000 });
+}
+// A file is read again over words that never got into it
 function keepTyped(n, file) {
   clearTimeout(timers.get(n.id));
-  if (!unsaved.delete(n.id) || n.thin || n.sealed || n.body === file) return;
-  const title = `${n.title || n.link.name} (not saved to the file)`, id = addNote({ title, body: n.body, type: n.type, folder: n.folder, set: n.set, lock: n.lock });
-  if (vault.own.has(n.id)) vault.own = new Map([...vault.own, [id, vault.own.get(n.id)]]);
-  toast("What you typed is kept", { message: `${n.link.name} was opened again. Your words that weren't saved to it are in a note next to it, “${title}”.`, level: "warn", life: 20000 });
+  if (!unsaved.has(n.id)) return;
+  if (!n.thin && !n.sealed && n.body !== file) besideFile(n, n);
+  wordsSaved(n.id);
+}
+// Words left from before Notes closed: they go on where they were if the file is still the same, else beside it
+function putLeft(n, left, file, readonly) {
+  const [w, ...older] = left.filter((x) => x.body !== n.body && !(x.sent?.all && x.sent.sum === file.sum));
+  const was = w && !w.no && !readonly && (w.sent?.sum === file.sum ? w.sent : w.file?.sum === file.sum ? w.file : null);
+  if (was) {
+    // (each reading of a file gives its pictures new addresses: the same ones, in the same order)
+    const now = was.pics.length === file.pics.length ? new Map(was.pics.map((p, i) => [p, file.pics[i]])) : new Map();
+    Object.assign(n, { body: w.body.replace(/note-image:([0-9a-f-]{36})/g, (m, p) => (now.has(p) ? `note-image:${now.get(p)}` : m)), type: w.type });
+    typedIn(n);
+  }
+  for (const x of was ? older : [w, ...older].filter(Boolean)) besideFile(n, x);
+  // (only once they're kept as this page's own, or in their note, do the old ones go)
+  (keepWords(n.id) ?? Promise.resolve()).then(() => left.forEach(dropTyped));
 }
 // Reads a linked note's file into it (on opening it). false: it can't be read here (and why, in linked.why).
 export async function openLinked(id, { again = false } = {}) {
   const n = noteById(id);
   if (!n?.link) return true;
   if (!here(n.link)) { linked.state[id] = "away"; linked.why[id] = n.link.where === "device" ? "This file is on another device. It opens there." : ""; return false; }
-  agreed.delete(id); // (opened again: a change the file can't take is asked about again)
   if (!again && !n.thin && mtimes.has(id)) return true;
+  if (reading.has(id)) return reading.get(id); // (asked twice at once: as Notes starts, and by opening it)
+  agreed.delete(id); // (opened again: a change the file can't take is asked about again)
+  const p = readLinked(n).finally(() => reading.delete(id));
+  reading.set(id, p);
+  return p;
+}
+const reading = new Map();
+async function readLinked(n) {
+  const { id } = n;
   linked.state[id] = "reading";
+  let waits = false;
   if (n.type === "book" || isBookName(n.link.name)) return openLinkedBook(n);
   try {
     const { read, FORMATS, formatOf: fmt } = await import("../lib/docFiles.js");
     const { addPicture } = await import("../stores/notebook.js");
-    const { bytes, mtime } = await readFile(n.link);
+    const left = isShut(n) ? [] : await takeTyped(n);
+    if (!left) throw new Error("What you typed here before is locked. Unlock it, then try again.");
+    waits = left.length > 0;
+    const { bytes, mtime } = await readFile(n.link).catch((e) => {
+      if (e?.status === 404) { for (const x of left) { besideFile(n, x); dropTyped(x); } waits = false; } // (the file is gone)
+      throw e;
+    });
     const got = await read(bytes, { name: n.link.name, keep: true, picture: async (blob, nm) => addPicture(new File([blob], nm || "Picture", { type: blob.type || "image/png" })) });
     const format = fmt(n.link.name), readonly = got.readonly || !!n.link.ro || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root));
     dispatchEvent(new CustomEvent("notes:hand-in")); // (what the editor still holds)
     if (unsaved.has(id) && !n.thin && isShut(n)) { linked.state[id] = "failed"; return true; } // (locked meanwhile: its words stay as they are)
     keepTyped(n, got.body);
     formats.set(id, format); mtimes.set(id, mtime); kept.set(id, got.kept);
+    const file = { sum: sumOf(new Uint8Array(bytes)), pics: picsIn(got.body), body: got.body };
+    inFile.set(id, file); sent.delete(id); declined.delete(id);
     Object.assign(n, { body: got.body, type: got.type, thin: false, readonly });
     // (opening only reads: "Saved to the file" waits for a save, so it never reads as if opening wrote the file)
     linked.state[id] = n.readonly ? "readonly" : "linked";
     delete linked.why[id];
+    if (left.length) putLeft(n, left, file, readonly);
     return true;
-  } catch (e) { linked.state[id] = "failed"; linked.why[id] = e?.message ?? "The file couldn't be read."; return false; }
+  } catch (e) { linked.state[id] = "failed"; linked.why[id] = (e?.message ?? "The file couldn't be read.") + (waits ? " What you typed is kept on this device, and goes in the file when it can be read." : ""); return false; }
 }
 // (R) A linked book: its file is read where it is, in pieces, and shown in the reader (never written back). Its words
 // on this device name what kind of book it is; nothing of the file is kept in Notes.
@@ -273,12 +326,40 @@ async function serverReadOnly(root) {
 // A change in a linked note: saved back to its file a moment later
 addEventListener("notes:linked-edit", (e) => {
   const id = e.detail, n = noteById(id);
-  if (!n?.link || n.readonly) return;
-  unsaved.add(id);
+  if (n?.link && !n.readonly) typedIn(n);
+});
+function typedIn({ id }) {
+  unsaved.add(id); declined.delete(id);
   linked.state[id] = "saving";
   clearTimeout(timers.get(id));
   timers.set(id, setTimeout(() => saveLinked(id), 1200));
-});
+  // (kept on this device first, at most 250 ms behind the keys)
+  if (!keeping.has(id)) keeping.set(id, setTimeout(() => keepWords(id), 250));
+}
+// The page is going away (closed, or a phone's app put in the background, which Android may stop there): what was typed
+// is kept on this device now, and goes in its file at once if there's still time. Registered after the store's own
+// (stores/notebook.js leave), which first asks the editor for what it still holds.
+function leave() {
+  for (const id of unsaved) { keepWords(id, true); if (timers.has(id) && !running.has(id)) saveLinked(id); }
+}
+addEventListener("pagehide", leave);
+document.addEventListener("visibilitychange", () => (document.visibilityState === "hidden" ? leave() : retry()));
+addEventListener("notes:locking", () => { for (const id of [...keeping.keys()]) keepWords(id); }); // (while its key is here)
+// What the file couldn't take before (the server was away, or Notes closed first) is tried again when Notes starts, is
+// looked at again, is unlocked or has its server back
+async function retry() {
+  if (!notebook.loaded || vault.appLocked) return;
+  for (const id of unsaved) if (linked.state[id] === "failed" && !declined.has(id)) saveLinked(id);
+  for (const id of await typedWaiting().catch(() => [])) {
+    const n = noteById(id);
+    if (n) { if (n.link && here(n.link) && !isShut(n) && n.thin) await openLinked(id); continue; }
+    // (the note has left Notes meanwhile: its words come back as a note of their own)
+    if (notebook.firstPull || notebook.notes.some((x) => x.id === id)) continue;
+    for (const x of (await takeTyped({ id })) ?? []) { besideFile({ id, folder: notebook.folders.some((f) => f.id === x.folder && !f.gone) ? x.folder : null }, x); dropTyped(x); }
+  }
+}
+watch(() => notebook.loaded && !vault.appLocked && [!!vault.key, vault.own.size, notebook.away > 0].join(), (on) => on && retry(), { immediate: true });
+addEventListener("online", retry);
 // A change goes into the file where it was made, and the rest of the file stays as it is (lib/docKeep.js). Where that
 // can't be done (a table rebuilt, most changes of look in an RTF file), the file's text is written anew and loses what
 // Notes doesn't know, named from this very file: asked before the first such save, each time the file is opened.
@@ -294,10 +375,23 @@ async function okToRewrite(n, goes) {
     : `Notes can't fit this change into the file, so it would write the text again. The file would lose ${listed(goes)}.`;
   const yes = await ask(`Save your changes to “${n.link.name}”?`, `${why} ${KEEP} Notes won't ask again while this file is open.`, "Save to the file", { danger: false }).finally(() => asking.delete(n.id));
   if (yes) agreed.add(n.id);
-  else { linked.state[n.id] = "failed"; linked.why[n.id] = "Not saved to the file. Use Import into Notes to keep your changes as a note."; }
+  else { declined.add(n.id); keepWords(n.id); linked.state[n.id] = "failed"; linked.why[n.id] = "Not saved to the file. Use Import into Notes to keep your changes as a note."; }
   return yes;
 }
-export async function saveLinked(id, { force = false } = {}) {
+// (one save of a note at a time: two at once, and the second finds the file changed by the first. What was typed
+// meanwhile goes right after; while a question is open, its answer saves the words as they are then)
+const running = new Map(), once = new Map();
+export function saveLinked(id, { force = false } = {}) {
+  clearTimeout(timers.get(id)); timers.delete(id);
+  if (running.has(id)) { if (!asking.has(id)) once.set(id, force || once.get(id)); return running.get(id); }
+  const p = (async () => {
+    await saveOnce(id, force);
+    while (once.has(id)) { const f = once.get(id); once.delete(id); await saveOnce(id, f); }
+  })().finally(() => running.delete(id));
+  running.set(id, p);
+  return p;
+}
+async function saveOnce(id, force) {
   const n = noteById(id);
   if (!n?.link || n.readonly) return;
   // (whatever goes wrong, the note says so: never "Saving to the file…" for ever)
@@ -312,8 +406,11 @@ async function saveNow(n, force) {
   const made = async () => (was ? writeBack(n, format, was) : { blob: await write(n, format), lost: !["md", "txt"].includes(format), goes: ["its own spacing and layout"] });
   let words = n.body, { blob, lost, goes } = await made();
   if (lost && !agreed.has(id)) { if (!(await okToRewrite(n, goes))) return; words = n.body; ({ blob } = await made()); } // (edited on while it asked)
+  const going = { sum: sumOf(new Uint8Array(await blob.arrayBuffer())), pics: picsIn(words), body: words };
+  sent.set(id, going);
+  await keepWords(id); // (first, so words that got into the file just as Notes closed are known to be there)
   const r = await writeFile(n.link, blob, force ? 0 : mtimes.get(id), n);
-  if (r.ok && n.body === words) unsaved.delete(id);
+  if (r.ok) { inFile.set(id, going); sent.delete(id); if (n.body === words) wordsSaved(id); else keepWords(id); }
   if (r.ok) { mtimes.set(id, r.mtime); linked.state[id] = "saved"; delete linked.why[id]; return; }
   if (r.changed) {
     linked.state[id] = "changed";

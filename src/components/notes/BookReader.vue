@@ -480,7 +480,7 @@ defineExpose({ openPanel, turn, chromeOn, toggleChrome });
 
 <style>
 .bk { --bk-bg: #fdfcfa; --bk-fg: #1b1b1f; --bk-hit: color-mix(in srgb, #f5c542 55%, transparent); position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; height: 100%; background: var(--bk-bg); color: var(--bk-fg); overflow: hidden; isolation: isolate; }
-.bk-stage { position: relative; min-height: 0; grid-row: 1; contain: strict; }
+.bk-stage { position: relative; min-height: 0; grid-row: 1; grid-column: 1; contain: strict; }
 .bk-stage.gone { visibility: hidden; }
 .bk-view { position: absolute; inset: 0; display: block; }
 /* pages of pictures keep a little room from the pane's edges, as a page on a desk does */

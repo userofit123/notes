@@ -116,14 +116,14 @@ test("a picture the server has no room for is sent and reported once, not at eve
 test("an unsent note left on this device after signing out and in again goes out without opening Notes", async () => {
   // a small stand-in for IndexedDB, holding one database with a note that never reached the server
   const dbs = new Map(), fire = (r, v) => setTimeout(() => { r.result = v; r.onsuccess?.(); });
-  const make = (name) => dbs.get(name) ?? dbs.set(name, { notes: new Map(), folders: new Map(), pictures: new Map() }).get(name);
+  const make = (name) => dbs.get(name) ?? dbs.set(name, { notes: new Map(), folders: new Map(), pictures: new Map(), versions: new Map() }).get(name);
   globalThis.indexedDB = {
     databases: async () => [...dbs.keys()].map((name) => ({ name })),
     open: (name) => {
       const data = make(name), r = {};
       const db = { close() {}, createObjectStore() {}, transaction: () => {
         const t = {}; setTimeout(() => setTimeout(() => t.oncomplete?.()));
-        t.objectStore = (s) => ({ getAll: () => { const q = {}; fire(q, [...data[s].values()]); return q; }, get: (id) => { const q = {}; fire(q, data[s].get(id)); return q; },
+        t.objectStore = (s) => ({ getAll: () => { const q = {}; fire(q, [...data[s].values()]); return q; }, getAllKeys: () => { const q = {}; fire(q, [...data[s].keys()]); return q; }, get: (id) => { const q = {}; fire(q, data[s].get(id)); return q; },
           put: (v) => { data[s].set(v.id, v); return {}; }, delete: (id) => { data[s].delete(id); return {}; } });
         return t;
       } };
