@@ -70,6 +70,13 @@ test("another program's file with pictures in it is no comic and no EPUB, with a
     assert.deepEqual(await importFiles([new File([zip(...inside)], full)]), [], full);
   }
 });
+test("what looks like an ending and isn't one Notes or others know: the file says what it is", async () => {
+  const page = ["content://app/files/get.php", zip("01.jpg")];
+  assert.deepEqual(await link(page), [["File.cbz", "book"]]);
+  assert.deepEqual(await link(["content://app/r", zip("01.jpg"), "Mr.Robot"], ["content://app/p", zip("01.jpg"), "get.php"], ["content://app/w", "dear sir\n", "Letter to Mr.Smith"]),
+    [["Mr.Robot.cbz", "book"], ["get.php.cbz", "book"], ["Letter to Mr.Smith.txt", "plain"]]);
+  assert.deepEqual(await link(["content://app/q", "<?php echo 1;\n", "page.php"]), []);
+});
 test("an ending that says what a file is, is believed; one that says nothing isn't", async () => {
   assert.deepEqual(await link(["content://app/z", zip("01.jpg"), "photos.zip"]), []);
   assert.deepEqual(await link(["content://app/n", zip("01.jpg"), "Chapter 12.5"], ["content://app/o", zip("01.jpg"), "download.bin"]), [["Chapter 12.5.cbz", "book"], ["download.bin.cbz", "book"]]);

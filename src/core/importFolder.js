@@ -11,7 +11,7 @@
 import { addNote, addPicture, addBook, saveFolder, editNote, notebook } from "../stores/notebook.js";
 import { isBookName } from "../lib/books.js";
 import { MAX_DEPTH, levelOf, roomInside } from "../lib/folders.js";
-import { list, readFile, bookFrom } from "./linked.js";
+import { list, readFile, bookFrom, dropUnlinked } from "./linked.js";
 
 const PICTURES = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 const hidden = (rel) => rel.split("/").some((p) => p.startsWith(".") || p === "__MACOSX");
@@ -97,6 +97,7 @@ export async function copyTree(entries, { name, parent = null, onProgress = null
       const got = await addBook(await e.file(), { folder: folderFor(e.rel.split("/").slice(0, -1).join("/")) });
       if (got?.error) skipped.push(`${base(e.rel)} (${got.error})`); else made.push({ id: got.id, rel: e.rel, type: "book" });
     } catch (err) { skipped.push(`${base(e.rel)} (${err?.message ?? "couldn't be read"})`); }
+    e.done?.();
   }
   onProgress?.(docs.length, docs.length);
   return { folder: top, notes: made.length, skipped, deeper: made.filter((m) => tooDeep(m.rel)).length };
@@ -114,7 +115,7 @@ export async function entriesOf(where, root, path = "", { limit = 5000 } = {}) {
       const r = rel ? `${rel}/${it.name}` : it.name;
       if (it.dir) await walk(it.path, r);
       // (R) a book is read in pieces, so one over the documents' 30 MB comes in too
-      else if (isBookName(it.name)) out.push({ rel: r, file: async () => (await bookFrom({ where, root, path: it.path, name: it.name })).file });
+      else if (isBookName(it.name)) out.push({ rel: r, file: async () => (await bookFrom({ where, root, path: it.path, name: it.name })).file, done: () => dropUnlinked([it.path]) });
       else out.push({ rel: r, file: async () => new File([(await readFile({ where, root, path: it.path })).bytes], it.name) });
     }
   };

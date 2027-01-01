@@ -9,6 +9,7 @@ import { vTrap } from "./core/trap.js";
 import "./style.css";
 import "./core/theme.js";
 import "./core/tip.js";
+import "./core/strayDrops.js"; // a file dropped beside everything never opens in place of Notes
 
 // Focus rings are for the keyboard (base.css): <html> carries "kbd" from a press of Tab until the next tap or click.
 const root = document.documentElement;

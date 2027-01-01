@@ -4,15 +4,19 @@ import { toast } from "../stores/notes.js";
 
 // What Notes opens, said when it can't open a file
 export const OPENS = "Notes opens notes (Markdown, text, HTML, Word, OpenDocument, RTF) and books (EPUB, PDF, Kindle, FictionBook, comic books, Xteink).";
-// The name Notes can work with a file by. Another app can hand one over with no ending in its name, or one that says
-// nothing (.bin, a number): then its first bytes say what it is, and that ending is added. Any other ending is believed
-// (photos.zip is no comic). null: nothing Notes opens. open: gives the file, read only if needed.
-const SAYS_NOTHING = /^(\d+|bin|dat|tmp|file|download)$/i;
+// The name Notes can work with a file by. Another app can hand one over with no ending in its name, or what looks like
+// one and isn't (Mr.Robot, get.php, .bin): then its first bytes say what it is, and that ending is added. An ending of
+// another kind of file is believed (photos.zip is no comic). null: nothing Notes opens. open: gives the file, read only
+// if needed.
+const OTHERS = new RegExp(`^(${["zip 7z rar tar gz tgz bz2 xz zst iso dmg jar apk aab apks xapk exe msi deb rpm appimage", "pptx? pptm ppsx? potx xlsx? xlsm xlsb ods odp odg vsdx? psd sketch kra xcf accdb sqlite db",
+  "jpe?g png gif webp avif hei[cf] bmp tiff? svg jxl ico mp3 m4[abv] ogg opus flac wav aac mp4 mkv webm avi mov 3gp ttf otf woff2?"].join(" ").replaceAll(" ", "|")})$`, "i");
+// (words, but not a note's: a program's or a page's own text isn't taken as plain text)
+const CODE = /^(php|aspx?|jsp|cgi|js|mjs|ts|css|py|sh|bat|ps1|java|kt|c|h|cpp|rs|go|rb|sql|toml|conf|cfg|bin|dat|tmp)$/i;
 export async function nameFor(name, open) {
   const { canOpen } = await import("../lib/docFiles.js");
   if (isBookName(name) || canOpen(name)) return name;
   const end = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1];
-  if (end && !SAYS_NOTHING.test(end)) return null;
+  if (end && OTHERS.test(end)) return null;
   const file = await open();
   const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer()), text = new TextDecoder().decode(head);
   let ext = text.includes("mimetypeapplication/vnd.oasis.opendocument.text") ? "odt" : text.startsWith("{\\rtf") ? "rtf" : /^\s*<(!doctype html|html)/i.test(text) ? "html" : null;
@@ -21,8 +25,8 @@ export async function nameFor(name, open) {
     if (got?.cant || got?.drm) return null;
     ext = got?.doc ?? (got?.kind ? KINDS[got.kind].ext[0] ?? "pdb" : null);
   }
-  // (plain text has no mark of its own: only a name with no ending at all is taken as text)
-  if (!ext && head.length && !head.includes(0) && !end) ext = "txt";
+  // (plain text has no mark of its own: a name with a program's ending isn't taken as text)
+  if (!ext && head.length && !head.includes(0) && !CODE.test(end ?? "")) ext = "txt";
   return ext ? `${name}.${ext}` : null;
 }
 

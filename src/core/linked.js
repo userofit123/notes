@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { reactive, watch } from "vue";
 import { MAX_DEPTH, roomInside } from "../lib/folders.js";
 import { api, call, token, noServer, deviceId } from "./server.js";
 import { notebook, noteById, addNote, saveFolder, placeOf } from "../stores/notebook.js";
@@ -7,6 +7,7 @@ import { blobBase64, base64Bytes } from "../lib/saveFile.js";
 import { ask } from "./ask.js";
 import { isBookName, kindOfName, bookBody, titleFromName, cantSay, KINDS, MAX_BOOK } from "../lib/books.js";
 import { RangeFile, urlReader } from "./rangeFile.js";
+import { dropCopies } from "./fileCopies.js";
 
 // Files that stay where they are, shown in Notes (a linked note or folder): on the server (its NOTES_FILES folders) or
 // on this device (files and folders the person picked: the desktop app, or the Android app). A linked note keeps only
@@ -19,14 +20,20 @@ const desktop = () => window.notesApp?.files ?? null;
 export const deviceName = () => (window.notesApp?.android ? "your phone" : window.notesApp?.desktop ? "your computer" : "this browser");
 export const canLinkHere = () => !!(android() || desktop());
 const here = (l) => l.where === "server" || l.device === deviceId;
-// Android can give a picked file or folder without a name (another app's): the end of its address, if that reads as one
-function nameInUri(uri, folder) {
+// Android can give a picked file or folder without a name (another app's): the end of its address, if it ends as a file
+// Notes knows (known: does it); an address ending in get.php says nothing of what it gives
+function nameInUri(uri, folder, known) {
   let s = String(uri);
   try { s = decodeURIComponent(s); } catch { /* as it is */ }
   s = s.split(/[/:]/).filter(Boolean).pop() ?? "";
   if (folder) return s || "Folder";
-  return /\.[a-z0-9]{1,8}$/i.test(s) ? s : "File";
+  return known(s) ? s : "File";
 }
+// The copies the Android app made of files that leave Notes again (unlinked, deleted, here or on another device), or
+// that were only read to import them, go too
+const linkedHere = () => new Set(notebook.notes.filter((n) => !n.gone && n.link?.where === "device" && n.link.device === deviceId).map((n) => n.link.path));
+export const dropUnlinked = (paths) => { if (!window.notesApp?.android) return; const have = linkedHere(); dropCopies(paths.filter((p) => p && !have.has(p))); };
+if (window.notesApp?.android) watch(linkedHere, (now, was) => dropCopies([...was].filter((p) => !now.has(p))));
 
 // ---- the places ----
 export async function serverRoots() { if (noServer()) return []; try { return (await call("files")).roots; } catch { return []; } }
@@ -50,8 +57,8 @@ export async function pickOnDevice(folder = false) {
   if (android()) {
     // (R) files: the same picker as Import files (NotesFilesPlugin.pick). A file Android won't keep for Notes from there
     // is picked once more in Android's document picker; one from another app is kept as far as that app allows.
-    const r = await android().pick({ folder, link: true });
-    const items = (r.items ?? []).map((x) => ({ ...x, name: x.name?.trim() || nameInUri(x.uri, folder) })), gone = items.filter((x) => !folder && !x.kept), ro = items.filter((x) => !folder && x.kept === "r");
+    const r = await android().pick({ folder, link: true }), { canOpen } = await import("../lib/docFiles.js");
+    const items = (r.items ?? []).map((x) => ({ ...x, name: x.name?.trim() || nameInUri(x.uri, folder, (s) => isBookName(s) || canOpen(s)) })), gone = items.filter((x) => !folder && !x.kept), ro = items.filter((x) => !folder && x.kept === "r");
     const names = (l) => l.map((x) => `“${(x.name ?? x) || "a file with no name"}”`).join(", ");
     if (gone.length || r.dropped?.length) toast([...gone, ...(r.dropped ?? [])].length === 1 ? "A file wasn't linked" : "Some files weren't linked", { message: `${names([...gone, ...(r.dropped ?? [])])}: Android didn't let Notes keep ${[...gone, ...(r.dropped ?? [])].length === 1 ? "it" : "them"}. Link from Files, or tap the file again when Notes asks.`, level: "warn", life: 12000 });
     if (ro.length) toast(ro.length === 1 ? `“${ro[0].name}” is linked read only` : `${ro.length} files are linked read only`, { message: "The app you picked from lets Notes read it but not save to it. To save your edits to the file, link it from Files.", life: 10000 });
@@ -67,6 +74,7 @@ export async function pickOnDevice(folder = false) {
       }
       if (no.length) toast(no.length === 1 ? `“${no[0].x.name}” wasn't linked` : `${no.length} files weren't linked`, { message: no.length === 1 ? no[0].why : `${names(no.map((n) => n.x))}. ${OPENS}`, level: "warn", life: 12000 });
       for (const n of no) usable.splice(usable.indexOf(n.x), 1);
+      dropUnlinked(no.map((n) => n.x.uri));
     }
     const got = usable.map((x) => ({ name: x.name, root: folder ? x.uri : "", path: folder ? "" : x.uri, dir: folder, size: x.size, mtime: x.mtime, ...(x.kept === "r" ? { ro: true } : {}) }));
     if (folder && got.length) localStorage.setItem("notes:device-folders", JSON.stringify([...JSON.parse(localStorage.getItem("notes:device-folders") ?? "[]").filter((r) => r.root !== got[0].root), { name: got[0].name, root: got[0].root, path: "" }]));
@@ -218,7 +226,7 @@ async function openLinkedBook(n) {
     const { file, mtime } = await bookFrom(n.link);
     const { bookKind } = await import("../stores/notebook.js");
     const got = await bookKind(file).catch(() => null);
-    if (!got?.kind) throw new Error(cantSay(got));
+    if (!got?.kind) { forgetFile(n); throw new Error(cantSay(got)); }
     books.set(id, file); mtimes.set(id, mtime);
     Object.assign(n, { body: bookBody({ file: LINKED_BOOK, kind: got.kind, size: file.size }), type: "book", thin: false, readonly: true });
     linked.state[id] = "readonly";
@@ -226,6 +234,9 @@ async function openLinkedBook(n) {
     return true;
   } catch (e) { linked.state[id] = "failed"; linked.why[id] = e?.message ?? "The file couldn't be read."; return false; }
 }
+// A linked book that couldn't be opened: its file is read anew the next time, and the phone's copy of it goes (one that
+// broke off half way would stay broken)
+export function forgetFile(n) { books.delete(n.id); if (here(n.link)) dropCopies([n.link.path]); }
 // The file of a linked book, to read (stores/notebook.js bookFile)
 export async function linkedBook(id) {
   if (!books.has(id) && !(await openLinked(id, { again: true }))) throw Object.assign(new Error(linked.why[id] || "The file couldn't be read."), { cant: true });

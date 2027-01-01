@@ -46,7 +46,7 @@ import { bookOf, bookShown, KINDS, sizeText, pickAccept, isBookName, cantSay } f
 import { bookFile, addBook, bookHere, bookState, bookKind, addNote } from "../../stores/notebook.js";
 // (R) the reader loads only when a book is opened (foliate-js, PDF.js)
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
-import { linked, openLinked, refreshFolder, copyIntoNotes } from "../../core/linked.js";
+import { linked, openLinked, refreshFolder, copyIntoNotes, forgetFile } from "../../core/linked.js";
 import { isShut, lockOf, mayAsk } from "../../stores/notebook.js";
 import { theme } from "../../core/theme.js";
 import { vault } from "../../core/vault.js";
@@ -2872,6 +2872,8 @@ function dropOn(e, id) {
   toast(`Moved “${titleOf(n)}” to ${id ? folderName(id) : "no folder"}`, { action: { label: "Undo", run: () => move(noteById(n.id), was) } });
 }
 const dropProps = (id, rows = false, place = rows) => (desk.value ? { onDragover: (e) => dropOver(e, id, rows, place), onDragleave: (e) => dropLeave(e, id), onDrop: (e) => dropOn(e, id) } : {});
+// a note's row in the tree: files go into its folder, whose row lights up (or All notes: "Imported"); nothing else drops there
+const noteDrop = (n) => { const id = n.folder ?? null, to = dropProps(id, !!id), only = (f) => (e) => hasFiles(e) && f(e); return desk.value ? { onDragover: only(to.onDragover), onDragleave: only(to.onDragleave), onDrop: only(to.onDrop) } : {}; };
 // the look of a place something is held over: into it, or a line before or after it
 const dropCls = (id, place = false) => (dropAt.value === id && (dropPlace.value ?? place) === place ? (dropZone.value === "in" ? "drop" : "drop-" + dropZone.value) : null);
 // a folder row that can be dragged (a computer)
@@ -3352,7 +3354,7 @@ function onKey(e) {
             </button>
             <span class="nb-tacts"><button class="ib nb-tadd" :aria-label="`New note in ${r.f.name}`" data-tip="New note here" @click="add(null, r.f.id)"><Icon name="noteplus" :size="15" /></button><button class="ib n-more" :aria-label="`More for ${r.f.name}`" aria-haspopup="menu" @click="folderMenu($event, r.f, below($event))"><Icon name="more" :size="15" /></button></span>
           </div>
-          <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @dblclick="itemFull(r.n.id)" @contextmenu="noteMenu($event, r.n)">
+          <button v-else class="nb-tnote" role="treeitem" :aria-level="r.lvl + 1" :class="{ on: r.n.id === win.nitem }" v-bind="noteDrop(r.n)" draggable="true" @dragstart="noteDrag($event, r.n)" @click="itemClick($event, r.n.id)" @dblclick="itemFull(r.n.id)" @contextmenu="noteMenu($event, r.n)">
             <Icon :name="shut(r.n) ? 'lock' : 'file'" :size="15" /><bdi dir="auto" :data-rn="'n:' + r.n.id">{{ titleOf(r.n) }}</bdi><Icon v-if="r.n.pinned" name="pin" :size="12" class="nb-pinmark" aria-label="Pinned" /><span v-if="r.n.type === 'plain'" class="nb-mark-t">MD</span></button>
         </li>
         <li v-if="treeRows.length > treeShown" key="tree-more" ref="treeMore" class="n-more-row" role="none" aria-hidden="true"></li>
@@ -3639,7 +3641,7 @@ function onKey(e) {
         <!-- (R) a book: the reader, in the note's place -->
         <template v-else-if="note.type === 'book' && !note.sealed && desk"><!-- the book's page: in the live books below --></template>
         <div v-else-if="note.type === 'book' && !note.sealed" :key="'bk' + note.id" class="nb-bookpage">
-          <BookReader v-if="bookOf(note.body)?.kind" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)" @cant="bookCant">
+          <BookReader v-if="bookOf(note.body)?.kind" ref="phoneBook" :file="() => bookFile(note)" :kind="bookOf(note.body).kind" :place="note.id" :label="nameOf(note)" @chrome="(v) => (bookChrome = v)" @cant="bookCant" @broken="note.link && forgetFile(note)">
             <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(note)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(note.id)">Close</button></template>
           </BookReader>
           <div v-else class="n-empty nb-thin"><Icon name="info" :size="28" /><p><b>This book can't be read here.</b></p></div>
@@ -3661,7 +3663,7 @@ function onKey(e) {
              shown is in its place; the others wait off the screen at the size they had, so nothing is laid out again -->
         <div v-if="liveBooks.length" class="nb-books">
           <div v-for="b in liveBooks" :key="'bk' + b.id" class="nb-bookpage" :class="{ asleep: b.id !== note.id }" :style="b.id !== note.id && bookSize[b.id] ? { width: bookSize[b.id].w + 'px', height: bookSize[b.id].h + 'px' } : null" :aria-hidden="b.id !== note.id ? 'true' : null" :inert="b.id !== note.id || null">
-            <BookReader :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)" @cant="bookCant">
+            <BookReader :ref="(el) => setBookEl(b.id, el)" :file="() => bookFile(b)" :kind="bookOf(b.body).kind" :place="b.id" :label="nameOf(b)" @cant="bookCant" @broken="b.link && forgetFile(b)">
               <template #cant="{ missing }"><button v-if="!missing" class="btn tonal sm" @click="saveBookFile(b)"><Icon name="download" :size="15" />Save the file</button><button class="btn ghost sm" @click="closeBook(b.id)">Close</button></template>
             </BookReader>
           </div>

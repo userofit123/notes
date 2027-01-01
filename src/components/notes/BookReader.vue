@@ -5,7 +5,8 @@
 // are a tap away. Where you are in a book is kept on this device (as every setting is), and so is how it looks.
 //   file(): the book's file (a File, or a core/rangeFile.js one read in pieces); kind: lib/books.js KINDS
 //   place: the key it's remembered by (a note's id, or an outside file's name and size)
-// Emits chrome (true: the bars show, false: hidden while reading, phone), info ({ title, author }), and cant (why).
+// Emits chrome (true: the bars show, false: hidden while reading, phone), info ({ title, author }), cant (why), and broken (the file itself
+// couldn't be opened).
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import Icon from "../Icon.vue";
 import { KINDS, cantSay } from "../../lib/books.js";
@@ -16,7 +17,7 @@ import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { askPassword } from "../../core/ask.js";
 
 const props = defineProps({ file: { type: Function, required: true }, kind: { type: String, required: true }, place: { type: String, required: true }, label: { type: String, default: "Book" } });
-const emit = defineEmits(["chrome", "info", "cant"]);
+const emit = defineEmits(["chrome", "info", "cant", "broken"]);
 
 // ---- this device's look for books, and where each book was left ----
 const LOOK = "notes:reader";
@@ -65,6 +66,7 @@ onMounted(async () => {
     state.value = "cant"; gone.value = !!e?.missing;
     why.value = e?.cant ? e.message : e?.name === "UnsupportedTypeError" ? cantSay(null) : /password/i.test(e?.message ?? "") ? "This PDF is locked with a password." : "This book couldn't be opened. The file may be damaged.";
     emit("cant", why.value);
+    if (!e?.cant && !/password/i.test(e?.message ?? "")) emit("broken");
   }
 });
 onBeforeUnmount(() => {

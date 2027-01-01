@@ -2,6 +2,7 @@ import { reactive } from "vue";
 import { ACCOUNT_KEYS, refusedText } from "./session.js";
 import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, plainRefused, plainRefusedText, cleanName, ownName } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
+import { dropCopies } from "./fileCopies.js";
 
 // Accounts, in the apps (desktop and Android): the app can hold several side by side and switch between them.
 //  - local: everything stays on this device. In the desktop app that's the app's own server running inside the
@@ -143,5 +144,6 @@ export function removeAccount(id) {
   accounts.list = list;
   localStorage.removeItem(stashKey(id));
   save();
+  dropCopies(); // (they don't say whose they are; the other accounts' are made again)
   if (open) switchTo(open);
 }

@@ -228,6 +228,17 @@ public class NotesFilesPlugin extends Plugin {
         readers.execute(copies::tidy);
     }
 
+    // { uris: [...] } or { all: true }: copies that are no longer needed (src/core/fileCopies.js)
+    @PluginMethod
+    public void dropCopies(PluginCall call) {
+        readers.execute(() -> {
+            if (Boolean.TRUE.equals(call.getBoolean("all", false))) copies.clear();
+            org.json.JSONArray uris = call.getData().optJSONArray("uris");
+            for (int k = 0; uris != null && k < uris.length(); k++) copies.drop(uris.optString(k));
+            call.resolve();
+        });
+    }
+
     private void readPart(PluginCall call) { readers.execute(() -> readPartNow(call)); }
 
     private void readPartNow(PluginCall call) {

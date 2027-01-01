@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 import { noServer } from "../../core/server.js";
-import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, linkedNote, linkedFolder, canLinkHere, deviceName, readFile, bookFrom } from "../../core/linked.js";
+import { serverRoots, deviceRoots, list, pickOnDevice, linkFile, linkFolder, linkedNote, linkedFolder, canLinkHere, deviceName, readFile, bookFrom, dropUnlinked } from "../../core/linked.js";
 import { arriving } from "../../core/arrive.js";
 import { notebook, arrivalName, arrivalFolder } from "../../stores/notebook.js";
 import { MAX_DEPTH, roomInside } from "../../lib/folders.js";
@@ -67,6 +67,7 @@ async function copy(it) {
     const ids = to ? await importFiles([file], { folder: to }) : [];
     if (ids.length) emit("open", ids[0]);
   } catch (e) { toast("It wasn't imported", { message: e?.message ?? "", level: "error" }); }
+  if (at.value?.where === "device") dropUnlinked([it.path]);
   busy.value = false;
 }
 async function link(it) {
@@ -138,7 +139,7 @@ async function pickLink() {
   if (!got.length) return;
   if (!fresh.length) { const n = linkedNote("device", got[0], ""); already(got[0].name, n.folder); emit("open", n.id); return; }
   const to = await arriving("link", props.folder);
-  if (!to) return;
+  if (!to) { dropUnlinked(fresh.map((it) => it.path)); return; }
   const ids = [];
   for (const it of fresh) ids.push(await linkFile("device", it, { folder: to, root: "" }));
   toast(fresh.length === 1 ? `“${fresh[0].name}” is linked` : `${fresh.length} files are linked`, { message: `${isIn(to())}${got.length > fresh.length ? "The others were linked already, and stay where they are." : ""}`.trim() });

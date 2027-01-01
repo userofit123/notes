@@ -1,6 +1,7 @@
 import { api, call, token, setToken, session, setServerBase, serverBase, noServer, refusedPlain, setup } from "./server.js";
 import { plainRefusedText } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
+import { dropCopies } from "./fileCopies.js";
 import { toast } from "../stores/notes.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
@@ -16,7 +17,7 @@ const wipe = () => PERSONAL.forEach((k) => localStorage.removeItem(k));
 
 // Runs before any store reads this device's copy (this module is imported first): a sign-out or a change
 // of person asked for a clean start, and anything a closing page wrote back afterwards is dropped here.
-if (localStorage.getItem(WIPE)) { wipe(); localStorage.removeItem(WIPE); clearNotebooks((name) => name.startsWith(notebookPrefix())); }
+if (localStorage.getItem(WIPE)) { wipe(); localStorage.removeItem(WIPE); clearNotebooks((name) => name.startsWith(notebookPrefix())); dropCopies(); }
 
 function startOver() {
   wipe();

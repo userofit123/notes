@@ -1,3 +1,4 @@
+import { dropCopies } from "./fileCopies.js";
 import { reactive } from "vue";
 import { b64, unb64, fromPassword, keyFrom, newKeyBytes, seal, open, sealText, openText, random, recoveryCode, tidyCode, ITER } from "./crypto.js";
 
@@ -54,6 +55,7 @@ export async function checkGen(record) {
   vault.key = null; lastRaw = null;
   await forgetKey();
   relockAll();
+  dropCopies();
   return true;
 }
 export async function setRemember(on) {

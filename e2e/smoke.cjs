@@ -206,9 +206,17 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
     await p.locator(".nb-top .nb-newmore").click();
     const [pick] = await Promise.all([p.waitForEvent("filechooser"), p.getByRole("menuitem", { name: "Import files or books…" }).click()]);
     await pick.setFiles({ name: "From the New menu.md", mimeType: "text/markdown", buffer: Buffer.from("words") }); await p.waitForTimeout(2500);
+    // in the tree, a note's row takes files into the note's folder; beside everything, a file is refused (the browser would open it)
+    await p.locator(".nb-viewseg button").first().click(); await p.waitForTimeout(600);
+    const inTree = p.locator(".nb-tree .nb-tnote", { hasText: "On a sidebar row" }).first();
+    if (!(await inTree.count())) { await p.locator(".nb-tree .nb-tfold", { hasText: "Recipes" }).click(); await p.waitForTimeout(600); }
+    await over(inTree, "On a note in the tree", "Recipes");
+    const stray = await p.evaluate(() => [".nb-top", ".n-read", "body"].map((s) => ["dragover", "drop"].map((type) => { const t = new DataTransfer(); t.items.add(new File(["x"], "stray.md")); return !document.querySelector(s).dispatchEvent(new DragEvent(type, { dataTransfer: t, bubbles: true, cancelable: true })); }).join()).join(" "));
+    check("a file dropped beside everything never opens in place of Notes", stray === "true,true true,true true,true", stray);
+    await p.waitForTimeout(1500);
     const all = await p.evaluate(async () => { const { notes } = await (await fetch("api/notebook")).json(); return (await (await fetch("api/notebook/read", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: notes.map((n) => n.id) }) })).json()).notes; });
-    const at = ["On a sidebar row", "On a subfolder", "From the New menu"].map((t) => all.find((n) => n.title === t)?.folder);
-    check("a file dropped on a folder's row goes into that folder (only that row lights up), and New › Import files into the open one", at.join() === [top, sub, top].join() && lit.join(" ") === "1,1,0 1,1,0", { at, top, sub, lit });
+    const at = ["On a sidebar row", "On a subfolder", "From the New menu", "On a note in the tree"].map((t) => all.find((n) => n.title === t)?.folder);
+    check("a file dropped on a folder's row goes into that folder (only that row lights up), and New › Import files into the open one", at.join() === [top, sub, top, top].join() && lit.join(" ") === "1,1,0 1,1,0 1,1,0", { at, top, sub, lit });
     await p.context().close();
   }
 
