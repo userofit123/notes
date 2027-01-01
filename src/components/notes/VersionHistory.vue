@@ -10,6 +10,7 @@ import { useBack } from "../../core/back.js";
 import { ask } from "../../core/ask.js";
 import { versionList, versionOf, restoreVersion, noteById } from "../../stores/notebook.js";
 import { toast } from "../../stores/notes.js";
+import { openShut } from "../../core/locks.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { phone, onDevice, Cap } from "../../core/device.js";
 import { nameOf, plainText } from "../../lib/notebook.js";
@@ -49,6 +50,7 @@ async function choose(v) {
   try { const got = await versionOf(note.value, v.at); if (pick.value === v) shown.value = got; }
   catch { if (pick.value === v) shown.value = { error: true }; }
 }
+async function unlock() { const v = pick.value; if (v && shown.value?.shut && (await openShut(shown.value))) choose(v); }
 const day = (t) => { const d = new Date(t), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
   const same = (a, b) => a.toDateString() === b.toDateString();
   return same(d, now) ? "Today" : same(d, y) ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" }); };
@@ -106,7 +108,7 @@ async function copy() {
           <template v-if="!pick"><div class="vh-empty"><p>Pick a version to see it.</p></div></template>
           <div v-else-if="!shown" class="rd-wait" aria-busy="true"><i v-for="k in 4" :key="k" /></div>
           <div v-else-if="shown.error" class="vh-empty"><p>This version can't be read now.</p></div>
-          <div v-else-if="shown.shut" class="vh-empty"><Icon name="lock" :size="24" /><p><b>Locked</b></p><p>This version was locked with a password this device doesn't have now (an earlier one, perhaps).</p></div>
+          <div v-else-if="shown.shut" class="vh-empty"><Icon name="lock" :size="24" /><p><b>Locked</b></p><p>This version is locked with a password this device doesn't have now (an earlier one, perhaps).</p><button v-if="shown.rec || shown.enc === 1" class="btn tonal sm" @click="unlock"><Icon name="unlock" :size="15" />Unlock</button></div>
           <template v-else>
             <p class="vh-meta">{{ change }}</p>
             <h3 class="vh-title" dir="auto">{{ shown.title || "Untitled" }}</h3>
@@ -146,6 +148,7 @@ async function copy() {
 .vh-title { margin: 0 0 8px; font-size: 1.35rem; font-weight: var(--fw-bold); overflow-wrap: anywhere; }
 .vh-read .nb-body { padding: 0; }
 .vh-empty { display: grid; justify-items: center; gap: 4px; padding: 40px 16px; color: var(--tx2); text-align: center; }
+.vh-empty .btn { margin-top: 8px; }
 .vh-empty p { margin: 0; max-width: 320px; }
 .vh-empty b { color: var(--tx); }
 .vh-foot { gap: 8px; }

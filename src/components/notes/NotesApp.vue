@@ -49,9 +49,9 @@ import { bookFile, addBook, bookHere, bookState, bookKind, addNote } from "../..
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 const AddBookFile = defineAsyncComponent(() => import("./AddBookFile.vue"));
 import { linked, openLinked, refreshFolder, copyIntoNotes, forgetFile } from "../../core/linked.js";
-import { isShut, lockOf, mayAsk } from "../../stores/notebook.js";
+import { isShut, lockOf, lockToOpen, mayAsk, maySoon } from "../../stores/notebook.js";
 import { theme } from "../../core/theme.js";
-import { vault } from "../../core/vault.js";
+import { ownFor, vault } from "../../core/vault.js";
 import { openLock, setLock, needKey } from "../../core/locks.js";
 import { importFiles, pickFiles } from "../../core/importFiles.js";
 import { arriving } from "../../core/arrive.js";
@@ -706,7 +706,17 @@ const closed = ref(new Set((() => { try { return JSON.parse(localStorage.getItem
 function toggleOpen(id) { const s = new Set(closed.value), opening = s.has(id); unfold("f" + id, opening, () => { opening ? s.delete(id) : s.add(id); closed.value = s; localStorage.setItem(CLOSED, JSON.stringify([...s])); }); }
 // a folder's lock (its own, or its folder's): asked before it opens
 const folderLock = (id) => lockOf({ folder: id, set: {} });
-const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !vault.own.has(l.owner)); };
+const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !ownFor(l)); };
+// (N-60, N-61) Notes under a password of their own go somewhere else, or something goes where there is one: the passwords
+// are asked for first, so the notes can be locked the new way. false: one wasn't given, and nothing moves.
+async function openToMove(ns, to = null, fs = []) {
+  for (const id of [...fs, ...(to ? [to] : [])]) { const l = folderLock(id); if (l.value === "own" && !(await openLock(l, folderName(l.owner) ?? folderName(id)))) return false; }
+  for (const n of ns) {
+    if (n.sealed && n.enc === 1 && !(await needKey())) return false;
+    for (let k = 0; k < 3 && n.sealed && n.enc === 2; k++) if (!(await openLock(lockToOpen(n), lockOf(n).owner === n.id || !n.folder ? "a note" : folderName(n.folder) ?? "a note"))) return false;
+  }
+  return true;
+}
 const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
 async function pick(id) {
   const tag = typeof id === "string" && id.startsWith("tag:");
@@ -828,6 +838,7 @@ async function removeFolder(f) {
     if (!got) return;
     if (got.choice === "move") {
       const to = got.place || null;
+      if (!(await openToMove(inside, to, [f.id, ...below]))) return;
       for (const c of subsOf(f.id)) saveFolder(null, c.id, { parent: to });
       for (const n of all.value.filter((x) => x.folder === f.id)) editNote(n.id, { folder: to }, { touch: false });
       deleteFolder(f.id);
@@ -891,8 +902,12 @@ function placeFolder(id, parent, { before = null, after = null } = {}) {
   sibs.forEach((x, i) => { if (x.id === id) saveFolder(null, id, { parent, order: i * 10 }); else if (x.order !== i * 10) saveFolder(null, x.id, { order: i * 10 }); });
   return true;
 }
-function moveFolder(f, parent, where = {}, say = true) {
+async function moveFolder(f, parent, where = {}, say = true) {
   if ((f.parent ?? null) === parent && !where.before && !where.after) return;
+  if ((f.parent ?? null) !== parent) {
+    const ids = [f.id, ...descendants(folders.value, f.id)];
+    if (!(await openToMove(all.value.filter((n) => ids.includes(n.folder)), parent, ids))) return;
+  }
   const was = placeOf([f.id, ...subsOf(parent).map((x) => x.id), ...subsOf(f.parent ?? null).map((x) => x.id)]), sameParent = (f.parent ?? null) === parent;
   if (!placeFolder(f.id, parent, where)) return toast(parent ? `“${f.name}” can't go inside “${folderName(parent)}”` : "That folder can't move there", { message: parent ? "A folder can't go inside itself, and folders go 8 levels deep at most." : undefined, level: "warn" });
   if (say) moved(sameParent ? `Moved “${f.name}”` : `Moved “${f.name}” to ${parent ? folderName(parent) : "the top"}`, () => putBack(was, [f.id]));
@@ -917,6 +932,8 @@ async function flatten(f) {
     ], choice: "remove", danger: false,
   });
   if (!got) return;
+  const inside = [f.id, ...descendants(folders.value, f.id)];
+  if (!(await openToMove(all.value.filter((n) => inside.includes(n.folder)), to, inside))) return;
   const was = placeOf([f.id, ...subs.map((x) => x.id), ...subsOf(to).map((x) => x.id)]), copy = JSON.parse(JSON.stringify(f)), notesWere = notesHere.map((n) => [n.id, n.folder]);
   // they take this folder's place among its neighbours, in their own order
   let after = f.id;
@@ -1242,7 +1259,7 @@ const setOffline = (n, v) => setNoteHere(n, "offline", v); // this device's own 
 async function open(id, opts = {}) {
   const n = noteById(id);
   if (n?.sealed && n.enc === 1 && !(await needKey())) return;
-  if (n && isShut(n) && !(await openLock(lockOf(n), "this note"))) return;
+  if (n && isShut(n) && !(await openLock(lockToOpen(n), "this note"))) return;
   openNow(id, opts);
 }
 // (R) a computer's preview tab, as in VS Code: a single click on a note in the list (the tree, the tiles) opens it in
@@ -1516,7 +1533,8 @@ let coming = false; // a new note or today's note, asked for from outside, is be
 // what was typed before it was there (holdEarly); what was still held when Notes closed comes back at the next start
 const HELD = "notes:held";
 let early = "";
-function heldBack() { if (props.solo) return; const was = localStorage.getItem(HELD); localStorage.removeItem(HELD); if (was && !mayAsk()) early = was + early; }
+let heldBefore = ""; // (what came back from the last time: it goes back there if Notes closes again before it's in a note)
+function heldBack() { if (props.solo) return; const was = localStorage.getItem(HELD); localStorage.removeItem(HELD); if (was && !mayAsk()) { early = was + early; heldBefore = was; } }
 if (toStart) heldBack();
 let openedOn = null; // the note that was open and shows again, until the person does something
 const canStart = () => notebook.loaded && !notebook.firstPull && !vault.appLocked;
@@ -1539,7 +1557,8 @@ onUnmounted(() => { for (const t of ["pointerdown", "keydown"]) removeEventListe
 // (R) "quickly able to write when i open the app": what's typed while the blank note is still due is held, in order, and
 // put in it (its title; after Enter, its words). Not what goes to a text box, a dialog or the lock screen, not a shortcut
 // with Ctrl, and not a letter still being put together (Japanese, accents). Nothing is held while the Notes password is,
-// or may be, asked for (mayAsk): it could be the password. What was held by then is dropped.
+// or may be, asked for (mayAsk): it could be the password. What was held by then is dropped. Until the notes are read it
+// isn't always known (maySoon): what's typed is held on the page only, and dropped if the key turns out not to be here.
 const inFront = () => !!document.querySelector(".menu-catch, .set-catch, .ask-catch, .nb-spanel-catch");
 const blankDue = () => blankComing || coming || (toStart && !vault.appLocked && !((!stack.value || win.nlevel === 2) && (notebook.loaded ? note.value : win.nitem)));
 const holds = (e) => blankDue() && !mayAsk() && !e.defaultPrevented && !typing(e) && !inFront() && !!root.value?.offsetParent;
@@ -1559,12 +1578,12 @@ function pasteEarly(e) {
   early += text.replace(/\r\n?/g, "\n");
   e.preventDefault(); e.stopImmediatePropagation();
 }
-function leaveEarly() { if (early.trim() && !props.solo && !mayAsk()) { try { localStorage.setItem(HELD, early); early = ""; } catch { /* full */ } } }
+function leaveEarly() { const sure = maySoon() ? heldBefore : early; if (sure.trim() && !props.solo && !mayAsk()) { try { localStorage.setItem(HELD, sure); early = ""; } catch { /* full */ } } }
 const backAgain = (e) => { if (e.persisted) { heldBack(); if (!blankDue()) keepEarly(); } };
 const EARLY = [["keydown", holdEarly], ["paste", pasteEarly], ["pagehide", leaveEarly], ["pageshow", backAgain]];
 for (const [t, f] of EARLY) addEventListener(t, f, true);
 onUnmounted(() => { for (const [t, f] of EARLY) removeEventListener(t, f, true); });
-watch(mayAsk, (asks) => { if (asks) early = ""; }, { flush: "sync" });
+watch([mayAsk, () => notebook.loaded], ([asks]) => { if (asks) early = ""; }, { flush: "sync" });
 // A title holds 200 letters: a longer first line goes on in the words, from its last space.
 function titleFits(line) {
   if (line.length <= 200) return [line];
@@ -2220,8 +2239,10 @@ function remove(n, { quiet = false } = {}) {
 }
 const move = (n, folder) => editNote(n.id, { folder }, { touch: false });
 // (audit N-11) moving from a menu says where it went and can be undone, as a drag does
-function moveSay(ns, folder) {
-  const list = (Array.isArray(ns) ? ns : [ns]).filter(Boolean), was = list.map((n) => [n.id, n.folder ?? null]);
+async function moveSay(ns, folder) {
+  const list = (Array.isArray(ns) ? ns : [ns]).filter(Boolean);
+  if (!(await openToMove(list, folder))) return;
+  const was = list.map((n) => [n.id, n.folder ?? null]);
   for (const n of list) move(n, folder);
   if (!list.length) return;
   const to = folder ? folderName(folder) : "no folder";
@@ -2896,7 +2917,7 @@ function dropOver(e, id, rows = false, place = rows) {
   if (!carriesNote(e) || (id && folderShut(id))) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; dropAt.value = id; dropZone.value = "in";
 }
 function dropLeave(e, id) { if (dropAt.value === id && !e.currentTarget.contains(e.relatedTarget)) dropAt.value = undefined; }
-function dropOn(e, id) {
+async function dropOn(e, id) {
   if (carriesFolder(e)) {
     e.preventDefault();
     const f = folderOf(e.dataTransfer.getData(FOLDER_T)), zone = dropZone.value;
@@ -2911,6 +2932,7 @@ function dropOn(e, id) {
   e.preventDefault(); dropAt.value = undefined;
   const n = noteById(e.dataTransfer.getData(NOTE_T));
   if (!n || (n.folder ?? null) === id) return;
+  if (!(await openToMove([n], id))) return;
   const was = n.folder ?? null;
   move(n, id);
   toast(`Moved “${titleOf(n)}” to ${id ? folderName(id) : "no folder"}`, { action: { label: "Undo", run: () => move(noteById(n.id), was) } });

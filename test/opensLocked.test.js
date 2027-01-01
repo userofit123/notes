@@ -20,3 +20,16 @@ test("encrypted notes without their key here count as asking; without a Notes pa
   S.notebook.vault = null;
   assert.equal(S.mayAsk(), false);
 });
+test("a Notes password without Lock Notes: before the notes are read it isn't known yet, and then it is", () => {
+  const key = "notes:notebook-settings:notes-notebook:here:local";
+  kept.set(key, JSON.stringify({ settings: { lock: "none" }, vault: { check: "x" } }));
+  Object.assign(S.notebook, { loaded: false, vault: { check: "x" } }); vault.appLocked = false;
+  assert.deepEqual([S.mayAsk(), S.maySoon()], [false, true]); // held on the page only
+  S.notebook.loaded = true;
+  assert.deepEqual([S.mayAsk(), S.maySoon()], [true, false]); // no key here: dropped
+  vault.key = {};
+  assert.deepEqual([S.mayAsk(), S.maySoon()], [false, false]); // the key is here: kept
+  vault.key = null; S.notebook.loaded = false;
+  kept.set(key, JSON.stringify({ settings: { lock: "app" }, vault: { check: "x" } }));
+  assert.deepEqual([S.mayAsk(), S.maySoon()], [true, false]);
+});

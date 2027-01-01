@@ -10,13 +10,13 @@
 // .zip: the same as notes.json, and each book's file beside it as it came (books/Name.epub), read and written one at a
 // time, as they can be many GB. A book's note says in words that it's a book, for a Notes from before this: that one puts
 // a .json back with those words, and says a .zip isn't a backup, so nothing comes back half. Its own line is in book.
-import { notebook, ensureNotebook, liveNotes, pictureBlob, putPicture, bookForBackup, clearSpool, bookThere, putBookFile, addNote, editNote, noteById, saveFolder, syncNotebook, isShut } from "../stores/notebook.js";
+import { notebook, ensureNotebook, liveNotes, pictureBlob, putPicture, bookForBackup, clearSpool, bookThere, putBookFile, addNote, editNote, noteById, saveFolder, syncNotebook, isShut, lockOf } from "../stores/notebook.js";
 import { pictureIds } from "../lib/notebook.js";
 import { KINDS, bookBody, bookOf, bookShown, sizeText } from "../lib/books.js";
 import { cleanFolderSet, cleanNoteSet } from "../lib/settings.js";
 import { noServer } from "./server.js";
-import { vault } from "./vault.js";
-import { needKey } from "./locks.js";
+import { ownFor, saltOf, vault } from "./vault.js";
+import { needKey, openLock } from "./locks.js";
 
 const FIELDS = ["id", "title", "body", "type", "folder", "pinned", "at", "created", "set", "lock"];
 const dataBlob = (d) => { const [head, b64] = d.split(","); const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); return new Blob([bytes], { type: head.slice(5).split(";")[0] }); };
@@ -95,7 +95,8 @@ export async function openBackup(file) {
 // Puts a backup back: its folders in their tree (a folder already here with the same name in the same place is used
 // as it is), then its notes as new notes next to the ones here, so nothing here is changed or lost. A note already
 // here, word for word, is left out. A book already here whose file is gone gets it from the backup.
-// { added, same, badPictures, books (files put back), noFile (books whose file is nowhere) }
+// A note that goes under a password of its own needs that password first: without it the note is left out and counted.
+// { added, same, badPictures, books (files put back), noFile (books whose file is nowhere), locked }
 export async function putBack(b, { fileOf = async () => null, onBook = null } = {}) {
   if (b?.app !== "notes" || !Array.isArray(b.notes)) throw new Error("not a backup");
   await ensureNotebook();
@@ -120,7 +121,8 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
   }
   const here = new Map(liveNotes().map((n) => [`${n.title ?? ""}\n${n.body}`, n.id]));
   const newId = new Map(); // the backup's note ids → the notes here, so links between notes still lead somewhere (S-11)
-  let added = 0, same = 0, books = 0, noFile = 0, done = 0;
+  let added = 0, same = 0, books = 0, noFile = 0, done = 0, locked = 0;
+  const refused = new Set(); // (locks whose password wasn't given)
   const bookFiles = Object.keys(b.files ?? {}).length, looked = new Map(); // (a book's file id → is it there?)
   for (const x of b.notes) {
     if (!x || typeof x.body !== "string") continue;
@@ -128,22 +130,28 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     const line = typeof x.book === "string" ? x.book : x.type === "book" ? x.body : "", book = bookOf(line);
     const n = book ? { ...x, type: "book", body: line } : x;
     // (its file first, one at a time; one that can't be read or has no room leaves the note, which says what to do)
-    if (book && !looked.has(book.file)) {
-      let there = await bookThere(book.file);
-      if (there === false) {
-        try { const blob = await fileOf(book.file); if (blob) { onBook?.(++done, bookFiles); await putBookFile(book.file, blob, book.kind); books++; there = true; } } catch { /* counted below */ }
+    const itsFile = async () => {
+      if (book && !looked.has(book.file)) {
+        let there = await bookThere(book.file);
+        if (there === false) {
+          try { const blob = await fileOf(book.file); if (blob) { onBook?.(++done, bookFiles); await putBookFile(book.file, blob, book.kind); books++; there = true; } } catch { /* counted below */ }
+        }
+        looked.set(book.file, there);
       }
-      looked.set(book.file, there);
-    }
-    if (book && looked.get(book.file) === false) noFile++;
+      if (book && looked.get(book.file) === false) noFile++;
+    };
     const k = `${n.title ?? ""}\n${n.body}`;
     // (put back by a Notes from before this, a book was a note with a line of code: it's a book again)
     if (book && here.has(k) && noteById(here.get(k))?.type !== "book") editNote(here.get(k), { type: "book" }, { touch: false });
-    if (here.has(k)) { same++; if (typeof n.id === "string") newId.set(n.id, here.get(k)); continue; }
+    if (here.has(k)) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, here.get(k)); continue; }
     const set = cleanNoteSet(n.set ?? {});
     if (set.lock === "own" && typeof n.lock !== "string") delete set.lock;
+    const own = set.lock === "own" ? n.lock : null, l = own ? { value: "own", owner: "rec:" + saltOf(own), rec: own } : lockOf({ folder: folderOf.get(n.folder) ?? null, set });
+    if (l.value === "own" && (refused.has(l.rec) || !(await openLock(l, own ? n.title || "a note" : notebook.folders.find((f) => f.id === l.owner)?.name ?? "a folder")))) { refused.add(l.rec); locked++; continue; }
+    await itsFile();
     const id = addNote({ title: n.title ?? "", body: n.body, type: book ? "book" : n.type === "plain" ? "plain" : "rich", folder: folderOf.get(n.folder) ?? null, pinned: n.pinned,
-      at: Number(n.at) || Date.now(), created: Number(n.created) || Number(n.at) || Date.now(), set, lock: set.lock === "own" ? n.lock : null });
+      at: Number(n.at) || Date.now(), created: Number(n.created) || Number(n.at) || Date.now(), set, lock: own });
+    if (own) vault.own = new Map([...vault.own, [id, ownFor(l)]]);
     if (typeof n.id === "string") newId.set(n.id, id);
     added++;
   }
@@ -153,7 +161,7 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     const body = n.body.replace(/#note=([0-9a-f-]{36})/gi, (m, old) => (newId.has(old) ? `#note=${newId.get(old)}` : m));
     if (body !== n.body) editNote(id, { body }, { touch: false });
   }
-  return { added, same, badPictures, books, noFile };
+  return { added, same, badPictures, books, noFile, locked };
 }
 
 // (R, decision 18) Every note as a Markdown file, in a .zip with the folders as folders: files any app can read, not a

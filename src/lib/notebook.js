@@ -118,9 +118,23 @@ const pickTitle = (base, mine, theirs) => ((mine.title ?? "") === (base.title ??
 // The same note changed here and on another device. base: the copy both started from. One side only: that side wins.
 // Both changed the text: both are kept, the other device's as a note of its own ({ mine, copy }).
 // Both changed the name only, or one of them the text too: the name given here stays, and wasNamed is the other one.
+// The lock and the other settings are settled one by one, like the folder: a change made on one device only is kept. The
+// lock changed on both: the stricter one, and of two passwords the one that reached the server first.
+const LOCKS = { own: 2, app: 1 };
+export function settleSet(base, mine, theirs) {
+  const json = (v) => JSON.stringify(v ?? null), at = (x, k) => (x?.set && Object.hasOwn(x.set, k) ? x.set[k] : undefined), set = {};
+  const has = (x) => ({ v: at(x, "lock"), rec: x?.lock ?? null }), changed = (x) => !base || json(has(x)) !== json(has(base));
+  const mineWins = changed(mine) && (!changed(theirs) || (LOCKS[has(mine).v] ?? 0) > (LOCKS[has(theirs).v] ?? 0));
+  for (const k of new Set([...Object.keys(mine.set ?? {}), ...Object.keys(theirs.set ?? {})])) {
+    const from = k === "lock" ? (mineWins ? mine : theirs) : json(at(mine, k)) !== json(at(base, k)) ? mine : theirs;
+    if (at(from, k) !== undefined) set[k] = at(from, k);
+  }
+  return { set, lock: (mineWins ? mine : theirs).lock ?? null };
+}
 export function settle(base, mine, theirs, { label = "" } = {}) {
   const pick = (k) => ((mine[k] ?? null) !== (base?.[k] ?? null) ? mine[k] : theirs[k]);
-  const meta = { folder: pick("folder") ?? null, pinned: !!pick("pinned"), type: pick("type") };
+  const meta = { folder: pick("folder") ?? null, pinned: !!pick("pinned"), type: pick("type"), ...("set" in mine || "set" in theirs ? settleSet(base, mine, theirs) : {}),
+    ...("link" in mine || "link" in theirs ? { link: (JSON.stringify(mine.link ?? null) !== JSON.stringify(base?.link ?? null) ? mine : theirs).link ?? null } : {}) };
   const same = mine.body === theirs.body && (mine.title ?? "") === (theirs.title ?? "");
   const here = !base || mine.body !== base.body || (mine.title ?? "") !== (base.title ?? "");
   const there = !base || theirs.body !== base.body || (theirs.title ?? "") !== (base.title ?? "");
@@ -133,7 +147,7 @@ export function settle(base, mine, theirs, { label = "" } = {}) {
   // (CS-2) both changed the words: the version that reached the server first keeps the note's name and place (on the
   // device that wrote it nothing changes under the person's eyes); the late one, written here, becomes a copy beside
   // it, named for where and when it was written ("Bread (conflict copy, Android phone, 23:04)")
-  return { note: { ...mine, ...meta, title: theirs.title, body: theirs.body }, copy: { title: conflictName(nameOf(mine), label), body: mine.body, folder: meta.folder ?? null, type: mine.type ?? theirs.type, pinned: false } };
+  return { note: { ...mine, ...meta, title: theirs.title, body: theirs.body }, copy: { title: conflictName(nameOf(mine), label), body: mine.body, folder: meta.folder ?? null, type: mine.type ?? theirs.type, pinned: false, ...(meta.set ? { set: meta.set, lock: meta.lock } : {}) } };
 }
 // label: the device and time the late words were written on: "Android phone, 23:04"
 export const conflictName = (name, label) => `${name} (conflict copy${label ? `, ${label}` : ""})`.slice(0, 200);

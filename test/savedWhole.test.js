@@ -227,8 +227,8 @@ test("a deleted note written in on another device comes back, and the words it w
   const now = await all(s);
   assert.equal(now.notes[0].body, "milk bread"); assert.equal(now.trash.notes.length, 0);
   assert.ok(now.versions[id(1)].some((v) => v.body === "milk eggs"));
-  // encrypted when it comes back: no readable version is left, as with any note
-  await s.ask("POST /api/notebook/delete", { id: id(1), base: 1 });
+  // encrypted when it comes back: no readable version is left, as with any note (its count of changes goes on from before)
+  await s.ask("POST /api/notebook/delete", { id: id(1), base: 3 });
   await s.put({ id: id(1), body: "CIPHER", enc: 1 }, 0);
   assert.deepEqual((await all(s)).versions[id(1)], []);
   assert.ok(!/List/.test(fs.readFileSync(path.join(s.me, "index.json.bak"), "utf8")));

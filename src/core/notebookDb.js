@@ -32,6 +32,15 @@ export async function openNotebookDb() {
     all: (s) => (db ? run(s, "readonly", (o) => o.getAll()) : Promise.resolve([...mem[s].values()])),
     get: (s, id) => (db ? run(s, "readonly", (o) => o.get(id)) : Promise.resolve(mem[s].get(id))),
     put: (s, v) => (db ? run(s, "readwrite", (o) => void o.put(v)) : Promise.resolve(void mem[s].set(v.id, v))),
+    // v in the place of the copy that was last seen here (known: its stamp, w). Another window of Notes wrote it since:
+    // nothing is written, and that copy is given back. In one transaction, so two windows never write over each other.
+    swap: async (s, v, known) => {
+      const other = (cur) => !!cur?.w && cur.w !== known && cur.w !== v.w;
+      if (!db) { const cur = mem[s].get(v.id); if (other(cur)) return cur; mem[s].set(v.id, v); return null; }
+      let got = null;
+      await run(s, "readwrite", (o) => { const q = o.get(v.id); q.onsuccess = () => { if (other(q.result)) got = q.result; else o.put(v); }; });
+      return got;
+    },
     // many at once, in one transaction (all of them or none)
     putMany: (s, list) => (db ? run(s, "readwrite", (o) => { for (const v of list) o.put(v); }) : Promise.resolve(void list.forEach((v) => mem[s].set(v.id, v)))),
     remove: (s, id) => (db ? run(s, "readwrite", (o) => void o.delete(id)) : Promise.resolve(void mem[s].delete(id))),

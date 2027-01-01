@@ -59,8 +59,8 @@ async function restore(e) {
   busy.value = "restore"; say("restore", "");
   try {
     const { b, fileOf } = await openBackup(file);
-    const { added, same, badPictures, books: back, noFile } = await putBack(b, { fileOf, onBook });
-    say("restore", `${added} ${added === 1 ? "note" : "notes"} put back.${back ? ` ${many(back, "book file")} came with ${added === 1 ? "it" : "them"}.` : ""}${noFile ? ` ${noFile === 1 ? "1 book has no file here. Open it" : `${noFile} books have no file here. Open one`} to add its file again.` : ""}${same ? ` ${same} ${same === 1 ? "was" : "were"} already here.` : ""}${badPictures ? ` ${badPictures} ${badPictures === 1 ? "picture" : "pictures"} in it couldn't be read.` : ""}`, !!badPictures);
+    const { added, same, badPictures, books: back, noFile, locked } = await putBack(b, { fileOf, onBook });
+    say("restore", `${added} ${added === 1 ? "note" : "notes"} put back.${back ? ` ${many(back, "book file")} came with ${added === 1 ? "it" : "them"}.` : ""}${noFile ? ` ${noFile === 1 ? "1 book has no file here. Open it" : `${noFile} books have no file here. Open one`} to add its file again.` : ""}${same ? ` ${same} ${same === 1 ? "was" : "were"} already here.` : ""}${locked ? ` ${locked} ${locked === 1 ? "needs its" : "need their"} own password first, so ${locked === 1 ? "it wasn't" : "they weren't"} put back.` : ""}${badPictures ? ` ${badPictures} ${badPictures === 1 ? "picture" : "pictures"} in it couldn't be read.` : ""}`, !!badPictures);
   } catch (err) {
     // (only a file that isn't one is called that: anything else that went wrong is said as it is, S-5)
     say("restore", err.big ? "That file is too big." : err.notBackup || err.message === "not a backup" ? "That file isn't a Notes backup, or it's damaged." : "Part of the backup couldn't be put back. Try again: what's already here isn't added twice.", true);
