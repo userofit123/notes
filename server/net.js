@@ -11,8 +11,10 @@ import zlib from "node:zlib";
 
 // ---- What people send us ----
 // The request's body as text, at most `limit` bytes. Bigger: fails with status 413 (the server answers "too big").
-export function body(req, limit = 200_000) {
+// time: how long all of it may take to arrive, in ms (for small ones), else status 408.
+export function body(req, limit = 200_000, time = 0) {
   return new Promise((resolve, reject) => {
+    const timer = time ? setTimeout(() => { over = true; reject(Object.assign(new Error("too slow"), { status: 408 })); }, time) : undefined;
     const parts = [];
     let n = 0, over = false;
     req.on("data", (d) => {
@@ -21,13 +23,13 @@ export function body(req, limit = 200_000) {
       if (n > limit) { over = true; parts.length = 0; return reject(Object.assign(new Error("too big"), { status: 413 })); }
       parts.push(typeof d === "string" ? Buffer.from(d) : d);
     });
-    req.on("end", () => { if (!over) resolve(Buffer.concat(parts).toString("utf8")); });
-    req.on("error", (e) => { if (!over) reject(e); });
+    req.on("end", () => { clearTimeout(timer); if (!over) resolve(Buffer.concat(parts).toString("utf8")); });
+    req.on("error", (e) => { clearTimeout(timer); if (!over) reject(e); });
   });
 }
 // The same, as JSON: {} when it isn't JSON (each route checks what it needs).
-export async function bodyJson(req, limit) {
-  try { return JSON.parse((await body(req, limit)) || "{}") ?? {}; } catch (e) { if (e.status) throw e; return {}; }
+export async function bodyJson(req, limit, time) {
+  try { return JSON.parse((await body(req, limit, time)) || "{}") ?? {}; } catch (e) { if (e.status) throw e; return {}; }
 }
 
 // ---- Asking other places ----

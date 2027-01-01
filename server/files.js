@@ -95,7 +95,7 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
       if (was && Math.abs(Math.round(st.mtimeMs) - was) > 1) return send(res, 409, { error: "changed", mtime: Math.round(st.mtimeMs) });
       const parts = []; let n = 0;
       for await (const d of req) { n += d.length; if (n > MAX) return send(res, 413, { error: "too-big" }); parts.push(d); }
-      try { replaceFile(p.real, Buffer.concat(parts)); } catch { return send(res, 500, { error: "write-failed" }); }
+      try { replaceFile(p.real, Buffer.concat(parts)); } catch (e) { console.error(`Notes: a linked file (${p.real}) wasn't saved: ${e.message}`); return send(res, 500, { error: "write-failed" }); }
       send(res, 200, info(fs.statSync(p.real)));
     },
   };

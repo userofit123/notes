@@ -7,7 +7,10 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { startServer, uuid } from "./lib-server.js";
-import { ensurePassword } from "../server/auth.js";
+import { execFileSync, spawn } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { createAuth, ensurePassword } from "../server/auth.js";
+import { replaceFile } from "../server/write.js";
 
 const ON = { AUTH: "on", NOTES_IN_CONTAINER: "0" };
 const me = { name: "Dana", password: "a long secret" };
@@ -204,7 +207,6 @@ test("a linked file keeps its permissions, owner and place when it's saved", { s
 });
 
 test("where a new file can't look like the old one (Windows), the file itself is written over", async () => {
-  const { replaceFile } = await import("../server/write.js");
   const d = mkdir("notes-win-"), f = path.join(d, "a.md");
   for (const [mode, words] of [[0o640, "short"], [0o444, "a good deal longer than it was before"], [0o600, ""]]) {
     if (!fs.existsSync(f)) fs.writeFileSync(f, "the words before");
@@ -234,4 +236,132 @@ test("an app whose server can't read its account file says so, and keeps its not
   assert.equal(await checkSession(), "away", "not signed out");
   await assert.rejects(signIn("Dana", "a long secret"), /can't read its account file/);
   assert.ok(S.toasts.some((x) => /can't read its account file/.test(x.title)));
+});
+
+test("a log that can't be written doesn't hold up the server", { skip: process.platform !== "linux" }, async (t) => {
+  for (const how of ["a full disk", "nobody reading"]) {
+    const port = await new Promise((ok) => { const x = net.createServer().listen(0, "127.0.0.1", () => { const { port: free } = /** @type {any} */ (x.address()); x.close(() => ok(free)); }); });
+    const out = how === "a full disk" ? fs.openSync("/dev/full", "w") : "pipe";
+    const p = spawn(process.execPath, [path.resolve(import.meta.dirname, "../server/index.js")], { env: { ...process.env, ...ON, DATA_DIR: mkdir("notes-log-"), PORT: String(port), LISTEN_HOST: "127.0.0.1" }, stdio: ["ignore", out, out] });
+    t.after(() => p.kill("SIGKILL"));
+// (not fetch: the app's tests above put their own in its place)
+    const ask = async (what, body) => Number((await raw(port, `${body ? "POST" : "GET"} /api/auth/${what} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: ${body?.length ?? 0}\r\n\r\n${body ?? ""}`, 4000)).split(" ")[1]);
+    for (let i = 0; i < 100 && (await ask("status")) !== 200; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(p.exitCode, null, "it started");
+    p.stdout?.destroy(); p.stderr?.destroy();
+    const used = () => { const f = fs.readFileSync(`/proc/${p.pid}/stat`, "utf8").split(") ")[1].split(" "); return Number(f[11]) + Number(f[12]); }; // hundredths of a second
+    for (let i = 0; i < 3; i++) assert.equal(await ask("login", '{"name":"x","password":"y"}'), 401, how);
+    const before = used();
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.ok(used() - before < 50, `${how}: at rest`);
+    assert.equal(await ask("login", '{"name":"x","password":"y"}'), 401, how);
+    assert.equal(p.exitCode, null);
+  }
+});
+
+test("when the copy of the account file can't be saved, no older one stays, and the log says so", async () => {
+  const d = mkdir("notes-copy-"), f = path.join(d, "users.json");
+  assert.equal(await ensurePassword(d, "Dana", "x"), null);
+  fs.writeFileSync(f, JSON.stringify([{ id: "me", name: "Dana", salt: "00", hash: "00", admin: true }]));
+  await ensurePassword(d, "Dana", "the first password");
+  assert.ok(fs.existsSync(f + ".bak"));
+  fs.mkdirSync(f + ".bak.tmp"); // (in the way of writing the copy)
+  const said = [], warn = console.warn;
+  console.warn = (m) => said.push(m);
+  try { await ensurePassword(d, "Dana", "the second password"); } finally { console.warn = warn; }
+  assert.equal(fs.existsSync(f + ".bak"), false);
+  assert.match(said.join(), /spare copy/);
+});
+
+test("an account file that holds no account beside a copy that does is damaged, not new", async (t) => {
+  const s = await startServer(t, ON);
+  await s.ask("POST", "/api/auth/setup", { body: me });
+  s.proc.kill();
+  const f = path.join(s.data, "users.json");
+  fs.writeFileSync(f, "[]");
+  const again = await startServer(t, ON, { data: s.data });
+  assert.equal((await again.ask("GET", "/api/auth/status")).json.setup, false);
+  assert.equal((await again.ask("POST", "/api/auth/login", { body: me })).status, 200);
+  again.proc.kill();
+  fs.writeFileSync(f, "[]"); fs.writeFileSync(f + ".bak", "[{");
+  const broken = await startServer(t, ON, { data: s.data });
+  assert.equal((await broken.ask("POST", "/api/auth/setup", { body: me })).status, 503);
+});
+
+test("a linked file is never readable by more people after it's saved: its access list stays", { skip: process.platform !== "linux" }, (t) => {
+  const f = path.join(mkdir("notes-acl-"), "a.md"), list = () => execFileSync("getfacl", ["-cp", f], { encoding: "utf8" });
+  for (const [mode, rules] of [[0o600, "u:65534:rw,g::---"], [0o644, "u:65534:---"]]) {
+    fs.writeFileSync(f, "old"); fs.chmodSync(f, mode);
+    try { execFileSync("setfacl", ["-b", f]); execFileSync("setfacl", ["-m", rules, f]); } catch { return t.skip("no access lists here"); }
+    const before = list();
+    replaceFile(f, Buffer.from("new words"));
+    assert.equal(list(), before); assert.equal(fs.readFileSync(f, "utf8"), "new words");
+  }
+});
+
+test("when neither the new words nor the old ones can be written, the new ones are kept and the error says where", () => {
+  const d = mkdir("notes-torn-"), f = path.join(d, "a.md"), real = fs.writeSync;
+  for (const back of [true, false]) {
+    fs.writeFileSync(f, "the old words"); fs.chmodSync(f, 0o644);
+    let n = 0;
+    fs.writeSync = (...a) => {
+      if (typeof a[4] !== "number") return Reflect.apply(real, fs, a);
+      n++;
+      if (n === 1) return real(a[0], a[1], a[2], 3, a[4]);
+      if (n === 2 || !back) throw Object.assign(new Error("full"), { code: "ENOSPC" });
+      return Reflect.apply(real, fs, a);
+    };
+    syncBuiltinESMExports();
+    let error;
+    try { replaceFile(f, Buffer.from("THE NEW WORDS")); } catch (e) { error = e; } finally { fs.writeSync = real; syncBuiltinESMExports(); }
+    const kept = fs.readdirSync(d).filter((x) => x !== "a.md");
+    assert.ok(error);
+    if (back) { assert.equal(fs.readFileSync(f, "utf8"), "the old words"); assert.deepEqual(kept, []); continue; }
+    assert.equal(kept.length, 1);
+    assert.ok(error.message.includes(path.join(d, kept[0])), error.message);
+    assert.equal(fs.readFileSync(path.join(d, kept[0]), "utf8"), "THE NEW WORDS");
+  }
+});
+
+test("the desktop app waits for nothing between looking at a linked file and writing it", () => {
+  const main = fs.readFileSync(path.resolve(import.meta.dirname, "../desktop/main.js"), "utf8");
+  const body = main.slice(main.indexOf('ipcMain.handle("files-write"')).split("\n});")[0], look = body.indexOf("allowed(p)");
+  assert.ok(look > 0 && body.indexOf("write(f,") > look);
+  assert.doesNotMatch(body.slice(look), /await|\.then\(/);
+});
+
+test("requests held back and finished together get no more tries than others", async (t) => {
+  const s = await startServer(t, { ...ON, NOTES_SETUP_CODE: "ABCD-EFGH" });
+  const flood = async (p, make) => {
+    const all = Array.from({ length: 60 }, (_, i) => new Promise((ok) => {
+      const b = JSON.stringify(make(i)); let got = "";
+      const c = net.connect(s.port, "127.0.0.1", () => c.write(`POST ${p} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-For: 192.0.2.7\r\nConnection: close\r\nContent-Length: ${b.length}\r\n\r\n${b.slice(0, -1)}`));
+      c.on("data", (d) => (got += d)).on("error", () => {}).on("close", () => ok(got.split(" ")[1]));
+      setTimeout(() => c.write(b.slice(-1)), 500);
+    }));
+    return (await Promise.all(all)).filter((x) => x !== "429" && x !== "409").length;
+  };
+  assert.ok((await flood("/api/auth/setup", (i) => ({ ...me, code: "WRONG" + i }))) <= 8);
+  const made = await startServer(t, ON);
+  await made.ask("POST", "/api/auth/setup", { body: me });
+  s.port = made.port;
+  // (one after another, not two at a time: each waits until the one before is answered)
+  const auth = createAuth(mkdir("notes-tries-"), { mode: "on", say: () => {} });
+  const held = Array.from({ length: 30 }, () => {
+    let finish; const gate = new Promise((ok) => (finish = ok));
+    const req = { headers: {}, socket: { remoteAddress: "127.0.0.1" }, on(what, fn) { if (what === "data") gate.then(() => fn('{"name":"x","password":"y"}')); if (what === "end") gate.then(() => fn()); return req; } };
+    const answer = new Promise((ok) => auth.routes["POST /api/auth/login"](req, {}, new URL("http://x/"), (_, code) => ok(code)));
+    return async () => { finish(); return answer; };
+  });
+  const codes = [];
+  for (const go of held) codes.push(await go());
+  assert.equal(codes.filter((c) => c === 401).length, 8);
+  assert.ok((await flood("/api/auth/login", () => ({ name: "Dana", password: "a wrong one" }))) <= 8);
+});
+
+test("a sign-in that never finishes arriving is let go after 30 seconds", async (t) => {
+  const s = await startServer(t, ON), from = Date.now();
+  const got = await Promise.all(["setup", "login"].map((p) => raw(s.port, `POST /api/auth/${p} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100\r\n\r\n{`, 40_000)));
+  for (const g of got) assert.match(g, /^HTTP\/1\.1 408 /);
+  assert.ok(Date.now() - from < 38_000, "and the connection is closed");
 });

@@ -211,12 +211,15 @@ ipcMain.handle("files-read-part", (e, p, start, end) => {
   return f && BOOK_EXT.test(f) ? readPart(f, start, end) : null;
 });
 ipcMain.handle("files-write", async (e, p, bytes, mtime) => {
+  let write;
+  try { write = (await local.serverPart("write.js")).replaceFile; } catch (err) { return { ok: false, error: String(err.message) }; }
+  // (nothing is waited for from here on, so the file can't change between the look at it and the write)
   const f = fromApp(e) ? allowed(p) : null;
   if (f && BOOK_EXT.test(f) && !FILE_EXT.test(f)) return { ok: false, error: "not-allowed" }; // (books are only read)
   if (!f || !(bytes instanceof Uint8Array) || bytes.length > FILE_MAX) return { ok: false, error: "not-allowed" };
   const now = statOf(f);
   if (mtime && Math.abs(now.mtime - mtime) > 1) return { ok: false, error: "changed", mtime: now.mtime };
-  try { (await local.serverPart("write.js")).replaceFile(f, Buffer.from(bytes)); } catch (err) { return { ok: false, error: String(err.message) }; } // (keeps its permissions and owner)
+  try { write(f, Buffer.from(bytes)); } catch (err) { return { ok: false, error: String(err.message) }; } // (keeps its permissions and owner)
   return { ok: true, ...statOf(f) };
 });
 

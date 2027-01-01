@@ -14,6 +14,9 @@ import { createRelease } from "./release.js";
 import { createFiles } from "./files.js";
 import { hostAllowed, hostList, hostName, ownNames } from "./hosts.js";
 
+// A log that can't be written (a full disk, a closed pipe) never stops the server, nor the requests it's about.
+for (const out of [process.stdout, process.stderr]) out.on("error", () => {});
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT ?? 8080);
 const WEB = path.resolve(process.env.WEB_DIR ?? path.join(here, "..", "dist"));
@@ -202,6 +205,7 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
 function failed(req, res, e) {
   if (res.headersSent) return res.destroy();
   if (e?.status === 413) return send(res, 413, { error: "too-big" });
+  if (e?.status === 408) { res.setHeader("connection", "close"); return send(res, 408, { error: "too-slow" }); } // (and not waited for any longer)
   const id = crypto.randomBytes(4).toString("hex");
   console.error(`Notes: ${req.method} ${String(req.url).split("?")[0].slice(0, 200)} failed (${id}): ${e?.stack ?? e}`);
   send(res, 503, { error: "failed", id });
@@ -255,7 +259,7 @@ server.listen(PORT, process.env.LISTEN_HOST || undefined, () => {
   console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`);
   // Once it runs, a mistake nobody foresaw is written to the log and the server goes on: notes are saved whole or not at
   // all (write.js), so nothing is left half done. (Before this, a server that can't start still stops and says why.)
-  process.on("uncaughtException", (e) => console.error(`Notes: something went wrong, and the server goes on: ${e?.stack ?? e}`));
+  process.on("uncaughtException", (e) => { try { console.error(`Notes: something went wrong, and the server goes on: ${e?.stack ?? e}`); } catch { /* it must never fail itself, or it would be called again for that, without end */ } });
   // (sign-in off: which names it answers to, so a name that's missing is easy to see in the log, security audit H-1)
   if (auth.off) console.log(`Notes: sign-in is off. It answers to IP addresses, localhost, home-network names (nas, nas.local, .lan, .home.arpa)${[...OWN].length ? ", " + [...OWN].join(", ") : ""}${[...ALLOWED].length ? ", " + [...ALLOWED].join(", ") : ""}. Reached by another name? Add it to ALLOWED_HOSTS.`);
 });

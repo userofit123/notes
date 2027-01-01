@@ -45,25 +45,32 @@ export function proxyList(spec) {
 
 // The accounts, in users.json: { users, problem }. Only a file that isn't there means a new server. One that is there but
 // can't be read is a problem, never "no accounts yet": whoever came next could make the first account and read the notes.
-// Each save leaves a second copy, users.json.bak: a file cut short by a power cut is put back from that.
-const saveUsers = (f, users) => {
+// Each save leaves a second copy, users.json.bak: a file cut short by a power cut is put back from that. The copy from
+// before goes first, so there's never one with an older password.
+const saveUsers = (f, users, warn = (m) => console.warn(m)) => {
   const text = JSON.stringify(users, null, 1);
+  fs.rmSync(f + ".bak", { recursive: true, force: true });
   writeSafe(f, text);
-  try { writeSafe(f + ".bak", text); } catch { /* a full disk: the file itself is saved */ }
+  try { writeSafe(f + ".bak", text); } catch (e) { warn(`Notes: the account is saved, but the spare copy of it (users.json.bak) couldn't be (${e.code ?? e.message}).`); }
 };
 function readUsers(f, warn = (m) => console.warn(m)) {
   const list = (p) => { const l = JSON.parse(fs.readFileSync(p, "utf8")); if (!Array.isArray(l) || l.some((u) => typeof u?.id !== "string")) throw new Error("not a list of accounts"); return l; };
-  try { return { users: list(f), problem: null }; }
-  catch (e) {
+  let why = "it's damaged or cut short";
+  try {
+    const users = list(f);
+    // (Notes never saves an empty list: beside a copy, which each save leaves, it's damage and not a new server)
+    if (users.length || !fs.existsSync(f + ".bak")) return { users, problem: null };
+    why = "it holds no account, though there was one";
+  } catch (e) {
     // (a link that leads nowhere is there, and can't be read)
     if (e.code === "ENOENT" && !fs.lstatSync(f, { throwIfNoEntry: false })) return { users: [], problem: null };
     if (e.code) return { users: [], problem: e.code === "EACCES" || e.code === "EPERM" ? "this server isn't allowed to read it" : `reading it fails (${e.code})` };
   }
   let users = [];
   try { users = list(f + ".bak"); } catch { /* no copy */ }
-  if (!users.length) return { users, problem: "it's damaged or cut short" };
-  warn(`Notes: the account file ${f} is damaged. The copy kept beside it (users.json.bak) is used, and the damaged one kept as users.json.bad.`);
-  try { fs.copyFileSync(f, f + ".bad"); fs.chmodSync(f + ".bad", 0o600); saveUsers(f, users); } catch (e) { warn(`Notes: the account file couldn't be put back yet (${e.code ?? e.message}).`); }
+  if (!users.length) return { users, problem: why };
+  warn(`Notes: the account file ${f} can't be used: ${why}. The copy kept beside it (users.json.bak) is used, and the file as it was is kept as users.json.bad.`);
+  try { fs.copyFileSync(f, f + ".bad"); fs.chmodSync(f + ".bad", 0o600); saveUsers(f, users, warn); } catch (e) { warn(`Notes: the account file couldn't be put back yet (${e.code ?? e.message}).`); }
   return { users, problem: null };
 }
 
@@ -91,6 +98,7 @@ export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
   log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m), ended = () => {},
   setupCode = process.env.NOTES_SETUP_CODE, hostOk = () => true, fromApp = () => true, container = inContainer(),
+  bodyTime = 30_000, // (sign-in and setup send a few words: an unfinished request isn't waited for longer)
 } = {}) {
   const file = (n) => path.join(dir, n);
   const read = (n, def, parse = JSON.parse) => { try { return parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
@@ -98,7 +106,7 @@ export function createAuth(dir, {
   const write = (n, v) => writeSafe(file(n), JSON.stringify(v, null, 1));
   const off = mode === "off";
   const { users, problem } = off ? { users: [], problem: null } : readUsers(file("users.json"), warn);
-  const keepUsers = () => saveUsers(file("users.json"), users);
+  const keepUsers = () => saveUsers(file("users.json"), users, warn);
   if (problem) warn(`Notes: NOBODY CAN SIGN IN. The account file ${file("users.json")} can't be used: ${problem}. The notes are safe and unchanged. ` +
     "To fix it, stop the server, then do one of these and start it again: make the file readable for the user the server runs as (if that is the problem); " +
     "put users.json back from a backup; or move users.json out of the folder (leave the notebook folder as it is) and make the account again, with any password: the notes are then there as before.");
@@ -238,7 +246,7 @@ export function createAuth(dir, {
     return { ...pub(u), via: "password", session: h };
   }
 
-  const body = (req) => bodyJson(req, 20_000);
+  const body = (req) => bodyJson(req, 20_000, bodyTime);
   // The visitor's address. X-Forwarded-For is only believed when a trusted proxy sent it (anyone can write one);
   // read from the right, the first address that isn't one of our proxies is the visitor.
   function ipOf(req) {
@@ -301,6 +309,8 @@ export function createAuth(dir, {
       if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
       const b = await body(req); // (all of it first: a request that never ends holds nobody else up)
       if (users.length || settingUp) return send(res, 409, { error: "already-set-up" });
+      // (looked at again: others may have used up the tries while this one was arriving; nothing is waited for from here to the count)
+      if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
       settingUp = true;
       try {
         if (needsCode(req) && !codeOk(b.code)) {
@@ -325,7 +335,7 @@ export function createAuth(dir, {
       const b = await body(req);
       const name = String(b.name ?? "").trim().toLowerCase().slice(0, 40);
       const keys = ["ip:" + ip, "name:" + name];
-      if (blocked(keys[1]) || !take(keys)) return send(res, 429, { error: "wait" });
+      if (keys.some(blocked) || !take(keys)) return send(res, 429, { error: "wait" });
       try {
         failed(keys[0], 8, 60_000);
         failed(keys[1], 20, 15 * 60_000);
@@ -352,9 +362,10 @@ export function createAuth(dir, {
     },
     // A new password signs out every other device (someone who knew the old one may be signed in there).
     "POST /api/auth/password": async (req, res, url, send) => {
+      const b = await body(req); // (first: whether they're still signed in, and may try, is looked at once it has all arrived)
       const me = users.find((x) => x.id === who(req, url)?.id);
       if (!me?.hash) return send(res, 401, { error: "wrong" });
-      const key = "name:" + me.name.toLowerCase(), b = await body(req);
+      const key = "name:" + me.name.toLowerCase();
       if (blocked(key) || !take([key])) return send(res, 429, { error: "wait" });
       try {
         failed(key, 20, 15 * 60_000);
