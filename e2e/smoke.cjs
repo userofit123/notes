@@ -84,6 +84,15 @@ const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
   await d.locator(".n-nav .n-box", { hasText: "Recipes" }).click(); await d.waitForTimeout(400);
   check("a note dragged from the list onto All notes leaves its folder", (await d.locator(".n-list .n-item", { hasText: "Shopping list" }).count()) === 0);
   // a double-click on the sidebar's empty space makes a folder
+  // in the tree one click closes an open folder and one opens it, also when another place is the selected one
+  const recipes = d.locator(".nb-tree .nb-tfold", { hasText: "Recipes" }), isOpen = () => recipes.getAttribute("aria-expanded");
+  if ((await isOpen()) !== "true") { await recipes.click(); await d.waitForTimeout(600); }
+  await d.locator(".nb-viewseg [aria-label='Panels']").click(); await d.waitForTimeout(400);
+  await d.locator(".n-nav .n-box", { hasText: "All notes" }).click(); await d.waitForTimeout(300);
+  await d.locator(".nb-viewseg [aria-label='Tree']").click(); await d.waitForTimeout(400);
+  const folds = [await isOpen()];
+  for (let i = 0; i < 2; i++) { await recipes.click(); await d.waitForTimeout(600); folds.push(await isOpen()); }
+  check("one click closes an open folder in the tree that isn't selected, and one opens it", folds.join() === "true,false,true", folds);
   const navBox = await d.locator(".n-nav").boundingBox();
   const foot = await d.locator(".n-nav .nb-navend").boundingBox().catch(() => null); // above the foot (Files, Recently deleted, Settings)
   await d.mouse.dblclick(navBox.x + navBox.width / 2, (foot ? foot.y : navBox.y + navBox.height) - 40); await d.waitForTimeout(300);

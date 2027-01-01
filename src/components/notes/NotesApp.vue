@@ -2613,12 +2613,12 @@ watch(treeRows, () => { if (rowMotion.value) glideRows(".nb-tree > *"); }, { flu
 const treePage = paged(() => [view.value]);
 const treeShown = treePage.shown, treeMore = treePage.more;
 async function treePick(f) {
-  const was = inFolder.value === f.id;
+  const open = treeOpen.value.has(f.id) && !folderShut(f.id); // as the row shows it now (a locked folder shows closed)
   keepDrawer = drawer.value;
   await pick(f.id);
   keepDrawer = false;
   if (inFolder.value !== f.id) return; // (locked, and not opened)
-  treeToggle(f.id, was ? undefined : true);
+  treeToggle(f.id, !open);
 }
 // the open note's folders stay open in the tree, so it can be seen there
 watch(() => tree.value && note.value?.folder, (id) => { if (id) for (const x of folderPath(id)) if (!treeOpen.value.has(x.id)) treeToggle(x.id, true); }, { immediate: true });
@@ -2740,6 +2740,7 @@ function sizeMove(e) {
   const want = sizing.w + (e.clientX - sizing.x) * (sizing.rtl ? -1 : 1);
   // (R) in Explorer the column is the folders' width and the list's together: dragging changes the list's share
   listW.value = Math.round(Math.min(560, Math.max(260, want - (browse.value ? navPx() : 0))));
+// one click opens a closed folder and closes an open one, selected or not (and selects it either way)
 }
 const navPx = () => navW.value || parseFloat(getComputedStyle(root.value).getPropertyValue("--nb-navw")) || 280;
 function sizeEnd(e) { if (!sizing) return; sizing = null; e.currentTarget.classList.remove("on"); localStorage.setItem(LISTW, String(listW.value)); }

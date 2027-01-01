@@ -625,10 +625,18 @@ html.frameless .nb.desk .nb-top .nb-top-search { -webkit-app-region: drag; }
 /* the note's bar: what the note is, as small chips beside its saved state */
 .nb.desk .n-rbar .nb-chip { flex: none; margin-inline-start: 6px; }
 /* ----- the formatting bar: a card in the app's own corners and surfaces, with every tool that fits ----- */
-.nb.desk:not(.stack) .nb-tools.nb-tools { position: sticky; top: calc(var(--nb-bar) + 8px); margin: 12px 0 4px; padding: 4px 6px; gap: 0;
+.nb.desk:not(.stack) .nb-tools.nb-tools { position: sticky; top: 0; margin: 12px 0 4px; padding: 4px 6px; gap: 0;
   border: var(--card-bd); border-radius: var(--r-md); background: var(--card); box-shadow: var(--card-sh); -webkit-backdrop-filter: var(--card-fx); backdrop-filter: var(--card-fx);
   overflow: hidden; }
 .nb.desk .nb-tools .nb-tgroup.end { margin-inline-start: auto; }
+/* on a computer the note's bar sits above the scrolling page, not in it (#nb-notebar). The stuck tools keep 8px under it:
+   with the tools there, the page itself starts those 8px lower (and its own top room is that much less), so the words are
+   cut off before the gap and the background shows in it as it is. The outline stays where it was. */
+.nb.desk:not(.stack) > .n-read:has(.nb-tools:not(.off)) { margin-top: 8px; }
+.nb.desk:not(.stack) > .n-read:has(.nb-tools:not(.off)) > .nb-page { padding-top: 20px; }
+.nb.desk:not(.stack) > .n-read:has(.nb-tools:not(.off)) .nb-oldock { top: calc(var(--nb-bar) + var(--find-h, 0px)); }
+/* while the find box is open the stuck tools keep clear under it, where they were */
+.nb.desk:not(.stack) > .n-read:has(.nb-findbar) .nb-tools.nb-tools { top: var(--nb-bar); }
 .nb-tool-aa { font-weight: var(--fw-bold); font-size: 15px; letter-spacing: -.02em; color: var(--tx2); }
 /* a narrow list (a smaller window, or dragged narrower): the folder's name keeps its room, the sort shows its icon only */
 .nb.desk .n-list { container: nlist / inline-size; }
