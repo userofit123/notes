@@ -135,6 +135,7 @@ Settings → Account can add the other one later and switch between them.
 ## Develop
 
 Before changing anything, read [CONTRIBUTING.md](CONTRIBUTING.md): it lists the rules every change keeps.
+[docs/development.md](docs/development.md) sets up a development copy in Docker, with live reload and data of its own.
 
 Needs Node 22.
 
