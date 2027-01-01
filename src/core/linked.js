@@ -147,7 +147,7 @@ export async function refreshFolder(id) {
 }
 
 // ---- opening and saving ----
-const mtimes = new Map(), timers = new Map(), formats = new Map();
+const mtimes = new Map(), timers = new Map(), formats = new Map(), kept = new Map(); // (kept: each file as it was read, lib/docFiles.js writeBack)
 // Reads a linked note's file into it (on opening it). false: it can't be read here (and why, in linked.why).
 export async function openLinked(id, { again = false } = {}) {
   const n = noteById(id);
@@ -160,9 +160,9 @@ export async function openLinked(id, { again = false } = {}) {
     const { read, FORMATS, formatOf: fmt } = await import("../lib/docFiles.js");
     const { addPicture } = await import("../stores/notebook.js");
     const { bytes, mtime } = await readFile(n.link);
-    const got = await read(bytes, { name: n.link.name, picture: async (blob, nm) => addPicture(new File([blob], nm || "Picture", { type: blob.type || "image/png" })) });
+    const got = await read(bytes, { name: n.link.name, keep: true, picture: async (blob, nm) => addPicture(new File([blob], nm || "Picture", { type: blob.type || "image/png" })) });
     const format = fmt(n.link.name);
-    formats.set(id, format); mtimes.set(id, mtime);
+    formats.set(id, format); mtimes.set(id, mtime); kept.set(id, got.kept);
     Object.assign(n, { body: got.body, type: got.type, thin: false, readonly: got.readonly || !!n.link.ro || !FORMATS[format]?.write || (n.link.where === "server" && await serverReadOnly(n.link.root)) });
     // (opening only reads: "Saved to the file" waits for a save, so it never reads as if opening wrote the file)
     linked.state[id] = n.readonly ? "readonly" : "linked";
@@ -206,16 +206,18 @@ addEventListener("notes:linked-edit", (e) => {
   clearTimeout(timers.get(id));
   timers.set(id, setTimeout(() => saveLinked(id), 1200));
 });
-// Word, OpenDocument and RTF files are written back in a simpler form than other apps make them (pictures, page
-// layout and some styles don't come back): asked once per file before the first save.
+// A change goes into the file where it was made, and the rest of the file stays as it is (lib/docKeep.js). Where that
+// can't be done (a table or a list rebuilt, most changes of look in an RTF file), the file's text is written anew and
+// loses what Notes doesn't know: asked once per file before the first such save.
 const OKAY = "notes:linked-ok";
 const okayed = () => new Set(JSON.parse(localStorage.getItem(OKAY) ?? "[]"));
 const asking = new Set();
 async function okToRewrite(n, format) {
-  if (!["docx", "odt", "rtf"].includes(format) || okayed().has(n.id)) return true;
+  if (okayed().has(n.id)) return true;
   if (asking.has(n.id)) return false;
   asking.add(n.id);
-  const yes = await ask(`Save your changes to “${n.link.name}”?`, "Notes writes the file again in a simpler form: its words, headings, lists, tables and basic formatting stay, but pictures, page layout and some styles are dropped. To keep the file exactly as it is, choose Keep a copy and make your changes in a note of its own.", "Save to the file", { danger: false });
+  const goes = { rtf: "its pictures, headers, colors and fonts", html: "the page's own layout, and pictures Notes doesn't show" }[format] ?? "its own fonts, spacing, comments and footnotes";
+  const yes = await ask(`Save your changes to “${n.link.name}”?`, `Notes can't fit this change into the file as it is, so it writes the text again. Words, headings, lists, links and tables stay, but the text loses ${goes}. To keep the file as it is, choose Cancel, then Import into Notes to keep your changes in a note of its own.`, "Save to the file", { danger: false });
   asking.delete(n.id);
   if (yes) localStorage.setItem(OKAY, JSON.stringify([...okayed(), n.id].slice(-500)));
   else { linked.state[n.id] = "failed"; linked.why[n.id] = "Not saved to the file. Use Import into Notes to keep your changes as a note."; }
@@ -224,9 +226,11 @@ async function okToRewrite(n, format) {
 export async function saveLinked(id, { force = false } = {}) {
   const n = noteById(id);
   if (!n?.link || n.readonly) return;
-  if (!(await okToRewrite(n, formats.get(id) ?? (await formatOf(n.link.name))))) return;
-  const { write } = await import("../lib/docFiles.js");
-  const blob = await write(n, formats.get(id) ?? (await formatOf(n.link.name)));
+  const { write, writeBack } = await import("../lib/docFiles.js");
+  const format = formats.get(id) ?? (await formatOf(n.link.name)), was = kept.get(id);
+  const made = async () => (was ? writeBack(n, format, was) : { blob: await write(n, format), lost: !["md", "txt"].includes(format) });
+  let { blob, lost } = await made();
+  if (lost && !okayed().has(id)) { if (!(await okToRewrite(n, format))) return; ({ blob } = await made()); } // (edited on while it asked)
   const r = await writeFile(n.link, blob, force ? 0 : mtimes.get(id));
   if (r.ok) { mtimes.set(id, r.mtime); linked.state[id] = "saved"; return; }
   if (r.changed) {

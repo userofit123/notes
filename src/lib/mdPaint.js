@@ -14,14 +14,28 @@ function inline(line, base) {
   const taken = [];
   for (const m of line.matchAll(/(`+)([^`\n]*?)\1/g)) { const a = m.index, z = a + m[0].length, f = m[1].length; add(a, a + f, "m"); add(a + f, z - f, "c"); add(z - f, z, "m"); taken.push([a, z]); }
   const free = (a, z) => !taken.some(([x, y]) => a < y && z > x);
-  for (const m of line.matchAll(/!?\[([^\]\n]*)\]\(([^)\s]*)(\s+"[^"]*")?\)/g)) { const a = m.index, z = a + m[0].length; if (!free(a, z)) continue;
+  // (each of the next three only where the mark's end is there to be found)
+  if (line.lastIndexOf(")") > line.indexOf("](") && line.includes("](")) for (const m of line.matchAll(/!?\[([^\]\n]*)\]\(([^)\s]*)(\s+"[^"]*")?\)/g)) { const a = m.index, z = a + m[0].length; if (!free(a, z)) continue;
     const t = m[0].indexOf("]("); add(a, a + (m[0][0] === "!" ? 2 : 1), "m"); add(a + t, a + t + 2, "m"); add(a + t + 2, z - 1, "u"); add(z - 1, z, "m"); taken.push([a, z]); }
-  for (const m of line.matchAll(/\[\[[^\]\n]*\]\]/g)) { const a = m.index, z = a + m[0].length; if (!free(a, z)) continue; add(a, a + 2, "m"); add(z - 2, z, "m"); taken.push([a, z]); }
+  if (line.includes("]]")) for (const m of line.matchAll(/\[\[[^\]\n]*\]\]/g)) { const a = m.index, z = a + m[0].length; if (!free(a, z)) continue; add(a, a + 2, "m"); add(z - 2, z, "m"); taken.push([a, z]); }
   for (const m of line.matchAll(/https?:\/\/[^\s)]+/g)) { const a = m.index, z = a + m[0].length; if (free(a, z)) { add(a, z, "u"); taken.push([a, z]); } }
-  for (const m of line.matchAll(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g)) { const a = m.index, z = a + m[0].length; if (!free(a, a + 2) || !free(z - 2, z)) continue; add(a, a + 2, "m"); add(a + 2, z - 2, "b"); add(z - 2, z, "m"); }
+  if (/\S(\*\*|__)/.test(line)) for (const m of line.matchAll(/(\*\*|__)(?=\S)([^\n]*?\S)\1/g)) { const a = m.index, z = a + m[0].length; if (!free(a, a + 2) || !free(z - 2, z)) continue; add(a, a + 2, "m"); add(a + 2, z - 2, "b"); add(z - 2, z, "m"); }
   for (const m of line.matchAll(/~~(?=\S)([^\n]*?\S)~~/g)) { const a = m.index, z = a + m[0].length; if (!free(a, z)) continue; add(a, a + 2, "m"); add(z - 2, z, "m"); }
   for (const m of line.matchAll(/(^|[^*_\w])([*_])(?=\S)([^*_\n]*?\S)\2(?![*_\w])/g)) { const a = m.index + m[1].length, z = m.index + m[0].length; if (!free(a, z)) continue; add(a, a + 1, "m"); add(z - 1, z, "m"); }
   for (const m of line.matchAll(/(^|\s)(#[\p{L}\p{N}_/-]+)/gu)) { const a = m.index + m[1].length; if (free(a, a + 1)) add(a, a + 1, "m"); }
+  return out;
+}
+
+// A very long line is looked at in stretches, cut at a space: looking for the end of every mark through all of it took
+// seconds on each key. Only a mark that runs over a cut goes undimmed.
+const LONG = 4000;
+function spans(line, from) {
+  const out = [];
+  for (let a = from; a < line.length;) {
+    let z = Math.min(line.length, a + LONG);
+    if (z < line.length) { const gap = line.lastIndexOf(" ", z); if (gap > a + LONG / 2) z = gap + 1; }
+    out.push([a, z]); a = z;
+  }
   return out;
 }
 
@@ -39,7 +53,7 @@ export function lineMarks(line, fence) {
   else if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push([0, end, "m"]); rest = end; }
   else if (q) { out.push([0, q[0].length, "m"]); rest = q[0].length; }
   else if (li) { out.push([li[1].length, li[0].length, "m"]); rest = li[0].length; }
-  out.push(...inline(line.slice(rest), rest));
+  for (const [a, z] of spans(line, rest)) out.push(...inline(line.slice(a, z), a));
   return { out, fence: null };
 }
 
@@ -60,12 +74,15 @@ function paintLine(line, marks, misses, base) {
   for (const [a, z] of marks) { cuts.add(a); cuts.add(z); }
   for (const m of misses) { cuts.add(m.at); cuts.add(m.at + m.len); }
   const pts = [...cuts].filter((x) => x >= 0 && x <= line.length).sort((a, z) => a - z);
-  let html = "";
+  let html = "", on = [], next = 0, mi = 0; // (on: the marks that reach this piece)
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i], z = pts[i + 1];
     let top = null, strong = false;
-    for (const m of marks) { if (m[0] > a) break; if (m[1] < z) continue; const k = m[2]; if (k === "h" || k === "b") strong = true; if (!top || rank[k] > rank[top]) top = k; }
-    const miss = misses.find((m) => m.at <= a && m.at + m.len >= z);
+    while (next < marks.length && marks[next][0] <= a) on.push(marks[next++]);
+    on = on.filter((m) => m[1] >= z);
+    for (const m of on) { const k = m[2]; if (k === "h" || k === "b") strong = true; if (!top || rank[k] > rank[top]) top = k; }
+    while (mi < misses.length && misses[mi].at + misses[mi].len <= a) mi++;
+    const miss = misses[mi]?.at <= a && misses[mi].at + misses[mi].len >= z ? misses[mi] : null;
     let t = esc(line.slice(a, z));
     if (top) t = `<span class="md-${top}${strong && top !== "h" && top !== "b" ? " md-s" : ""}">${t}</span>`;
     if (miss) t = `<mark class="nb-miss" data-at="${base + miss.at}">${t}</mark>`;

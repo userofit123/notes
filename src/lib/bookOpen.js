@@ -15,6 +15,79 @@ const person = (c) => (typeof c === "string" ? c : langText(c?.name));
 export const authorOf = (a) => (Array.isArray(a) ? a.map(person).filter(Boolean).join(", ") : person(a)) || "";
 const named = (file, kind) => (file.name?.toLowerCase().endsWith("." + KINDS[kind].ext[0]) ? file : Object.assign(file.slice(0, file.size, KINDS[kind].mime), { name: `book.${KINDS[kind].ext[0] || kind}` }));
 
+// A book loads nothing from the web: a picture or style on someone's site would tell them that, and when, it's read.
+// Every page of a book gets a rule of its own before it's shown: only what is in the book itself may load.
+const OWN_ONLY = "default-src 'none'; img-src blob: data:; media-src blob: data:; font-src blob: data:; style-src 'unsafe-inline' blob: data:";
+const XHTML = "http://www.w3.org/1999/xhtml", SVG = "http://www.w3.org/2000/svg";
+export function ownOnly(doc) {
+  const root = doc.documentElement, el = (name) => doc.createElementNS(XHTML, name);
+  if (!root || root.localName !== "html") return doc;
+  let head = [...root.children].find((x) => x.localName === "head");
+  if (!head) { head = el("head"); root.prepend(head); }
+  const meta = el("meta");
+  meta.setAttribute("http-equiv", "Content-Security-Policy"); meta.setAttribute("content", OWN_ONLY);
+  head.prepend(meta);
+  if (root.firstElementChild !== head) root.prepend(head); // (the rule holds only for what comes after it)
+  // (a hint to call a site ahead of time isn't a load, so no rule stops it)
+  for (const l of [...doc.getElementsByTagName("link")]) if (!/\bstylesheet\b/i.test(l.getAttribute("rel") ?? "")) l.remove();
+  for (const m of [...doc.getElementsByTagName("meta")]) if (/refresh|dns-prefetch/i.test(m.getAttribute("http-equiv") ?? "")) m.remove();
+  for (const a of doc.querySelectorAll("[ping]")) a.removeAttribute("ping");
+  // (a sheet named above the page itself, in <?xml-stylesheet?>, comes before the rule)
+  for (const n of [...doc.childNodes]) if (n.nodeType === 7) n.remove();
+  return doc;
+}
+const written = (doc) => new XMLSerializer().serializeToString(doc);
+// A page of the book as a page: a drawing (SVG) that is a page by itself is put in one, where the rule can stand
+function ownPage(text, type, page) {
+  let doc = new DOMParser().parseFromString(text, type);
+  if (type === "image/svg+xml") {
+    const svg = doc.documentElement;
+    if (!page || svg.localName !== "svg" || svg.namespaceURI !== SVG) return { data: text, type };
+    const [, , w, h] = svg.getAttribute("viewBox")?.trim().split(/[\s,]+/) ?? [];
+    doc = new DOMParser().parseFromString(`<html xmlns="${XHTML}"><head>${Number(w) && Number(h) ? `<meta name="viewport" content="width=${Number(w)},height=${Number(h)}"/>` : ""}</head><body style="margin:0"></body></html>`, "application/xhtml+xml");
+    doc.querySelector("body").append(doc.importNode(svg, true));
+    type = "application/xhtml+xml";
+  }
+  return { data: written(ownOnly(doc)), type };
+}
+// A zipped book's parts are unpacked only up to these sizes: a tiny file can hold far more than there is memory for
+const MOST = { text: 60_000_000, file: 300_000_000 };
+async function unpackPart(entry, most) {
+  const big = () => Object.assign(new Error("This book is too large for Notes once it's unpacked."), { cant: true });
+  if (entry.uncompressedSize > most) throw big();
+  const parts = [];
+  let n = 0;
+  await entry.getData(new WritableStream({ write(x) { n += x.length; if (n > most) { parts.length = 0; throw big(); } parts.push(x); } }));
+  return parts;
+}
+async function unzipped(file) {
+  const { ZipReader, BlobReader, configure } = await import("foliate-js/vendor/zip.js");
+  configure({ useWebWorkers: false });
+  const reader = new ZipReader(new BlobReader(file)), entries = await reader.getEntries(), by = new Map(entries.map((e) => [e.filename, e]));
+  const blob = async (entry, type = "", most = MOST.file) => new Blob(await unpackPart(entry, most), { type });
+  const text = async (entry) => (await blob(entry, "", MOST.text)).text();
+  return { reader, entries, blob, text, loadText: (name) => (by.has(name) ? text(by.get(name)) : null), loadBlob: (name, type) => (by.has(name) ? blob(by.get(name), type) : null), getSize: (name) => by.get(name)?.uncompressedSize ?? 0 };
+}
+async function epub(file) {
+  const { EPUB } = await import("foliate-js/epub.js");
+  const book = await new EPUB(await unzipped(file)).init(), pages = new Set(book.sections.map((s) => s.id));
+  book.transformTarget.addEventListener("data", ({ detail }) => {
+    const type = detail.type;
+    if (!["application/xhtml+xml", "text/html", "image/svg+xml"].includes(type)) return;
+    const made = Promise.resolve(detail.data).then((t) => (typeof t === "string" ? ownPage(t, type, pages.has(detail.name)) : { data: t, type }));
+    detail.data = made.then((x) => x.data);
+    detail.type = made.then((x) => x.type);
+  });
+  return book;
+}
+async function fictionBook(blob) {
+  const { makeFB2 } = await import("foliate-js/fb2.js");
+  const book = await makeFB2(blob), urls = [], was = book.destroy;
+  for (const s of book.sections) { let url = null; s.load = () => { if (!url) { url = URL.createObjectURL(new Blob([written(ownOnly(s.createDocument()))], { type: "application/xhtml+xml" })); urls.push(url); } return url; }; }
+  book.destroy = () => { was?.call(book); urls.forEach((u) => URL.revokeObjectURL(u)); };
+  return book;
+}
+
 // The book, ready for <foliate-view>.open(), or { pdf } for PDF
 export async function openBook(file, kind) {
   if (KINDS[kind]?.engine === "pdf") return { pdf: file };
@@ -22,9 +95,18 @@ export async function openBook(file, kind) {
   if (kind === "xtc" || kind === "xtch") return xteinkBook(file);
   if (kind === "htmlz" || kind === "txtz") return zippedPage(file, kind);
   if (kind === "palm") return palmBook(file);
+  if (kind === "epub") return epub(file);
+  if (kind === "fb2") return fictionBook(file);
+  if (kind === "fbz") {
+    const zip = await unzipped(file), main = zip.entries.find((e) => /\.fb2$/i.test(e.filename)) ?? zip.entries[0];
+    return fictionBook(await zip.blob(main, "", MOST.text * 2));
+  }
+  if (kind === "cbz") return (await import("foliate-js/comic-book.js")).makeComicBook(await unzipped(file), named(file, kind));
   const { makeBook } = await import("foliate-js/view.js");
-  const f = named(file, kind === "fbz" ? "fbz" : kind === "azw" || kind === "azw3" ? "mobi" : kind);
-  return makeBook(f);
+  const book = await makeBook(named(file, kind === "azw" || kind === "azw3" ? "mobi" : kind));
+  // (Kindle books: each page goes through the book's own serializer on its way to the reader)
+  if (book.serializer) book.serializer = { serializeToString: (doc) => written(ownOnly(doc)) };
+  return book;
 }
 
 // Title, author and cover (a Blob or null), for the book's note
@@ -138,6 +220,7 @@ function onePart({ html, title = "", author = "", cover = null, urls = [] }) {
   doc.querySelectorAll("h1, h2, h3").forEach((h, i) => { if (!h.id) h.id = `part-${i}`; const label = h.textContent.trim(); if (label) toc.push({ label: label.slice(0, 120), href: `#${h.id}` }); });
   // nothing from the book may run (the page's rules already stop it): its scripts go
   doc.querySelectorAll("script, iframe, object, embed").forEach((el) => el.remove());
+  ownOnly(doc);
   const url = URL.createObjectURL(new Blob(["<!DOCTYPE html>" + doc.documentElement.outerHTML], { type: "text/html" }));
   urls.push(url);
   return {
@@ -154,23 +237,20 @@ function onePart({ html, title = "", author = "", cover = null, urls = [] }) {
   };
 }
 async function zippedPage(file, kind) {
-  const { ZipReader, BlobReader, BlobWriter, TextWriter, configure } = await import("foliate-js/vendor/zip.js");
-  configure({ useWebWorkers: false });
-  const z = new ZipReader(new BlobReader(file));
-  const entries = await z.getEntries();
+  const zip = await unzipped(file), { entries } = zip;
   const by = new Map(entries.map((e) => [e.filename.replace(/^\.\//, ""), e]));
-  const text = async (name) => (by.has(name) ? by.get(name).getData(new TextWriter()) : "");
+  const text = async (name) => (by.has(name) ? zip.text(by.get(name)) : "");
   const opf = await text("metadata.opf");
   const pick = (tag) => (new RegExp(`<dc:${tag}[^>]*>([^<]*)</dc:${tag}>`, "i").exec(opf)?.[1] ?? "").trim();
   const urls = [];
-  const asUrl = async (name) => { const e = by.get(decodeURIComponent(name).replace(/^\.\//, "")); if (!e) return null; const u = URL.createObjectURL(await e.getData(new BlobWriter())); urls.push(u); return u; };
+  const asUrl = async (name) => { const e = by.get(decodeURIComponent(name).replace(/^\.\//, "")); if (!e) return null; const u = URL.createObjectURL(await zip.blob(e)); urls.push(u); return u; };
   let html;
   if (kind === "htmlz") {
     const main = entries.find((e) => /^index\.x?html?$/i.test(e.filename)) ?? entries.find((e) => /\.x?html?$/i.test(e.filename));
-    html = main ? await main.getData(new TextWriter()) : "";
+    html = main ? await zip.text(main) : "";
   } else {
     const main = entries.find((e) => /^index\.(txt|md|markdown|textile)$/i.test(e.filename)) ?? entries.find((e) => /\.(txt|md)$/i.test(e.filename));
-    const raw = main ? await main.getData(new TextWriter()) : "";
+    const raw = main ? await zip.text(main) : "";
     const { markdownToHtml } = await import("./noteFormat.js");
     html = `<html><body>${markdownToHtml(raw)}</body></html>`;
   }
@@ -179,8 +259,8 @@ async function zippedPage(file, kind) {
   for (const img of doc.querySelectorAll("img[src]")) { const u = /^(\w+:|\/\/)/.test(img.getAttribute("src")) ? null : await asUrl(img.getAttribute("src")); if (u) img.setAttribute("src", u); }
   for (const l of doc.querySelectorAll('link[rel~="stylesheet"][href]')) { const u = /^(\w+:|\/\/)/.test(l.getAttribute("href")) ? null : await asUrl(l.getAttribute("href")); if (u) l.setAttribute("href", u); else l.remove(); }
   const coverEntry = entries.find((e) => /^cover\.(jpe?g|png|webp|gif)$/i.test(e.filename));
-  const cover = coverEntry ? await coverEntry.getData(new BlobWriter()) : null;
-  await z.close().catch(() => {});
+  const cover = coverEntry ? await zip.blob(coverEntry) : null;
+  await zip.reader.close().catch(() => {});
   return onePart({ html: doc.documentElement.outerHTML, title: pick("title"), author: pick("creator"), cover, urls });
 }
 // A Palm book (PalmDOC, "TEXtREAd"): records of text, each perhaps squeezed (PalmDOC's own LZ77)

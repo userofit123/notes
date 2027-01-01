@@ -98,7 +98,9 @@ export function htmlToMarkdown(html) {
   if (!isHtml(html)) return String(html ?? "");
   const ext = documentFormatting();
   const m = new MarkdownManager({ extensions: ext, markedOptions: { gfm: true } });
-  return m.serialize(generateJSON(html, ext)).replace(/(?:\s|&nbsp;)+$/, "");
+  let md = m.serialize(generateJSON(html, ext)).trimEnd();
+  while (md.endsWith("&nbsp;")) md = md.slice(0, -6).trimEnd();
+  return md;
 }
 // Markdown as a rich note's HTML (a Markdown note switched to rich, a Markdown file added as a rich note).
 export function markdownToHtml(md) {
@@ -115,10 +117,8 @@ export function cleanHtml(html) {
 // Event-handler attributes (onerror=, onclick=…) renamed before any HTML is parsed: none of it is ever looked at as
 // code, not even in a page that's never shown (the browser checks each one against the app's security policy as it
 // parses; functionality audit S-18). They never survived cleaning anyway.
-export function noHandlers(html) {
-  for (let i = 0, was = null; i < 100 && was !== html; i++) { was = html; html = html.replace(/(<[a-z][^>]*?[\s/"'])on([a-z]+\s*=)/gi, "$1data-was-on$2"); }
-  return html;
-}
+// (tag by tag, each letter looked at once: a search across the whole text took minutes on some)
+export const noHandlers = (html) => String(html).replace(/<[a-z][^>]*/gi, (tag) => tag.replace(/([\s/"'])on(?=[a-z]+\s*=)/gi, "$1data-was-on"));
 
 // A text read as rich and written back, to see what would be lost on the way (lib/notebook.js losesWords).
 export function throughRich(md) {
