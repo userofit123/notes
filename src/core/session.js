@@ -49,8 +49,7 @@ export async function checkSession() {
   }
   try {
     const res = await fetch(api("auth/status"), { headers: token() ? { authorization: "Bearer " + token() } : {}, signal: AbortSignal.timeout?.(10_000) } /* (a server that never answers counts as away: never a blank window) */);
-    if (res.status === 403) await refusedName(res);
-    if (!res.ok) throw new Error();
+    if (!res.ok) { await sayWhy(res); throw new Error(); }
     const s = await res.json();
     session.mode = s.mode;
     session.via = s.via ?? (s.mode === "off" ? "off" : "password");
@@ -74,10 +73,13 @@ export async function checkSession() {
 addEventListener("online", () => { if (session.status === "away") checkSession(); });
 
 // A server with sign-in off answers only to the names it knows (ALLOWED_HOSTS, security audit H-1). One reached by
-// another name says so: said here in plain words, with what to change on the server, instead of "waiting".
+// another name says so: said here in plain words, with what to change on the server, instead of "waiting". So does one
+// that can't read its account file (server/auth.js readUsers): nobody can sign in there until that's put right.
 export const refusedText = (host) => `On the server, add ${host ? `“${host}”` : "this name"} to ALLOWED_HOSTS and restart it (docker-compose.yml has the line). Your notes are safe and unchanged.`;
-async function refusedName(res) {
+const brokenText = "This server can't read its account file";
+async function sayWhy(res) {
   const b = await res.clone().json().catch(() => null);
+  if (b?.error === "account-file") toast(brokenText, { message: "The server's log says how to fix it. Your notes are safe. Changes you make here are sent once it works again.", level: "warn", life: 60_000, key: "account-file" });
   if (b?.error !== "unknown-host") return;
   toast("This server doesn't answer to this address yet", { message: refusedText(b.host), level: "warn", life: 60_000, key: "unknown-host" });
 }
@@ -100,6 +102,7 @@ export async function signIn(name, password, { first = false, server } = {}) {
       throw Object.assign(new Error(asked ? "That setup code isn't right. It's in the server's log, printed when it started." : "This server asks for its setup code. It's in the server's log, printed when it started."), { code: true });
     }
     if (e.plain) throw new Error(e.message, { cause: e });
+    if (e.data?.error === "account-file") throw new Error(`${brokenText}. The server's log says how to fix it.`, { cause: e });
     throw new Error(e.status === 401 ? "That name and password don't match."
       : e.status === 429 ? "Too many tries. Wait a minute, then try again."
       : e.status === 400 ? "Use a name, and a password of at least 8 characters."

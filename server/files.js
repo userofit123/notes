@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sendRange, LIMITS } from "./notebook.js";
+import { replaceFile } from "./write.js";
 
 export const MAX = 30_000_000;
 const SHOW = /\.(md|markdown|mdown|mkd|txt|text|log|csv|json|xml|ya?ml|ini|html?|xhtml|docx|odt|rtf|pdf|doc)$/i;
@@ -94,8 +95,7 @@ export function createFiles(spec, { ownPage = () => true, sameOrigin = () => tru
       if (was && Math.abs(Math.round(st.mtimeMs) - was) > 1) return send(res, 409, { error: "changed", mtime: Math.round(st.mtimeMs) });
       const parts = []; let n = 0;
       for await (const d of req) { n += d.length; if (n > MAX) return send(res, 413, { error: "too-big" }); parts.push(d); }
-      const tmp = p.real + ".notes-tmp";
-      try { fs.writeFileSync(tmp, Buffer.concat(parts)); fs.renameSync(tmp, p.real); } catch { fs.rmSync(tmp, { force: true }); return send(res, 500, { error: "write-failed" }); }
+      try { replaceFile(p.real, Buffer.concat(parts)); } catch { return send(res, 500, { error: "write-failed" }); }
       send(res, 200, info(fs.statSync(p.real)));
     },
   };

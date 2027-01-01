@@ -8,6 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { bodyJson } from "./net.js";
+import { writeSafe } from "./write.js";
 import { localAddress, throughProxy, inContainer, thisComputer } from "./hosts.js";
 
 const DAY = 86_400_000;
@@ -42,22 +43,46 @@ export function proxyList(spec) {
   };
 }
 
+// The accounts, in users.json: { users, problem }. Only a file that isn't there means a new server. One that is there but
+// can't be read is a problem, never "no accounts yet": whoever came next could make the first account and read the notes.
+// Each save leaves a second copy, users.json.bak: a file cut short by a power cut is put back from that.
+const saveUsers = (f, users) => {
+  const text = JSON.stringify(users, null, 1);
+  writeSafe(f, text);
+  try { writeSafe(f + ".bak", text); } catch { /* a full disk: the file itself is saved */ }
+};
+function readUsers(f, warn = (m) => console.warn(m)) {
+  const list = (p) => { const l = JSON.parse(fs.readFileSync(p, "utf8")); if (!Array.isArray(l) || l.some((u) => typeof u?.id !== "string")) throw new Error("not a list of accounts"); return l; };
+  try { return { users: list(f), problem: null }; }
+  catch (e) {
+    // (a link that leads nowhere is there, and can't be read)
+    if (e.code === "ENOENT" && !fs.lstatSync(f, { throwIfNoEntry: false })) return { users: [], problem: null };
+    if (e.code) return { users: [], problem: e.code === "EACCES" || e.code === "EPERM" ? "this server isn't allowed to read it" : `reading it fails (${e.code})` };
+  }
+  let users = [];
+  try { users = list(f + ".bak"); } catch { /* no copy */ }
+  if (!users.length) return { users, problem: "it's damaged or cut short" };
+  warn(`Notes: the account file ${f} is damaged. The copy kept beside it (users.json.bak) is used, and the damaged one kept as users.json.bad.`);
+  try { fs.copyFileSync(f, f + ".bad"); fs.chmodSync(f + ".bad", 0o600); saveUsers(f, users); } catch (e) { warn(`Notes: the account file couldn't be put back yet (${e.code ?? e.message}).`); }
+  return { users, problem: null };
+}
+
 // For the desktop app's local account (desktop/local-server.js), only while its server isn't running: makes sure
 // the person named (or else the first admin with a password) has this password, setting it when it doesn't match.
-// Returns that person's name, or null when there is nobody yet (the server's setup makes them).
+// Returns that person's name, or null when there is nobody yet (the server's setup makes them). An account file that's
+// damaged, with no good copy, is put aside as users.json.bad: the app then makes the account again, and the notes, kept
+// beside it, are there as before (only this computer's user gets here, so there's nobody to keep out).
 export async function ensurePassword(dir, name, password) {
   const f = path.join(dir, "users.json");
-  let users;
-  try { users = JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; }
-  if (!Array.isArray(users)) return null;
+  const { users, problem } = readUsers(f);
+  if (problem) { fs.renameSync(f, f + ".bad"); console.warn(`Notes: the local account file couldn't be used (${problem}). It's kept as users.json.bad, and the account is made again.`); }
   const u = users.find((x) => x.hash && sameName(x.name, name)) ?? users.find((x) => x.hash && x.id === "me") ?? users.find((x) => x.hash && x.admin);
   if (!u) return null;
   const a = Buffer.from(await hashOf(password, u.salt), "hex"), b = Buffer.from(u.hash, "hex");
   if (a.length === b.length && crypto.timingSafeEqual(a, b)) return u.name;
   u.salt = crypto.randomBytes(16).toString("hex");
   u.hash = await hashOf(password, u.salt);
-  fs.writeFileSync(f + ".tmp", JSON.stringify(users, null, 1), { mode: 0o600 });
-  fs.renameSync(f + ".tmp", f);
+  saveUsers(f, users);
   return u.name;
 }
 
@@ -65,13 +90,20 @@ export async function ensurePassword(dir, name, password) {
 export function createAuth(dir, {
   mode = process.env.AUTH ?? "on", header = process.env.AUTH_HEADER, trustedProxies = process.env.TRUSTED_PROXIES,
   log = () => {}, warn = (m) => console.warn(m), say = (m) => console.log(m), ended = () => {},
-  setupCode = process.env.NOTES_SETUP_CODE, hostOk = () => true, container = inContainer(),
+  setupCode = process.env.NOTES_SETUP_CODE, hostOk = () => true, fromApp = () => true, container = inContainer(),
 } = {}) {
   const file = (n) => path.join(dir, n);
-  const read = (n, def) => { try { return JSON.parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
+  const read = (n, def, parse = JSON.parse) => { try { return parse(fs.readFileSync(file(n), "utf8")); } catch { return def; } };
   // Only the server's own user can read these (passwords' hashes, sessions, keys).
-  const write = (n, v) => { fs.writeFileSync(file(n) + ".tmp", JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(file(n) + ".tmp", file(n)); };
-  let users = read("users.json", []);
+  const write = (n, v) => writeSafe(file(n), JSON.stringify(v, null, 1));
+  const off = mode === "off";
+  const { users, problem } = off ? { users: [], problem: null } : readUsers(file("users.json"), warn);
+  const keepUsers = () => saveUsers(file("users.json"), users);
+  if (problem) warn(`Notes: NOBODY CAN SIGN IN. The account file ${file("users.json")} can't be used: ${problem}. The notes are safe and unchanged. ` +
+    "To fix it, stop the server, then do one of these and start it again: make the file readable for the user the server runs as (if that is the problem); " +
+    "put users.json back from a backup; or move users.json out of the folder (leave the notebook folder as it is) and make the account again, with any password: the notes are then there as before.");
+  // (the copy is made, or brought up to date, when another version saved the account last)
+  else if (users.length) { try { if (fs.readFileSync(file("users.json"), "utf8") !== read("users.json.bak", "", String)) keepUsers(); } catch { /* a folder that can't be written */ } }
   // Notes is for one person: the account made first (id "me"; from an older data folder, the first admin).
   // Nobody else can sign in, and there is no way to add anyone.
   const owner = () => users.find((x) => x.id === "me") ?? users.find((x) => x.admin) ?? null;
@@ -79,13 +111,13 @@ export function createAuth(dir, {
   // Sessions are kept by their token's fingerprint (sha256), never the token itself: a copy of sessions.json
   // can't be used to sign in. Tokens kept by older versions are changed over on start.
   const sha = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
-  let sessions = read("sessions.json", {});
+  let sessions = read("sessions.json", null);
+  if (!sessions || typeof sessions !== "object" || Array.isArray(sessions)) sessions = {}; // (damaged: everyone signs in again)
   if (Object.keys(sessions).some((k) => !/^[a-f0-9]{64}$/.test(k))) {
     sessions = Object.fromEntries(Object.entries(sessions).map(([k, v]) => [/^[a-f0-9]{64}$/.test(k) ? k : sha(k), v]));
     write("sessions.json", sessions);
   }
 
-  const off = mode === "off";
   const trusted = proxyList(trustedProxies);
   const fromProxy = (req) => !!trusted && trusted(req.socket?.remoteAddress);
   if (header && !off && !trusted) {
@@ -112,7 +144,8 @@ export function createAuth(dir, {
   function prune() {
     let gone = 0;
     for (const [t, s] of Object.entries(sessions)) if (Date.now() - s.at > KEEP || Date.now() - (s.made ?? s.at) > LIFETIME) { delete sessions[t]; gone++; }
-    if (gone) write("sessions.json", sessions);
+    // (on a timer: a full disk must not stop the server)
+    if (gone) try { write("sessions.json", sessions); } catch (e) { warn(`Notes: sessions.json couldn't be saved (${e.code ?? e.message}).`); }
     for (const [k, t] of tries) if (Date.now() - t.at >= t.win) tries.delete(k);
   }
   prune();
@@ -164,7 +197,7 @@ export function createAuth(dir, {
     if (u && !u.proxy) { if (!clashed.has(u.id)) clashed.add(u.id) && warn(`Notes: the login service says "${name}", but that is a password account here, so it isn't used.`); return null; }
     if (!u) {
       u = { id: "me", name, admin: true, proxy: true };
-      users.push(u); write("users.json", users);
+      users.push(u); keepUsers();
       code = null;
       log({ user: u.name, what: "Signed in for the first time through the login service" });
     }
@@ -186,7 +219,10 @@ export function createAuth(dir, {
   // service), "password" (this device signed in) or "off" (sign-in is off).
   function who(req, url) {
     if (off) return ME;
-    if (header && fromProxy(req)) {
+    if (problem) return null;
+    // (the login service may know the person by their network or device alone, and then adds their name to what any
+    // website open in their browser asks for too: the name counts only for Notes' own pages and apps)
+    if (header && fromProxy(req) && fromApp(req)) {
       const name = req.headers[header.toLowerCase()];
       const u = name && proxyUser(name);
       if (u) { seenThroughProxy(u, req); return { ...pub(u), via: "header" }; }
@@ -224,14 +260,16 @@ export function createAuth(dir, {
   const norm = (c) => Buffer.from(String(c ?? "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
   const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // none that look alike (0 and O, 1 and I)
   const newCode = () => Array.from({ length: 12 }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join("").replace(/(.{4})(?=.)/g, "$1-");
-  let code = !off && !users.length ? String(setupCode ?? "").trim() || newCode() : null;
-  if (!off && !users.length) say(container
+  const isNew = !off && !problem && !users.length;
+  let code = isNew ? String(setupCode ?? "").trim() || newCode() : null;
+  if (isNew) say(container
     ? `Notes: no account yet. In a container Notes can't tell who is on your own network, so making the first account asks for this setup code, from any computer: ${code}`
     : `Notes: no account yet. Open Notes from your own network to make yours. From anywhere else it asks for this setup code: ${code}`);
   const codeOk = (c) => { const a = norm(c), b = norm(code); return !!code && a.length === b.length && crypto.timingSafeEqual(a, b); };
   // (in a container: only the container itself, see hosts.js inContainer)
   const own = container ? thisComputer : localAddress;
-  const fromOwnNetwork = (req) => hostOk(req) && (fromProxy(req) ? own(ipOf(req)) : own(req.socket?.remoteAddress) && !throughProxy(req));
+  // (nor does another website open in a browser at home count as the owner: it's asked for the code, which it can't know)
+  const fromOwnNetwork = (req) => hostOk(req) && fromApp(req) && (fromProxy(req) ? own(ipOf(req)) : own(req.socket?.remoteAddress) && !throughProxy(req));
   const needsCode = (req) => !fromOwnNetwork(req);
 
   // Attempts in progress, per address and per name: a flood sent all at once is turned away, not raced past the count.
@@ -258,22 +296,24 @@ export function createAuth(dir, {
     },
     // The very first account (only while there is none). Two people trying at once: only the first one wins.
     "POST /api/auth/setup": async (req, res, url, send) => {
-      if (off || users.length || settingUp) return send(res, 409, { error: "already-set-up" });
+      if (off || users.length) return send(res, 409, { error: "already-set-up" });
       const ip = ipOf(req);
       if (blocked("ip:" + ip)) return send(res, 429, { error: "wait" });
+      const b = await body(req); // (all of it first: a request that never ends holds nobody else up)
+      if (users.length || settingUp) return send(res, 409, { error: "already-set-up" });
       settingUp = true;
       try {
-        const b = await body(req);
         if (needsCode(req) && !codeOk(b.code)) {
-          failed("ip:" + ip, 8, 60_000);
-          log({ user: shownName(b.name), what: "Wrong setup code", ip, device: deviceOf(req), level: "warn" });
+          // (only a wrong code counts as a try, not a missing one)
+          if (b.code) { failed("ip:" + ip, 8, 60_000); log({ user: shownName(b.name), what: "Wrong setup code", ip, device: deviceOf(req), level: "warn" }); }
           return send(res, 403, { error: "setup-code" });
         }
         if (!goodName(b.name) || !goodPw(b.password)) return send(res, 400, { error: "weak" });
         const salt = crypto.randomBytes(16).toString("hex");
         const u = { id: "me", name: b.name.trim(), salt, hash: await hashOf(b.password, salt), admin: true };
         if (users.length) return send(res, 409, { error: "already-set-up" }); // a login-service account came first
-        users.push(u); write("users.json", users);
+        users.push(u);
+        try { keepUsers(); } catch (e) { users.pop(); throw e; } // (not saved, not made: it can be tried again)
         code = null;
         log({ user: u.name, what: "Created the first account" });
         send(res, 200, { token: newSession(u, req), user: pub(u) });
@@ -314,17 +354,16 @@ export function createAuth(dir, {
     "POST /api/auth/password": async (req, res, url, send) => {
       const me = users.find((x) => x.id === who(req, url)?.id);
       if (!me?.hash) return send(res, 401, { error: "wrong" });
-      const key = "name:" + me.name.toLowerCase();
+      const key = "name:" + me.name.toLowerCase(), b = await body(req);
       if (blocked(key) || !take([key])) return send(res, 429, { error: "wait" });
       try {
-        const b = await body(req);
         failed(key, 20, 15 * 60_000);
         if (!(await okPassword(me, b.old ?? ""))) return send(res, 401, { error: "wrong" });
         unfail(key);
         if (!goodPw(b.password)) return send(res, 400, { error: "weak" });
         const salt = crypto.randomBytes(16).toString("hex");
         me.hash = await hashOf(b.password, salt); me.salt = salt;
-        write("users.json", users);
+        keepUsers();
         const mine = sha(tokenOf(req, url));
         for (const [t, s] of Object.entries(sessions)) if (s.user === me.id && t !== mine) delete sessions[t];
         write("sessions.json", sessions);
@@ -341,6 +380,8 @@ export function createAuth(dir, {
   };
   return {
     routes, who, off, ipOf, devOf,
+    // The account file is there but can't be used: nobody gets in, and nobody makes a new account (index.js answers so).
+    broken: !!problem,
     // Is this sign-in still good? (the live connections of a sign-out are closed: index.js)
     alive: (h) => { const x = sessions[h]; return !!x && Date.now() - x.at <= KEEP && Date.now() - (x.made ?? x.at) <= LIFETIME; },
     // A person's sign-ins, for Settings > Devices: { key (the token's fingerprint, never the token), made, at, ua, dev }.

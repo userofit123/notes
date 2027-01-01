@@ -28,7 +28,7 @@ const authLog = (e) => (e.level === "warn" ? console.warn : console.log)(`Notes:
 // numbers, localhost, this computer's own name, home-network names (nas, nas.local, .lan, .home.arpa), and ALLOWED_HOSTS.
 const ALLOWED = hostList(process.env.ALLOWED_HOSTS), OWN = ownNames();
 const hostOk = (req) => hostAllowed(req.headers.host, { allowed: ALLOWED, own: OWN });
-const auth = createAuth(DATA, { log: authLog, hostOk, ended: () => closeEnded() });
+const auth = createAuth(DATA, { log: authLog, hostOk, fromApp: (req) => fromApp(req), ended: () => closeEnded() });
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
   ".json": "application/json", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
@@ -53,24 +53,25 @@ const dictionaries = createDictionaries(WEB);
 // Other apps and the Android app ask from another origin, so every answer says it may be read. A browser never sends
 // cookies with "*", and with sign-in on only a real key gets in.
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization, x-notes-device", "access-control-allow-methods": "GET,PUT,PATCH,POST,DELETE" };
-// With sign-in off, anyone who can reach the server may use it, but another website open in the same browser must not
-// read or change it for them. So the API then answers only this app: its own page (the browser says so with
+// Anyone who can reach the server may use it with sign-in off, or when a login service in front of it knows them by their
+// network or device alone, but another website open in the same browser must not read or change it for them. So the
+// API then answers only this app (with a login service: auth.js who), and only this app makes the first account
+// without the setup code: its own page (the browser says so with
 // Sec-Fetch-Site, or names the page asking and that is this server), the desktop app (its page is a file, and Electron
 // sends no Origin), the Android app (its page is https://localhost; http://localhost before) or a script (no browser, no Origin).
 const APP_ORIGINS = new Set(["http://localhost", "https://localhost"]);
 const fromApp = (req) => !req.headers.origin || APP_ORIGINS.has(req.headers.origin) || req.headers["sec-fetch-site"] === "same-origin" ||
   (() => { try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; } })();
-// Changing notes only from Notes' own page: JSON (which a plain form on another site can't send), and, when the browser
-// names the page asking, this server's own. A request with a key (the apps, a browser switched here from another Notes
-// server) can't be forged, but only a key that really signed someone in counts: any website can send a made-up one.
-// With sign-in off nobody has a key, so the rule is the one for everything then (fromApp).
+// Changing notes only from Notes' own page or the apps (fromApp), as JSON (which a plain form on another site can't
+// send), or with a key (a browser switched here from another Notes server): a key can't be forged, but only one that
+// really signed someone in counts, as any website can send a made-up one.
 const signedInByKey = (req) => /^bearer /i.test(req.headers.authorization ?? "") && auth.who(req, new URL(req.url, "http://x"))?.via === "password";
-const sameOrigin = (req) => !req.headers.origin || signedInByKey(req) || (() => { try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; } })();
-const ownPage = (req) => /^application\/json\b/i.test(req.headers["content-type"] ?? "") && (auth.off ? fromApp(req) : sameOrigin(req));
+const sameOrigin = (req) => fromApp(req) || signedInByKey(req);
+const ownPage = (req) => /^application\/json\b/i.test(req.headers["content-type"] ?? "") && sameOrigin(req);
 // The notes, folders and pictures (notebook.js). A change made on one device is told to the person's other pages.
-const notebook = createNotebook(DATA, { broadcast, ownPage, sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
+const notebook = createNotebook(DATA, { broadcast, ownPage, sameOrigin });
 // Files already on the server, shown without moving them (files.js, NOTES_FILES)
-const files = createFiles(process.env.NOTES_FILES ?? "", { sameOrigin: (req) => (auth.off ? fromApp(req) : sameOrigin(req)) });
+const files = createFiles(process.env.NOTES_FILES ?? "", { sameOrigin });
 
 // Sent smaller when the asker takes it (brotli, else gzip): a list of events is a fifteenth of its size that way, which
 // counts on a phone's mobile data. A GET answer carries a tag of its content, so a look that would
@@ -141,7 +142,7 @@ const routes = {
     const f = url.searchParams.get("f") ?? "";
     if (!/^[a-f0-9]{20}\.(jpg|png|webp)$/.test(f) || !fs.existsSync(path.join(DATA, "wallpapers", f))) return send(res, 404, { error: "not-found" });
     res.writeHead(200, { "content-type": `image/${f.endsWith("jpg") ? "jpeg" : f.split(".").pop()}`, "cache-control": "private, max-age=31536000, immutable", ...CORS });
-    fs.createReadStream(path.join(DATA, "wallpapers", f)).pipe(res);
+    fs.createReadStream(path.join(DATA, "wallpapers", f)).on("error", () => res.destroy()).pipe(res);
   },
   "GET /api/events": (req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", ...CORS });
@@ -192,8 +193,22 @@ function unknownHost(req, res, url) {
 // HTTPS of its own: TLS_CERT and TLS_KEY name a certificate and its key (PEM files), for a server that isn't behind a
 // reverse proxy doing HTTPS. Passwords and sign-in keys then never cross the network as plain text.
 const TLS = process.env.TLS_CERT && process.env.TLS_KEY ? { cert: fs.readFileSync(process.env.TLS_CERT), key: fs.readFileSync(process.env.TLS_KEY) } : null;
-const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" }, h) : (h) => http.createServer(h))(async (req, res) => {
-  const url = new URL(req.url, "http://x");
+const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" }, h) : (h) => http.createServer(h))((req, res) => {
+  res.on("error", () => {}); // (written to just as the other side hung up)
+  answer(req, res).catch((e) => failed(req, res, e));
+});
+// Something went wrong with one request: only that one fails. What it was goes to the server's log, with an id; the asker
+// gets only the id (best-practice audit BP-10, security audit L-13: no internal detail in answers).
+function failed(req, res, e) {
+  if (res.headersSent) return res.destroy();
+  if (e?.status === 413) return send(res, 413, { error: "too-big" });
+  const id = crypto.randomBytes(4).toString("hex");
+  console.error(`Notes: ${req.method} ${String(req.url).split("?")[0].slice(0, 200)} failed (${id}): ${e?.stack ?? e}`);
+  send(res, 503, { error: "failed", id });
+}
+async function answer(req, res) {
+  let url;
+  try { url = new URL(req.url, "http://x"); } catch { return send(res, 400, { error: "bad-request" }); } // (not an address)
   // Requests from another origin with a key are checked first (preflight), remembered for 2 hours.
   if (req.method === "OPTIONS") { res.writeHead(204, { ...CORS, "access-control-max-age": "7200" }); return res.end(); }
   const key = `${req.method} ${url.pathname}`;
@@ -202,20 +217,14 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
   // (R, 2026-12-29) Claude access was removed: its old address answers "not found", not the app's page
   if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) return send(res, 404, { error: "not-found" });
   if (auth.off && url.pathname.startsWith("/api/") && !fromApp(req)) return send(res, 403, { error: "not-from-app" });
+  // The account file can't be read: the apps take this as "the server is away" and keep the notes they have (the log says what to do)
+  if (auth.broken && url.pathname.startsWith("/api/")) return send(res, 503, { error: "account-file" });
   const route = routes[key] ?? notebook[key] ?? files[key] ?? release[key] ?? dictionaries[key] ?? auth.routes[key];
   if (route) {
     // Everything needs a signed-in person, except signing in itself.
     req.user = auth.who(req, url);
     if (!req.user && !auth.routes[key]) return send(res, 401, { error: "sign-in" });
-    try { await route(req, res, url, send); }
-    catch (e) {
-      // what went wrong goes to the server's log, with an id; the asker gets only the id (best-practice audit BP-10,
-      // security audit L-13: no internal detail in answers)
-      if (e.status === 413) { if (!res.headersSent) send(res, 413, { error: "too-big" }); return; }
-      const id = crypto.randomBytes(4).toString("hex");
-      console.error(`Notes: ${req.method} ${url.pathname} failed (${id}): ${e?.stack ?? e}`);
-      if (!res.headersSent) send(res, 503, { error: "failed", id });
-    }
+    await route(req, res, url, send);
     return;
   }
   if (url.pathname.startsWith("/api/")) return send(res, 404, { error: "not-found" });
@@ -238,12 +247,15 @@ const server = (TLS ? (h) => https.createServer({ ...TLS, minVersion: "TLSv1.2" 
     "cache-control": html || file.endsWith("sw.js") ? "no-cache" : url.pathname.includes("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600" });
   if (pack?.buf) return res.end(pack.buf);
   fs.createReadStream(pack?.file ?? file).on("error", () => res.destroy()).pipe(res);
-});
+}
 // LISTEN_HOST: the desktop app keeps its own server to this computer (127.0.0.1). Unset: every address.
 // (R) a 500 MB book may take a while to arrive on a slow connection: two hours, not Node's five minutes
 server.requestTimeout = 2 * 3_600_000;
 server.listen(PORT, process.env.LISTEN_HOST || undefined, () => {
   console.log(`Notes on ${TLS ? "https" : "http"} :${PORT}`);
+  // Once it runs, a mistake nobody foresaw is written to the log and the server goes on: notes are saved whole or not at
+  // all (write.js), so nothing is left half done. (Before this, a server that can't start still stops and says why.)
+  process.on("uncaughtException", (e) => console.error(`Notes: something went wrong, and the server goes on: ${e?.stack ?? e}`));
   // (sign-in off: which names it answers to, so a name that's missing is easy to see in the log, security audit H-1)
   if (auth.off) console.log(`Notes: sign-in is off. It answers to IP addresses, localhost, home-network names (nas, nas.local, .lan, .home.arpa)${[...OWN].length ? ", " + [...OWN].join(", ") : ""}${[...ALLOWED].length ? ", " + [...ALLOWED].join(", ") : ""}. Reached by another name? Add it to ALLOWED_HOSTS.`);
 });

@@ -22,6 +22,10 @@ const freePort = (want) => new Promise((ok) => {
 
 const pick = (names) => Object.fromEntries(names.filter((n) => process.env[n] != null).map((n) => [n, process.env[n]]));
 
+// The server's own files, which the app carries beside itself: one of them, for the app's own use.
+const base = () => (app.isPackaged ? path.join(process.resourcesPath, "server") : path.join(__dirname, ".."));
+const serverPart = (name) => import(pathToFileURL(path.join(base(), "server", name)).href);
+
 let child = null;
 // While it runs: its address, a way to ask it things, and account.json's contents.
 let url = null, ask = null, creds = null;
@@ -34,18 +38,17 @@ async function start() {
   creds.password ??= crypto.randomBytes(24).toString("base64url");
   // The same port as last time when it's free (the page asks for it on every start).
   const port = await freePort(creds.port);
-  const base = app.isPackaged ? path.join(process.resourcesPath, "server") : path.join(__dirname, "..");
   const web = app.isPackaged ? path.join(process.resourcesPath, "web") : path.join(__dirname, "..", "dist");
   // The person already there (a lost or changed account.json): their password is set to the one kept here, through
   // the server's own code, before it starts, so signing in below works.
   try {
-    const { ensurePassword } = await import(pathToFileURL(path.join(base, "server", "auth.js")).href);
+    const { ensurePassword } = await serverPart("auth.js");
     const name = await ensurePassword(path.join(dir, "data"), creds.name, creds.password);
     if (name) creds.name = name;
   } catch (e) { console.error("Notes: couldn't check the local account's password: " + e.message); }
   save(creds);
   const log = fs.createWriteStream(path.join(dir, "server.log"), { flags: "w" });
-  child = utilityProcess.fork(path.join(base, "server", "index.js"), [], {
+  child = utilityProcess.fork(path.join(base(), "server", "index.js"), [], {
     serviceName: "Notes server",
     stdio: "pipe",
     // Only what it needs, not the app's whole environment: no DOCKER_HOST, TRUSTED_PROXIES or AUTH_HEADER (the local
@@ -98,4 +101,4 @@ async function signIn() {
 
 const stop = () => { child?.kill(); child = null; };
 
-module.exports = { start, signIn, stop };
+module.exports = { start, signIn, stop, serverPart };

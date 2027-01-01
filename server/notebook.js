@@ -8,7 +8,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { once } from "node:events";
 import { bodyJson } from "./net.js";
+import { writeSafe } from "./write.js";
 import { canNest } from "./folders.js";
 
 // What this server can do that older ones can't (a device only does these when its server says so):
@@ -140,17 +142,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       text: (id) => { try { return fs.readFileSync(path.join(dir, "n", id + ".md"), "utf8"); } catch { return ""; } },
       versions: (id) => { try { const l = JSON.parse(fs.readFileSync(path.join(dir, "v", id, "list.json"), "utf8")); return Array.isArray(l) ? l : []; } catch { return []; } },
       full: (id) => (db.notes[id] ? { id, ...db.notes[id], body: b.text(id) } : null),
-      // written beside, then swapped in, so a crash never leaves half a file
-      // (synced to the disk before it's swapped in, and the folder after: a power cut never leaves an empty file in its
-      // place; BP-5)
-      write(f, data, { keepOld = false } = {}) {
+      write(f, data, options) {
         const to = path.join(dir, f);
         fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
-        const fd = fs.openSync(to + ".tmp", "w", 0o600);
-        try { fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-        if (keepOld) { try { fs.rmSync(to + ".bak", { force: true }); fs.linkSync(to, to + ".bak"); } catch { /* the first save */ } }
-        fs.renameSync(to + ".tmp", to);
-        try { const d = fs.openSync(path.dirname(to), "r"); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* not on every system */ }
+        writeSafe(to, data, options);
       },
       save: () => b.write("index.json", JSON.stringify(db), { keepOld: true }),
       // after something was encrypted: the copy kept from before (index.json.bak) would still have it readable, so it's
@@ -543,13 +538,14 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const to = path.join(b.dir, "b", id), tmp = to + ".tmp";
       fs.mkdirSync(path.dirname(to), { recursive: true });
       const out = fs.createWriteStream(tmp, { mode: 0o600 });
+      out.on("error", () => {}); // (a full disk: once() and end() below hear of it too, and the answer says so)
       let n = 0, head = Buffer.alloc(0), bad = null;
       try {
         for await (const d of req) {
           n += d.length;
           if (n > want) { bad = 413; break; }
           if (head.length < 4096) { head = Buffer.concat([head, d]).subarray(0, 4096); if (!enc && head.length >= Math.min(4096, want) && !isBook(head)) { bad = 415; break; } }
-          if (!out.write(d)) await new Promise((ok) => out.once("drain", () => ok(undefined)));
+          if (!out.write(d)) { if (out.errored) throw out.errored; await once(out, "drain"); }
         }
         await new Promise((ok, no) => out.end((e) => (e ? no(e) : ok(undefined))));
       } catch { bad ??= 500; out.destroy(); }

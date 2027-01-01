@@ -210,14 +210,13 @@ ipcMain.handle("files-read-part", (e, p, start, end) => {
   const f = fromApp(e) ? allowed(p) : null;
   return f && BOOK_EXT.test(f) ? readPart(f, start, end) : null;
 });
-ipcMain.handle("files-write", (e, p, bytes, mtime) => {
+ipcMain.handle("files-write", async (e, p, bytes, mtime) => {
   const f = fromApp(e) ? allowed(p) : null;
   if (f && BOOK_EXT.test(f) && !FILE_EXT.test(f)) return { ok: false, error: "not-allowed" }; // (books are only read)
   if (!f || !(bytes instanceof Uint8Array) || bytes.length > FILE_MAX) return { ok: false, error: "not-allowed" };
   const now = statOf(f);
   if (mtime && Math.abs(now.mtime - mtime) > 1) return { ok: false, error: "changed", mtime: now.mtime };
-  const tmp = f + ".notes-tmp";
-  try { fs.writeFileSync(tmp, Buffer.from(bytes)); fs.renameSync(tmp, f); } catch (err) { fs.rmSync(tmp, { force: true }); return { ok: false, error: String(err.message) }; }
+  try { (await local.serverPart("write.js")).replaceFile(f, Buffer.from(bytes)); } catch (err) { return { ok: false, error: String(err.message) }; } // (keeps its permissions and owner)
   return { ok: true, ...statOf(f) };
 });
 
