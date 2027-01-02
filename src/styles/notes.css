@@ -1457,6 +1457,8 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb.desk .nb-navend { position: static; flex: none; }
 .nb.desk:not(.float) > .n-nav > .nb-navscroll > :not(.nb-navsize) { min-width: calc(var(--nb-navw) - 16px); }
 .nb .n-nav.nb-drawer .nb-navscroll { margin-inline: calc(-8px - var(--sl, 0px)) -8px; padding-inline: calc(8px + var(--sl, 0px)) 8px; }
+/* (a scroller answers for itself: without this the browser took a sideways drag over and the sidebar stopped following the finger) */
+.nb .n-nav.nb-drawer .nb-navscroll { touch-action: pan-y; }
 .nb .n-nav.nb-drawer > .nb-drawfoot { flex: none; }
 /* the folders linked from a disk, under their own heading */
 .nb .nb-linksec { margin-top: 10px; }

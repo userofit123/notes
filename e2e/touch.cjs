@@ -9,11 +9,27 @@
 //  - a setting changed on one device doesn't change another device (every device keeps its own settings)
 //  - a computer's formatting bar leaves no gap before Undo wider than one button, at each width
 //   NOTES_URL=http://localhost:8099/ node e2e/touch.cjs [screenshot dir]
+// It is made of parts, each with pages of its own. All of them in one run take long on a slow computer, so they can be
+// shared out over several runs, each against a fresh server of its own: TOUCH_RUN=2/6 is the second of six. Together the
+// runs do every part once. TOUCH_ONLY="a phone's search" does only the parts with those words in their name.
 const { chromium } = require("playwright");
 const URL = (process.env.NOTES_URL ?? "http://localhost:8099/").replace(/\/?$/, "/");
 const out = process.argv[2];
 const results = {}, errs = [];
-const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.stringify(got ?? null); };
+// (said at once: a run that is stopped halfway has told what it found)
+const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.stringify(got ?? null); console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : " " + results[name]}`); };
+const [RUN, RUNS] = (process.env.TOUCH_RUN ?? "1/1").split("/").map(Number), ONLY = process.env.TOUCH_ONLY;
+if (!(RUN >= 1 && RUN <= RUNS)) throw new Error("TOUCH_RUN is like 2/6");
+let parts = 0, did = 0;
+// One part. One that stops halfway is a failed check, and the parts after it still run.
+async function part(name, run) {
+  if (parts++ % RUNS !== RUN - 1 || (ONLY && !name.includes(ONLY))) return;
+  did++;
+  const t0 = Date.now();
+  try { await run(); } catch (e) { check(`${name}: ran to its end`, false, String(e?.stack ?? e).split("\n").filter((l, i) => !i || /touch\.cjs/.test(l)).slice(0, 3).join(" ")); }
+  for (const c of browser.contexts()) await c.close().catch(() => {});
+  console.log(`     (${name}: ${Math.round((Date.now() - t0) / 1000)} s)`);
+}
 const shot = (p, n) => (out ? p.screenshot({ path: `${out}/${n}.png` }) : null);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // (BP-18) Waiting for the page as well as for a time. Every page gets a small counter (QUIET below) of what it is still
@@ -94,13 +110,14 @@ async function seed() {
   // (R) a note switched from Markdown to rich keeps its Markdown words until first edited: its Outline still shows
   await note("Switched heads", `# Start\n\n${"words here\n\n".repeat(6)}## Middle part\n\n${"more words\n\n".repeat(6)}> ### In a quote\n\n${"last words\n\n".repeat(6)}`, null, "rich");
   for (let k = 1; k <= 30; k++) await note(`Note ${k}`, `Text of note ${k}`, ["Work", "Recipes", "Health", null][k % 4]);
-  // (Round B) tags, a diagram and a formula, and a note with earlier versions (three sittings, hours apart)
+  // (Round B) tags, a diagram and a formula, and a note with earlier versions (keep: the server
+  // counts sittings by its own clock, so these saves, all made now, say that each keeps the one before it)
   await note("Sprint notes", "<p>Agenda for #work/meetings and #ideas</p>", "Work", "rich");
   await note("Diagram note", '<p>Area is $\\pi r^2$ and it costs $5.</p><pre><code class="language-mermaid">graph LR\n  A --&gt; B</code></pre>', null, "rich");
   const hid = uid(), h = 3_600_000;
   let rev = 0;
   for (const [body, ago] of [["<p>First words</p>", 30 * h], ["<p>Second words</p>", 5 * h], ["<p>Third words</p>", 60e3]]) {
-    const r = await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id: hid, title: "History note", body, type: "rich", folder: null, pinned: false, at: now - ago, created: now - 30 * h }, base: rev }) });
+    const r = await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id: hid, title: "History note", body, type: "rich", folder: null, pinned: false, at: now - ago, created: now - 30 * h }, base: rev, keep: true }) });
     rev = (await r.json()).rev;
   }
 }
@@ -197,11 +214,11 @@ const ctx = async (opts) => {
   const scrollOf = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); return e ? { top: e.scrollTop, room: e.scrollHeight - e.clientHeight } : null; }, sel);
 
   // ---- phones, by touch ----
-  for (const [w, h] of [[360, 640], [390, 844], [844, 390]]) {
+  for (const [w, h] of [[360, 640], [390, 844], [844, 390]]) await part(`phones by touch ${w}`, async () => {
     const tag = `${w}x${h}`;
     const { c, p } = await ctx({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const cdp = await c.newCDPSession(p);
-    if (!(await p.locator(".nb.is-phone").count())) { check(`${tag}: the phone layout shows`, false); await c.close(); continue; }
+    if (!(await p.locator(".nb.is-phone").count())) { check(`${tag}: the phone layout shows`, false); await c.close(); return; }
     // the list scrolls with a finger
     const list = ".n-list";
     await swipe(p, cdp, w / 2, h * 0.8, h * 0.3);
@@ -368,13 +385,13 @@ const ctx = async (opts) => {
       await p.locator(".set-back").tap({ timeout: 3000 }).catch(missed()); await calm(600);
     }
     await c.close();
-  }
+  });
 
 
   // ---- Round A on a phone (R): tiles scroll, every sheet swipes down, the sidebar button, Back at any depth, one switch
   //      shape, the sidebar's rows, the top bar under the clock, pull to refresh in a note, menus above the formatting bar,
   //      pages moving over the wallpaper ----
-  for (const [w, h] of [[360, 640], [390, 844], [844, 390]]) {
+  for (const [w, h] of [[360, 640], [390, 844], [844, 390]]) await part(`phone sheets, sidebar and Back ${w}`, async () => {
     const tag = `${w}x${h}`;
     const { c, p } = await ctx({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const cdp = await c.newCDPSession(p);
@@ -518,12 +535,12 @@ const ctx = async (opts) => {
     r = await sheetClosed(null, ".set .set-head", ".set-catch");
     check(`${tag}: Settings swipes down to close`, r.open && r.closed, r);
     await c.close();
-  }
+  });
 
 
   // ---- (R) spelling on a phone: Notes' own checker underlines a mistake, a tap shows its corrections, and a pick fixes
   //      it, in a rich note and a Markdown note (a tiny made-up dictionary stands in for a real one, so no download) ----
-  {
+  await part("spelling on a phone", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     // (the dictionary comes from the Notes server, which fetches it once from the package site: here a tiny one stands in)
     const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain",
@@ -558,13 +575,13 @@ const ctx = async (opts) => {
     const md = await p.evaluate(() => [...document.querySelectorAll(".nb-plain mark.nb-miss")].map((e) => e.textContent));
     check("spelling: a Markdown note gets the red lines too (not on code)", md.includes("wrods") && !md.includes("codde") && !md.includes("sample"), md);
     await c.close();
-  }
+  });
 
   // ---- (R "there is already the ghost of it in place") the phone sidebar, opening, closing and by finger: every painted
   // frame from the tap, the CPU slowed 4x. The strip just inside the sidebar's open edge, while the panel isn't over it,
   // must be dimmed like the page to its right, never left bright as the page was: that bright sidebar-shaped area was
   // the ghost (0.1.18 and 0.1.19: the dim started at the sidebar's open edge, 2 to 3 frames each way). The panel is frosted.
-  for (const dark of [true, false]) {
+  for (const dark of [true, false]) await part(`phone sidebar, no ghost ${dark}`, async () => {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, colorScheme: dark ? "dark" : "light" });
     await p.locator(".n-list .n-item", { hasText: "Long note" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(1200);
     const cdp = await c.newCDPSession(p);
@@ -612,10 +629,10 @@ const ctx = async (opts) => {
     check(`390 ${dark ? "dark" : "light"}: the phone sidebar has no blur while it slides (opening and closing; CPU 4x) and is frosted once open`, sOpen.moving >= 3 && sClose.moving >= 2 && !sOpen.blurred && !sClose.blurred && restFrost, { sOpen, sClose, restFrost });
     check(`390 ${dark ? "dark" : "light"}: the phone sidebar leaves no bright shape in its place (opening, closing, by finger; CPU 4x) and is frosted`, g.open === 0 && g.close === 0 && g.finger === 0 && openF.length >= 8 && frosted, { ...g, frosted });
     await c.close();
-  }
+  });
 
   // ---- each device keeps its own settings ----
-  {
+  await part("settings stay on their device", async () => {
     const a = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const d = await ctx({ viewport: { width: 1280, height: 800 } });
     const look = (p) => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--acc").trim());
@@ -637,10 +654,10 @@ const ctx = async (opts) => {
     const serverAfter = await (await fetch(URL + "api/notebook")).json();
     check("settings changed on the phone don't reach the server", JSON.stringify(serverAfter.settings ?? null) === JSON.stringify(serverBefore.settings ?? null) && JSON.stringify(serverAfter.prefs ?? null) === JSON.stringify(serverBefore.prefs ?? null), [serverBefore.settings, serverAfter.settings]);
     await a.c.close(); await d.c.close();
-  }
+  });
 
   // ---- (Round B) links, version history, tags, diagrams; Save to Notes on a phone ----
-  {
+  await part("links, versions, tags, diagrams", async () => {
     const { c, p } = await ctx({ viewport: { width: 1440, height: 900 } });
     const w = "round B";
     // [[ in a rich note: the list, the link, and Linked from in the other note's Details
@@ -713,10 +730,10 @@ const ctx = async (opts) => {
     check("390: Save to Notes opens for something shared, and makes the note", sheet === 1 && made.title === "Soup idea" && made.link === 1, { sheet, made });
     check("390: Save to Notes' buttons are clear and big enough", !small.length, small);
     await ph.close();
-  }
+  });
 
   // ---- computers ----
-  for (const w of [1024, 1280, 1440, 1920]) {
+  for (const w of [1024, 1280, 1440, 1920]) await part(`computers ${w}`, async () => {
     const { c, p } = await ctx({ viewport: { width: w, height: 860 } });
     check(`${w}: the top bar's buttons are clear`, !(await buttons(p, ".nb-top", 0)).length, await buttons(p, ".nb-top", 0));
     // (R) in the desktop app the top bar moves the window: every button over it must take a click, with the sidebar open
@@ -928,11 +945,11 @@ const ctx = async (opts) => {
     }
     await shot(p, `touch-desk-${w}`);
     await c.close();
-  }
+  });
 
   // ---- (R) phone fixes: the page you left never stays on screen. The browser's "move ended" signal is switched off
   //      here on purpose (the Android WebView can skip it); each page must still be gone when its move ends ----
-  for (const [w, h] of [[360, 640], [390, 844]]) {
+  for (const [w, h] of [[360, 640], [390, 844]]) await part(`the page left behind goes ${w}`, async () => {
     const tag = `${w}x${h}`;
     const { c, p } = await ctx({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await p.evaluate(() => window.addEventListener("transitionend", (e) => e.stopImmediatePropagation(), true));
@@ -1004,11 +1021,11 @@ const ctx = async (opts) => {
       await p.keyboard.press("Escape"); await calm(400);
     }
     await c.close();
-  }
+  });
 
   // ---- (review) the phone's note bar's edit time fits whatever the fonts draw: with a wider font (the font settings, or a
   // computer's own fallback fonts) the bar keeps more room for it (0.1.23: "Edited 59 min ago" cut at 372 in Mono) ----
-  {
+  await part("edit time in a wide font", async () => {
     const out = {};
     for (const fnt of ["mono", "serif"]) for (const w of [360, 372, 390]) {
       const { c, p } = await ctx({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
@@ -1020,10 +1037,10 @@ const ctx = async (opts) => {
       await c.close();
     }
     check("the phone's note bar keeps room for the longest edit time in the Mono and Serif fonts too (360, 372, 390)", !Object.keys(out).length, out);
-  }
+  });
 
   // ---- (review) the phone's note bar: its place and edit time are never cut, with every button it can have ----
-  for (const w of [340, 350, 359, 360, 371, 372, 390, 411, 430]) {
+  for (const w of [340, 350, 359, 360, 371, 372, 390, 411, 430]) await part(`note bar, place and time ${w}`, async () => {
     const { c, p } = await ctx({ viewport: { width: w, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     for (const t of ["Long note", "Shopping list"]) { await p.locator(".n-list .n-item", { hasText: t }).first().tap({ timeout: 3000 }).catch(missed()); await calm(800); await p.evaluate(() => window.notesBack?.()); await calm(700); }
     await p.locator(".n-list .n-item", { hasText: "Outline test" }).first().tap({ timeout: 3000 }).catch(missed()); await calm(1200);
@@ -1036,9 +1053,9 @@ const ctx = async (opts) => {
     const lost = ["Outline", "Pin", "View", "Open notes"].filter((k) => !bar.buttons.some((b) => b && k.toLowerCase().startsWith(b.toLowerCase().slice(0, 4))) && !items.some((x) => x.includes(k) || (k === "Pin" && /Unpin/.test(x)) || (k === "View" && /^Edit/.test(x))));
     check(`${w}: a button that leaves the note bar is in its ⋮ menu`, !lost.length, { lost, buttons: bar.buttons });
     await c.close();
-  }
+  });
   // ---- (R) phone fixes, more: sheets reach the bottom edge (under the phone's own buttons), Open notes closes notes ----
-  {
+  await part("sheets reach the bottom", async () => {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     await p.evaluate(() => document.documentElement.style.setProperty("--nsb", "48px")); await calm(300);
     // (R) with the phone's first frame late, the sidebar and a menu sheet never show in their open place before they move
@@ -1094,10 +1111,10 @@ const ctx = async (opts) => {
     const back = await p.evaluate(() => ({ sheet: !!document.querySelector(".on-notes"), list: !!document.querySelector(".n-list.m-push-top, .panes > .n-list:not([style*='display: none'])"), notes: document.querySelectorAll(".n-list .n-item").length }));
     check("390: Close all closes them and shows the list (the notes stay)", !back.sheet && back.notes > 3, back);
     await c.close();
-  }
+  });
   // ---- (R) a computer: the leftmost panel keeps one width in every view and never moves; the sidebar's folders scroll
   //      on their own, the foot stays put; rows end like they start; the Explorer's edge drags; Ctrl+W closes a tab ----
-  {
+  await part("panels keep their width", async () => {
     const { c, p } = await ctx({ viewport: { width: 1440, height: 640 } });
     const view = async (k) => { await p.locator(".nb-viewseg:visible [role=radio]").nth(k).click(); await calm(700); };
     const w = (sel) => p.evaluate((sel) => { const e = document.querySelector(sel); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect().width) : 0; }, sel);
@@ -1362,10 +1379,10 @@ const ctx = async (opts) => {
     }
     check("1440: the stuck formatting bar hides the words under it (by pixels) in glass, outline and solid looks", bars.every((d) => d != null && d <= 2), { bars });
     await c.close();
-  }
+  });
 
   // ---- (R) a phone going between the list and a note: the top bar never moves, only the page under it (CPU 4x) ----
-  {
+  await part("top bar stays, slow phone", async () => {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     const watch = (ms) => p.evaluate((ms) => new Promise((res) => { const out = new Set(); let page = []; const t0 = performance.now();
@@ -1377,13 +1394,13 @@ const ctx = async (opts) => {
     w = watch(1400); await sleep(30); await p.locator(".nb-backonly").first().tap(); const close = await w;
     check("390: opening and closing a note, the top bar stays put and only the page moves (CPU 4x)", open.bars.length === 1 && close.bars.length === 1 && open.pageMoved > 100 && close.pageMoved > 100, { open, close });
     await c.close();
-  }
+  });
   // ---- (R "swiping an open note closed, the top bar still swipes; only the note should") the finger from the edge, as on
   // Android: the one top bar stays put the whole time (the note's fades as the list's comes in, in the same place), only
   // the note's page moves, the list is full width in every frame and after, and nothing of the list shows through the
   // note (0.1.20: the whole pane moved, bar and all; the list sat at half the screen for ~19 frames after; its tiles and
   // + buttons showed through the note) ----
-  for (const W of [360, 390]) {
+  for (const W of [360, 390]) await part(`swipe a note closed ${W}`, async () => {
     const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
     const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 500 }] });
@@ -1442,10 +1459,10 @@ const ctx = async (opts) => {
     }
     check(`${W}: the note looks as it does at rest while the finger moves it (its ground, 20px and half way)`, surf["20px"] <= 0.5 && surf.half <= 0.5, surf);
     await c.close();
-  }
+  });
 
   // ---- (R) More > Save as, a submenu inside a submenu: it opens, on a phone and a computer, and nothing breaks ----
-  for (const phone of [true, false]) {
+  for (const phone of [true, false]) await part(`Save as submenu ${phone}`, async () => {
     const { c, p } = await ctx(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
     const t = (l) => (phone ? l.tap() : l.click());
     const before = errs.length;
@@ -1458,20 +1475,20 @@ const ctx = async (opts) => {
     check(`${phone ? 390 : 1440}: More > Save as opens its choices (Word, Markdown, PDF) and nothing breaks`, items.some((x) => /^Word/.test(x)) && !crash && errs.length === before, { items: items.slice(0, 12), crash, errs: errs.slice(before) });
     errs.length = before;
     await c.close();
-  }
+  });
 
   // ---- (R) folder tiles: a tile beside a taller one (a two-line name) keeps its name and count together ----
-  for (const phone of [true, false]) {
+  for (const phone of [true, false]) await part(`folder tiles ${phone}`, async () => {
     const { c, p } = await ctx(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
     if (phone) { await p.locator('.n-lhead [aria-label^="View, sort"]').tap(); await calm(400); await p.locator(".ctx button", { hasText: /^Tiles$/ }).first().tap(); await calm(900); }
     else { await p.locator(".nb-viewseg:visible [role=radio]").nth(2).click(); await calm(1000); }
     const gaps = await p.evaluate(() => [...document.querySelectorAll(".nb-tile.fold")].filter((t) => t.getClientRects().length).map((t) => { const n = t.querySelector(".nb-tile-n"), m = n?.nextElementSibling; return n && m ? Math.round(m.getBoundingClientRect().top - n.getBoundingClientRect().bottom) : null; }).filter((x) => x != null));
     check(`${phone ? 390 : 1440}: every folder tile has the same gap between its name and its count`, gaps.length >= 3 && Math.max(...gaps) - Math.min(...gaps) <= 1, { gaps });
     await c.close();
-  }
+  });
 
   // ---- (R) a dialog's picker (a folder's Move to…): wholly in view and nothing over it; a phone: a bottom sheet ----
-  for (const phone of [true, false]) {
+  for (const phone of [true, false]) await part(`picker in a dialog ${phone}`, async () => {
     const { c, p } = await ctx(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });
     if (phone) {
       await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
@@ -1492,12 +1509,12 @@ const ctx = async (opts) => {
       return { open: true, sheet: f.classList.contains("fp-sheet"), inView: q.top >= 0 && q.left >= 0 && q.bottom <= innerHeight + 0.5 && q.right <= innerWidth + 0.5, rows: rows.length, covered }; });
     check(`${phone ? 390 : 1440}: a dialog's picker is wholly in view with nothing over it${phone ? ", as a bottom sheet" : ""}`, r.open && r.inView && r.rows > 2 && !r.covered && (!phone || r.sheet), r);
     await c.close();
-  }
+  });
 
   // ---- 0.1.22 (R "why did you choose to make the top bar fade out?"): opening a note, Back and the swipe to close, every
   // frame (CPU 4x, and 6x with late frames): the top bar shown is solid, it and every button in it at full opacity, one
   // bar at a time and never none (0.1.21: the bars crossfaded, ~100 to 420 faded frames in three of each) ----
-  for (const W of [360, 390]) for (const [rate, late] of [[4, false], [6, true]]) {
+  for (const W of [360, 390]) for (const [rate, late] of [[4, false], [6, true]]) await part(`top bar, every frame ${W} ${rate}`, async () => {
     const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
     const cdp = await c.newCDPSession(p);
     if (late) await p.evaluate(() => { const r = window.requestAnimationFrame.bind(window); let n = 0; window.requestAnimationFrame = (cb) => (++n % 3 === 0 ? setTimeout(() => r(cb), 50) : r(cb)); });
@@ -1522,11 +1539,11 @@ const ctx = async (opts) => {
     }
     check(`${W}: CPU ${rate}x${late ? ", late frames" : ""}: opening a note, Back and the swipe to close, the top bar is solid in every frame, one at a time`, !tally.fade && !tally.two && !tally.none, tally);
     await c.close();
-  }
+  });
 
   // ---- 0.1.22 (R "the open notes button should always show in the top bar"): every list page and in a note, in the same
   // place and size; with none open it still shows, and says so (0.1.21: only in a note) ----
-  for (const W of [360, 390]) {
+  for (const W of [360, 390]) await part(`Open notes button ${W}`, async () => {
     const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
     const at = () => p.evaluate(() => [...document.querySelectorAll(".nb .nb-recent")].filter((e) => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return r.width > 0 && s.visibility !== "hidden" && r.top >= 0 && r.top < 120 && r.left < innerWidth && r.right > 0; })
       .map((e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`; }));
@@ -1544,11 +1561,11 @@ const ctx = async (opts) => {
     check(`${W}: the open-notes button is in the top bar on every list page and in a note, in one place and size`, Object.values(seen).every((v) => v.length === 1) && places.size === 1, seen);
     check(`${W}: with no notes open, the open-notes button still shows and its list says so`, seen.all.length === 1 && /No open notes/.test(empty ?? ""), { empty });
     await c.close();
-  }
+  });
 
   // ---- 0.1.22 (R "during transition it has a different background colour"): a Settings page sliding in or out on a phone
   // is solid, in the sheet's own colour, in every frame (0.1.21: the menus' see-through material over a see-through sheet) ----
-  for (const mode of ["light", "dark"]) {
+  for (const mode of ["light", "dark"]) await part(`Settings page sliding ${mode}`, async () => {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: mode });
     await p.locator(".n-lhead .nb-side-btn[aria-label=Folders]").tap(); await calm(800);
     await p.locator(".n-nav button", { hasText: "Settings" }).first().tap(); await calm(1100);
@@ -1563,11 +1580,11 @@ const ctx = async (opts) => {
     }
     check(`390 ${mode}: every Settings page slides in and out solid, in the sheet's own colour`, !bad.length, bad);
     await c.close();
-  }
+  });
 
   // ---- 0.1.22 (R "only the icon should spin"): pull down to refresh on a list and in a note, every frame: the disc and its
   // shadow never turn, the icon inside does (0.1.21: the disc turned in every frame) ----
-  for (const rate of [1, 4]) {
+  for (const rate of [1, 4]) await part(`pull to refresh ${rate}`, async () => {
     const { c, p } = await ctx({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const cdp = await c.newCDPSession(p); if (rate > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate });
     const t = (type, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x: 195, y }] });
@@ -1585,12 +1602,12 @@ const ctx = async (opts) => {
     check(`390 CPU ${rate}x: pulling to refresh, only the icon turns (the disc and its shadow stay still), on a list and in a note`,
       res.list.frames > 0 && res.note.frames > 0 && !res.list.discTurned && !res.note.discTurned && res.list.iconAngles > 1 && res.note.iconAngles > 1, res);
     await c.close();
-  }
+  });
 
   // ---- 0.1.22 (review) a phone: Open notes lists every open note on a list page, the one you just left too, after Back
   // and after a swipe to close; the count on the button matches the list everywhere (6e0dc74: the note just left was
   // missing, the button said nothing and the list "No open notes") ----
-  for (const W of [360, 390]) {
+  for (const W of [360, 390]) await part(`Open notes lists ${W}`, async () => {
     const { c, p } = await ctx({ viewport: { width: W, height: 844 }, isMobile: true, hasTouch: true });
     const cdp = await c.newCDPSession(p);
     const t = (type, x) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 500 }] });
@@ -1608,13 +1625,13 @@ const ctx = async (opts) => {
     check(`${W}: Open notes lists the note you just left (after Back and after a swipe), and the button's count matches`,
       seen.afterBack.badge === "1" && seen.afterBack.rows === 1 && seen.inSecond.badge === "2" && seen.inSecond.rows === 2 && seen.afterSwipe.badge === "2" && seen.afterSwipe.rows === 2, seen);
     await c.close();
-  }
+  });
 
   // ---- 0.1.23 (R "spelling popup is always open after opening it. It should close when clicking outside the popup, same as
   // every popup"): on a phone, rich and Markdown notes, the corrections close on a tap outside, Back, a finger scrolling,
   // typing, the sidebar, another menu, and leaving the note; they stay when the keyboard comes up (0.1.22: Back left
   // them over the list) ----
-  {
+  await part("spelling popup closes", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain",
       body: /index\.aff/.test(r.request().url()) ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" });
@@ -1661,11 +1678,11 @@ const ctx = async (opts) => {
     const bad = Object.fromEntries(Object.entries(res).map(([k, r]) => [k, Object.fromEntries(Object.entries(r).filter(([, v]) => v !== true))]).filter(([, r]) => Object.keys(r).length));
     check("390: the spelling corrections close on a tap outside, Back, scrolling, typing and leaving the note, and stay when the keyboard comes up (rich and Markdown)", !Object.keys(bad).length, bad);
     await c.close();
-  }
+  });
 
   // (0.1.23, layout audit L-1) a phone going back from a note: the list under it is simply there, full width and solid;
   // no row fades out and in again after it shows (0.1.22: every row, every time). Back button and a swipe, CPU 4x
-  {
+  await part("back from a note, the list", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push("back blink: " + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
@@ -1689,11 +1706,11 @@ const ctx = async (opts) => {
     }
     check("390, CPU 4x: going back from a note (Back and a swipe), the list under it is there, solid and still, in every frame (no fade in, out and in again)", !Object.keys(res).length, res);
     await c.close();
-  }
+  });
 
   // (R 0.1.23) a phone's top bar: the buttons the list's bar and the note's bar both have are in the same place, and the
   // bar changes when the note starts to move, not when it stops
-  {
+  await part("top bar buttons in place", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push("bar: " + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
@@ -1712,10 +1729,10 @@ const ctx = async (opts) => {
     const fr = await rec, at = fr.findIndex((f) => f[0] === "list"), x0 = fr[0]?.[1], moved = fr.findIndex((f) => f[1] !== x0);
     check("390: the list's top bar and a note's have the shared buttons in the same place, and the bar changes as the note starts to go back (within a frame of it)", same && at >= 0 && moved >= 0 && at <= moved + 1, { list, read, "bar changed at frame": at, "note began to move at frame": moved });
     await c.close();
-  }
+  });
 
   // (R 0.1.23 "same as every popup") the "/" list in a note: Back and a tap outside close it, not the note under it
-  {
+  await part("\"/\" list closes by itself", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push("slash: " + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
@@ -1733,10 +1750,10 @@ const ctx = async (opts) => {
     }
     check("390: the \"/\" list in a note closes on Back and on a tap outside, and the note stays open", !Object.keys(res).length, res);
     await c.close();
-  }
+  });
 
   // (audit L-2 / E-2) a Hebrew list, checklist and table read right to left: bullets, boxes and the first column on the right
-  {
+  await part("right-to-left lists", async () => {
     const id = uid(), body = `<ul><li><p>البند الأول</p></li></ul><ul data-type="taskList"><li data-type="taskItem" data-checked="false"><p>مهمة</p></li></ul><table><tbody><tr><th><p>عمود</p></th><th><p>ثانية</p></th></tr></tbody></table><p>صف</p><p></p>`;
     await fetch(URL + "api/notebook/note", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ note: { id, title: "اتجاه", body, type: "rich", folder: null, pinned: false, at: Date.now(), created: Date.now() }, base: 0 }) });
     const res = {};
@@ -1755,10 +1772,10 @@ const ctx = async (opts) => {
       await c.close();
     }
     check("a Hebrew list, checklist, table and empty last line read right to left (phone 390, computer 1440)", !Object.keys(res).length, res);
-  }
+  });
 
   // (audit F-1) a new note: what's typed right after Enter in the title goes into the note, not the title
-  {
+  await part("Enter in the title", async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); p.on("pageerror", (e) => errs.push("title enter: " + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
     const t = "Enter test " + Date.now() % 10000;
@@ -1767,10 +1784,10 @@ const ctx = async (opts) => {
     const got = await p.evaluate(() => ({ title: document.querySelector(".n-read .nb-title")?.value, body: document.querySelector(".n-read .ProseMirror")?.textContent }));
     check("computer: letters typed right after Enter in a new note's title go into the note", got.title === t && got.body?.startsWith("Body words"), got);
     await c.close();
-  }
+  });
 
   // (audit N-8, A-1, A-2) a dialog keeps the keyboard inside it and gives the focus back to its button when it closes
-  {
+  await part("dialog keeps the keyboard", async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await calm(1000);
     const btn = p.locator("button[aria-label^='Settings']:visible").first(); await btn.focus(); await p.keyboard.press("Enter"); await calm(900);
@@ -1779,11 +1796,11 @@ const ctx = async (opts) => {
     const back = await p.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
     check("computer: Tab stays inside Settings, and Esc gives the focus back to the Settings button", out === 0 && /^Settings/.test(back ?? ""), { "Tabs that left it": out, "focus after Esc": back });
     await c.close();
-  }
+  });
 
   // (audit L-15, P-H4) deleting a note: the rows below close the gap in even steps, starting at once; a search's first key
   // doesn't stall the list
-  {
+  await part("deleting a note, rows close", async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
     for (let i = (await p.locator(".n-items > li").count()); i < 8; i++) { await p.locator(".nb-newbtn button", { hasText: "New note" }).first().click(); await calm(700); await p.locator(".nb-title").fill(`Gap row ${i}`); await calm(400); }
@@ -1807,11 +1824,11 @@ const ctx = async (opts) => {
     }
     check("1440: deleting a note, the rows below close the gap in even steps (no one-frame jump) and start at once", res.travel > 40 && res["biggest step per 60Hz frame"] <= 24 && res["frames moving"] >= 3 && res["starts after ms"] != null && res["starts after ms"] < 400, res);
     await c.close();
-  }
+  });
 
   // (audit L-5) a phone's search: the field never shows over a row as it opens, and the first letter typed doesn't make
   // the rows jump (the places to search come in with the field), on a slow phone too
-  {
+  await part("a phone's search", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1500);
     const cdp = await c.newCDPSession(p); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
@@ -1827,11 +1844,11 @@ const ctx = async (opts) => {
     const over = f1.filter((x) => x.fo > 0.05 && x.ft != null && x.rt != null && x.ft > x.rt + 2).length;
     check("390, 4x slower: opening the search never shows the field over a row, and the first letter doesn't make the rows jump", !over && step(f2) <= 12, { "frames with the field over a row": over, "rows' biggest step on the first letter": step(f2) });
     await c.close();
-  }
+  });
 
   // (audit L-6) a phone: picking a folder in the sidebar. The sidebar slides away in every frame, as smoothly as a plain
   // close (the new list is drawn under it first), the title is never blank, and the folder's rows are all there after
-  {
+  await part("picking a folder in the sidebar", async () => {
     const c = await b.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1500);
     await p.locator(".nb > .n-list .nb-side-btn[aria-label='Folders']").first().tap(); await calm(900);
@@ -1851,11 +1868,11 @@ const ctx = async (opts) => {
     const rows = await p.locator(".nb > .n-list .n-items > li:not(.nb-sechead)").count();
     check("360, 6x slower: picking a folder in the sidebar slides it away in every frame, the title is never blank, and all the folder's notes show", moving >= 7 && gap <= 28 && !blank && last === "Work" && rows >= want, { "frames while it slides": moving, "biggest gap ms": Math.round(gap), "frames with no title": blank, title: last, rows, want });
     await c.close();
-  }
+  });
 
   // (audit L-12) the Details panel slides in and out in one piece: the note beside it changes width once, not in every
   // frame, and its page glides (no big step), on a slow computer too
-  {
+  await part("Details panel slides", async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
     await p.evaluate(() => localStorage.setItem("notes:details", "0"));
@@ -1873,10 +1890,10 @@ const ctx = async (opts) => {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     check("1440, 4x slower: the Details panel slides in and out while the note changes width once and its page glides", ["open", "close"].every((k) => res[k]["frames the note changed width"] === 1 && res[k]["biggest title step"] <= 12), res);
     await c.close();
-  }
+  });
 
   // (audit L-13) Tree: closing a folder mirrors opening it, the rows below moving up in even steps, also on a slow computer
-  {
+  await part("Tree closes evenly", async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
     await p.locator(".nb-viewseg:visible [role=radio]").nth(0).click(); await calm(900);
@@ -1894,10 +1911,10 @@ const ctx = async (opts) => {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     check("1440, 4x slower: closing a Tree folder moves the rows below in even steps, as opening does", res.close.travel > 60 && res.close["biggest step"] <= res.close.travel * 0.45 && res.open["biggest step"] <= res.open.travel * 0.45, res);
     await c.close();
-  }
+  });
 
   // (audit N-3, N-4) phone: Back from Pinned and with the search open stays in Notes
-  {
+  await part("Back from Pinned and search", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1000);
     const res = {};
@@ -1912,12 +1929,12 @@ const ctx = async (opts) => {
     const ok = res.pinned?.inApp && /All notes/.test(res.pinned?.title ?? "") && res.search.opened > 0 && res.search.inApp && !res.search.searchOpen;
     check("390: Back from Pinned goes to All notes, and Back closes the search, staying in Notes", !!ok, res);
     await c.close();
-  }
+  });
 
   // (R) closing a tab on a computer: the others start sliding over on the next frame, quick, each as one piece (same width,
   // same title), none drawn over another; + and ▾ sit right after the last tab and slide with the tabs; and it's all
   // done then: nothing changes later when the pointer leaves the row. (0.1.23 held the row until the pointer left)
-  for (const W of [1024, 1440, 1920]) for (const rate of [1, 4]) {
+  for (const W of [1024, 1440, 1920]) for (const rate of [1, 4]) await part(`closing a tab ${W} ${rate}`, async () => {
     const c = await b.newContext({ viewport: { width: W, height: 860 } });
     const p = await c.newPage(); p.on("pageerror", (e) => errs.push(`tabs ${W}: ` + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".nb .n-item"); await calm(1200);
@@ -1985,11 +2002,11 @@ const ctx = async (opts) => {
     }
     check(`${W} ${rate}x: closing the first, a middle or the last tab, the others slide over on the next frame as whole pieces and + follows the last tab, all done at once`, !Object.keys(res).length, res);
     await c.close();
-  }
+  });
 
   // (review 0.1.23, 2b) phone Back: the list's bar shows in the frame the note starts to slide, never before, and there's
   // always one bar
-  {
+  await part("phone Back, one bar", async () => {
     const res = [];
     for (const [W, rate] of [[360, 1], [390, 4], [390, 6]]) {
       const c = await b.newContext({ viewport: { width: W, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
@@ -2008,12 +2025,12 @@ const ctx = async (opts) => {
       await c.close();
     }
     check("phone Back: the list's bar shows in the frame the note starts to slide (360 and 390, 1x/4x/6x), always one bar", res.every((r) => r["frames the list's bar came early"] <= 0 && !r["frames with no bar"]), res);
-  }
+  });
 
   // (review 0.1.23, 3b; R: every popup the same) the "/" list closes on a scroll you make (wheel, finger), right after a
   // key too; a scroll the page makes (the caret) moves it with its line; it stays while typing;
   // Escape closes the spelling popup on a computer
-  {
+  await part("\"/\" list and scrolling", async () => {
     const tiny = (r) => r.fulfill({ status: 200, contentType: "text/plain", body: /index\.aff/.test(r.request().url()) ? "SET UTF-8\nTRY esianrtolcdugmphbyfvkwzxjq\n" : "6\nhello\nsample\ntext\nwords\nline\nnote\n" });
     const out = {};
     for (const [name, vp] of [["1440", { viewport: { width: 1440, height: 900 } }], ["390", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
@@ -2055,10 +2072,10 @@ const ctx = async (opts) => {
     }
     check("the \"/\" list closes on a scroll you make (wheel, finger, even right after a key), follows its line on the page's own scroll, and stays while typing; Escape closes the spelling popup (computer)",
       out["1440 scroll by the page"] === "on its line" && out["390 scroll by the page"] === "on its line" && out["1440 line out of sight"] === "closed" && out["390 line out of sight"] === "closed" && out["1440 wheel or finger right after a key"] === "closed" && out["390 wheel or finger right after a key"] === "closed" && out["1440 typing"] === "stays open" && out["390 typing"] === "stays open" && out["1440 spelling, Escape"] === "closes", out);
-  }
+  });
 
   // ---- (ui1 send-back, reviewer 3) each of these failed on 2771819 ----
-  {
+  await part("review of ui1", async () => {
     const api = (p, body, method = "PUT") => fetch(URL + p, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}).then((r) => r.json());
     // 1. a row with the Markdown badge is as tall as it would be without it, and the badge's text is 12px
     for (const W of [390, 1440]) {
@@ -2657,8 +2674,8 @@ const ctx = async (opts) => {
       check(`Details closing (${theme.mode}): the panel keeps its look while it slides (wallpaper, texture and tint go with it; the note doesn't show through)`, mid && diff != null && diff <= 10, { moving: !!mid, layers: mid?.layers, diff });
       await c.close();
     }
-  }
-  {
+  });
+  await part("review of ui1, second", async () => {
     // (review of b8c5cb7, 966e2f1) closing the open tab on a full row, wherever it sits: the closed tab is gone in the first
     // frame after the key; the others wait where they were while the next note draws, then glide from the start: between
     // two drawn frames no tab and not + moves more than a normal glide step, and no tab moves more than one tab's width in
@@ -2701,8 +2718,8 @@ const ctx = async (opts) => {
       await c.close();
     }
     check("1280 and 1440, the open tab first, middle or last on a full row, 1x and 4x: the closed tab goes in the first frame, the others wait while the next note draws, then glide (no tab or + step over 60px between drawn frames, 100px on a 4x computer; no tab moves more than one tab's width, 140px; + never turns back)", Object.entries(res).every(([k, r]) => r["frames the closed tab stays after the key"] <= 1 && r["farthest a tab moves"] <= 140 && r["biggest tab step between drawn frames"] <= (k.endsWith("4x") ? 100 : 60) && r["biggest + step"] <= (k.endsWith("4x") ? 100 : 60) && r["times + turned back"] === 0), res);
-  }
-  {
+  });
+  await part("review of ui1, third", async () => {
     // (review of 2090345) closing the open tab: the next note opens at once (0.1.26: 0.02s; 2090345: 0.26s at 1x, 0.55s at 4x,
     // the closed note left on screen with no tab), and keys typed straight after Ctrl+W never reach the closed note
     const res = {}, lost = {};
@@ -2741,10 +2758,10 @@ const ctx = async (opts) => {
     }
     check("1024 and 1440, 1x and 4x: closing the open tab, the next note is on screen within 120ms (0.1.26: 20ms)", Object.values(res).every((r) => r["ms to the next note"] != null && r["ms to the next note"] <= 120 && r.after && r.after !== r.shut), res);
     check("closing the open tab with Ctrl+W and typing at once: nothing typed goes into the closed note", Object.values(lost).every((r) => r.closedNote && !r["typed keys in the closed note"]) && Object.values(res).every((r) => r.focused), lost);
-  }
+  });
 
   // ---- (ui1 part 3, consistency and layout audit) each of these failed on 7edfc67 ----
-  {
+  await part("consistency and layout", async () => {
     const api = (p, body, method = "PUT") => fetch(URL + p, body ? { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}).then((r) => r.json());
     // C-6: on a computer every icon button in a bar is 36px and round, in a sidebar row 28px and round; the tab's ✕ 24px
     {
@@ -2818,12 +2835,12 @@ const ctx = async (opts) => {
       check("Reduce transparency: the frosted bars have no blur and no see-through", fx === "none", fx);
       await c.close();
     }
-  }
+  });
   // ---- (review of ui1b) each of these failed on 7edfc67, but the delete glide, which failed on 0.1.23 (7edfc67 was
   // already even on screen: its rare page-side reading was the check, not the app) ----
   // the Explorer's header beside a note, as in 0.1.23: the folder's name stays (cut only at its end), New folder, New note
   // and Sort all show, and no ⋮ shows while nothing is folded into it
-  {
+  await part("the Explorer", async () => {
     const res = {};
     for (const [W, f] of [[1024, "Work"], [1440, "Work"], [1920, "Work"], [1440, "Household bills and papers"], [1920, "Household bills and papers"]]) {
       const c = await b.newContext({ viewport: { width: W, height: 860 } }); const p = await c.newPage();
@@ -2838,10 +2855,10 @@ const ctx = async (opts) => {
       await c.close();
     }
     check("Explorer beside a note, 1024-1920: the folder's name stays (at least 60px, cut only at its end), New folder, New note and Sort show, and no ⋮ while nothing is folded", Object.values(res).every((r) => r.name >= Math.min(60, r["name's full width"]) && r["is the folder"] && r["New folder"] && r["New note"] && r.Sort && !r["⋮"] && r.inside), res);
-  }
+  });
   // the phone sidebar shuts as quickly as it did in 0.1.23 (from the tap to shut), fast at the start and easing out, but with
   // no big first frame: each frame moves less than the one before, the first under 30% of the way
-  {
+  await part("phone sidebar shuts", async () => {
     const res = {};
     for (const [W, rate] of [[360, 1], [390, 1], [390, 4]]) {
       const c = await b.newContext({ viewport: { width: W, height: 800 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); const p = await c.newPage();
@@ -2863,9 +2880,9 @@ const ctx = async (opts) => {
         // (0.1.23 slid for 150ms and shut 165ms after the tap; ui1b slid for 200ms. At 4x the tap itself takes longer on a busy
     // computer, so there the slide alone is timed)
     check("phone: the sidebar shuts as quickly as in 0.1.23 (slides for at most 170ms; tap to shut at most 185ms at 1x), easing out, first frame under 30% of the way", Object.entries(res).every(([k, r]) => r["slide ms"] != null && r["slide ms"] <= 170 && (k.endsWith("4x") || r["tap to shut ms"] <= 185) && r["first frame % of the way"] < 30 && r["each frame less than the last"]), res);
-  }
+  });
   // the list of actions (Ctrl+P) keeps its dim; the search panel (Ctrl+K, and Ctrl+O) has none
-  {
+  await part("dims", async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1200);
     const alpha = (sel) => p.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return null; const m = getComputedStyle(e).backgroundColor.match(/[\d.]+/g) || []; return m.length > 3 ? +m[3] : m.length === 3 ? 1 : 0; }, sel);
@@ -2881,10 +2898,10 @@ const ctx = async (opts) => {
     finders.find = await p.locator(".nb-findbar input").first().getAttribute("placeholder").catch(() => null); await p.keyboard.press("Escape"); await calm(300);
     check("1440: two finders: Ctrl+K and Ctrl+O open the same Search notes, folders and tags (folders found too), Ctrl+F is Find in this note, and the actions list finds no notes", Object.entries(finders).every(([k, f]) => k === "actions" ? f.notes === 0 : k === "find" ? f === "Find in this note" : f.panel === 1 && f.label === "Search notes, folders and tags" && f.folders === 1), finders);
     await c.close();
-  }
+  });
   // ---- (review of ui2-main, reviewer 3) each failed on c29a3b0 and passes now ----
   // 4. the quick switcher's dim is 18% in dark too (it was 32%), as in light and as before 0.1.23
-  for (const mode of ["light", "dark"]) {
+  for (const mode of ["light", "dark"]) await part(`quick switcher dim ${mode}`, async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage();
     await p.addInitScript((m) => localStorage.setItem("notes:theme", JSON.stringify({ mode: m })), mode);
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1100);
@@ -2893,10 +2910,10 @@ const ctx = async (opts) => {
     await p.keyboard.press("Escape"); await calm(300);
     check(`1440 ${mode}: the actions list's dim (as the quick switcher's was) is 18%, the same in light and dark`, a != null && Math.abs(a - 0.18) < 0.015, { dim: a });
     await c.close();
-  }
+  });
   // 5. Explorer at 900 wide: the open folder's name keeps its first letters (whole when it fits) and ends in "…" in its
   // own box when it's cut; every button inside the pane; New note, when it gives way, is in the ⋮
-  {
+  await part("Explorer at 900", async () => {
     const c = await b.newContext({ viewport: { width: 900, height: 800 } }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
     await p.locator("button[data-tip^='Explorer']").first().click().catch(missed()); await calm(800);
@@ -2916,9 +2933,9 @@ const ctx = async (opts) => {
     const ok = Object.values(res).every((r) => r && r.inside && (r.whole || (r.ellipsis && r.shown >= 30)) && (r.add || r.inMenu));
     check("900: Explorer keeps the folder's name (whole, or its first letters and \"…\"), every button inside the pane, New note in ⋮ when it gives way", ok && res.Work.whole, res);
     await c.close();
-  }
+  });
   // Explorer's count line shows where 0.1.25 showed it, and not where it didn't (at 1024 the folder alone: no count)
-  {
+  await part("Explorer count line", async () => {
     const got = {};
     for (const W of [1024, 1440]) {
       const c = await b.newContext({ viewport: { width: W, height: 800 } }); const p = await c.newPage();
@@ -2929,10 +2946,10 @@ const ctx = async (opts) => {
       await c.close();
     }
     check("Explorer in Work: no count line at 1024 (as in 0.1.25), the count at 1440", got[1024] === false && got[1440] === true, got);
-  }
+  });
   // (R) find in the note on a phone: a button in the note's bar, a one-line box under the bar (Match case and Replace
   // on the line its first button shows); nothing in the note moves; the match being shown is never under the box
-  for (const [W, H] of [[360, 760], [390, 844]]) {
+  for (const [W, H] of [[360, 760], [390, 844]]) await part(`find on a phone ${W}`, async () => {
     const c = await b.newContext({ viewport: { width: W, height: H }, isMobile: true, hasTouch: true }); const p = await c.newPage();
     p.on("pageerror", (e) => errs.push(`phone find ${W}: ` + e.message));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
@@ -2950,10 +2967,10 @@ const ctx = async (opts) => {
     check(`${W} phone: the find button opens a one-line box under the bar (44px taps), the bar doesn't move, the match shown isn't under it`, !!g && g.h <= 64 && g.l === 8 && g.r === 8 && g.gap >= 0 && g.gap <= 8 && !g.under && g.taps.every((t) => t >= 44) && g.n === "1 of 80" && still.split("|")[2] === before.split("|")[2], { g, before, still });
     check(`${W} phone: its first button shows Match case and Replace; × closes it`, more.includes("Match case") && more.includes("Replace with") && gone, { more, gone });
     await c.close();
-  }
+  });
   // 2. a phone's search chips (Everywhere, Titles only): a 44px tap, though their row scrolls sideways and their words
   // can be cut; the chips themselves don't move
-  {
+  await part("a phone's search chips", async () => {
     const c = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }); const p = await c.newPage();
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li"); await calm(1000);
     await p.locator(".nb-listmore[aria-label^='Search notes']").first().tap().catch(missed()); await calm(600); await p.keyboard.type("note", { delay: 30 }); await calm(900);
@@ -2962,10 +2979,10 @@ const ctx = async (opts) => {
       return { t: e.textContent.trim(), h: Math.round(r.height), top: Math.round(r.top), above: hit(r.top - 5.5), below: hit(r.bottom + 5.5) }; }));
     check("390: the search chips take a 44px tap (6px above and below them), drawn where they were", taps.length >= 2 && taps.every((x) => x.above && x.below && x.h === 32), taps);
     await c.close();
-  }
+  });
   // 1 and 3. on a slow machine right after start: Version history (a phone) rises at its full height, and Files and
   // Recently deleted (a computer) open as quickly as in 0.1.25: their code is fetched before they're asked for
-  {
+  await part("slow machine after start", async () => {
     const slow = async (opts) => { const c = await b.newContext(opts); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
       await cdp.send("Network.enable"); await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 400, downloadThroughput: 1.5e6 / 8 * 10, uploadThroughput: 1e6 });
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 }); return { c, p }; };
@@ -2996,12 +3013,12 @@ const ctx = async (opts) => {
     }
     check("slow machine, right after start: Version history rises at its full height (one height all the way up); Files and Recently deleted are fetched before they're asked for and open within 450ms",
       res.versions.frames > 2 && res.versions["height while rising"].length === 1 && res.versions["height while rising"][0] >= 200 && ["Files", "Recently deleted"].every((w) => res[w]["fetched before the click"] && res[w]["first frame after the click ms"] != null && res[w]["first frame after the click ms"] <= 450), res);
-  }
+  });
   // (review of ui2-main) the early fetching of Files, Recently deleted and Version history never lands while you use the app:
   // on a slow computer (4x) the mouse moves about the list for 3s from the moment it shows; none of the three is read in
   // that time (on 864722b they were read 1s after start, whatever you were doing: a view switch clicked then waited 0.4s
   // more), and all three are read within a few seconds once the mouse is still
-  {
+  await part("early fetching", async () => {
     const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 }); await p.addInitScript(() => performance.setResourceTimingBufferSize(5000));
     await p.goto(URL + "?e2e"); await p.waitForSelector(".n-items > li", { timeout: 60000 }); const shown = await p.evaluate(() => performance.now());
@@ -3013,12 +3030,12 @@ const ctx = async (opts) => {
     const later = reads.filter((r) => r[1] > shown - 50);
     const during = later.filter((r) => r[1] <= lastMove + 200), after = new Set(later.filter((r) => r[1] > lastMove).map((r) => r[0]));
     check("1440 at 4x: Files, Recently deleted and Version history aren't read while the mouse is moving after start, and are once it's still", during.length === 0 && ["FileBrowser", "RecentlyDeleted", "VersionHistory"].every((n) => after.has(n)), { "while moving (ms from start)": during, "after it stopped": [...after], "moving from–to": [Math.round(shown), Math.round(lastMove)] });
-  }
+  });
   // (review of a3a8fa7) a quick flick on a slow phone (360, 4x): 60px in about 45ms toward its edge closes the open sidebar,
   // and catches it while it's still sliding open. The flick's speed is read from the touch's own times (on a slow phone the
   // moves reach the code late and bunched: a3a8fa7 read them as slow, 1 in 25 closed; 0.1.25 13 in 25). What it finds is
   // listed; the sidebar is shut or open at the end of each try, never stuck part way
-  {
+  await part("quick flick", async () => {
     const w = 360, h = 640, TRIES = +(process.env.FLICKS ?? 10), got = {};
     for (const rate of [1, 4]) {
       const c = await b.newContext({ viewport: { width: w, height: h }, isMobile: true, hasTouch: true, deviceScaleFactor: 1 }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
@@ -3046,12 +3063,12 @@ const ctx = async (opts) => {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }); await c.close();
     }
     check("360 phone: a quick flick (60px in 45ms) closes the open sidebar and catches it while it slides open, every time, at 1x and on a phone slowed 4x", got["1x"].ok && got["4x"].ok, got);
-  }
+  });
   // deleting a note: the browser's own record of its frames (a trace) gives when the screen first changes after the click
   // (0.1.23: 150-320ms, the rows' places read one by one), and the row below is read in each frame by that frame's own clock,
   // so a reading that lands late over a skipped frame doesn't look like a jump the screen never showed. The frames the
   // browser drops are written down too: on this test computer they vary from run to run on every build
-  {
+  await part("deleting, frame by frame", async () => {
     const res = [], retried = [];
     for (const rate of [1, 4]) {
       const c = await b.newContext({ viewport: { width: 1440, height: 900 } }); const p = await c.newPage(); const cdp = await c.newCDPSession(p);
@@ -3088,10 +3105,10 @@ const ctx = async (opts) => {
       await c.close();
     }
     check("1440, 3 runs at 1x and 3 at 4x (a slow try taken once more): deleting a note, the screen changes within 130ms (450ms at 4x) and the rows below glide evenly by the frames' own clock", res.every((r) => r["first frame after the click ms"] != null && r["first frame after the click ms"] <= (r.cpu === "4x" ? 450 : 130) && r.refreshes >= 12 && r.travel > 40 && r["biggest step per 60Hz frame"] <= 24), { runs: res, "taken again after a slow try": retried });
-  }
+  });
 
   // ---- (ui1 part 4, best practice and accessibility) each of these failed on 8f24bdd ----
-  {
+  await part("accessibility", async () => {
     // P-H2: the first load's main script stays small (the editor, Files, Recently deleted and Version history come later)
     const html = await (await fetch(URL)).text(), js = [...html.matchAll(/src="([^"]*index-[^"]+\.js)"/g)].map((m) => m[1])[0];
     const size = js ? (await (await fetch(new globalThis.URL(js, URL))).arrayBuffer()).byteLength : null;
@@ -3124,10 +3141,12 @@ const ctx = async (opts) => {
     const name = await p2.evaluate(() => { const d = document.querySelector(".set[role=dialog]"); if (!d) return null; const by = d.getAttribute("aria-labelledby"); return d.getAttribute("aria-label") || (by && document.getElementById(by)?.textContent) || ""; });
     check("390: a Settings page on a phone has a name", !!name && /Backup/.test(name), name);
     await c2.close();
-  }
+  });
   await b.close();
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");
-  for (const [k, v] of Object.entries(results)) console.log(`${v === "ok" ? "ok  " : "FAIL"} ${k}${v === "ok" ? "" : " " + v}`);
+  if (!did) { console.log("no part has that name"); process.exit(1); }
+  console.log(`${did} of ${parts} parts, ${Object.keys(results).length} checks, ${failed.length} failed`);
+  for (const [k, v] of failed) console.log(`FAIL ${k} ${v}`);
   if (settleCapped) console.log(`(${settleCapped} waits ran to their limit: a page kept busy)`);
   if (errs.length) console.log("page errors:\n" + errs.join("\n"));
   process.exit(failed.length || errs.length ? 1 : 0);

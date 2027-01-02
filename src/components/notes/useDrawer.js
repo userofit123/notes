@@ -44,7 +44,9 @@ export function useDrawer({ drawer, navEl, root, stack, overlay }) {
   }
   function swipeEnd(e) {
     if (!swipe || e.pointerId !== swipe.id) return;
-    if (swipe.on) swipeMove(e); // the last move, where the finger left
+    // the last move, where the finger left (the browser taking the touch over says no place: 0, 0, which read as a drag all
+    // the way across, and shut the sidebar)
+    if (swipe.on && e.type !== "pointercancel") swipeMove(e);
     const { dx, on, trail } = swipe; swipe = null;
     if (!on) return;
     const el = navEl.value, w = el.offsetWidth || 1, rtl = getComputedStyle(el).direction === "rtl";
