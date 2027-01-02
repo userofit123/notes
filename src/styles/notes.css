@@ -1363,7 +1363,8 @@ html.phone .nb.stack .nb-findbar { top: calc(var(--nb-bar) + var(--st, 0px)); }
 .nb .n-read.nb-pull-ease > :not(.n-rbar, .nb-pull), .nb .nb-pullbody.nb-pull-ease > :not(.n-lhead) { transition: transform var(--dur-3) var(--ease-drawer); }
 /* a phone: a notice (like Undo) steps back while a sheet is up, so it never lies over the sheet's rows */
 html.phone .toasts { transition: opacity var(--dur-2) var(--ease-out); }
-html.phone:has(.set-catch, .nb-detpop.sheet) .toasts { opacity: 0; pointer-events: none; }
+/* (a book from outside is a whole page, not a sheet: what's said there shows) */
+html.phone:has(.set-catch > :not(.obk), .nb-detpop.sheet) .toasts { opacity: 0; pointer-events: none; }
 
 /* (coordinator) the phone's bars (the list's heading and the note's bar, which run up under the clock) and its sidebar are
    frosted for real: what scrolls under them shows through as soft, blurred shapes. With the Glass surface they follow

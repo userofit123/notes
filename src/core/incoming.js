@@ -75,14 +75,18 @@ export async function fromApp(item, { after = 1000 } = {}) {
   if (item?.kind === "failed") return notOpened(item.name, item.why);
   give(item?.texts?.length ? await withTexts(item) : item);
 }
+// What a log or a DOS text carries besides its words: a terminal's codes (colours, titles), the bell, the backspace
+// and the end-of-file sign after the last line. Left out of the note.
+// eslint-disable-next-line no-control-regex
+const NOT_WORDS = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)|[()][0-~]|[=>78])|[\x07\x08]|\x1a+$/g;
 // eslint-disable-next-line no-control-regex -- (what no text has in it)
 const NOT_TEXT = /[\x00-\x08\x0e-\x1f\x7f\ufffe\uffff]/;
 // Shared files of text, as the shared words: read in the letters they're written in, like a linked one (lib/docKeep.js).
-// What isn't text after all is left out: it has signs no text has, or can't be read whole. One file alone gives the note its name.
+// What isn't text after all is left out and counted (notText): it has signs no text has, or can't be read whole. One file alone gives the note its name.
 export async function withTexts({ texts, ...item }) {
   const { decoded } = await import("../lib/docKeep.js");
-  const read = texts.map((t) => ({ name: t.name, ...decoded(Uint8Array.from(atob(t.data), (c) => c.charCodeAt(0))) })), good = read.filter((t) => !t.odd && !NOT_TEXT.test(t.text) && (t.enc === "utf-8" || !t.text.includes("\ufffd")));
-  return { ...item, text: [item.text, ...good.map((t) => t.text)].filter(Boolean).join("\n\n"), subject: item.subject || (good.length === 1 ? good[0].name.replace(/\.[^.]+$/, "") : ""), skipped: (item.skipped ?? 0) + read.length - good.length };
+  const read = texts.map((t) => { const got = decoded(Uint8Array.from(atob(t.data), (c) => c.charCodeAt(0))); return { ...got, name: t.name, text: got.text.replace(NOT_WORDS, "") }; }), good = read.filter((t) => !t.odd && !NOT_TEXT.test(t.text) && (t.enc === "utf-8" || !t.text.includes("\ufffd")));
+  return { ...item, text: [item.text, ...good.map((t) => t.text)].filter(Boolean).join("\n\n"), subject: item.subject || (good.length === 1 ? good[0].name.replace(/\.[^.]+$/, "") : ""), notText: read.length - good.length };
 }
 plugin()?.addListener?.("incoming", fromApp);
 

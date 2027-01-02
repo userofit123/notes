@@ -17,13 +17,20 @@ test("a shared item's name: its subject, its first line, or a link's site", () =
 const file = (name, bytes) => ({ name, type: "text/plain", data: Buffer.from(bytes).toString("base64") });
 test("a shared file of text becomes the shared words, in the letters it's written in, named after the file", async () => {
   const one = await withTexts({ kind: "share", pictures: [], skipped: 0, texts: [file("Shopping list.txt", "\ufeffMilk\ncaf\u00e9")] });
-  assert.deepEqual(one, { kind: "share", pictures: [], skipped: 0, text: "Milk\ncaf\u00e9", subject: "Shopping list" });
+  assert.deepEqual(one, { kind: "share", pictures: [], skipped: 0, notText: 0, text: "Milk\ncaf\u00e9", subject: "Shopping list" });
   assert.equal((await withTexts({ texts: [file("a.txt", Buffer.from("caf\u00e9", "latin1"))] })).text, "caf\u00e9");
   const more = await withTexts({ text: "Look", subject: "Mine", skipped: 1, texts: [file("a.txt", "one"), file("b.txt", [1, 0, 2, 0, 0, 7])] });
-  assert.deepEqual(more, { text: "Look\n\none", subject: "Mine", skipped: 2 }, "what isn't text is left out, and counted");
+  assert.deepEqual(more, { text: "Look\n\none", subject: "Mine", skipped: 1, notText: 1 }, "what isn't text is left out, and counted apart from what the app left out");
   for (const [what, bytes] of [["no zero in it", [0x89, 0x50, 1, 2, 3, 0xe9]], ["as if UTF-16", [0xff, 0xfe, 0x41, 0xd8, 0x42, 0x30, 0x43, 0x31]], ["as if UTF-16, a sign", [0xff, 0xfe, 0x41, 0x30, 0x02, 0x00]]])
-    assert.deepEqual(await withTexts({ texts: [file("a.txt", bytes)] }), { text: "", subject: "", skipped: 1 }, what);
+    assert.deepEqual(await withTexts({ texts: [file("a.txt", bytes)] }), { text: "", subject: "", notText: 1 }, what);
   assert.equal((await withTexts({ texts: [file("a.txt", Buffer.from("\ufeffTab\there\r\n\u05d0", "utf16le"))] })).text, "Tab\there\r\n\u05d0");
+});
+test("a log with colour codes, a DOS text and one with a bell or a backspace are text, without those signs", async () => {
+  const of = async (words) => { const got = await withTexts({ texts: [file("a.log", words)] }); return [got.text, got.notText]; };
+  assert.deepEqual(await of("\x1b[1;32mok\x1b[0m done\x1b[K\r\n\x1b(B\x1b]0;title\x07next"), ["ok done\r\nnext", 0], "colour codes");
+  assert.deepEqual(await of("DIR\r\n\x1a"), ["DIR\r\n", 0], "the end-of-file sign");
+  assert.deepEqual(await of("ding\x07 ab\x08c"), ["ding abc", 0], "bell and backspace");
+  for (const words of ["a\x00b", "a\x01b", "a\x1ab", "a\x1bb", "a\x0eb", "a\x7fb"]) assert.deepEqual(await of(words), ["", 1], JSON.stringify(words));
 });
 test("what the Android app sends reaches the page once it's there", async () => {
   const got = [], stop = onIncoming((x) => got.push(x.kind));

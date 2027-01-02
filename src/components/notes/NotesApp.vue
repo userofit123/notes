@@ -1799,6 +1799,15 @@ async function nextArrival() {
 onMounted(nextArrival);
 onUnmounted(() => (ended = true));
 watch(() => [arrivals.length, notebook.loaded, vault.appLocked, shared.value, outside.value, desk.value], nextArrival, { flush: "post" });
+// A phone's book from outside covers everything, so what waits for it to close is said, with a way on
+let waitSaid = null;
+const behind = computed(() => (desk.value || !outside.value || mustWait() ? 0 : arrivals.length));
+watch(() => [behind.value, outside.value?.id], ([n]) => {
+  if (!n) { if (waitSaid) dismissToast(waitSaid); waitSaid = null; return; }
+  const [first] = arrivals, share = n === 1 && first.kind === "share";
+  const what = n > 1 ? `${n} more open` : share ? "What you shared opens" : `“${first.files?.[0]?.name ?? "A book"}” opens`;
+  waitSaid = toast(`${what} when you close this book`, { key: "waiting", level: "tip", action: { label: share ? "Save now" : "Open now", run: () => closeOut() } });
+});
 async function openOutside(item) {
   const files = item.files ?? [];
   for (let i = 0; i < files.length; i++) {

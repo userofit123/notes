@@ -78,7 +78,7 @@ const watched = (p) => { p.setDefaultTimeout(10000); p.on("pageerror", (e) => er
     await tell(p, words(3, "Second.txt", "Later words"));
     await p.waitForSelector(".ss"); await sleep(600);
     const one = await ss(), skip = await p.locator(".ss-skip").innerText(); await shot("text-file");
-    check(`${name}: a shared file of text is offered as a note, with its name`, one.title === "Shopping list" && one.text === "Milk\ncafé" && /text up to 1 MB and pictures up to 10 MB/.test(skip), { one, skip });
+    check(`${name}: a shared file of text is offered as a note, with its name`, one.title === "Shopping list" && one.text === "Milk\ncafé" && /text up to 1 MB and up to 10 pictures of 10 MB each/.test(skip), { one, skip });
     await p.locator(".ss-foot .btn").click(); await sleep(1500);
     const two = await ss(); check(`${name}: a second one waits for the first`, two.title === "Second" && two.text === "Later words", two);
     await tell(p, words(4, "Third.txt", "Last words")); await p.keyboard.press("Escape"); await sleep(1200);
@@ -95,6 +95,32 @@ const watched = (p) => { p.setDefaultTimeout(10000); p.on("pageerror", (e) => er
       await p.locator(".obk .ib[aria-label=Close]").click(); await sleep(2500);
       check("phone: and opens when that one closes", /Other/.test(await at()) && (await taken(p)).join() === "5,6", [await at(), await taken(p)]);
     } else check("wide: two books each get a tab", (await p.locator(".nb-tab-out").count()) === 2 && had.join() === "5,6", { first, had });
+    await p.context().close();
+  });
+
+  // ---- a phone's book from another app open: what comes meanwhile is said ----
+  for (const [width, colorScheme] of [[360, "light"], [360, "dark"], [390, "light"], [390, "dark"]]) await part(`waiting ${width} ${colorScheme}`, async () => {
+    const p = await phoneApp({ ...PHONE, viewport: { width, height: 780 }, colorScheme }), at = () => p.locator("#obk-t").last().innerText();
+    const shot = (n) => (out ? p.screenshot({ path: path.join(out, `waiting-${width}-${colorScheme}-${n}.png`) }) : null);
+    // seen: on top of the book, inside the screen, nothing of its words cut off
+    const said = () => p.evaluate(() => [...document.querySelectorAll(".toast:not(.toast-leave-active)")].map((t) => {
+      const words = t.querySelector(".t-txt b"), act = t.querySelector(".t-act"), r = t.getBoundingClientRect(), a = act?.getBoundingClientRect();
+      return { words: words.innerText, act: act?.innerText, seen: getComputedStyle(t).opacity === "1" && getComputedStyle(t.parentElement).opacity === "1" && !!a && document.elementFromPoint(a.x + a.width / 2, a.y + a.height / 2) === act, whole: words.scrollWidth <= words.clientWidth && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight };
+    }));
+    const is = async (name, words, act) => { await sleep(900); const got = await said(); check(`waiting ${width} ${colorScheme}: ${name}`, got.length === 1 && got[0].words === words && got[0].act === act && got[0].seen && got[0].whole, got); };
+    await tell(p, opened(20, "A")); await p.waitForSelector(".obk"); await sleep(1500);
+    await tell(p, words(21, "Note.txt", "Some words")); await is("shared text is said", "What you shared opens when you close this book", "Save now"); await shot("share");
+    await p.locator(".toast .t-act").click(); await sleep(1500);
+    check(`waiting ${width} ${colorScheme}: and the button closes the book and offers it`, !(await p.locator(".obk").count()) && (await p.locator(".ss-title").inputValue()) === "Note", null);
+    await p.keyboard.press("Escape"); await sleep(900);
+    await tell(p, opened(22, "A")); await p.waitForSelector(".obk"); await sleep(1500);
+    await tell(p, opened(23, "B")); await is("a second book is said", "“B.fb2” opens when you close this book", "Open now"); await shot("book");
+    await tell(p, words(24, "Note.txt", "Some words")); await is("several are one message", "2 more open when you close this book", "Open now"); await shot("several");
+    await p.locator(".toast .t-act").click(); await sleep(2000);
+    check(`waiting ${width} ${colorScheme}: the next one opens`, /B/.test(await at()), await at());
+    await is("and what still waits is said", "What you shared opens when you close this book", "Save now");
+    await p.locator(".obk .ib[aria-label=Close]").click(); await sleep(1500);
+    check(`waiting ${width} ${colorScheme}: closing the book ends the message`, (await p.locator(".ss").count()) === 1 && !(await said()).length, await said());
     await p.context().close();
   });
 
