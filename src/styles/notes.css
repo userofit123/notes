@@ -1064,7 +1064,12 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
    not drawn yet), so the rows under a folder that opened started from the wrong place and jumped up over it */
 /* (R "grey corners") not the tiles: skipping a tile's drawing also cut its shadow off square at the tile's box, which
    showed as grey at the bottom corners */
-.nb.desk .n-items > li:not(.n-more-row) { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+.nb.desk .n-items > li:not(.n-more-row, .n-block) { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+/* a long list: its blocks of rows instead (NoteBlock.vue). Row by row, the browser checks every row in each frame of a
+   scroll, which with thousands was slower than drawing them. A block reaches out to the list's edges, so a row swiped
+   aside or ringed by the keyboard isn't cut. Its height until it's first drawn is a guess of 101px a row. */
+.n-block { margin: -2px -6px; padding: 2px 6px; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto calc(var(--rows) * 101px); }
+.n-block.near { content-visibility: visible; contain: content; }
 
 /* ===== R3: the sidebar is one block (motion-map.md). Tree: one pane (300px). Panels: the folders (240) and their notes
    (300). Explorer: one pane as wide as Panels' two (540). ☰ slides the whole block out to the left and back
@@ -1734,10 +1739,10 @@ html.phone .set-catch > .set.sheet, html.phone .set { border-start-start-radius:
 .n-prog { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 6px; color: var(--tx2); font-variant-numeric: tabular-nums; }
 .n-prog.all { color: var(--acc); }
 /* (audit P-M1) swipe a row: it slides over its action, which shows underneath in the action's colour */
-.nb.stack .n-items > li { position: relative; }
-.nb.stack .n-items > li.swiped > .n-item { transform: translateX(var(--dx, 0)); background: var(--bg); }
-.nb.stack .n-items > li > .n-item { transition: transform calc(220ms * var(--motion-scale, 1)) var(--ease-out); }
-.nb.stack .n-items > li > .n-item.swiping { transition: none; }
+.nb.stack :is(.n-items, .n-rows) > li { position: relative; }
+.nb.stack :is(.n-items, .n-rows) > li.swiped > .n-item { transform: translateX(var(--dx, 0)); background: var(--bg); }
+.nb.stack :is(.n-items, .n-rows) > li > .n-item { transition: transform calc(220ms * var(--motion-scale, 1)) var(--ease-out); }
+.nb.stack :is(.n-items, .n-rows) > li > .n-item.swiping { transition: none; }
 .n-swipe { position: absolute; inset: 2px 0; display: flex; align-items: center; gap: 8px; padding-inline: 20px; border-radius: var(--r-sm); color: #fff; font-weight: var(--fw-medium); }
 .n-swipe.pin { background: var(--acc); color: var(--on); justify-content: flex-start; }
 .n-swipe.del { background: var(--down); justify-content: flex-end; }

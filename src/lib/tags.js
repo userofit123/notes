@@ -28,7 +28,7 @@ export function tagsOf(body) {
   const seen = new Map();
   for (const m of text.matchAll(TAG)) { const t = m[2].replace(/\/+$/, ""); const k = t.toLowerCase(); if (!seen.has(k) && t.length <= 60) seen.set(k, t); }
   const out = [...seen.values()];
-  if (cache.size > 2000) cache.clear();
+  if (cache.size > 6000) cache.clear(); // more than a notebook holds: with fewer, each change read every note again
   cache.set(key, out);
   return out;
 }

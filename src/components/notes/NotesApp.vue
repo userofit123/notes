@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch, TransitionGroup } from "vue";
+import { computed, defineAsyncComponent, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch, TransitionGroup, effect } from "vue";
 import Icon from "../Icon.vue";
 import WhyNote from "../WhyNote.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
@@ -42,6 +42,9 @@ import OutsideBook from "./OutsideBook.vue";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
+import NoteBlock from "./NoteBlock.vue";
+import { rowBlocks } from "../../lib/rowBlocks.js";
+import { scrollPane } from "../../lib/scrollPane.js";
 import BookCover from "./BookCover.vue";
 import { bookOf, bookShown, KINDS, sizeText, pickAccept, isBookName, cantSay } from "../../lib/books.js";
 import { bookFile, addBook, bookHere, bookState, bookWaits, bookKind, addNote } from "../../stores/notebook.js";
@@ -654,8 +657,13 @@ const crumbs = computed(() => [{ id: null, name: "Notes" }, ...chainUp(inFolder.
 const listTick = ref(0);
 const bumpList = () => { listTick.value++; };
 let softTimer = null;
-watch(() => { let k = notebook.notes.length + ":"; for (const n of notebook.notes) k += `${n.id}${n.gone ? 1 : 0}${n.folder ?? ""}${n.pinned ? 1 : 0}${n.type}${n.enc ?? ""}${n.thin ? 1 : 0}${n.missing ? 1 : 0}${n.link ? 1 : 0}${n.sealed ? 1 : 0}${n.set?.lock ?? ""}|`; return k; }, () => { clearTimeout(softTimer); bumpList(); });
-watch(() => { let k = ""; for (const n of notebook.notes) k += `${n.at}${n.title?.length ?? 0}${n.title?.slice(0, 40) ?? ""}|`; return k; }, () => { clearTimeout(softTimer); softTimer = setTimeout(bumpList, 450); });
+// (every note's time and name are looked through again only after the pause, not on each key: with thousands of notes
+// that was a good part of what a key cost. Nothing changed in them: the list isn't drawn again)
+let editKey = "";
+const edits = effect(() => { editKey = ""; for (const n of notebook.notes) editKey += `${n.at}${n.title?.length ?? 0}${n.title?.slice(0, 40) ?? ""}|`; },
+  { scheduler: () => { clearTimeout(softTimer); softTimer = setTimeout(() => { const was = editKey; edits(); if (editKey !== was) bumpList(); }, 450); } });
+onUnmounted(() => { clearTimeout(softTimer); edits.effect.stop(); });
+watch(() => { let k = notebook.notes.length + ":"; for (const n of notebook.notes) k += `${n.id}${n.gone ? 1 : 0}${n.folder ?? ""}${n.pinned ? 1 : 0}${n.type}${n.enc ?? ""}${n.thin ? 1 : 0}${n.missing ? 1 : 0}${n.link ? 1 : 0}${n.sealed ? 1 : 0}${n.set?.lock ?? ""}|`; return k; }, () => { clearTimeout(softTimer); edits(); bumpList(); });
 // (R2) The note being written in keeps its place in the lists and the tree while it's open: in "last edited" order it
 // would jump to the top on every save. It takes its new place when another note is opened (or it's closed).
 const held = ref({ id: null, at: 0 });
@@ -1097,12 +1105,12 @@ const sections = computed(() => {
 });
 // the sections as one flat list of rows, each with a key that stays the same whichever section it's in, so a search
 // moves rows rather than replacing them (TransitionGroup)
-const noteRowsAll = computed(() => sections.value.flatMap((sec) => [...(sec.head ? [{ key: "h-" + sec.head, head: sec.head }] : []), ...sec.notes.map((n) => ({ key: n.id, n, pinSec: sec.head === "Pinned" || pinnedBox.value }))]));
+const noteRowsAll = computed(() => sections.value.flatMap((sec) => [...(sec.head ? [{ key: "h-" + sec.head, head: sec.head }] : []), ...sec.notes.map((n) => ({ key: n.id, n, ver: n.at, pinSec: sec.head === "Pinned" || pinnedBox.value }))]));
 // (D-1, N-4) Long lists (the list, the explorer's tiles, the tree) are drawn in steps: a screenful first, then the rest
 // up to STEP once the panes stop moving, then more as they're scrolled near their end (a marker row). So opening
 // a folder or switching views never makes one long frame, and the panes' glide stays smooth.
 const STEP = 120, FIRST = 24;
-function paged(reset) {
+function paged(reset, step = STEP) {
   const shown = ref(STEP), more = ref(null), ramping = ref(false);
   let raf = 0, seen = null;
   const ramp = () => {
@@ -1118,7 +1126,13 @@ function paged(reset) {
   watch(more, (el) => {
     seen?.disconnect();
     if (!el) return;
-    seen = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) shown.value += STEP; }, { rootMargin: "600px 0px" });
+    // (looked for from the pane that scrolls: from the window, the margin doesn't count inside a pane, and the next rows
+    // came only once the last one was in sight, which stopped the scroll there)
+    const by = seen = new IntersectionObserver((e) => {
+      if (!e.at(-1).isIntersecting) return;
+      shown.value += step;
+      nextTick(() => { by.unobserve(el); if (by === seen && more.value === el) by.observe(el); }); // still near: the next step
+    }, { root: scrollPane(el), rootMargin: "1200px 0px" });
     seen.observe(el);
   });
   onUnmounted(() => { seen?.disconnect(); cancelAnimationFrame(raf); });
@@ -1126,11 +1140,16 @@ function paged(reset) {
 }
 // (paged in when a pane appears or a folder opens; never when a search changes the rows of a pane that's showing,
 // so those rows keep their motion)
-const rowsPage = paged(() => [boxKey.value, view.value, listLive.value]);
+const rowsPage = paged(() => [boxKey.value, view.value, listLive.value], 20);
 const shownRows = rowsPage.shown, moreEl = rowsPage.more, rowsRamping = rowsPage.ramping;
 const tilesPage = paged(() => [boxKey.value, view.value, listLive.value]);
 const tilesShown = tilesPage.shown, tilesMore = tilesPage.more;
 const noteRows = computed(() => noteRowsAll.value.slice(0, shownRows.value));
+// a list too long to move its rows (rowMotion) is drawn in blocks: drawn flat, each step of scrolling laid out every row
+// so far, up to a second with 5,000 notes on a slow phone
+const blocks = computed((was) => (rowMotion.value ? [] : rowBlocks(noteRowsAll.value, was)));
+const blocksShown = computed(() => blocks.value.filter((b) => b.at < shownRows.value));
+const moreRows = computed(() => (rowMotion.value ? noteRowsAll.value.length > noteRows.value.length : blocks.value.length > blocksShown.value.length));
 // What a note is, at a glance: small marks after its time (each with words for screen readers)
 function marks(n) {
   const out = [];
@@ -3649,11 +3668,17 @@ function onKey(e) {
             <span class="nb-subrow-ic" :style="colorOf(f) && { color: colorOf(f) }"><Icon name="folder" :size="18" /></span><span class="n-title"><bdi :data-rn="'f:' + f.id">{{ f.name }}</bdi><Icon v-if="lockedHere(f)" :name="folderShut(f.id) ? 'lock' : 'unlock'" :size="13" class="nb-lk" /></span><span class="n-meta">{{ folderShut(f.id) ? "Locked" : summary(f) }}</span><Icon name="chevron" :size="16" class="n-chev" />
           </button>
         </li>
+        <template v-if="rowMotion">
         <template v-for="r in noteRows" :key="r.key">
         <li v-if="r.head" class="nb-sechead" role="presentation"><Icon v-if="r.head === 'Pinned'" name="pin" :size="13" />{{ r.head }}</li>
         <NoteRow v-else :key="r.n.id" :n="r.n" :ver="r.n.at" :on="!stack && r.n.id === win.nitem" :pin-sec="r.pinSec" :show-path="!inFolder || !!q.trim()" :query="qFind.trim()" :desk="desk" :stack="stack" :now-at="nowAt" :fx="rowFx" />
         </template>
-        <li v-if="noteRowsAll.length > noteRows.length" key="more" ref="moreEl" class="n-more-row" aria-hidden="true"></li>
+        </template>
+        <template v-for="b in blocksShown" v-else :key="b.key">
+        <li v-if="b.head" class="nb-sechead" role="presentation"><Icon v-if="b.head === 'Pinned'" name="pin" :size="13" />{{ b.head }}</li>
+        <NoteBlock v-else :rows="b.rows" :on="!stack && b.rows.some((r) => r.key === win.nitem) ? win.nitem : undefined" :show-path="!inFolder || !!q.trim()" :query="qFind.trim()" :desk="desk" :stack="stack" :now-at="nowAt" :fx="rowFx" />
+        </template>
+        <li v-if="moreRows" key="more" ref="moreEl" class="n-more-row" aria-hidden="true"></li>
       </component>
       <div v-else-if="shutHere" class="n-empty"><Icon name="lock" :size="28" /><p>This folder is locked</p><div class="n-empty-go"><button class="btn tonal sm" @click="openLock(folderLock(inFolder), quoted(folderName(inFolder)))"><Icon name="unlock" :size="16" />Unlock</button></div></div>
       <div v-else class="n-empty"><Icon :name="q ? 'search' : 'file'" :size="28" /><p v-if="q">No notes with “{{ q.trim() }}”</p><p v-else-if="pinnedBox">No pinned notes</p><p v-else-if="win.nbox.kind === 'tag'">No notes with #{{ win.nbox.tag }}</p><p v-else>{{ inFolder ? "This folder is empty" : browse ? "No notes here yet" : "No notes yet" }}</p>
