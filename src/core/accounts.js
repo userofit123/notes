@@ -1,6 +1,6 @@
 import { reactive } from "vue";
 import { ACCOUNT_KEYS, refusedText } from "./session.js";
-import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, plainRefused, plainRefusedText, cleanName, ownName } from "./serverList.js";
+import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, plainRefused, plainRefusedText, cleanName } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
 import { dropCopies } from "./fileCopies.js";
 
@@ -130,12 +130,6 @@ export function renameAccount(id, name) {
   acc.name = cleanName(name);
   save();
 }
-// The server's own name, once known, for an account nobody named (core/servers.js).
-export function noteOwnName(name, host) {
-  const next = ownName(accounts.list, accounts.active, name, host);
-  if (next !== accounts.list) { accounts.list = next; save(); }
-}
-
 // Takes it off this device. A server account's things stay on its server; the desktop app's local account keeps its
 // data in the app's folder, and it comes back when this computer is added again. A phone's own notes go with it. A browser's own server stays.
 export function removeAccount(id) {

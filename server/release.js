@@ -43,7 +43,7 @@ export function createRelease(dir, { current, fetcher = safeFetch, isAdmin = () 
     asking = (async () => {
       try {
         const r = await fetcher(API, { headers: { accept: "application/vnd.github+json", "user-agent": "Notes" },
-          keys: token() ? { authorization: `Bearer ${token()}` } : {}, hops: 0, publicOnly: true, time: 10_000 });
+          keys: token() ? { authorization: `Bearer ${token()}` } : {}, hops: 0, time: 10_000 });
         if (r.status === 404 || r.status === 401) last = { at: Date.now(), value: null, error: token() ? "token" : "private" };
         else if (r.status !== 200) last = { at: Date.now(), value: last.value, error: "unreachable" };
         else last = { at: Date.now(), value: parseRelease(JSON.parse(r.body.toString("utf8"))), error: null };

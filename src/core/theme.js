@@ -1,6 +1,6 @@
 // The look: light or dark, colour set, background, texture, surfaces, corners, font.
 // applyTheme() puts them on <html> as CSS variables and data-* attributes.
-import { computed, reactive, ref, shallowRef, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { api, token } from "./server.js";
 
 // Each colour set: [accent, accent container, on container, background, second accent, on accent], for Light and Dark.
@@ -39,17 +39,9 @@ const KEY = "notes:theme";
 const DEF = { mode: "auto", atm: "Aurora", bg: "mesh", tex: "none", tsc: 100, toa: 50, surf: "glass", rad: "round", fnt: "sans", gi: 100, gbl: 60, gop: 45,
   // the texture's density (tsc, 40-240%) and strength (toa, 5-100%), 
   // dark from/to when mode is "schedule"; your own photo (bg "photo") and how much it is dimmed;
-  // a different wallpaper for each part of the day; app icons (pack, style, shape, size); widgets' look
+  // a different wallpaper for each part of the day;
   // how much things move (motion: lively, normal, calm or off; html[data-motion], core/motion.js)
-  darkFrom: "20:00", darkTo: "07:00", photo: null, pdim: 15, byTime: false, times: {}, motion: "normal",
-  ipack: "dashboard", icons: "color", ishape: "squircle", isz: "m", wstyle: "card" };
-export const ICON_PACKS = { dashboard: "Dashboard Icons", selfhst: "selfh.st icons" };
-export const ICON_STYLES = ["color", "mono", "outline"];
-export const ICON_SHAPES = ["squircle", "circle", "square"];
-// App icon sizes on the desktop and the phone's home screen (Appearance → Colours & style, and the desktop's and home screen's menus):
-// [the name shown, how big against Medium].
-export const ICON_SIZES = { xs: ["Tiny", 0.7], s: ["Small", 0.85], m: ["Medium", 1], l: ["Large", 1.18] };
-export const WIDGET_STYLES = ["card", "tinted", "outline", "clear"];
+  darkFrom: "20:00", darkTo: "07:00", photo: null, pdim: 15, byTime: false, times: {}, motion: "normal" };
 // How much things move. A device that asks for reduced motion gets "calm" at most (applyTheme).
 export const MOTIONS = [["lively", "Lively"], ["normal", "Normal"], ["calm", "Calm"], ["off", "Off"]];
 const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -65,10 +57,6 @@ export const PARTS = [["morning", "Morning", 5], ["day", "Day", 11], ["evening",
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch {}
 export const theme = reactive({ ...DEF, ...saved });
-export const iconScale = () => ICON_SIZES[theme.isz]?.[1] ?? 1;
-// The same choice as a row in a menu (the desktop's and the home screen's), so it can be changed where the icons are.
-export const iconSizeRow = () => ({ label: "Icon size", seg: Object.entries(ICON_SIZES).map(([k, [label]]) => ({ label, on: theme.isz === k, run: () => (theme.isz = k) })) });
-
 // The time, a minute at a time: for night mode on a schedule and the wallpaper of each part of the day.
 export const clock = ref(new Date());
 setInterval(() => (clock.value = new Date()), 60_000);
@@ -115,8 +103,8 @@ export function isDark() {
 export const TX = { L: "#1b1b22", D: "#d2d0d9" };
 
 // A photo kept only on this device is a data: address, the whole picture written out (hundreds of kB). The wallpaper
-// (--photo, in --wall: tokens.css) is copied into the style of every frosted widget on the phone each time that style is
-// worked out (base.css, .wall-frost), which on a swipe is many times a second. So the wallpaper gets a short
+// (--photo, in --wall: tokens.css) is copied into a style each time that style is worked out, which on a swipe is many
+// times a second. So the wallpaper gets a short
 // blob: address to the same picture instead, made once per photo; the one it replaces is let go.
 let shortWall = { src: null, url: null };
 function shortUrl(src) {
@@ -133,17 +121,14 @@ function shortUrl(src) {
   return url;
 }
 
-// The bar behind the phone's clock: the look's background, or the colour of a web app shown full screen over it
-// (AppView sets appBar to [colour, dark] while one is in front). The Android app's clock and navigation buttons go
+// The bar behind the phone's clock: the look's background. The Android app's clock and navigation buttons go
 // light on a dark colour and dark on a light one.
-export const appBar = shallowRef(null);
 let look = null;
 function paintBars() {
-  const [bg, d] = appBar.value ?? look;
+  const [bg, d] = look;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
   window.notesBars?.(bg, d);
 }
-watch(appBar, paintBars);
 
 function applyTheme() {
   const d = isDark(), k = d ? "D" : "L";
@@ -152,7 +137,7 @@ function applyTheme() {
   r.colorScheme = d ? "dark" : "light";
   h.dataset.mode = d ? "dark" : "light";
   h.dataset.motion = motionLevel();
-  for (const x of ["tex", "surf", "rad", "icons", "ishape", "isz", "wstyle"]) h.dataset[x] = theme[x];
+  for (const x of ["tex", "surf", "rad"]) h.dataset[x] = theme[x];
   const wall = wallNow();
   h.dataset.bg = wall.bg === "photo" && !wall.photo ? "mesh" : wall.bg;
   const photo = wall.photo ? photoUrl(wall.photo) : null;

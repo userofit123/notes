@@ -3,9 +3,6 @@ name: Android books
 # (ui3 b25a860, before the folder fix) and this one, each installed fresh, with e2e/android-books.cjs. This build must pass every check; the old
 # one's results are shown beside it, with pictures of both. Run it from Actions › Android books › Run workflow.
 on:
-  # (a workflow that main doesn't have yet runs on a push to its own branch: that branch only)
-  push:
-    branches: [android-folder-books]
   workflow_dispatch:
     inputs:
       base:

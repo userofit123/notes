@@ -51,12 +51,11 @@ async function start() {
   child = utilityProcess.fork(path.join(base(), "server", "index.js"), [], {
     serviceName: "Notes server",
     stdio: "pipe",
-    // Only what it needs, not the app's whole environment: no DOCKER_HOST, TRUSTED_PROXIES or AUTH_HEADER (the local
-    // account has no Docker and no proxy in front of it). Its own settings are set below. DOCKER_HOST is set to nothing
-    // that exists, so it never looks for Docker.
+    // Only what it needs, not the app's whole environment: no TRUSTED_PROXIES or AUTH_HEADER (the local
+    // account has no proxy in front of it). Its own settings are set below.
     env: { ...pick(["PATH", "HOME", "USER", "LOGNAME", "TZ", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"]),
       NODE_ENV: "production", PORT: String(port), LISTEN_HOST: "127.0.0.1", DATA_DIR: path.join(dir, "data"), WEB_DIR: web,
-      AUTH: "on", DOCKER_HOST: path.join(dir, "no-docker"), NOTES_IN_CONTAINER: "0" },
+      AUTH: "on", NOTES_IN_CONTAINER: "0" },
   });
   child.stdout?.pipe(log);
   child.stderr?.pipe(log);

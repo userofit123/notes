@@ -111,16 +111,3 @@ export function mdPaintLines(text, misses = []) {
   return parts;
 }
 export const mdPaint = (text, misses) => mdPaintLines(text, misses).join("\n") + "\n";
-
-// the paint kept in a box, a block per line (each line wraps and reads its own way, as the typing box's lines do): only
-// the lines that changed are written again
-export function paintInto(box, lines) {
-  const kids = box.children;
-  for (let i = 0; i < lines.length; i++) {
-    const html = lines[i] || "\u200b"; // (an empty line keeps its height)
-    let el = kids[i];
-    if (!el) { el = document.createElement("div"); box.append(el); }
-    if (el.__h !== html) { el.innerHTML = html; el.__h = html; }
-  }
-  while (kids.length > lines.length) box.lastElementChild.remove();
-}

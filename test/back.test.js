@@ -1,4 +1,4 @@
-// Back like an app: what is open closes first, then Back goes through the places you were on; Escape only closes.
+// Back like an app: one step at a time, the newest first, through what is open and the places you were on; Escape only closes.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ref, nextTick } from "vue";
@@ -19,19 +19,17 @@ const pressBack = async () => { history.back(); await settle(); };
 const quiet = console.warn; console.warn = () => {}; // useBack outside a component: Vue warns, nothing else
 const { useBack, useBackTrail } = await import("../src/core/back.js");
 
-test("Back closes the open event first, then steps back through the views and days", async () => {
+test("Back takes the newest step first, whatever it is: a place gone back to, something open closed", async () => {
   const view = ref("month|1");
-  useBackTrail(() => view.value, () => view.value, (v) => (view.value = v), { low: true });
+  useBackTrail(() => view.value, () => view.value, (v) => (view.value = v));
   view.value = "month|2"; await settle();
   view.value = "week|2"; await settle();
   const open = ref(true);
   useBack(() => open.value, () => (open.value = false));
   await settle();
   view.value = "day|3"; await settle(); // a change while the event stays open
-  await pressBack();
-  assert.equal(open.value, false, "the event closes first");
-  assert.equal(view.value, "day|3");
-  await pressBack(); assert.equal(view.value, "week|2");
+  await pressBack(); assert.deepEqual([view.value, open.value], ["week|2", true]);
+  await pressBack(); assert.deepEqual([view.value, open.value], ["week|2", false]);
   await pressBack(); assert.equal(view.value, "month|2");
   await pressBack(); assert.equal(view.value, "month|1");
   await pressBack(); assert.equal(view.value, "month|1", "nothing left: Back leaves the page, the view stays");
@@ -39,7 +37,7 @@ test("Back closes the open event first, then steps back through the views and da
 
 test("Escape closes what is open but never goes to another view", async () => {
   const view = ref("a");
-  useBackTrail(() => view.value, () => view.value, (v) => (view.value = v), { low: true });
+  useBackTrail(() => view.value, () => view.value, (v) => (view.value = v));
   view.value = "b"; await settle();
   const open = ref(true);
   useBack(() => open.value, () => (open.value = false));

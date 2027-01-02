@@ -12,9 +12,9 @@ const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "ut
 const text = (f) => { try { const b = fs.readFileSync(path.join(root, f)); return b.includes(0) ? null : b.toString("utf8"); } catch { return null; } };
 // documentation (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), this computer (127/8) and "any" (0.0.0.0)
 const fine = (ip) => /^(127\.|0\.0\.0\.0$|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/.test(ip);
-// what the server checks addresses against (server/hosts.js: the home network; server/net.js: where it never fetches)
+// what the server checks addresses against (server/hosts.js: the home network)
 const q = (...parts) => parts.join("."); // (so this list is no address written out itself)
-const RANGES = { "server/hosts.js": [q(10, 0, 0, 0), q(172, 16, 0, 0), q(192, 168, 0, 0), q(100, 64, 0, 0), q(169, 254, 0, 0)], "server/net.js": [q(169, 254, 0, 0), q(169, 254, 169, 254), q(100, 100, 100, 200)] };
+const RANGES = { "server/hosts.js": [q(10, 0, 0, 0), q(172, 16, 0, 0), q(192, 168, 0, 0), q(100, 64, 0, 0), q(169, 254, 0, 0)] };
 
 test("no network address written out but this computer's and documentation ones", () => {
   const found = [];

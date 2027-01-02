@@ -51,3 +51,9 @@ test("the release route: private repository, token, newest version", async () =>
   // Kept for a while: no new question to GitHub.
   const n = seen.length; await run(r, "GET /api/app/release"); assert.equal(seen.length, n);
 });
+
+test("the server asks public addresses only, however this computer's own is written", async () => {
+  const { safeFetch } = await import("../server/net.js");
+  for (const host of ["127.0.0.1", "127.1", "2130706433", "0.0.0.0", "localhost", "a.localhost", "[::1]", "[::ffff:127.0.0.1]", "[64:ff9b::127.0.0.1]"]) await assert.rejects(safeFetch(`http://${host}:9/`), { blocked: true }, host);
+  await assert.rejects(safeFetch("file:///etc/hosts"), { blocked: true });
+});

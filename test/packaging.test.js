@@ -134,7 +134,7 @@ test("every package in a build, and every dictionary, has its license text, or t
 });
 
 test("the README lists every setting the server reads", () => {
-  const inside = ["DOCKER_HOST", "NOTES_IN_CONTAINER", "WEB_DIR"]; // (set by the image and the desktop app themselves)
+  const inside = ["NOTES_IN_CONTAINER", "WEB_DIR"]; // (set by the image and the desktop app themselves)
   const names = new Set(fs.readdirSync(path.join(root, "server")).filter((f) => f.endsWith(".js")).flatMap((f) => [...read(`server/${f}`).matchAll(/process\.env\.([A-Z][A-Z_]+)/g)].map((m) => m[1])));
   assert.ok(names.size > 10);
   const table = read("README.md").split("### Settings")[1].split("\n### ")[0];

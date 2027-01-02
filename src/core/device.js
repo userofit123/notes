@@ -9,9 +9,6 @@ const mq = matchMedia("(max-width: 640px), (pointer: coarse) and (hover: none) a
 const screenSideways = () => { const sc = globalThis.screen; if (!sc) return false; return sc.orientation?.type ? sc.orientation.type.startsWith("landscape") : sc.width > sc.height; };
 export const phone = ref(mq.matches);
 export const landscape = ref(screenSideways());
-// The window's size, for things sized by hand.
-export const vw = ref(innerWidth);
-export const vh = ref(innerHeight);
 function mark() {
   const h = document.documentElement;
   h.classList.toggle("phone", phone.value);
@@ -20,7 +17,6 @@ function mark() {
 mq.addEventListener("change", (e) => { phone.value = e.matches; mark(); });
 const turned = () => { const l = screenSideways(); if (l !== landscape.value) { landscape.value = l; mark(); } };
 globalThis.screen?.orientation?.addEventListener?.("change", turned); addEventListener("orientationchange", turned); addEventListener("resize", turned, { passive: true });
-addEventListener("resize", () => { vw.value = innerWidth; vh.value = innerHeight; }, { passive: true });
 mark();
 // What this device is called where a note says where it was made or changed ("Linux computer", "Android phone",
 // "Browser on Windows"): plain words, nothing that tells one person's device from another's.
