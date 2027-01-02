@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { arrivals, arrived, onIncoming, fromApp, sharedBody, sharedTitle, withTexts, nextTurn } from "../src/core/incoming.js";
+import { arrivals, arrived, onIncoming, fromApp, sharedBody, sharedTitle, withTexts, nextTurn, heldFor } from "../src/core/incoming.js";
 
 test("shared text becomes a note's words: links stay links, nothing runs", () => {
   assert.equal(sharedBody("Look\nhttps://example.com/a?b=1", [], true), '<p>Look</p><p><a href="https://example.com/a?b=1">https://example.com/a?b=1</a></p>');
@@ -62,4 +62,10 @@ test("whose turn it is: one thing at a time on a phone, a computer's books don't
   assert.equal(nextTurn([book, share], { ...idle, outside: {} }), undefined);
   assert.equal(nextTurn([book, share], { ...idle, desk: true, outside: {} }), book);
   assert.equal(nextTurn([book, share], { ...idle, desk: true, reading: true }), share);
+});
+test("what waits is held only while the note asked for is open: with none open, it gets its turn", () => {
+  const hold = { items: new Set([{}]), note: null };
+  assert.deepEqual(heldFor(hold, "n1", 2), { ...hold, note: "n1" });
+  assert.equal(heldFor(hold, null, 2), null);
+  assert.equal(heldFor(hold, "n0", 1), null);
 });

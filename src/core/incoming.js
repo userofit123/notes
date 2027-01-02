@@ -23,6 +23,10 @@ const give = (item) => {
 // tab); else one thing at a time. shared, outside: what is open; reading: a book is being read
 export const nextTurn = (list, { desk, shared, outside, reading }) => list.find((x) => (x.kind === "share" ? !shared && (desk || !(outside || reading)) : !reading && (desk || !(outside || shared))));
 
+// A phone: a new note or today's note was asked for and has opened (or not: a locked folder, the password cancelled).
+// What waited goes on waiting while that note is open; with none open, no longer
+export const heldFor = (hold, note, level) => (note && level === 2 ? { ...hold, note } : null);
+
 // from the address (an installed web app): ?share&title=…&text=…&url=…, ?new, ?today; the address is set back after
 function fromAddress() {
   if (typeof location === "undefined") return;

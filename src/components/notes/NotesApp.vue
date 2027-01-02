@@ -37,7 +37,7 @@ import NoteDetails from "./NoteDetails.vue";
 import NoteSide from "./NoteSide.vue";
 import OpenNotes from "./OpenNotes.vue";
 import SaveShared from "./SaveShared.vue";
-import { onIncoming, fileFromApp, arrivals, arrived, nextTurn } from "../../core/incoming.js";
+import { onIncoming, fileFromApp, arrivals, arrived, nextTurn, heldFor } from "../../core/incoming.js";
 import OutsideBook from "./OutsideBook.vue";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
@@ -1755,7 +1755,7 @@ onMounted(() => {
     if (hold) asked.value = hold;
     // (a book from outside would lie over the note: a phone closes it, a computer keeps its tab)
     if (desk.value) outside.value = null; else closeOut();
-    if (open) comes(open).finally(() => { if (hold && asked.value === hold) asked.value = { ...hold, note: win.nitem }; });
+    if (open) comes(open).finally(() => { if (hold && asked.value === hold) asked.value = heldFor(hold, win.nitem, lvl.value); });
   });
   onUnmounted(stop);
 });

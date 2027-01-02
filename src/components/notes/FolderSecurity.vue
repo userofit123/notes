@@ -38,7 +38,7 @@ async function setEncrypt(v) {
         </div>
       </div>
       <div class="srow col">
-        <span class="lbl"><b>Lock</b><small class="wrap">Locked: it asks before it opens, and locks again when Notes has been away. With its own password, its notes are encrypted with that password everywhere, this device included.</small></span>
+        <span class="lbl"><b>Lock</b><small class="wrap">Locked: it asks before it opens, and locks again when Notes has been away. With its own password, its notes are encrypted with that password everywhere, this device included; linked files aren't.</small></span>
         <div class="seg wrap" role="radiogroup" aria-label="Lock">
           <button role="radio" :class="{ on: own('lock') === null }" :aria-checked="own('lock') === null" @click="setLock(f, 'folder', null)">{{ f.parent ? `Same as ${notebook.folders.find((x) => x.id === f.parent)?.name}` : "Default" }} · {{ LOCKS[upLock.value] }}</button>
           <button v-for="(l, v) in LOCKS" :key="v" role="radio" :class="{ on: own('lock') === v }" :aria-checked="own('lock') === v" @click="own('lock') !== v && setLock(f, 'folder', v)">{{ l }}</button>

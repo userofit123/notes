@@ -19,7 +19,7 @@ const fingerprint = () => (vault.bio.on ? { label: "Use fingerprint", run: () =>
 // Make the Notes password: the notes' key is made with it; then Notes asks whether to encrypt them all (R), and folders
 // set to encrypt go to the server locked from now on.
 export async function setUpPassword() {
-  const pw = await askPassword({ title: "Make a Notes password", text: "It encrypts your notes before they reach the server, and unlocks Notes and the folders you lock. Use one you'll remember: without it or the recovery code, encrypted notes can't be read.", yes: "Make password", twice: true, min: 4 });
+  const pw = await askPassword({ title: "Make a Notes password", text: "It encrypts your notes (not linked files) before they reach the server, and unlocks Notes and the folders you lock. Use one you'll remember: without it or the recovery code, encrypted notes can't be read.", yes: "Make password", twice: true, min: 4 });
   if (!pw) return false;
   try {
     const made = await createVault(pw);
