@@ -38,7 +38,7 @@ const P = {
   font: "M3 20l5.5-15h1L15 20M5.2 14.5h7.6M19 4v6M16 7h6",
   // spelling: "ab" with a tick
   spell: "M3 14l3-8 3 8M4.2 11h3.6M12 6v8M12 10.5a2.5 2.5 0 115 0 2.5 2.5 0 11-5 0M13 19l2.5 2.5L21 16",
-  // (coordinator) a typeface, for the font: a capital A beside a small a ("Aa"); A+ and AA stay for sizes
+  // a typeface, for the font: a capital A beside a small a ("Aa"); A+ and AA stay for sizes
   typeface: "M2.5 19l5-14h1.6l5 14M4.6 14h7.4M18.3 12.2a2.7 2.7 0 1 0 0 5.4 2.7 2.7 0 0 0 0-5.4zM21 12v7",
   // text size: a big A and a small one
   textsize: "M2 20l5-14h1.2l5 14M4.2 15h7M14 20l3.5-9h1L22 20M15.3 17h5.4",

@@ -126,11 +126,11 @@ export function useTabs({ screen, noteList, win, open }) {
   ]);
   // a tab's own menu: closing first, then the note's own menu
   const tabMenu = (e, id) => { e.preventDefault(); e.stopPropagation(); openRowMenu(e, id); };
-  // (coordinator) tabs that don't fit: the strip scrolls, the open one stays in view, and a ▾ lists them all
+  // tabs that don't fit: the strip scrolls, the open one stays in view, and a ▾ lists them all
   const tabRoom = ref(Infinity), tabMin = ref(136), tabGap = ref(2), tabFont = ref(""), tabExtra = ref(40);
   const TAB_MAX = 220;
   let lastStart = 0, measureCtx = null;
-  // (coordinator) each tab is as wide as its title (136 to 220px), and as many whole tabs show as fit
+  // each tab is as wide as its title (136 to 220px), and as many whole tabs show as fit
   function textWidth(text, font) {
     measureCtx ??= document.createElement("canvas").getContext("2d");
     if (!measureCtx) return 100;
@@ -160,7 +160,7 @@ export function useTabs({ screen, noteList, win, open }) {
   let tabsRo = null;
   // ▾ shows only while the tabs don't all fit. A tab on its way out doesn't count (it's still in the strip for a
   // moment while it fades), and the strip is measured again once the move has ended.
-  // (coordinator) Tabs show whole or not at all: as many as fit at a readable width (about 12 letters of title) are
+  // Tabs show whole or not at all: as many as fit at a readable width (about 12 letters of title) are
   // shown, always including the open one, and the rest wait in ▾. Nothing scrolls, so no half tab or lone ✕ shows.
   function tabsFit() {
     const t = document.querySelector(".nb-top .nb-tabs"), wrap = t?.parentElement; if (!t) return;

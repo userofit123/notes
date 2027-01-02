@@ -770,7 +770,7 @@ const ctx = async (opts) => {
       const sideOff = await p.evaluate(() => document.querySelector(".nb").classList.contains("side-off"));
       const closed = await dead();
       await p.locator(".nb-top-side").click({ timeout: 3000 }).catch(missed()); await calm(700);
-      // (coordinator) one order for the two everywhere: New folder, then New note (the list's header, the Tree's)
+      // one order for the two everywhere: New folder, then New note (the list's header, the Tree's)
       const order = await p.evaluate(() => [".n-lhead", ".nb-navsec-acts"].map((sel) => { const box = [...document.querySelectorAll(sel)].find((e) => e.getClientRects().length); if (!box) return null; const bs = [...box.querySelectorAll("button")].filter((b) => b.getClientRects().length).map((b) => b.getAttribute("aria-label") ?? ""); const f = bs.findIndex((x) => /^New folder/.test(x)), n = bs.findIndex((x) => /^New note/.test(x)); return f < 0 || n < 0 ? null : f < n; }));
       check(`${w}: New folder comes before New note`, order.every((x) => x !== false) && order.some((x) => x === true), order);
       check(`${w}: in the desktop app every button over the top bar takes a click (sidebar open and closed, tabs open)`, sideOff && !open.length && !closed.length, { sideOff, open, closed });

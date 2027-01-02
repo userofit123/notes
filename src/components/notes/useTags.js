@@ -31,7 +31,7 @@ export function useTags({ screen, panes, folderList, noteList, sideTree, pick, w
   // in the tree, an open tag shows its own notes under it (as a folder shows its notes)
   const tagNotes = (path) => all.value.filter((n) => !shut(n) && !(n.folder && folderShut(n.folder)) && tagsOf(n.body).some((t) => tagKey(t) === tagKey(path))).sort(sorter(sortBy.value, sortDir.value));
   const tagOn = (path) => !!tagBox.value && tagKey(tagBox.value) === tagKey(path);
-  // (coordinator) a tag picked: its notes; in the tree it also opens (or folds, when it's the one already picked)
+  // a tag picked: its notes; in the tree it also opens (or folds, when it's the one already picked)
   // (R) a tag's notes show as a list: from the Tree, the sidebar turns to Panels (the Tree has no list beside it); its
   // arrow in the Tree still opens it in place
   async function showTag(path) {

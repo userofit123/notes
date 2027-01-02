@@ -46,7 +46,7 @@ export function useHeads({ screen, panes, folderList, noteList, noteActions, shu
   const hereKeep = computed(() => { const n = here.value.length; return here.value.at(-1)?.note ? n - 2 : n - 1; }); // the step that never folds
   const hereShown = computed(() => {
     const all = here.value, f = Math.min(hereFold.value, Math.max(0, hereKeep.value - 1));
-    // (coordinator) the last step when nothing else fits: the note's own folder alone, whole, with the full path behind it
+    // the last step when nothing else fits: the note's own folder alone, whole, with the full path behind it
     if (hereOnly.value && all.length > 1) return [{ ...all[hereKeep.value], only: true }];
     if (!f) return all;
     return [all[0], { more: all.slice(1, 1 + f) }, ...all.slice(1 + f)];
@@ -59,7 +59,7 @@ export function useHeads({ screen, panes, folderList, noteList, noteActions, shu
     const squeezed = (b) => { const m = parseFloat(getComputedStyle(b).maxWidth); return isCut(b.querySelector("bdi") ?? b) && !(m && b.getBoundingClientRect().width >= m - 0.5); };
     const cut = el.scrollWidth > el.clientWidth + 1 || [...el.querySelectorAll(".nb-here-b:not(.nb-here-more)")].some(squeezed);
     if (!cut) return;
-    // (coordinator) "Edited …" goes first, before any step folds; then the middle steps; then the server's name; then the
+    // "Edited …" goes first, before any step folds; then the middle steps; then the server's name; then the
     // note's own folder alone (never a step cut to a letter or two)
     if (desk.value && hereEdited.value && !hereNoEdit.value) hereNoEdit.value = true;
     else if (hereFold.value < hereKeep.value - 1) hereFold.value++;

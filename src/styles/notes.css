@@ -1309,7 +1309,7 @@ html.phone .toasts { transition: opacity var(--dur-2) var(--ease-out); }
 /* (a book from outside is a whole page, not a sheet: what's said there shows) */
 html.phone:has(.set-catch > :not(.obk), .nb-detpop.sheet) .toasts { opacity: 0; pointer-events: none; }
 
-/* (coordinator) the phone's bars (the list's heading and the note's bar, which run up under the clock) and its sidebar are
+/* the phone's bars (the list's heading and the note's bar, which run up under the clock) and its sidebar are
    frosted for real: what scrolls under them shows through as soft, blurred shapes. With the Glass surface they follow
    its See-through and Blur sliders, kept between 30% and 80% solid and at least 8px of blur, so their words stay
    readable; with the other surfaces, the app's own frost. A web view that can't blur gets a near-solid bar instead. */
@@ -1382,7 +1382,7 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .ProseMirror[contenteditable="false"] .nb-tagmark { cursor: pointer; }
 .ProseMirror[contenteditable="false"] .nb-tagmark:hover { background: color-mix(in srgb, var(--acc) 18%, transparent); }
 
-/* (coordinator) a tag row keeps its count where it is: the ⋯ gets a slot of its own after it (and the arrow, in Panels,
+/* a tag row keeps its count where it is: the ⋯ gets a slot of its own after it (and the arrow, in Panels,
    one after that), so nothing in the row's end moves on hover */
 .nb.desk .nb-tag > .n-box { padding-inline-end: 70px; }
 .nb.desk .nb-tag:is(:hover, :has(:focus-visible)) > .n-box { padding-inline-end: 70px; }
@@ -1492,7 +1492,7 @@ html.phone .nb-tag .n-more, .nb.stack .nb-tag .n-more { display: none; }
 .nb-trow .nb-tacts { inset-inline-end: calc(8px + 13px + 8px + var(--cw, 0) * .62em + 4px); font-size: var(--fs-label); }
 .nb-trow .nb-tacts .ib { width: 24px; }
 .nb.desk:not(.float) > .n-nav:not(.gone) { min-width: 240px; }
-/* (coordinator) the selected row's count: a whole, centred pill (it had no side padding and kept the end alignment) */
+/* the selected row's count: a whole, centred pill (it had no side padding and kept the end alignment) */
 .nb.desk .n-nav :is(.n-src, .nb-fold, .n-boxes, .nb-trow) .n-box.on .n-count,
 .nb.desk .nb-trow.on .n-count, .nb.desk .nb-trow .on .n-count { min-width: 22px; padding: 1px 7px; text-align: center; line-height: 18px; box-sizing: border-box; }
 .nb.desk .n-nav .n-box.on { overflow: visible; }
@@ -1581,7 +1581,7 @@ html.frameless .nb.desk .nb-top .nb-tabs { -webkit-app-region: no-drag; }
 .nb.desk .nb-notebar .nb-edited + .ib, .nb.desk .nb-notebar .nb-state:not(:has(+ .nb-edited)) + .ib, .nb.desk .nb-notebar .nb-state + .ib { margin-inline-start: 8px; }
 .nb.desk .nb-notebar .n-rbar > .grow { display: none; }
 .nb.desk .nb-notebar :is(.nb-edited, .nb-state) { margin-inline-end: 10px; } .nb.desk .nb-notebar .nb-state:has(+ .nb-edited) { margin-inline-end: 0; }
-/* (coordinator) tabs keep a readable width; past that the strip scrolls and ▾ lists them all */
+/* tabs keep a readable width; past that the strip scrolls and ▾ lists them all */
 .nb.desk .nb-top .nb-tabwrap { display: flex; align-items: center; min-width: 0; height: 100%; }
 .nb.desk .nb-top .nb-tab { flex: 0 1 190px; min-width: 140px; }
 .nb.desk .nb-top .nb-tab-list { flex: none; width: 28px; height: 28px; color: var(--tx2); }
@@ -1759,12 +1759,12 @@ html.phone .seg:not(.wrap) > button { height: max(38px, 2.375rem) !important; mi
 .nb.desk .nb-top .nb-tab .nb-tab-b { overflow: hidden; }
 .nb.desk .nb-top .nb-tab .nb-tab-b > bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container ntop (max-width: 540px) { .nb.desk .nb-top .nb-tabwrap:has(.nb-tab-list) .nb-tab-new { display: inline-flex; } }
-/* (coordinator) whole tabs only, about 12 letters of title at the least; the rest are in ▾ */
+/* whole tabs only, about 12 letters of title at the least; the rest are in ▾ */
 .nb.desk .nb-top .nb-tab, .nb.desk .nb-top.many .nb-tab { min-width: 136px; }
 .nb.desk .nb-top .nb-tab.tab-off { display: none; }
 .nb.desk .nb-top .nb-tabwrap > .nb-tabs { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
 @container ntop (max-width: 540px) { .nb.desk .nb-top .nb-tab { min-width: 120px; } }
-/* (coordinator) a tab is as wide as its title, 136 to 220px; tabs don't stretch to fill the row */
+/* a tab is as wide as its title, 136 to 220px; tabs don't stretch to fill the row */
 .nb.desk .nb-top .nb-tab, .nb.desk .nb-top.many .nb-tab { flex: 0 0 auto; width: auto; min-width: 128px; max-width: 220px; }
 /* (R "keeping their width and state") the open tab is marked by its ground only: a heavier title made it wider, so a
    tab grew or shrank when it became the open one (on a click, or when the open tab closed) */
@@ -1830,7 +1830,7 @@ html[data-rad="soft"] .nb .nb-fab2, html[data-rad="sharp"] .nb .nb-fab2 { border
 .nb-top-searchbtn { color: var(--tx2); }
 .nb-top-searchbtn.on { color: var(--tx); background: var(--hover); }
 html.frameless .nb.desk .nb-top .nb-top-searchbtn { -webkit-app-region: no-drag; }
-/* (coordinator) no dim behind the search panel: it opens by key many times a day */
+/* no dim behind the search panel: it opens by key many times a day */
 .nb-spanel-catch { position: fixed; inset: 0; z-index: 70; }
 .nb-spanel { position: fixed; top: 64px; left: 50%; width: min(640px, calc(100vw - 48px)); translate: -50% 0; display: grid; gap: 0;
   max-height: min(70vh, 600px); overflow: hidden; border-radius: var(--r-lg); padding: 6px; grid-template-rows: auto minmax(0, 1fr); }
