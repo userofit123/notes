@@ -1,8 +1,9 @@
 // (R, Round B) Diagrams and formulas. A code block in the language "mermaid" is drawn as a diagram (Mermaid), and one
 // in "math" (or "latex") as a formula (KaTeX); $…$ in a line and $$…$$ draw formulas in View mode and in a Markdown
 // note's preview. Both libraries load only when a note first needs them. Mermaid runs strict: no scripts, no links that
-// run code, no HTML of the note's own.
-let mermaidP = null, katexP = null, katexIs = null, n = 0;
+// run code, no HTML of the note's own, nothing fetched from outside (drawnClean.js).
+import { cleanSvg, guard, staysHere } from "./drawnClean.js";
+let mermaidP = null, purifyP = null, katexP = null, katexIs = null, n = 0;
 const drawnAs = new Map(); // look and code → a diagram already drawn, for printing at once (the last 60)
 // Locked again: the drawings are forgotten (a locked note's words are in them); an open note's are drawn afresh
 let locks = 0;
@@ -20,13 +21,17 @@ const mix = (a, b, t) => "#" + [0, 2, 4].map((i) => Math.round(parseInt(a.slice(
 const dark = () => document.documentElement.dataset.mode === "dark";
 async function mermaid(print) {
   mermaidP ??= import("mermaid").then((m) => m.default);
+  purifyP ??= import("dompurify").then((m) => guard(m.default));
   const m = await mermaidP;
+  await purifyP; // (its rules are in place before the first label is built)
   // the app's own colours (Mermaid takes plain #rrggbb): boxes in the surface colour, edged in the accent. For paper,
   // fixed light ones: whatever Notes looks like, the page is white
   const night = !print && dark();
   const c = (v, fb) => (print ? fb : hex(getComputedStyle(document.documentElement).getPropertyValue(v).trim()) ?? fb);
   const bg = c("--bg", night ? "#15131f" : "#ffffff"), tx = c("--tx", night ? "#ece9f5" : "#1b1b22"), acc = c("--acc", "#7c5cf0"), tx2 = c("--tx2", print ? "#5a5865" : "#9a96a8");
-  m.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", fontFamily: "inherit", flowchart: { htmlLabels: false },
+  m.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", fontFamily: "inherit",
+    // a note's own settings can't bring in CSS or change how labels are cleaned
+    flowchart: { htmlLabels: false }, secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "fontFamily", "altFontFamily", "dompurifyConfig"],
     themeVariables: { darkMode: night, background: bg, primaryColor: mix(bg, acc, .16), primaryBorderColor: acc, primaryTextColor: tx, secondaryColor: mix(bg, acc, .08), tertiaryColor: mix(bg, tx, .06),
       lineColor: tx2, textColor: tx, edgeLabelBackground: bg, clusterBkg: mix(bg, tx, .04), clusterBorder: tx2, noteBkgColor: mix(bg, acc, .1), noteTextColor: tx, noteBorderColor: acc } });
   return m;
@@ -61,8 +66,11 @@ async function drawOne(code, print) {
   try {
     const m = await mermaid(print);
     await m.parse(text);
+    // a box with a picture is fetched as it is measured: one from outside is not drawn at all
+    const { db } = await m.mermaidAPI.getDiagramFromText(text);
+    if (db.getData?.().nodes?.some((x) => x.img && !staysHere(x.img))) return { error: "pictures from other places aren't shown in diagrams" };
     const { svg } = await m.render(id, text);
-    return { svg };
+    return { svg: cleanSvg(await purifyP, svg) };
   } catch (e) {
     document.getElementById(`d${id}`)?.remove(); document.getElementById(id)?.remove(); // what Mermaid leaves behind on a mistake
     // (review) in plain words: which line has the mistake, not the parser's own message

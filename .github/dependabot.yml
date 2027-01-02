@@ -8,6 +8,14 @@ updates:
     groups:
       web: { patterns: ["*"] }
     open-pull-requests-limit: 3
+    ignore:
+      # Mermaid 12 and later needs Safari 17.4 and ES2024, above what Notes is built for, and lays diagrams out
+      # differently (13 also cut words off in boxes with Notes' font setting). Fixes within 11 are still offered.
+      - dependency-name: mermaid
+        update-types: ["version-update:semver-major"]
+      # Inter 6 draws some signs (arrows, ticks, stars) larger than before. Notes keeps the look of 5.
+      - dependency-name: "@fontsource-variable/inter"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /desktop
     schedule: { interval: monthly }
