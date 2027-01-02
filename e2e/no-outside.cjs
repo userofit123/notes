@@ -34,7 +34,8 @@ const BODY = "# Words\n\nThis sentnce has a mistake.\n\n```mermaid\ngraph TD\n  
   const proxy = http.createServer((req, res) => { try { seen.add(new URL(req.url).host); } catch { seen.add(String(req.url)); } res.writeHead(403); res.end(); });
   proxy.on("connect", (req, sock) => { seen.add(String(req.url).replace(/:443$/, "")); sock.end("HTTP/1.1 403 Forbidden\r\n\r\n"); });
   await new Promise((ok) => proxy.listen(0, "127.0.0.1", ok));
-  const b = process.env.ONLY_DESKTOP ? null : await chromium.launch({ proxy: { server: `http://127.0.0.1:${proxy.address().port}`, bypass: new URL(URL_).hostname } });
+  // (named first, or Playwright puts <-loopback> last, which sends this computer's own addresses to the proxy as well)
+  const b = process.env.ONLY_DESKTOP ? null : await chromium.launch({ proxy: { server: `http://127.0.0.1:${proxy.address().port}`, bypass: `<-loopback>,${new URL(URL_).hostname}` } });
   for (const kind of process.env.ONLY_DESKTOP ? [] : ["1440", "390", "Android app 390"]) {
     const phone = kind !== "1440", app = kind.startsWith("Android");
     const c = await b.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 860 } });

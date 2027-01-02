@@ -1412,7 +1412,7 @@ html.phone .nb-dets-link { min-height: 44px; }
 .nb-tagnote { padding-inline-start: calc(12px + (var(--lvl, 1)) * 18px); }
 
 /* (R, Round B) a diagram or formula: drawn under its code while writing, alone when the note is read */
-.nb-drawn { padding: 12px 14px; border-top: 1px solid var(--ol); overflow-x: auto; }
+.nb-drawn { padding: 12px 14px; border-top: 1px solid var(--ol); overflow-x: auto; contain: paint; } /* (nothing in a drawing shows outside its own box) */
 .nb-drawn-svg { display: flex; justify-content: center; }
 .nb-drawn-svg svg { max-width: 100%; height: auto; }
 .nb-drawn-math { overflow-x: auto; color: var(--tx); }

@@ -100,7 +100,8 @@ export default defineConfig(({ mode }) => {
   // (books) a module file kept as an asset (PDF.js's worker is .mjs) is named .js, so every server and the Android
   // app's own file server send it as a script
   build: { ...(mode === "android" ? { outDir: "dist-android" } : {}), target: OLD_TARGET, cssTarget: OLD_TARGET, cssMinify: "esbuild", rollupOptions: { output: { assetFileNames: (a) => (/\.mjs$/.test(a.names?.[0] ?? a.name ?? "") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") } } },
-  worker: { plugins: () => [made.worker] },
+  // (es: what draws diagrams, lib/drawnFrame.js, loads each kind of diagram only when one is drawn)
+  worker: { format: "es", plugins: () => [made.worker] },
   plugins: mode === "android" ? [vue(), libarchive(), foliateGuards(), made.page] : [prefetchPages(),
     vue(),
     libarchive(),

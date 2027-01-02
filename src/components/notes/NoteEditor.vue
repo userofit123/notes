@@ -286,7 +286,7 @@ const editor = useEditor({
         return false;
       }
       const a = e.target.closest?.("a[href]");
-      if (!a) return false;
+      if (!a || a.closest(".nb-drawn")) return false; // (a diagram's link is changed in its code: a tap opens it, as on any page)
       const href = safeLink(a.getAttribute("href"));
       if (!href) return false;
       if (props.readonly || props.viewing || e.ctrlKey || e.metaKey) { e.preventDefault(); openLink(href); return true; }

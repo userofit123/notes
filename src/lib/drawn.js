@@ -1,13 +1,13 @@
 // (R, Round B) Diagrams and formulas. A code block in the language "mermaid" is drawn as a diagram (Mermaid), and one
 // in "math" (or "latex") as a formula (KaTeX); $…$ in a line and $$…$$ draw formulas in View mode and in a Markdown
 // note's preview. Both libraries load only when a note first needs them. Mermaid runs strict: no scripts, no links that
-// run code, no HTML of the note's own, nothing fetched from outside (drawnClean.js).
-import { cleanSvg, guard, staysHere } from "./drawnClean.js";
-let mermaidP = null, purifyP = null, katexP = null, katexIs = null, n = 0;
+// run code, no HTML of the note's own, nothing fetched from outside. It draws in a hidden frame of its own
+// (drawnFrame.js), and only the cleaned drawing (drawnClean.js) comes into the page.
+let katexP = null, katexIs = null, n = 0;
 const drawnAs = new Map(); // look and code → a diagram already drawn, for printing at once (the last 60)
 // Locked again: the drawings are forgotten (a locked note's words are in them); an open note's are drawn afresh
 let locks = 0;
-globalThis.addEventListener?.("notes:relock", () => { locks++; drawnAs.clear(); });
+globalThis.addEventListener?.("notes:relock", () => { locks++; drawnAs.clear(); queue = queue.then(closeFrame); });
 // any CSS colour as #rrggbb (through a 1×1 canvas), and two colours mixed
 function hex(css) {
   if (!css) return null;
@@ -19,22 +19,69 @@ function hex(css) {
 const mix = (a, b, t) => "#" + [0, 2, 4].map((i) => Math.round(parseInt(a.slice(1 + i, 3 + i), 16) * (1 - t) + parseInt(b.slice(1 + i, 3 + i), 16) * t).toString(16).padStart(2, "0")).join("");
 // (what core/theme.js shows right now, whether chosen, the device's or the hour's)
 const dark = () => document.documentElement.dataset.mode === "dark";
-async function mermaid(print) {
-  mermaidP ??= import("mermaid").then((m) => m.default);
-  purifyP ??= import("dompurify").then((m) => guard(m.default));
-  const m = await mermaidP;
-  await purifyP; // (its rules are in place before the first label is built)
-  // the app's own colours (Mermaid takes plain #rrggbb): boxes in the surface colour, edged in the accent. For paper,
-  // fixed light ones: whatever Notes looks like, the page is white
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const light = (h) => { const [r, g, b] = rgb(h).map((v) => ((v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+// a colour moved round the colour wheel, as strong and as light as it was
+function turned(h, by) {
+  const c = rgb(h), hi = Math.max(...c), lo = Math.min(...c), d = hi - lo; if (!d) return h;
+  const [r, g, b] = c, at = (hi === r ? (g - b) / d + 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4) + by / 60;
+  return "#" + [5, 3, 1].map((n) => { const k = (n + at) % 6; return Math.round(hi - d * Math.max(0, Math.min(k, 4 - k, 1))).toString(16).padStart(2, "0"); }).join("");
+}
+// The app's own colours for Mermaid (it takes plain #rrggbb): boxes in the surface colour, edged in the accent. For
+// paper, fixed light ones: whatever Notes looks like, the page is white
+function colours(print) {
   const night = !print && dark();
   const c = (v, fb) => (print ? fb : hex(getComputedStyle(document.documentElement).getPropertyValue(v).trim()) ?? fb);
   const bg = c("--bg", night ? "#15131f" : "#ffffff"), tx = c("--tx", night ? "#ece9f5" : "#1b1b22"), acc = c("--acc", "#7c5cf0"), tx2 = c("--tx2", print ? "#5a5865" : "#9a96a8");
-  m.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", fontFamily: "inherit",
+  return palette({ night, bg, tx, acc, tx2 });
+}
+export function palette({ night, bg, tx, acc, tx2 }) {
+  // Parts told apart by colour (a mindmap's branches, a timeline's times, slices): the accent, turned round the wheel.
+  // `soft` lies under words, `line` is for lines and shapes: 3:1 or more on the ground
+  const line = Array.from({ length: 12 }, (_, i) => { let x = turned(acc, i * 150); for (let n = 0; n < 9 && contrast(x, bg) < 3; n++) x = mix(x, tx, .15); return x; });
+  // (a ground for words: as much of the colour as leaves them 4.5:1)
+  const under = (x, t) => { while (t > 0 && contrast(mix(bg, x, t), tx) < 4.6) t -= .02; return mix(bg, x, t); };
+  const soft = line.map((x) => under(x, night ? .3 : .22)), each = (name, from, n = 12, first = 0) => Object.fromEntries(Array.from({ length: n }, (_, i) => [name + (i + first), Array.isArray(from) ? from[i] : from]));
+  const red = night ? "#ff6b6b" : "#c62828";
+  return { startOnLoad: false, securityLevel: "strict", theme: "base", fontFamily: "inherit",
     // a note's own settings can't bring in CSS or change how labels are cleaned
     flowchart: { htmlLabels: false }, secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "fontFamily", "altFontFamily", "dompurifyConfig"],
     themeVariables: { darkMode: night, background: bg, primaryColor: mix(bg, acc, .16), primaryBorderColor: acc, primaryTextColor: tx, secondaryColor: mix(bg, acc, .08), tertiaryColor: mix(bg, tx, .06),
-      lineColor: tx2, textColor: tx, edgeLabelBackground: bg, clusterBkg: mix(bg, tx, .04), clusterBorder: tx2, noteBkgColor: mix(bg, acc, .1), noteTextColor: tx, noteBorderColor: acc } });
-  return m;
+      secondaryTextColor: tx, tertiaryTextColor: tx, titleColor: tx,
+      lineColor: tx2, textColor: tx, edgeLabelBackground: bg, clusterBkg: mix(bg, tx, .04), clusterBorder: tx2, noteBkgColor: mix(bg, acc, .1), noteTextColor: tx, noteBorderColor: acc,
+      ...each("cScale", soft), ...each("cScalePeer", line), ...each("cScaleInv", line), ...each("cScaleLabel", tx),
+      ...each("pie", soft, 12, 1), pieOpacity: "1", pieStrokeColor: bg, pieOuterStrokeColor: tx2,
+      git0: under(acc, .36), ...Object.fromEntries(line.slice(1, 8).map((x, i) => ["git" + (i + 1), under(x, .45)])), ...each("gitBranchLabel", tx, 8),
+      altSectionBkgColor: bg, sectionBkgColor: mix(bg, tx, .05), sectionBkgColor2: mix(bg, acc, .08), taskBkgColor: under(acc, .24), taskBorderColor: acc, activeTaskBkgColor: under(acc, .4), activeTaskBorderColor: acc,
+      doneTaskBkgColor: mix(bg, tx, .12), doneTaskBorderColor: tx2, critBkgColor: under(red, .25), critBorderColor: red, todayLineColor: red, vertLineColor: tx2, taskTextClickableColor: tx,
+      radar: { axisColor: tx2, axisStrokeWidth: 1, axisLabelFontSize: 12, curveOpacity: .2, curveStrokeWidth: 2, graticuleColor: tx2, graticuleStrokeWidth: 1, graticuleOpacity: .12, legendBoxSize: 12, legendFontSize: 12 },
+      xyChart: { backgroundColor: bg, plotColorPalette: line.join(), ...Object.fromEntries(["title", "dataLabel", "legendText", ...["x", "y"].flatMap((a) => ["Title", "Label", "Tick", "Line"].map((k) => `${a}Axis${k}`))].map((k) => [k + "Color", tx])) } },
+    // (where Mermaid uses one colour for a box and for the line to it, or blends with a white page)
+    themeCSS: line.map((x, i) => `.section-edge-${i - 1}{stroke:${x}}.radarCurve-${i}{fill:${x};stroke:${x}}.radarLegendBox-${i}{fill:${x};stroke:${x}}`).join("")
+      + `.links .link{mix-blend-mode:normal!important;stroke-opacity:.4}.node-labels text{paint-order:stroke;stroke:${bg};stroke-width:3px;stroke-linejoin:round}.grid .tick text{font-size:11px;fill:${tx}}.grid .tick line{stroke:${mix(bg, tx, .25)}}` };
+}
+// The frame, kept while diagrams are being drawn: shown to nobody, with the page's own looks and letters, so a word
+// measures there as it does in the note. What a diagram names outside Notes is stopped by the frame's own rule,
+// on top of the page's (index.html), which holds in the frame too: scripts, styles and letters only from Notes itself.
+const RULE = ["connect", "frame", "manifest", "media", "object", "worker"].map((k) => `${k}-src 'none'; `).join("") + "img-src data:; base-uri 'none'; form-action 'none'";
+const came = (el, add) => new Promise((ok, no) => { el.onload = ok; el.onerror = () => no(new Error("not loaded")); add(el); });
+let frameP = null, idle = 0;
+function closeFrame() { clearTimeout(idle); frameP?.then((f) => f.remove(), () => {}); frameP = null; }
+async function openFrame() {
+  const f = document.createElement("iframe");
+  f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
+  f.style.cssText = "position:fixed;top:0;left:0;height:800px;border:0;visibility:hidden;pointer-events:none";
+  f.srcdoc = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${RULE}"></head><body></body></html>`;
+  try {
+    const here = (await import("./drawnFrame.js?worker&url")).default; // (built by itself: nothing of the app comes along)
+    await came(f, (x) => document.body.append(x));
+    const d = f.contentDocument, put = (x) => d.head.append(x);
+    await Promise.all([...document.querySelectorAll("link[rel=stylesheet], style")].map((s) => { const x = d.importNode(s, true); return x.localName === "link" ? came(x, put).catch(() => {}) : put(x); }));
+    const s = d.createElement("script"); s.type = "module"; s.src = here;
+    await came(s, put);
+    return f;
+  } catch (e) { f.remove(); throw e; }
 }
 export async function katex() {
   katexP ??= Promise.all([import("katex"), import("katex/dist/katex.min.css")]).then(([k]) => (katexIs = k.default));
@@ -62,22 +109,20 @@ export function drawDiagram(code, print = false) {
 async function drawOne(code, print) {
   const text = String(code ?? "").trim();
   if (!text) return { error: "Write a diagram here, like: graph TD; A-->B" };
-  const id = `nb-dg-${++n}`;
+  clearTimeout(idle);
   try {
-    const m = await mermaid(print);
-    await m.parse(text);
-    // a box with a picture is fetched as it is measured: one from outside is not drawn at all
-    const { db } = await m.mermaidAPI.getDiagramFromText(text);
-    if (db.getData?.().nodes?.some((x) => x.img && !staysHere(x.img))) return { error: "pictures from other places aren't shown in diagrams" };
-    const { svg } = await m.render(id, text);
-    return { svg: cleanSvg(await purifyP, svg) };
-  } catch (e) {
-    document.getElementById(`d${id}`)?.remove(); document.getElementById(id)?.remove(); // what Mermaid leaves behind on a mistake
-    // (review) in plain words: which line has the mistake, not the parser's own message
-    const msg = String(e?.message ?? e), line = /line (\d+)/i.exec(msg)?.[1];
-    return { error: line ? `there's a mistake on line ${line}` : /no diagram type/i.test(msg) ? "the first line should name the kind of diagram, like graph TD" : "check how it's written" };
-  }
+    const f = await (frameP ??= openFrame()), d = f.contentDocument, root = document.documentElement;
+    // as wide as a note's page at most, so a diagram that fills its page keeps its letters' size
+    f.style.width = (print ? 720 : Math.min(innerWidth, 720)) + "px";
+    for (const { name, value } of root.attributes) if (d.documentElement.getAttribute(name) !== value) d.documentElement.setAttribute(name, value);
+    const font = getComputedStyle(document.body).fontFamily;
+    await Promise.all(["400", "700"].map((w) => d.fonts.load(`${w} 16px ${font}`, text))).catch(() => {});
+    return await f.contentWindow.notesDraw({ id: `nb-dg-${++n}`, text, config: colours(print) });
+  } catch { closeFrame(); return { error: "Notes couldn't load what draws it" }; }
+  finally { idle = setTimeout(() => { queue = queue.then(closeFrame); }, 20_000); }
 }
+// Why there's no drawing, in a sentence
+export const whyNot = (kind, { error, never }) => `This ${kind === "diagram" ? "diagram" : "formula"} can't be drawn${never ? "" : " yet"}: ${error}`;
 // A formula's markup, or { error }
 export async function drawMath(tex, block = false) {
   try { await katex(); } catch (e) { return { error: String(e?.message ?? e).slice(0, 200) }; }

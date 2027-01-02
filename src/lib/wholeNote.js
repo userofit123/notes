@@ -2,7 +2,7 @@ import { Editor } from "@tiptap/core";
 import { CodeBlock, formatting, tame } from "./noteFormat.js";
 import { pictureId } from "./notebook.js";
 import { pictureUrl } from "../stores/notebook.js";
-import { diagramNow, drawDiagram, drawMath, katex, mathIn, mathNow } from "./drawn.js";
+import { diagramNow, drawDiagram, drawMath, katex, mathIn, mathNow, whyNot } from "./drawn.js";
 import { Shown } from "./shownPicture.js";
 import { DoneLast } from "./doneLast.js";
 import { TextDirection } from "./textDirection.js";
@@ -15,7 +15,7 @@ const kindOf = (lang) => (lang === "mermaid" ? "diagram" : lang === "math" || la
 function put(at, kind, r) {
   const x = document.createElement(r.error ? "p" : "div");
   x.className = r.error ? "nb-drawn-err" : r.svg ? "nb-drawn-svg" : "nb-drawn-math";
-  if (r.error) x.textContent = `This ${kind === "diagram" ? "diagram" : "formula"} can't be drawn yet: ${r.error}`;
+  if (r.error) x.textContent = whyNot(kind, r);
   else x.innerHTML = r.svg ?? r.html;
   at.replaceChildren(x); at.classList.remove("nb-drawn-wait");
 }

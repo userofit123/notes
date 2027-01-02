@@ -2,7 +2,7 @@
 // (R) A code block in a note: colours for its language (lib/noteFormat.js), a list to choose the language (Auto guesses
 // it), and Copy, which copies the code alone. The bar sits on the block's top edge and stays out of the code.
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { drawDiagram, drawMath } from "../../lib/drawn.js";
+import { drawDiagram, drawMath, whyNot } from "../../lib/drawn.js";
 import { NodeViewWrapper, NodeViewContent, nodeViewProps } from "@tiptap/vue-3";
 import Icon from "../Icon.vue";
 import { LANGUAGES } from "../../lib/noteFormat.js";
@@ -57,7 +57,7 @@ async function copy() {
     <pre><NodeViewContent as="code" :class="lang ? `language-${lang}` : null" /></pre>
     <div v-if="kind" class="nb-drawn" :class="kind" contenteditable="false" :aria-label="kind === 'diagram' ? 'Diagram' : 'Formula'" role="img">
       <p v-if="!picture" class="nb-drawn-wait">Drawing…</p>
-      <p v-else-if="picture.error" class="nb-drawn-err"><Icon name="info" :size="14" />{{ kind === "diagram" ? "This diagram can't be drawn yet" : "This formula can't be drawn yet" }}: {{ picture.error }}</p>
+      <p v-else-if="picture.error" class="nb-drawn-err"><Icon name="info" :size="14" />{{ whyNot(kind, picture) }}</p>
       <div v-else-if="picture.svg" class="nb-drawn-svg" v-html="picture.svg" />
       <div v-else class="nb-drawn-math" v-html="picture.html" />
     </div>
