@@ -920,7 +920,7 @@ html[data-rad=soft] .nb-top .nb-newbtn, html[data-rad=sharp] .nb-top .nb-newbtn 
 .nb.desk .nb-xend { margin-top: auto; padding: 8px; }
 .nb.desk .nb-xend .n-box { width: 100%; }
 .nb.desk.browse > .n-list .nb-tiles { flex: 1 0 auto; }
-/* ===== R2 coordinator round ===== */
+/* ===== R2 ===== */
 /* the explorer: Folders, then Notes, each under its heading; folders as compact rows; cards fill the width in columns
    of 200px or more */
 .nb-tiles { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }

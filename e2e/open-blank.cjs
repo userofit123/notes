@@ -44,13 +44,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       if (await title(p) !== name || (await notes()).find((n) => n.id === id)?.enc !== 2) throw new Error("the locked note didn't open: " + await title(p));
       return id;
     };
+    // Notes locks as it does for a person: out of sight, and back a day later. (The event "notes:relock" alone isn't that: the
+    // password's key is still here, so the note rightly stays open.) The note is locked once its name has left the list.
+    const relock = async (p, name) => {
+      if (await row(p, name).count() !== 1) throw new Error("not open before locking: " + name);
+      await p.evaluate(() => {
+        const now = Date.now, see = (v) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => v }); document.dispatchEvent(new Event("visibilitychange")); };
+        try { see("hidden"); Date.now = () => now() + 86_400_000; see("visible"); } finally { Date.now = now; delete document.visibilityState; }
+      });
+      await sleep(500); if (await row(p, name).count()) throw new Error("still open after locking: " + name);
+    };
     const elsewhere = async (id) => { await api("POST", "/delete", { id, base: (await api("GET", "")).notes.find((n) => n.id === id)?.rev }); if (await there(id)) throw new Error("not deleted"); };
     const there = async (id) => (await notes()).some((n) => n.id === id);
     await part("locked, a restart, then another note: still there", DESK, async (p) => { const id = await lockOpen(p, "Secret one"); await go(p); await sleep(1500); await row(p, "Bravo").click(); await sleep(2500); check("locked, a restart, then another note: still there", await there(id)); });
-    await part("locked again while open, then another note: still there", DESK, async (p) => { const id = await lockOpen(p, "Secret two"); await p.evaluate(() => dispatchEvent(new Event("notes:relock"))); await sleep(500); await row(p, "Bravo").click(); await sleep(2500); check("locked again while open, then another note: still there", await there(id)); });
-    await part("the tab of a locked note closed: still there", DESK, async (p) => { const id = await lockOpen(p, "Secret three"); await p.evaluate(() => dispatchEvent(new Event("notes:relock"))); await sleep(500); await p.keyboard.press("Control+w"); await sleep(2500); check("the tab of a locked note closed: still there", await there(id)); });
+    await part("locked again while open, then another note: still there", DESK, async (p) => { const id = await lockOpen(p, "Secret two"); await relock(p, "Secret two"); await row(p, "Bravo").click(); await sleep(2500); check("locked again while open, then another note: still there", await there(id)); });
+    await part("the tab of a locked note closed: still there", DESK, async (p) => { const id = await lockOpen(p, "Secret three"); await relock(p, "Secret three"); await p.keyboard.press("Control+w"); await sleep(2500); check("the tab of a locked note closed: still there", await there(id)); });
     await part("a locked note deleted says so, and Undo brings it back", DESK, async (p) => {
-      const id = await lockOpen(p, "Secret four"); await p.evaluate(() => dispatchEvent(new Event("notes:relock"))); await sleep(500); await row(p, "Bravo").click(); await sleep(500);
+      const id = await lockOpen(p, "Secret four"); await relock(p, "Secret four"); await row(p, "Bravo").click(); await sleep(500);
       await p.locator(".n-items .n-item").first().click({ button: "right" }); await p.locator(".menu-catch [role=menuitem]", { hasText: /^Delete/ }).first().click();
       const said = await p.locator(".toast", { hasText: "Deleted" }).first().innerText().catch(() => ""); await sleep(1500); const gone = !(await there(id));
       await p.locator(".toast button, [role=status] button", { hasText: "Undo" }).first().click(); await sleep(2500);
