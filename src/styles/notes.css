@@ -288,6 +288,17 @@ select.fld-in:disabled { opacity: .6; }
   html.printing body > :not(#print-note) { display: none !important; }
   html.printing, html.printing body { height: auto !important; overflow: visible !important; background: #fff !important; }
   html.printing #print-note { display: block; color: #000; }
+  /* only the note is on the paper: no wallpaper or texture behind it, and light margins round it */
+  html.printing { color-scheme: light !important; }
+  html.printing::before, html.printing body::before { display: none !important; }
+  /* a code block's bar (its language, Copy) is the screen's; a diagram or formula stands alone, as in View */
+  html.printing #print-note .nb-code-bar, html.printing #print-note .nb-code.drawn > pre { display: none; }
+  html.printing #print-note .nb-code.drawn { border: 0; background: none; }
+  html.printing #print-note .nb-code.drawn > .nb-drawn { border-top: 0; padding-inline: 0; }
+  /* any other code block is one plain box both ways (View's has a frame of its own), its long lines wrapped */
+  html.printing #print-note .nb-code:not(.drawn) { margin: 0; border: 0; background: none; }
+  html.printing #print-note .nb-body pre { margin: 1em 0; padding: 12px 14px; border-radius: var(--r-sm); background: var(--s2); font-size: .88em; line-height: 1.55; }
+  html.printing #print-note .nb-body pre code { font-family: var(--mono, ui-monospace, "Cascadia Code", Menlo, monospace); font-size: var(--fs-body); line-height: 1.55; white-space: pre-wrap; tab-size: 2; }
   /* paper is white whatever Notes looks like: dark mode's pale inks (the title's, a formula's, a table's lines) give way
      to light mode's */
   html.printing #print-note { color-scheme: light; --tx: #000; --tx2: #4a4855; --tx3: #5a5865; --bg: #fff; --s1: #f5f5f6; --s2: #ececee; --fill: #efeff1; --ol: #d6d6da; --acc: #5b43c4; }

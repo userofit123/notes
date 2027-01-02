@@ -137,6 +137,36 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
     }
   });
 
+  // only the note is on the paper: no code under a drawing, no code bar or Copy, no wallpaper, and the same both ways
+  await part("printing leaves the screen's things out", async () => {
+    const p = await page(1280, 720, { theme: { mode: "dark", tex: "dots" } });
+    await add(p, "New Markdown note", "Paper");
+    const words = (from) => Array.from({ length: 22 }, (_, i) => `Paragraph ${from + i} of a note long enough for two pages.`).join("\n\n");
+    const text = ["```mermaid\ngraph TD; A[Start] --> B[Next]\n```", "```mermaid\nsequenceDiagram\n  Ann->>Ben: Hello\n  Ben-->>Ann: Hi\n```", "```math\nE = mc^2\n```", "```js\nconst answer = 42;\n```", words(1), words(23)].join("\n\n");
+    await p.locator(".nb-plain .cm-content").fill(text);
+    const png = await p.evaluate(() => { const c = Object.assign(document.createElement("canvas"), { width: 240, height: 120 }), x = c.getContext("2d"); x.fillStyle = "#2a9d8f"; x.fillRect(0, 0, 240, 120); x.fillStyle = "#e9c46a"; x.fillRect(60, 30, 120, 60); return c.toDataURL().split(",")[1]; });
+    await p.locator("input[type=file][accept='image/*']").first().setInputFiles({ name: "Flag.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await p.waitForFunction(() => document.querySelector(".nb-plain .cm-content").textContent.includes("note-image:"));
+    await saved(p); await sleep(5000);
+    const paper = async (way) => {
+      await p.evaluate(() => dispatchEvent(new Event("beforeprint"))); await p.emulateMedia({ media: "print" }); await sleep(800);
+      const got = await p.evaluate(() => { const s = document.querySelector("#print-note"), seen = (q) => [...s.querySelectorAll(q)].filter((e) => e.getClientRects().length).length;
+        return { source: seen(".nb-code.drawn > pre"), bar: seen(".nb-code-bar, .nb-code-copy"), code: [...s.querySelectorAll("pre")].some((e) => e.getClientRects().length && e.textContent.includes("const answer = 42;")),
+          drawn: seen(".nb-drawn.diagram svg") + seen(".nb-drawn.math .katex"), box: [...s.querySelectorAll(".nb-code.drawn")].map((e) => getComputedStyle(e).borderTopWidth).filter((w) => w !== "0px").length,
+          look: (() => { const c = [...s.querySelectorAll("pre")].find((e) => e.getClientRects().length && e.textContent.includes("const answer")), x = getComputedStyle(c.querySelector("code")), r = c.getBoundingClientRect(); return [x.fontSize, x.fontFamily, Math.round(r.height), Math.round(r.width), getComputedStyle(c.closest(".nb-code") ?? c).borderTopWidth].join(); })(),
+          wall: [document.documentElement, document.body].map((e) => getComputedStyle(e, "::before").display).filter((x) => x !== "none").length, scheme: getComputedStyle(document.documentElement).colorScheme }; });
+      if (!FF && out) await p.pdf({ path: `${out}/paper-${way}.pdf`, printBackground: true, format: "A4", margin: { top: "15mm", bottom: "15mm", left: "15mm", right: "15mm" } });
+      await p.emulateMedia({ media: null }); await p.evaluate(() => dispatchEvent(new Event("afterprint")));
+      check(`only the note is on the paper (${way})`, !got.source && !got.bar && got.code && got.drawn === 3 && !got.box && !got.wall && got.scheme === "light", got);
+      return got.look;
+    };
+    const written = await paper("writing");
+    await p.locator("body").press("Control+e"); await p.locator(".nb-drawn.diagram svg").nth(1).waitFor(); await sleep(2000);
+    const view = await paper("view");
+    check("a code block prints the same both ways", written === view, [written, view]);
+    await p.locator("body").press("Control+e"); await p.context().close();
+  });
+
   // a very long note: how long the print copy takes to make
   await part("the print copy of 5,000 lines", async () => {
     await add(d, "New Markdown note", "Huge");
