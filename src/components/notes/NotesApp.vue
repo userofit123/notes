@@ -735,6 +735,8 @@ async function pick(id) {
   if (fromDrawer) { await nextTick(); requestAnimationFrame(() => requestAnimationFrame(() => { keepDrawer = false; listInSkip = false; drawer.value = false; })); }
 }
 // locked again (Notes was away): a locked folder that's open goes back to All notes, a locked note closes
+// (the folder that's open got its password on another device: it isn't empty, it's locked)
+const shutHere = computed(() => !!inFolder.value && !q.value.trim() && folderShut(inFolder.value));
 const onRelock = () => { if (inFolder.value && folderShut(inFolder.value)) win.nbox = { kind: "all" }; };
 addEventListener("notes:relock", onRelock);
 onUnmounted(() => removeEventListener("notes:relock", onRelock));
@@ -3052,7 +3054,7 @@ function sizeKey(e) {
 const sizeReset = () => { listW.value = 0; localStorage.removeItem(LISTW); };
 // (R) the layout is this device's own (localStorage above); nothing from another device changes an open window
 // the list's own small header: how many, and in what order
-const countText = computed(() => { if (!notebook.loaded || (notebook.firstPull && !list.value.length)) return ""; const n = list.value.length, f = subList.value.length; return q.value.trim() ? `${n} found` : [f ? `${f} ${f === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); });
+const countText = computed(() => { if (!notebook.loaded || (notebook.firstPull && !list.value.length)) return ""; if (shutHere.value) return "Locked"; const n = list.value.length, f = subList.value.length; return q.value.trim() ? `${n} found` : [f ? `${f} ${f === 1 ? "folder" : "folders"}` : "", `${n} ${n === 1 ? "note" : "notes"}`].filter(Boolean).join(" · "); });
 // the list's header: hide the sort's words when the name, the count and the full sort button don't fit together
 // (R2) What gives way in the list's header when it's short of room, one step at a time, measured before the frame is
 // drawn: first the sort's words, then the count (never shown cut off), and only then is the name cut.
@@ -3652,6 +3654,7 @@ function onKey(e) {
         </template>
         <li v-if="noteRowsAll.length > noteRows.length" key="more" ref="moreEl" class="n-more-row" aria-hidden="true"></li>
       </component>
+      <div v-else-if="shutHere" class="n-empty"><Icon name="lock" :size="28" /><p>This folder is locked</p><div class="n-empty-go"><button class="btn tonal sm" @click="openLock(folderLock(inFolder), quoted(folderName(inFolder)))"><Icon name="unlock" :size="16" />Unlock</button></div></div>
       <div v-else class="n-empty"><Icon :name="q ? 'search' : 'file'" :size="28" /><p v-if="q">No notes with “{{ q.trim() }}”</p><p v-else-if="pinnedBox">No pinned notes</p><p v-else-if="win.nbox.kind === 'tag'">No notes with #{{ win.nbox.tag }}</p><p v-else>{{ inFolder ? "This folder is empty" : browse ? "No notes here yet" : "No notes yet" }}</p>
         <!-- (audit N-10) an emptied Pinned or tag says so, and offers the way back, not a new note that wouldn't show here -->
         <div v-if="!q && (pinnedBox || win.nbox.kind === 'tag')" class="n-empty-go"><button class="btn tonal sm" @click="pick(null)"><Icon name="inbox" :size="16" />Show all notes</button></div>

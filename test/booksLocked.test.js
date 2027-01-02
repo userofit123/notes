@@ -36,7 +36,7 @@ const PIECE = 1024 * 1024, EXTRA = 28;
 async function openFile(id, size, key) {
   const parts = [];
   try {
-    const buf = new Uint8Array(fs.readFileSync(path.join(me, "b", id)));
+    const buf = new Uint8Array(fs.readFileSync(path.join(me, "b", index().books[id].forms[0].file)));
     for (let i = 0; i * PIECE < size; i++) { const plain = Math.min(PIECE, size - i * PIECE), at = i * (PIECE + EXTRA); parts.push(await C.open(key, buf.subarray(at, at + plain + EXTRA))); }
   } catch { return null; }
   return Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.concat(parts))).toString("hex");
@@ -54,8 +54,8 @@ test("books in an encrypted folder: locked on the server, read on every device a
     const id = e.files[t], rec = index().books[id];
     soft(assert.ok, rec, `${t}: its file is on the server`);
     if (!rec) continue;
-    soft(assert.equal, rec.enc, true, `${t}: its file is locked on the server, as its note is`);
-    soft(assert.notEqual, fs.readFileSync(path.join(me, "b", id)).subarray(0, 5).toString("latin1"), "%PDF-", `${t}: not readable on the server`);
+    soft(assert.deepEqual, rec.forms.map((x) => x.as), ["1"], `${t}: its file is on the server once, locked as its note is`);
+    soft(assert.notEqual, fs.readFileSync(path.join(me, "b", index().books[id].forms[0].file)).subarray(0, 5).toString("latin1"), "%PDF-", `${t}: not readable on the server`);
     soft(assert.equal, await openFile(id, rec.size, first), e.want[t], `${t}: opens with the notes' key`);
   }
 
@@ -89,7 +89,7 @@ test("books in an encrypted folder: locked on the server, read on every device a
   const e2 = expected();
   soft(assert.equal, fromB().length, 1, "it went once the notes were unlocked again");
   const [id, rec] = fromB()[0] ?? [null, {}];
-  soft(assert.equal, rec.enc, true, "the book from the second device: locked");
+  soft(assert.deepEqual, rec.forms?.map((x) => x.as), ["1"], "the book from the second device: locked");
   soft(assert.equal, id && (await openFile(id, rec.size, second)), e2.want["From B"], "the book from the second device: with the new key");
 
   run("A-last");

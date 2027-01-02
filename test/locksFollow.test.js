@@ -3,6 +3,9 @@
 // unreadable for who has the password, and nothing readable for who hasn't.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { world, DAY, words, write, edit, folder, lock, sync, unlock, password, relock, readable, net, turnOff, index, said, keptReadable, beforeUpdate } from "./lib-devices.js";
 
 const OLD = process.env.NOTES_OLD_APP;
@@ -125,6 +128,68 @@ test("a picture added offline to a note that is sent locked: it goes once the pa
   const c = await w.device(); await sync(c); await unlock(c, ["note pw 1"]); assert.ok(await pictureSize(c, id));
 });
 
+// ---- a file that several notes show ----
+const pictures = (d, id) => d.run(async (D, x) => { const out = []; for (const [, p] of D.S.noteById(x).body.matchAll(/note-image:([^)]*)/g)) out.push(/^[0-9a-f-]{36}$/.test(p) ? (await D.S.pictureBlob(p).catch(() => null))?.size ?? 0 : p); return out; }, id);
+const withOnly = async (w, pws) => { const c = await w.device(); await sync(c); await unlock(c, pws); await sync(c, 2); return c; };
+test("a shared picture pasted again, before or after the one that's there: both show, on every device", async (t) => {
+  for (const before of [true, false]) {
+    const w = world(t), a = await w.device(); await password(a, "notes pw"); const p = await picture(a), img = `![x](note-image:${p})`;
+    const one = await write(a, null, `A ${img}`); await write(a, null, `B ${img}`); await sync(a); await lock(a, one, "own", ["note pw 1"]); await sync(a, 4);
+    const now = (await words(a, one)).body; await edit(a, one, before ? `A ${img} ${now.slice(2)}` : `${now} ${img}`); await sync(a, 4);
+    const c = await withOnly(w, ["note pw 1"]);
+    for (const d of [a, c]) { const got = await pictures(d, one); assert.equal(got.length, 2); assert.ok(got.every((x) => x > 0), String(got)); await d.stop(); }
+  }
+});
+test("a picture a deleted note shows too, moved to another lock by a device that hasn't the file: each opens with its own", async (t) => {
+  const w = world(t), a = await w.device(); await password(a, "notes pw"); const f = await folder(a, "Trip"), p = await picture(a);
+  const live = await write(a, f, `L ![x](note-image:${p})`), gone = await write(a, f, `T ![x](note-image:${p})`); await sync(a); await lock(a, f, "own", ["folder pw"]); await sync(a, 4);
+  await a.run((D, x) => D.S.deleteNote(x), gone); await sync(a); await a.stop();
+  const b = await withOnly(w, ["notes pw", "folder pw"]); await b.run(async (D, x) => { D.S.editNote(x, { folder: null }, { touch: false }); await D.L.settle(300); }, live); await sync(b, 4);
+  const c = await withOnly(w, ["notes pw"]); assert.ok(await pictureSize(c, live)); await c.stop();
+  await b.run((D, x) => D.S.restoreTrash({ id: x, kind: "note" }), gone); await sync(b); await b.stop();
+  const e = await withOnly(w, ["folder pw"]); assert.ok(await pictureSize(e, gone), "the deleted one, back again");
+});
+test("a picture that is only in another note's earlier version stays when the first note gets a lock and goes for good", async (t) => {
+  const w = world(t), a = await w.device(); await password(a, "notes pw"); const p = await picture(a);
+  const one = await write(a, null, `A ![x](note-image:${p})`), two = await write(a, null, `B ![x](note-image:${p})`); await sync(a); w.later(SITTING); await edit(a, two, "B without"); await sync(a);
+  await lock(a, one, "own", ["note pw 1"]); await sync(a, 4); await a.run((D, x) => D.S.deleteNote(x), one); await sync(a); await a.run((D, x) => D.S.forgetTrash({ id: x, kind: "note" }), one); await sync(a);
+  for (let k = 0; k < 2; k++) { w.later(2 * DAY); w.server.tidy(); }
+  const c = await withOnly(w, ["notes pw"]); assert.match((await versions(c, two))[0], /^B !/);
+  assert.ok(await c.run(async (D, p) => (await D.S.pictureBlob(p))?.size, p)); assert.equal(w.files().filter(([x]) => x.includes(p)).length, 1, "one copy, as one lock shows it");
+});
+test("one book file in two notes with different locks: each opens it with its own password alone", async (t) => {
+  const w = world(t), a = await w.device(); await password(a, "notes pw"); const one = await addBook(a, null); await sync(a); await a.run((D) => D.L.settle(800));
+  const two = await a.run((D, x) => D.S.addNote({ title: "Again", body: D.S.noteById(x).body, type: "book" }), one); await sync(a); await lock(a, one, "own", ["note pw 1"]); await sync(a, 4); await a.run((D) => D.L.settle(800)); await sync(a);
+  for (const [pw, id] of [["notes pw", two], ["note pw 1", one]]) { const c = await withOnly(w, [pw]); assert.equal(await bookOpens(c, id), "%PDF-1.4", pw); await c.stop(); }
+});
+test("a backup put back after a book was renamed: still one book, with its new name", async (t) => {
+  const w = world(t), a = await w.device(), id = await addBook(a, null), root = path.resolve(import.meta.dirname, ".."); await sync(a);
+  const got = await a.run(async (D, [id, root]) => {
+    const B = await import(`file://${root}/src/core/backup.js`), { data } = await B.makeBackup();
+    D.S.editNote(id, { title: "Another name" }); await D.L.settle(300);
+    const { added, same } = await B.putBack(JSON.parse(data)); return { added, same, names: D.S.liveNotes().map((n) => n.title) };
+  }, [id, root]);
+  assert.deepEqual(got, { added: 0, same: 1, names: ["Another name"] });
+});
+test("a picture's name that was written as \"undefined\": the note shows its picture again", async (t) => {
+  const w = world(t), a = await w.device(), p = await picture(a); await write(a, null, `B ![x](note-image:${p})`);
+  const id = await write(a, null, "A ![x](note-image:undefined)"); await sync(a);
+  // (the copy the note had, as it was named: from the picture, the note and the lock)
+  const h = crypto.createHash("sha256").update(`${p}:${id}:0`).digest("hex"), name = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  await a.run(async (D, x) => D.S.putPicture(x, new Blob([D.PNG], { type: "image/png" })), name); await a.restart(); await sync(a, 3);
+  assert.equal((await words(a, id)).body, `A ![x](note-image:${name})`);
+  const c = await w.device(); await sync(c); assert.deepEqual((await pictures(c, id)).map((x) => x > 0), [true]);
+});
+test("the server's earlier record of the Notes password, put back: it isn't taken, and the newer one goes back there", async (t) => {
+  const w = world(t), a = await w.device(); await password(a, "notes pw"); await write(a, null, "private words"); await sync(a); let seen; const real = w.ask;
+  w.ask = async (m, u, b, ...r) => { if (m === "PUT" && /vault$/.test(u)) { const v = JSON.parse(Buffer.from(b)).vault; if (v?.off) seen = v; if (!v) return { status: 503, headers: {}, body: Buffer.from("{}") }; } return real(m, u, b, ...r); };
+  await turnOff(a, ["notes pw"]); w.ask = real; await a.run((D) => D.withPasswords(["newer pw", "notes pw"], () => D.Lk.changePassword())); await sync(a, 4);
+  const now = (await index(w)).vault; assert.ok(seen.off && now.gen > seen.gen);
+  assert.equal((await w.ask("PUT", "/api/notebook/vault", JSON.stringify({ vault: seen, old: now.check }))).status, 409);
+  const file = w.files().find(([f]) => /index\.json$/.test(f))[0], db = JSON.parse(fs.readFileSync(path.join(w.data, file), "utf8")); fs.writeFileSync(path.join(w.data, file), JSON.stringify({ ...db, vault: seen })); w.restartServer();
+  await sync(a, 4); assert.equal((await index(w)).vault.gen, now.gen); assert.deepEqual(readable(w, "private words"), []);
+});
+
 // ---- words that wait for a password ----
 test("words that wait for a folder's password: said at each start, with Unlock, until it's given", async (t) => {
   const w = world(t), a = await w.device(), f = await folder(a, "Shut"); await sync(a);
@@ -177,12 +242,46 @@ test("a book left locked though its note is readable: the device that has the fi
   const w = world(t), a = await w.device(), f = await folder(a, "Shelf"); await lock(a, f, "own", ["folder pw"]); const id = await addBook(a, f); await sync(a); await a.run((D) => D.L.settle(800));
   const file = await a.run((D, x) => JSON.parse(JSON.stringify(D.S.noteById(x))).body.match(/[0-9a-f-]{36}/)[0], id);
   const locked = w.files().find(([x]) => x.includes(file))[1];
-  await lock(a, f, "none", ["folder pw"]); await sync(a, 4);
-  await w.ask("POST", `/api/notebook/book?id=${file}&size=24&enc=1&rekey=1&relock=1`, Buffer.from(locked, "latin1"));
-  assert.deepEqual((await index(w)).lockedBooks, [file]);
+  // (as an app up to 0.1.27 left it: the note is readable, and its file is here only locked)
+  await a.run((D) => D.L.net.down = true); await lock(a, f, "none", ["folder pw"]);
+  const real = w.ask; w.ask = async (m, u, ...r) => (m === "POST" && /notebook\/book\?/.test(u) ? { status: 503, headers: {}, body: Buffer.from("{}") } : real(m, u, ...r));
+  await net(a, false); await sync(a, 4); await a.stop(); w.ask = real;
+  assert.ok(locked.length > 24); assert.deepEqual((await index(w)).need.map((x) => [x.kind, x.id, x.as]), [["book", file, "0"]]);
   await a.restart(); await sync(a); await a.run((D) => D.L.settle(400)); await sync(a);
-  assert.equal((await index(w)).lockedBooks, undefined);
+  assert.equal((await index(w)).need, undefined);
   const c = await w.device(); await sync(c); assert.equal(await bookOpens(c, id), "%PDF-1.4");
+});
+
+test("a book the server refuses, as the Notes password changed just then: it still waits here, and goes later", async (t) => {
+  const w = world(t), a = await w.device(), real = w.ask; let refused = 0;
+  w.ask = async (m, u, ...r) => (m === "POST" && /notebook\/book\?/.test(u) ? (refused++, { status: 409, headers: {}, body: Buffer.from('{"error":"no-vault"}') }) : real(m, u, ...r));
+  const id = await addBook(a, null); await sync(a); await a.run((D) => D.L.settle(500)); assert.ok(refused);
+  assert.equal(await a.run(async (D) => Object.values(await D.L.idbDump())[0].books[0].sent), false);
+  w.ask = real; await sync(a); await a.run((D) => D.L.settle(500)); await sync(a);
+  const c = await w.device(); await sync(c); assert.equal(await bookOpens(c, id), "%PDF-1.4");
+});
+test("a locked book's second, readable note, and the device stops before the server's answer: the note gets its file all the same", async (t) => {
+  const w = world(t), a = await w.device(), f = await folder(a, "Shelf"); await lock(a, f, "own", ["folder pw"]); const id = await addBook(a, f); await sync(a); await a.run((D) => D.L.settle(800)); await sync(a);
+  // (a device without the file itself)
+  const b = await w.device(); await sync(b); await unlock(b, ["folder pw"]);
+  const real = w.ask; let stopped; w.ask = async (m, u, ...r) => { const got = await real(m, u, ...r); if (m === "PUT" && /notebook\/note$/.test(u)) { stopped ??= b.stop(); await stopped; } return got; };
+  const second = b.run(async (D, x) => { const n = D.S.addNote({ title: "again", body: D.S.noteById(x).body, type: "book", folder: null }); await D.L.settle(300); return n; }, id);
+  while (!stopped) await new Promise((ok) => setTimeout(ok, 50));
+  await stopped; w.ask = real; void second;
+  await b.restart(); await sync(b, 4); await unlock(b, ["folder pw"]); await sync(b, 4); await b.run((D) => D.L.settle(500)); await sync(b);
+  const c = await w.device(); await sync(c); const open = await c.run((D) => D.S.liveNotes().find((n) => !n.sealed && n.type === "book")?.id);
+  assert.equal(await bookOpens(c, open), "%PDF-1.4");
+});
+
+test("a note another device moved to a folder whose own password just went, pinned here meanwhile: it's never sent under a lock it doesn't have", async (t) => {
+  const w = world(t), a = await w.device(), g = await folder(a, "Encrypted"), f = await folder(a, "Shelf"); await password(a, "notes pw"); await lock(a, g, "app", ["notes pw"]); await lock(a, f, "own", ["folder pw", "notes pw"]);
+  const id = await write(a, g, "the words"); await sync(a);
+  const b = await w.device(); await sync(b); await unlock(b, ["notes pw"]); await net(b, true);
+  await b.run(async (D, x) => { D.S.editNote(x, { pinned: true }, { touch: false }); await D.L.settle(300); }, id);
+  await lock(a, f, "app", ["folder pw", "notes pw"]);
+  await a.run(async (D, x) => { D.S.editNote(x.id, { folder: x.f }, { touch: false }); await D.L.settle(300); }, { id, f }); await sync(a, 4);
+  await net(b, false); await sync(b, 3); await sync(a, 2); await sync(b, 2);
+  const c = await w.device(); await sync(c); await unlock(c, ["notes pw", "folder pw"]); assert.match((await words(c, id)).body, /^the words/); assert.equal(await c.run((D, x) => D.S.noteById(x).pinned, id), true);
 });
 
 test("a folder moved here just as it was deleted on another device: it stays deleted, and the rest still goes", async (t) => {

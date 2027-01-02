@@ -43,6 +43,6 @@ for (const K of [1, 2, 3, 4, 6, 8, 11, 15, 20, 30]) {
     }
     const t = fs.readFileSync(path.join(me, "t", e.gone + ".md"), "utf8");
     assert.ok(await opens(key, t, e.gone), "Recently deleted, with the new key");
-    await C.open(key, new Uint8Array(fs.readFileSync(path.join(me, "p", e.picture))));
+    await C.open(key, new Uint8Array(fs.readFileSync(path.join(me, "p", JSON.parse(fs.readFileSync(path.join(me, "index.json"), "utf8")).pictures[e.picture].forms[0].file))));
   });
 }

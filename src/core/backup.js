@@ -176,6 +176,9 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
       if (book && looked.get(book.file) === "damaged") damaged++;
     };
     const k = `${n.title ?? ""}\n${n.body}`;
+    // (a book already here under another name, or with its cover or author read since: it's the same file, so the same book)
+    const named = book && !link ? liveNotes().find((y) => !y.link && !y.sealed && y.type === "book" && bookOf(y.body)?.file === book.file) : null;
+    if (named) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, named.id); continue; }
     // (put back by a Notes from before this, a book was a note with a line of code: it's a book again)
     if (book && here.has(k) && noteById(here.get(k))?.type !== "book") editNote(here.get(k), { type: "book" }, { touch: false });
     if (!link && here.has(k)) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, here.get(k)); continue; }

@@ -136,6 +136,7 @@ const encryptAll = async (A, made) => { for (let i = 0; i < 400 && !(A.asking.op
   for (let i = 0; i < 100 && !L.shown.code; i++) await settle(10);
   (L.codeSaved ?? (() => (L.shown.code = "")))(); await encryptAll(A, made);
   await S.syncNotebook(); await S.syncNotebook(); await S.syncNotebook();
-  const file = fs.readFileSync(path.join(data, "notebook", "me", "p", pid));
+  const me = path.join(data, "notebook", "me"), { forms } = JSON.parse(fs.readFileSync(path.join(me, "index.json"), "utf8")).pictures[pid], file = fs.readFileSync(path.join(me, "p", forms[0].file));
+  assert.equal(forms.length, 1, "and the readable one is gone");
   assert.notEqual(file.subarray(0, 4).toString("hex"), "89504e47", "the picture on the server is locked now");
 });

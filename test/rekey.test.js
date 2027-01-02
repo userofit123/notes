@@ -59,7 +59,7 @@ test("M-6: a new password, two crashes on the way, and a device that was offline
   for (const f of Object.values(db.folders).filter((x) => x.enc)) assert.ok(await opens(key, f.name), "a folder's name, with the new key");
   const t = fs.readFileSync(path.join(me, "t", e.gone + ".md"), "utf8");
   assert.ok(await opens(key, t, e.gone) && !(await opens(oldKey, t, e.gone)), "the note in Recently deleted, with the new key");
-  const pic = new Uint8Array(fs.readFileSync(path.join(me, "p", e.picture)));
+  const pic = new Uint8Array(fs.readFileSync(path.join(me, "p", JSON.parse(fs.readFileSync(path.join(me, "index.json"), "utf8")).pictures[e.picture].forms[0].file)));
   await C.open(key, pic); // (throws if not with the new key)
   await assert.rejects(C.open(oldKey, pic), "the picture, not with the old key");
   assert.ok(!Object.values(db.notes).some((n) => / \(conflict copy/.test(n.title ?? "")), "no conflict copies");
