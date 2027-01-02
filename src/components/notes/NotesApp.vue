@@ -1296,6 +1296,9 @@ function openNow(id, { tab = false, preview = false } = {}) {
   win.nitem = id;
   win.nlevel = 2;
 }
+// (a linked note that shows without being opened, as the one that was open when Notes closed, is read from its file too)
+const unread = computed(() => { const n = note.value; return n?.link && n.thin && !linked.state[n.id] && !isShut(n) && (!stack.value || lvl.value === 2) ? n.id : null; });
+watch(unread, (id) => { if (id) openLinked(id); }, { immediate: true });
 const tabs = computed(() => win.tabs.filter((t) => noteById(t)));
 // a tab whose note is swapped for another (a click in the list) keeps its place in the strip: same key, so its
 // label changes in the same frame as the note, with no leave and enter between them

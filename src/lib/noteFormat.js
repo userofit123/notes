@@ -7,7 +7,7 @@
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import { TaskList, TaskItem } from "@tiptap/extension-list";
-import { TableKit } from "@tiptap/extension-table";
+import { Table, TableKit } from "@tiptap/extension-table";
 import Paragraph from "@tiptap/extension-paragraph";
 import Heading from "@tiptap/extension-heading";
 import { Markdown, MarkdownManager } from "@tiptap/markdown";
@@ -44,6 +44,20 @@ const Lines = Paragraph.extend({
 });
 const Titles = Heading.extend({ renderMarkdown(...a) { return keepAddresses(this.parent(...a)); } });
 
+// Tables and checklists are looked for at every paragraph, each time through all the text that follows: a long note of
+// short lines took minutes. Only the lines that can belong to one are handed over; what is found stays the same.
+const cheap = (own, near) => ({ ...own, start: (src) => { const s = near(src); return s ? own.start(s) : -1; }, tokenize: (src, ...a) => { const s = near(src); return s ? own.tokenize(s, ...a) : undefined; } });
+const Tables = Table.extend({ markdownTokenizer: cheap(Table.config.markdownTokenizer, (src) => {
+  const a = src.indexOf("\n"), b = src.indexOf("\n", a + 1), under = a < 0 ? "" : src.slice(a + 1, b < 0 ? src.length : b);
+  if (!under.includes("|") || !/^[ \t|:]*-[ \t|:-]*$/.test(under)) return null;
+  const end = src.indexOf("\n\n"); return end < 0 ? src : src.slice(0, end + 2);
+}) });
+const Tasks = TaskList.extend({ markdownTokenizer: cheap(TaskList.config.markdownTokenizer, (src) => {
+  const first = /^\s*[-+*]\s+\[[ xX]\]\s/.exec(src)?.[0].length; if (!first) return null;
+  const end = /\n[ \t]*\n(?=\S)/g; end.lastIndex = first - 1; // (a blank line, then one that isn't indented: the list is over)
+  return end.test(src) ? src.slice(0, end.lastIndex) : src;
+}) });
+
 // (R) Code blocks with colours (lowlight, the languages most used): the language is kept with the block ("```js");
 // without one, it's guessed from the code. The editor gives each block a language list and Copy (CodeBlockView.vue).
 export const lowlight = createLowlight(common);
@@ -64,8 +78,9 @@ export const formatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) =>
   picture.configure({ inline: true, allowBase64: false }),
   Lines,
   Titles,
-  TableKit.configure({ table: { resizable: false } }),
-  TaskList,
+  Tables.configure({ resizable: false }),
+  TableKit.configure({ table: false }),
+  Tasks,
   TaskItem.configure({ nested: true }),
   Markdown.configure({ markedOptions: { gfm: true } }),
 ];
@@ -103,19 +118,21 @@ export function htmlToMarkdown(html) {
   return md;
 }
 // Markdown that would take minutes to read, or more room than there is: quotes and lists more than 50 deep, and hundreds
-// of marks in one paragraph that nothing closes ("**a **a **a…"). Those marks are words. Any other text stays the very same.
-const DEEP = 50, MANY = 200;
+// of marks in one paragraph that nothing closes ("**a **a **a…"), or of list items in a row with nothing in them. Those
+// marks are words. Any other text stays the very same.
+const DEEP = 50, MANY = 200, BARE = /^[ \t>]*(?:[-+*]|\d{1,9}[.)])[ \t]*$/;
 export function tame(md) {
   const text = String(md ?? "");
   if (text.length < 400) return text;
-  let fence = null, block = [];
+  let fence = null, block = [], bare = 0; // (bare: how many empty items in a row)
   const out = [], done = () => { if (block.length) out.push(calm(block.join("\n"))); block = []; };
   for (const line of text.split("\n")) {
     const f = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) { out.push(line); if (f && f[0] === fence[0] && f.length >= fence.length && !line.trim().slice(f.length).trim()) fence = null; continue; }
     if (f) { done(); out.push(line); fence = f; continue; }
     if (!line.trim()) { done(); out.push(line); continue; }
-    block.push(shallow(line));
+    bare = BARE.test(line) ? bare + 1 : 0;
+    block.push(bare > MANY ? line.replace(/[-+*.)][ \t]*$/, "\\$&") : shallow(line));
   }
   done();
   return out.join("\n");
@@ -128,16 +145,21 @@ function shallow(line) {
 }
 function calm(text) {
   if (text.length < 400) return text;
-  const open = new Map(), put = new Set(), at = (k) => open.get(k) ?? open.set(k, []).get(k);
-  for (const m of text.matchAll(/\\[^]|<\/?[a-z][\w-]*>|\*+|_+|~+|[<>[\]]/gi)) {
+  const open = new Map(), put = new Set(), inner = [], runs = [], shouts = [], at = (k) => open.get(k) ?? open.set(k, []).get(k);
+  for (const m of text.matchAll(/\\[^]|<\/?[a-z][\w-]*(?:\s[^<>]*)?>|\]\(|\*+|_+|~+|[<>[\])!]/gi)) {
     const t = m[0], i = m.index;
     if (t[0] === "\\") continue;
-    if (t.length > 2 && t[0] === "<") { const name = t.replace(/[</>]/g, "").toLowerCase(); if (t[1] === "/") at(name).pop(); else if (!/^(br|hr|img|input|wbr)$/.test(name)) at(name).push([i, 1]); continue; }
-    if (t === ">") at("<").pop(); else if (t === "]") at("[").pop(); else if (t === "<" || t === "[") at(t).push([i, 1]);
-    else { const before = /\S/.test(text[i - 1] ?? " "), after = /\S/.test(text[i + t.length] ?? " "); if (before && at(t).length) at(t).pop(); else if (after) at(t).push([i, t.length]); }
+    if (t.length > 2 && t[0] === "<") { const name = /[a-z][\w-]*/i.exec(t)[0].toLowerCase(); if (t[1] === "/") at(name).pop(); else if (!/^(br|hr|img|input|wbr)$/.test(name)) at(name).push([i, 1]); continue; }
+    if (t[0] === "_" && /[\p{L}\p{N}]_*$/u.test(text.slice(Math.max(0, i - 1), i)) && /^[\p{L}\p{N}]/u.test(text.slice(i + t.length, i + t.length + 2))) { inner.push([i, t.length]); continue; } // (inside a word it's never a mark)
+    if (t === "!") { shouts.push([i, 1]); continue; }
+    if ("*_~".includes(t[0])) runs.push([i, t.length]);
+    if (t === ">") at("<").pop(); else if (t === ")") at("](").pop(); else if (t[0] === "]") { at("[").pop(); if (t[1]) at(t).push([i, 1]); } else if (t === "<" || t === "[") at(t).push([i, 1]);
+    else { const before = /\S/.test(text[i - 1] ?? " "), after = /\S/.test(text[i + t.length] ?? " "); if (before && text[i - 1] !== t[0] && at(t).length) at(t).pop(); else if (after) at(t).push([i, t.length]); }
   }
-  for (const l of open.values()) if (l.length > MANY) for (const [i, n] of l) for (let k = 0; k < n; k++) put.add(i + k);
-  return put.size ? Array.from({ length: text.length }, (_, i) => (put.has(i) ? `&#${text.charCodeAt(i)};` : text[i])).join("") : text;
+  // (too many of one mark left open: all of that mark in this paragraph are words; "!" reads the same either way)
+  const over = new Set([...open].filter(([k, l]) => l.length > MANY && "*_~".includes(k[0])).map(([k]) => k[0]));
+  for (const l of [...open.values(), inner, runs.filter(([i]) => over.has(text[i])), shouts.length > 10 * MANY ? shouts : []]) if (l.length > MANY || l[0] && over.has(text[l[0][0]])) for (const [i, n] of l) { for (let k = 0; k < n; k++) put.add(i + k); if (text[i] === "[" && text[i - 1] === "!") put.add(i - 1); }
+  return put.size ? Array.from({ length: text.length }, (_, i) => (!put.has(i) ? text[i] : text[i] === "~" ? "\\~" : `&#${text.charCodeAt(i)};`)).join("") : text;
 }
 // Markdown as a rich note's HTML (a Markdown note switched to rich, a Markdown file added as a rich note).
 export function markdownToHtml(md) {

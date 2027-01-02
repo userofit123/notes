@@ -120,6 +120,36 @@ const hashAll = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => fs.s
     check("390: Files speaks of importing a folder, never copying it", /Import this folder/.test(words) && !/Copy this folder|Copying|copied into Notes/.test(words), words.slice(0, 160));
     await c.close();
   }
+  // a linked note that was open when the page is loaded again shows its file's words; a yes to writing a file another way
+  // holds while the file is open, through other notes and back
+  {
+    const dir = path.join(DIR, "again"); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "Paper.txt"), Buffer.from("caf\xe9 words\n", "latin1")); fs.writeFileSync(path.join(dir, "Other.txt"), "other words\n");
+    await put("folder", { id: crypto.randomUUID(), name: "Linked again", parent: null, link: { where: "server", root: ROOT, path: "/again", name: "again" } });
+    const c = await b.newContext({ viewport: { width: 1440, height: 860 } }), p = await c.newPage();
+    p.on("pageerror", (e) => errs.push(`again: ${e.message}`));
+    await p.goto(URL + "?e2e"); await p.waitForSelector(".nb"); await sleep(1500);
+    await p.locator(".nb-viewseg:visible [role=radio]").nth(1).click(); await sleep(400);
+    await p.locator(".n-nav :is(button, .n-src)", { hasText: "Linked again" }).first().click(); await sleep(2500);
+    const row = (n) => p.locator(".n-list .n-item", { hasText: n }).first(), asks = () => p.locator(".ask-catch button:visible", { hasText: /^Save to the file$/ });
+    const text = p.locator(".nb-plain .cm-content:visible").first();
+    const type = async (x) => { await text.click(); await p.keyboard.press("Control+End"); await p.keyboard.type(x); await sleep(2600); };
+    await row("Paper").dblclick(); await sleep(1500);
+    await type("\u044f"); const first = await asks().count(); if (first) await asks().first().click(); await sleep(1500);
+    await row("Other").dblclick(); await sleep(1200); await row("Paper").dblclick(); await sleep(1200);
+    await type("\u0436"); const second = await asks().count(), disk = fs.readFileSync(path.join(dir, "Paper.txt"), "utf8");
+    check("a yes to writing the file another way holds while it's open, through another note and back", first === 1 && second === 0 && /\u044f\s*\u0436|\u0436/.test(disk), { first, second, disk });
+    await p.reload(); await p.waitForSelector(".nb"); await sleep(3000);
+    const shown = { text: await text.innerText({ timeout: 3000 }).catch(() => null), page: await p.evaluate(() => document.querySelector(".nb-thin")?.innerText ?? "") };
+    check("a linked note that was open shows its file's words after a reload", !!shown.text?.includes("caf\u00e9 words") && !shown.page, shown);
+    // (words the file didn't take, as with a server that can't be reached, are still there after a reload)
+    await p.route(/files\/(write|save|upload)/, (r) => r.abort()); await type(" keepsake"); await sleep(2500);
+    const state = await p.evaluate(() => document.querySelector(".nb")?.innerText.match(/Not saved[^\n]*|couldn.t[^\n]*/)?.[0] ?? "");
+    await p.reload(); await p.waitForSelector(".nb"); await sleep(3500);
+    const has = { state, open: (await text.innerText({ timeout: 3000 }).catch(() => "")).includes("keepsake"), list: await p.evaluate(() => /not saved to the file/.test(document.querySelector(".n-list")?.innerText ?? "")), disk: fs.readFileSync(path.join(dir, "Paper.txt"), "utf8").includes("keepsake") };
+    check("words a linked file didn't take are still there after a reload", !has.disk && (has.open || has.list), has);
+    await c.close(); fs.rmSync(dir, { recursive: true });
+  }
   await b.close();
   check("the files on the disk are byte for byte as they were", hashAll(DIR) === before, { before, after: hashAll(DIR) });
   const failed = Object.entries(results).filter(([, v]) => v !== "ok");

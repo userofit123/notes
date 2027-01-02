@@ -62,6 +62,9 @@ test("what two lists share is found in order, in long ones with little in common
 });
 test("Markdown that nests or opens without end is read at once, and any other stays as it is", () => {
   for (const s of ["**a ", "_a ", "~a ", "<", "> ", "+ ", "1. "]) { const t = performance.now(); throughRich(s.repeat(Math.round(20_000 / s.length))); assert.ok(performance.now() - t < 1500, s); }
+  for (const s of ["- \n  ", "1. \n", "_a_", "![", "![](", "- \n\n", "a\n\n", "---\n", "<b > ", "\\~~a~~", "!"]) { const t = process.cpuUsage(); throughRich(s.repeat(Math.round(100_000 / s.length))); assert.ok(process.cpuUsage(t).user < 3e6, s); } // (the work done, not the clock: a busy computer is no fault)
   const long = "Some **bold** words, a < b, [x](https://example.org).\n\n> > quoted\n\n```\n" + "**a < ".repeat(900) + "\n```\n\n".repeat(3);
-  assert.equal(tame(long), long); assert.equal(tame("- ".repeat(3000).trim()), "- ".repeat(3000).trim());
+  assert.equal(tame(long), long);
+  const names = "_one_ and some_long_name ![a](https://example.org/a.png) ".repeat(150); // (hundreds of names with _ in them read the same)
+  assert.equal(throughRich(names).match(/some/g).length, 150); assert.equal(throughRich(names).trim(), Array(150).fill("*one* and some\\_long\\_name ![a](https://example.org/a.png)").join(" ")); assert.equal(tame("- ".repeat(3000).trim()), "- ".repeat(3000).trim());
 });

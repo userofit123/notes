@@ -248,7 +248,7 @@ function groupOf(rtf, start) {
 // utf8: the text was read as UTF-8, not byte by byte. rec: filled with where each letter stands (docKeep.js patchRtf)
 export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
   let out = "", para = "", i = 0, skipChars = 0;
-  const stack = [], st = { b: false, i: false, u: false, s: false, v: "", skip: 0, uc: 1, font: null, href: null, inst: null, field: null };
+  const stack = [], st = { b: false, i: false, u: false, s: false, v: "", look: "", skip: 0, uc: 1, font: null, href: null, inst: null, field: null };
   // the paragraph's own settings, from \pard to the end of the paragraph
   const plainPara = () => ({ list: null, pn: null, level: 0, heading: 0, cell: false });
   let pp = plainPara();
@@ -272,7 +272,9 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
   let shown = [];
   const shut = () => shown.slice().reverse().map((t) => `</${t.split(" ")[0]}>`).join("");
   const sync = () => { const want = open(); if (want.join() === shown.join()) return; para += shut() + want.map((t) => `<${t}>`).join(""); shown = want; };
-  const put = (t, from, to) => { sync(); para += esc(t); if (rec) for (const ch of t.split("")) rec.push({ ch, from, to, uc: st.uc }); };
+  // (how a letter looks: what the note shows, and the rest; out: how many groups end before the one of its link does)
+  const now = () => ({ b: st.b, i: st.i, u: st.u, s: st.s, v: st.v, look: st.look, href: st.href ?? undefined, out: st.href ? stack.length - st.field.depth + 1 : 0 });
+  const put = (t, from, to) => { sync(); para += esc(t); if (rec) for (const ch of t.split("")) rec.push({ ch, from, to, uc: st.uc, ...now() }); };
   const text = (t, from) => { if (st.inst) { st.inst.words += t; return; } if (st.skip) return; if (skipChars) { skipChars--; if (rec?.length) rec.at(-1).to = i; return; } put(t, from, i); };
   // a letter as a byte: some alphabets take two for one letter
   let half = null;
@@ -313,6 +315,7 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
   const endCell = () => { const p = close(); const listed = isListed(); if (p && listed) item(p, true); flushList(); if ((p && !listed) || !cellParas.length) cellParas.push(`<p>${p}</p>`); rows ??= []; row ??= []; row.push(cellParas.join("")); cellParas = []; };
   const endRow = () => { if (row) { rows ??= []; rows.push(row); } row = null; };
   const SKIP = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator", "themedata", "datastore", "latentstyles", "xmlnstbl", "listtext", "pntext", "pn", "headerl", "headerr", "headerf", "footerl", "footerr", "footerf", "object", "shp", "nonshppict"]);
+  const LOOK = new Set("f fs cf cb highlight chcbpat chshdng expnd expndtw charscalex kerning caps scaps up dn outl shad embo impr cs uld uldb ulwave v".split(" "));
   const word = /\\([a-z]+)(-?\d+)? ?|\\'([0-9a-f]{2})|\\([^])/iy;
   while (i < rtf.length) {
     const c = rtf[i], from = i;
@@ -324,11 +327,11 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
       if (!m) { i++; continue; }
       i += m[0].length;
       if (m[3]) { byte(parseInt(m[3], 16), from); continue; }
-      if (m[4]) { if (m[4] === "\n" || m[4] === "\r") { if (!st.skip) endPara(); } else if ("\\{}".includes(m[4])) text(m[4], from); else if (m[4] === "~") text("\u00a0", from); else if (m[4] === "_") text("\u2011", from); continue; }
+      if (m[4]) { if (m[4] === "\n" || m[4] === "\r") { if (!st.skip) { endPara(); rec?.push({ ch: "\u2029", end: true, par: true, from, to: i }); } } else if ("\\{}".includes(m[4])) text(m[4], from); else if (m[4] === "~") text("\u00a0", from); else if (m[4] === "_") text("\u2011", from); continue; }
       const w = m[1], n = m[2] === undefined ? null : Number(m[2]);
       if (w === "bin") { i += Math.max(0, n ?? 0); continue; }
       // a link: its address in one group ({\*\fldinst HYPERLINK "…"}), its words in the next (\fldrslt)
-      if (w === "field" && !st.skip) { st.field = { words: "" }; continue; }
+      if (w === "field" && !st.skip) { st.field = { words: "", depth: stack.length }; continue; }
       if (w === "fldinst") { if (st.field && st.skip <= 1) st.inst = st.field; else st.skip++; continue; }
       if (w === "fldrslt") { const href = /^\s*HYPERLINK\s+"([^"]*)"/i.exec(st.field?.words ?? "")?.[1]; if (href) st.href = href; continue; }
       if (st.inst) continue;
@@ -338,9 +341,9 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
       if (SKIP.has(w)) { st.skip++; continue; }
       if (st.skip) continue;
       if (Object.hasOwn(SIGNS, w)) { text(SIGNS[w], from); continue; }
-      if (w === "par" || w === "sect") endPara();
-      else if (w === "line") { para += "<br>"; rec?.push({ ch: "\n", from, to: i }); }
-      else if (w === "cell") endCell();
+      if (w === "par" || w === "sect") { endPara(); rec?.push({ ch: "\u2029", end: true, par: w === "par", from, to: i }); }
+      else if (w === "line") { para += "<br>"; rec?.push({ ch: "\n", from, to: i, ...now() }); }
+      else if (w === "cell") { endCell(); rec?.push({ ch: "\u2029", end: true, from, to: i }); }
       else if (w === "row") endRow();
       else if (w === "pard") { pp = plainPara(); }
       else if (w === "intbl") pp.cell = true;
@@ -351,10 +354,11 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
       else if (w === "f") st.font = n;
       else if (w === "b") st.b = n !== 0; else if (w === "i") st.i = n !== 0; else if (w === "ul") st.u = n !== 0; else if (w === "ulnone") st.u = false; else if (w === "strike") st.s = n !== 0;
       else if (w === "super") st.v = n === 0 ? "" : "sup"; else if (w === "sub") st.v = n === 0 ? "" : "sub"; else if (w === "nosupersub") st.v = "";
-      else if (w === "plain") Object.assign(st, { b: false, i: false, u: false, s: false, v: "", font: null });
+      else if (w === "plain") Object.assign(st, { b: false, i: false, u: false, s: false, v: "", font: null, look: "" });
       else if (w === "uc" && n !== null) st.uc = n;
       // (\uN, then the plain stand-in for older readers, which is skipped: "?" or an escaped one, \'3f)
       else if (w === "u" && n !== null) { text(String.fromCharCode(n < 0 ? n + 65536 : n), from); if (!st.skip) skipChars = st.uc; }
+      if (rec && LOOK.has(w)) st.look = [...st.look.split(" ").filter((x) => x.replace(/-?\d+$/, "") !== w), n === 0 && w !== "f" ? "" : w + (n ?? "")].filter(Boolean).sort().join(" ");
       continue;
     }
     i++;
@@ -435,8 +439,8 @@ export async function writeBack(n, format, kept, { picture = storePicture } = {}
   if (sameBlocks(kept.blocks, news)) return out(kept.bytes);
   const some = (ids) => picturesOf([...ids].map((id) => `note-image:${id}`).join(" "), picture, format === "html" ? null : format === "rtf" ? KINDS.slice(0, 2) : KINDS);
   if (format === "rtf") {
-    const rtf = patchRtf(kept.rtf, kept.rec, kept.blocks, news);
-    return rtf === null ? out(await write(n, "rtf", { picture }), true, await goesFrom(format, kept)) : out(kept.utf8 ? new TextEncoder().encode(rtf) : Uint8Array.from(rtf, (c) => c.charCodeAt(0)));
+    const got = patchRtf(kept.rtf, kept.rec, kept.blocks, news), fits = got && (!got.check || outline(toBlocks(readRtf(got.rtf, { utf8: kept.utf8 }))) === outline(news));
+    return fits ? out(kept.utf8 ? new TextEncoder().encode(got.rtf) : Uint8Array.from(got.rtf, (c) => c.charCodeAt(0))) : out(await write(n, "rtf", { picture }), true, await goesFrom(format, kept));
   }
   const patch = async (pics, all = false) => {
     if (format === "docx") return patchDocx(kept.bytes, kept.blocks, news, pics, f.mime, all);
@@ -447,7 +451,8 @@ export async function writeBack(n, format, kept, { picture = storePicture } = {}
   };
   let got = await patch(await some(newPictures(kept.blocks, news)));
   // (more than words changed: the file is read again to see that it says what the note says, before it's saved)
-  const good = async () => outline(toBlocks((await read(new Uint8Array(await new Blob([got.blob]).arrayBuffer()), { name: `x.${f.ext}` })).body)) === outline(news);
+  // (a picture in it only counts as one: which it is, isn't compared)
+  const good = async () => outline(toBlocks((await read(new Uint8Array(await new Blob([got.blob]).arrayBuffer()), { name: `x.${f.ext}`, picture: async () => "note-image:00000000-0000-4000-8000-000000000000" })).body)) === outline(news);
   if ((got.lost && got.lost !== "code") || (got.check && !(await good()))) got = await patch(await some(pictureIds(n.body)), true);
   return out(got.blob, got.lost, got.lost ? await goesFrom(format, kept, got.lost) : []);
 }
@@ -515,3 +520,4 @@ async function asPng(blob) {
 const base64 = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 // a picture's place in a Markdown or HTML file: the picture itself, as a data: address
 const withData = (text, pics) => (pics.size ? text.replace(/note-image:([0-9a-f-]{36})/g, (m, id) => (pics.has(id) ? `data:${pics.get(id).type};base64,${base64(pics.get(id).bytes)}` : m)) : text);
+

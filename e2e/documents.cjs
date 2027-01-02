@@ -178,7 +178,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   check("linked OpenDocument: an edited word is the only change in the file", docs["odt word"].parts.join() === "content.xml" && docs["odt word"].doc.length === docs.owas.length + 1, docs["odt word"]);
   for (const k of ["word", "bold", "item", "outdented", "kind", "split", "para", "gone", "cell", "row"]) check(`linked OpenDocument: ${k} reads back as written, nothing lost`, docs["odt " + k].edited && docs["odt " + k].ok && !docs["odt " + k].lost && docs["odt " + k].doc.includes("Remark") && docs["odt " + k].doc.includes("Mine"), docs["odt " + k]);
   check("linked RTF: edited words are the only change in the file", docs["rtf word"].doc === docs.rwas.replace("Old word", "Old \\u1078?\\u1091?\\u1082?") && docs["rtf two"].doc === docs.rwas.replace("Old word", "Old thing").replace("six}", "sixth}") && !docs["rtf word"].lost && docs["rtf word"].ok && docs["rtf two"].ok, [docs["rtf word"], docs["rtf two"]]);
-  check("linked RTF: another shape is asked about first", docs["rtf list"].lost && docs["rtf list"].ok, docs["rtf list"]);
+  check("linked RTF: another shape reads back as written, nothing lost", docs["rtf list"].edited && !docs["rtf list"].lost && docs["rtf list"].ok, docs["rtf list"]);
 
   // ---- paragraphs cut, joined, moved, typed in and undone, in every kind of document ----
   // Each word of these files has a look of its own that the note doesn't show. After any edit every word still there has
@@ -256,9 +256,28 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     const bytes = (s) => Uint8Array.from(s, (ch) => ch.charCodeAt(0)), R = String.raw;
     await one("uc0", bytes(R`{\rtf1\ansi\uc0 caf\u233 {\b x} end\par}`), (x) => x.replace("caf\u00e9", "caf\u00e9\u044f!"), "a.rtf");
     await one("uc2", bytes(R`{\rtf1\ansi\uc2 caf\u233\'c3\'a9 end\par}`), (x) => x.replace("caf\u00e9 end", "caf\u00e9\u044fto end"), "a.rtf");
+    // (looks that come from two paragraphs put together, each way; a file with a picture; lines put in and taken out in RTF)
+    const GREEN = '<w:rFonts w:ascii="Georgia"/><w:color w:val="008000"/>', two = (a, b) => (x) => x.replace(/<p>Our offer holds[^]*?everyone coming\.[^]*?<\/p>/, (m) => { const t = m.replace(/<\/p>\s*<p[^>]*>/, "\u2029"), i = t.indexOf(a) + a.length, j = t.indexOf(b); return t.slice(0, i) + (t.slice(i, j).match(/<[^>]+>/g) ?? []).join("") + t.slice(j); });
+    const OFFER = "Our offer holds until Friday at noon.", TOTAL = "Total price is 400 euros for everyone coming.";
+    const offer = { docx: await docxOf(para(`<w:r><w:t>${OFFER}</w:t></w:r>`) + para(`<w:r><w:rPr>${GREEN}</w:rPr><w:t>${TOTAL}</w:t></w:r>`)), html: new TextEncoder().encode(`<p>${OFFER}</p>\n<p><span class="green">${TOTAL}</span></p>`), rtf: bytes(R`{\rtf1\ansi{\fonttbl{\f0 Arial;}{\f1 Georgia;}}{\colortbl;\red0\green128\blue0;}\pard\f0 ${OFFER}\par\pard\cf1\f1 ${TOTAL}\par\pard\cf0\f0 Last.\par}`) };
+    for (const [f, u] of Object.entries(offer)) { await one(`short ${f}`, u, two("Our offer", "coming."), `a.${f}`); await one(`long ${f}`, u, two("Our offer", "everyone coming."), `a.${f}`); }
+    for (const [k, f] of Object.entries({ enter: (x) => x.replace(" until ", "</p><p>"), line: (x) => x.replace("until ", "until<br>"), next: (x) => x.replace("noon.</p>", "noon.</p><p>Fresh words</p>"), join: (x) => x.replace(/<\/p><p>Total/, " Total"), gone: (x) => x.replace(/<p>Total.*?<\/p>/, "") })) await one(`rtf ${k}`, offer.rtf, f, "a.rtf");
+    await one("sign", para(r("before ", "1") + '<w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r>' + r(" after", "2")), (x) => x.replace(" after", " x after"));
+    const TABLE = "<table><tbody><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></tbody></table>", wider = (x) => x.replace(/<p>([ac])<\/p><\/td>/g, "$&<td><p>new $1</p></td>");
+    for (const f of ["docx", "odt", "html"]) await one(`column ${f}`, await T.bytes(await T.F.write({ title: "", type: "rich", body: `<p>x</p>${TABLE}<p>y</p>` }, f)), wider, `a.${f}`);
+    await one("inner", new TextEncoder().encode("<ul><li>one<ul><li>deep</ul><li>two</ul><table><tr><td>cell words</table>"), (x) => x.replace("<p>one</p>", "<p>one</p></li><li><p>fresh</p>").replace("<p>cell words</p>", "<p>cell</p><p>between</p><p>words</p>"), "a.html");
+    { const pic = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)), id = "note-image:11111111-1111-4111-8111-111111111111", picture = async () => new Blob([pic], { type: "image/png" });
+      for (const f of ["docx", "odt"]) { const u = await T.bytes(await T.F.write({ title: "", type: "rich", body: `<p>Old words</p><p><img src="${id}"> beside</p>` }, f, { picture })), got = await T.F.read(u, { name: `a.${f}`, keep: true, picture: async () => id }), back = await T.F.writeBack({ type: "rich", body: got.body.replace("words</p>", "</p><p>words</p>"), link: { name: `a.${f}` } }, f, got.kept, { picture }); out[`picture ${f}`] = back.lost; } }
     await one("rtfTwo", bytes(R`{\rtf1\ansi one {\cf1 red} three\par}`), (x) => x.replace("one", "ONE").replace("three", "THREE"), "a.rtf");
     return out;
   });
+  const looksLike = { docx: (d) => /<w:r><w:t>Our offer<\/w:t><\/w:r><w:r><w:rPr><w:rFonts w:ascii="Georgia"\/><w:color w:val="008000"\/><\/w:rPr><w:t>(everyone )?coming\.<\/w:t>/.test(d), html: (d) => /<p>Our offer<span class="green">(everyone )?coming\.<\/span><\/p>/.test(d), rtf: (d) => /\\f0 Our offer.*\\cf1\\f1 (everyone )?coming\./.test(d) };
+  for (const f of ["docx", "html", "rtf"]) check(`linked ${f}: words of two paragraphs put together each keep their look`, ["short", "long"].every((k) => mix[`${k} ${f}`].edited && !mix[`${k} ${f}`].lost && looksLike[f](mix[`${k} ${f}`].doc)), [mix[`short ${f}`], mix[`long ${f}`]]);
+  check("linked RTF: a line cut, put in, joined or taken out isn't asked about", ["enter", "line", "next", "join", "gone"].every((k) => mix[`rtf ${k}`].edited && !mix[`rtf ${k}`].lost && mix[`rtf ${k}`].again === mix[`rtf ${k}`].body), ["enter", "line", "next", "join", "gone"].map((k) => mix[`rtf ${k}`]));
+  check("linked Word: words beside a letter of a sign font", mix.sign.edited && !mix.sign.lost && /<w:sym /.test(mix.sign.doc), mix.sign);
+  check("a table's new column goes into the file", ["docx", "odt", "html"].every((f) => mix[`column ${f}`].edited && !mix[`column ${f}`].lost && plain(mix[`column ${f}`].again) === plain(mix[`column ${f}`].body)), [mix["column docx"], mix["column odt"], mix["column html"]]);
+  check("linked page: a new item before a list in a list, and lines in a cell, stand where they were written", mix.inner.edited && !mix.inner.lost && /one<\/p><\/li><li><p>fresh<\/p><ul><li><p>deep/.test(mix.inner.again) && /<p>cell<\/p><p>between<\/p><p>words<\/p>/.test(mix.inner.again), mix.inner);
+  check("a document with a picture isn't asked about for a new line", mix["picture docx"] === false && mix["picture odt"] === false, [mix["picture docx"], mix["picture odt"]]);
   check("a word keeps its own look through every edit, and nothing hidden is lost", !mix.bad.length, [mix.bad.length, ...mix.bad.slice(0, 8)]);
   check("edits are placed in the file, seldom asked about", ["docx", "odt", "html"].every((f) => mix.asked[f] < mix.done[f] / 5), [mix.asked, mix.done, mix["why docx"], mix["why odt"], mix["why html"]]);
   const n = (s, re) => (s.match(re) ?? []).length;
@@ -279,7 +298,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     const store = {}, out = {}, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
     window.notesApp = { desktop: true, files: { roots: async () => [], read: async (path) => ({ bytes: store[path], mtime: 1 }), write: async (path, bytes) => { if (path === "fails") throw new Error("no"); store[path] = bytes; return { ok: true, mtime: 1 }; } } };
     localStorage.setItem("notes:linked-ok", "[]");
-    const L = await import("/src/core/linked.js"), A = await import("/src/core/ask.js"), N = await import("/src/stores/notebook.js");
+    const L = await import("/src/core/linked.js"), A = await import("/src/core/ask.js"), N = await import("/src/stores/notebook.js"); await N.ensureNotebook();
     const open = async (path, name, bytes) => { store[path] = bytes; const id = await L.linkFile("device", { path, name, root: "" }); await L.openLinked(id, { again: true }); localStorage.setItem("notes:linked-ok", JSON.stringify([id])); return id; };
     const change = async (id, f) => { const n = N.noteById(id); n.body = f(n.body); const done = L.saveLinked(id); for (let k = 0; k < 40 && !A.asking.open && L.linked.state[id] !== "saved" && L.linked.state[id] !== "failed"; k++) await wait(50); return { done, asked: A.asking.open, text: A.asking.text }; };
     const latin = Uint8Array.from("caf\xe9", (c) => c.charCodeAt(0)), a = await open("a", "a.txt", latin), one = await change(a, (x) => x + "\u044f");
