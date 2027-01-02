@@ -69,7 +69,8 @@ async function putBack() {
   const s = shown.value, n = note.value; if (!s || s.shut || !n) return;
   if (!(await ask("Put this version back?", `The note goes back to how it was ${day(pick.value.at).toLowerCase() === "today" ? "today" : "on " + day(pick.value.at)} at ${clock(pick.value.at)}. What's there now is kept as a version, so you can come back to it.`, "Put it back", { danger: false }))) return;
   busy.value = true;
-  restoreVersion(n, s);
+  const back = await restoreVersion(n, s).catch(() => false);
+  if (!back) { busy.value = false; toast("This version isn't back yet", { message: "Your newest words have to reach the server first, or they'd be lost. Try again in a moment.", level: "warn", key: "version" }); return; }
   toast("This version is back", { message: "What was there is in Version history.", key: "version" });
   busy.value = false; emit("close");
 }

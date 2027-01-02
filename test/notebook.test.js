@@ -186,6 +186,7 @@ test("the account's settings keep only what's known; a locked note's text is kep
   const { ask } = make();
   await ask("me", "PUT /api/notebook/settings", { settings: { offline: false, sort: "name", lock: "root" } });
   assert.deepEqual((await ask("me", "GET /api/notebook")).data.settings, { offline: false, sort: "name" });
+  await ask("me", "PUT /api/notebook/vault", { vault: { salt: "c2FsdA==", iter: 600_000, key: "a2V5", recovery: "cmVj", check: "Y2hlY2s=" } });
   await ask("me", "PUT /api/notebook/note", { note: note({ id: id(30), title: "secret", body: "QUJDRA==", enc: 1, pictures: [id(31), "x"] }), base: 0 });
   const n = (await ask("me", "POST /api/notebook/read", { ids: [id(30)] })).data.notes[0];
   assert.deepEqual([n.title, n.body, n.enc, n.pictures], ["", "QUJDRA==", 1, [id(31)]]);

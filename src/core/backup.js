@@ -182,7 +182,7 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     const set = cleanNoteSet(n.set ?? {});
     if (set.lock === "own" && typeof n.lock !== "string") delete set.lock;
     const own = set.lock === "own" ? n.lock : null, l = own ? { value: "own", owner: "rec:" + saltOf(own), rec: own } : lockOf({ folder: folderOf.get(n.folder) ?? null, set });
-    if (l.value === "own" && (refused.has(l.rec) || !(await openLock(l, own ? n.title || "a note" : notebook.folders.find((f) => f.id === l.owner)?.name ?? "a folder")))) { refused.add(l.rec); locked++; continue; }
+    if (l.value === "own" && (refused.has(l.rec) || !(await openLock(l, own ? (n.title ? `“${n.title}”` : "a note") : `“${notebook.folders.find((f) => f.id === l.owner)?.name ?? "Untitled"}”`, own ? "Type its password to put it back." : "Type its password to put notes back there.")))) { refused.add(l.rec); locked++; continue; }
     await itsFile();
     const id = addNote({ title: n.title ?? "", body: link ? "" : n.body, link, type: book ? "book" : n.type === "plain" ? "plain" : "rich", folder: folderOf.get(n.folder) ?? null, pinned: n.pinned,
       at: Number(n.at) || Date.now(), created: Number(n.created) || Number(n.at) || Date.now(), set, lock: own });

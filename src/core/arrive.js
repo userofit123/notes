@@ -8,7 +8,7 @@ import { toast } from "../stores/notes.js";
 export async function arriving(kind, folder = null) {
   await ensureNotebook();
   const at = notebook.folders.find((f) => f.id === folder && !f.gone) ?? arrivalFolder(kind);
-  if (at && !(await openLock(lockOf({ folder: at.id, set: {} }), at.name))) {
+  if (at && !(await openLock(lockOf({ folder: at.id, set: {} }), `“${at.name}”`))) {
     toast(kind === "import" ? "Nothing was imported" : "Nothing was linked", { message: `“${at.name}” is locked.`, level: "warn" });
     return null;
   }

@@ -16,7 +16,7 @@ const LOCKS = { none: "No lock", app: "Notes password", own: "Its own password" 
 const inFolder = (n) => n.folder === f.value.id || descendants(notebook.folders, f.value.id).has(n.folder);
 async function setEncrypt(v) {
   if (v !== false && !notebook.vault && !(await setUpPassword())) return;
-  if (!(await needKey())) return;
+  if (!(await needKey(undefined, { earlier: false }))) return;
   const set = { ...(f.value.set ?? {}) };
   if (v === null) delete set.encrypt; else set.encrypt = v;
   saveFolder(null, f.value.id, { set });

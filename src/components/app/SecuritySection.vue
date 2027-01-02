@@ -13,7 +13,7 @@ const has = computed(() => !!notebook.vault);
 const remember = ref(remembers());
 onMounted(bioCheck);
 const AFTER = [[0, "At once"], [1, "1 min"], [5, "5 min"], [15, "15 min"], [60, "1 hour"]];
-async function setEncrypt(on) { saveSettings({ encrypt: on }); if (on && !(await needKey())) return; relocked((n) => n.enc !== 2 && (encOf(n) === 1) !== (n.enc === 1)); }
+async function setEncrypt(on) { saveSettings({ encrypt: on }); if (on && !(await needKey(undefined, { earlier: false }))) return; relocked((n) => n.enc !== 2 && (encOf(n) === 1) !== (n.enc === 1)); }
 async function setAppLock(on) { if (on && !has.value && !(await setUpPassword())) return; saveSettings({ lock: on ? "app" : "none" }); }
 async function toggleRemember(on) { remember.value = on; await setRemember(on); }
 </script>

@@ -1,8 +1,8 @@
 import { ownSet } from "../lib/settings.js";
 import { reactive } from "vue";
-import { askPassword, ask } from "./ask.js";
-import { lockOfCopy, notebook, ensureNotebook, saveVault, saveFolder, saveSettings, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey, finishOff, syncNotebook } from "../stores/notebook.js";
-import { opensFor, ownFor, ownMoved, recOf, vault, createVault, useVault, newRecovery, newKey, recoveryCode, keepGen, unlockVault, unlockPast, checkPassword, rewrap, makeOwnLock, openOwnLock, saltOf, bioUnlock, bioEnroll, bioCheck, relockAll } from "./vault.js";
+import { askPassword, ask, askChoice } from "./ask.js";
+import { lockOfCopy, notebook, ensureNotebook, saveVault, saveFolder, saveSettings, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey, finishOff, syncNotebook, acceptOff } from "../stores/notebook.js";
+import { opensFor, ownFor, ownMoved, recOf, vault, createVault, useVault, newRecovery, newKey, recoveryCode, keepGen, unlockVault, unlockPast, checkPassword, rewrap, makeOwnLock, openOwnLock, saltOf, bioUnlock, bioEnroll, bioCheck, relockAll, sealOff, pastShut } from "./vault.js";
 import { noServer } from "./server.js";
 import { toast } from "../stores/notes.js";
 import { descendants } from "../lib/folders.js";
@@ -22,11 +22,11 @@ export async function setUpPassword() {
   const pw = await askPassword({ title: "Make a Notes password", text: "It encrypts your notes (not linked files) before they reach the server, and unlocks Notes and the folders you lock. Use one you'll remember: without it or the recovery code, encrypted notes can't be read.", yes: "Make password", twice: true, min: 4 });
   if (!pw) return false;
   try {
-    const made = await createVault(pw);
+    const made = await createVault(pw, notebook.past);
     // (CS-1) the code first: the password is made, and the notes encrypted, only once it's saved
     await showCode(made.code);
     await saveVault(made.record);
-    await useVault(made);
+    await useVault(made, made.record.gen);
     // (R, decision 1) making the password doesn't encrypt anything by itself: once the recovery code is saved, Notes asks.
     // A folder that was set to encrypt on its own still is
     if (!noServer()) {
@@ -41,26 +41,44 @@ export async function setUpPassword() {
   }
 }
 // The notes' key on this device, asked for when it's needed (a new device, or after "Remember on this device" is off).
-export async function needKey(why = "Your notes are encrypted. Unlock them with your Notes password.") {
-  // (the Notes password was turned off, and something is still locked with it: the one it had)
-  if (!notebook.vault && !vault.past.length && notebook.past.length && notebook.notes.some((n) => n.sealed && (n.enc === 1 || n.rest))) return openPast();
-  if (vault.key || !notebook.vault) return true;
-  const pw = await askPassword({ title: "Unlock your notes", text: why, alt: fingerprint(), check: async (p) => (await unlockVault(notebook.vault, p)) || "That password isn't right." });
+// Something may still be locked with a Notes password that was turned off since (written on a device that was away then):
+// that one is asked for too. earlier: false when only the present key matters.
+export async function needKey(why = "Your notes are encrypted. Unlock them with your Notes password.", { earlier = true } = {}) {
+  if (notebook.vault && !vault.key) {
+    const pw = await askPassword({ title: "Unlock your notes", text: why, alt: fingerprint(), check: async (p) => (await unlockVault(notebook.vault, p)) || "That password isn't right." });
+    if (pw === null) return false;
+    await unsealAll();
+    // (the same password again, more often than not)
+    if (pw && stillLocked()) { for (const x of await pastShut(notebook.past)) await unlockPast(x, pw); await unsealAll(); }
+  }
+  while (earlier && stillLocked() && (await pastShut(notebook.past)).length) if (!(await openPast())) return false;
+  return true;
+}
+const stillLocked = () => notebook.notes.some((n) => !n.gone && n.sealed && (n.enc === 1 || n.rest));
+async function openPast() {
+  const pw = await askPassword({ title: "Unlock with your earlier Notes password", text: "This was encrypted before the Notes password was turned off.", yes: "Unlock",
+    check: async (p) => { for (const x of await pastShut(notebook.past)) if (await unlockPast(x, p)) return true; return "That password isn't right."; } });
   if (pw === null) return false;
   await unsealAll();
   return true;
 }
-async function openPast() {
-  const pw = await askPassword({ title: "Unlock with your earlier Notes password", text: "This was encrypted before the Notes password was turned off.", yes: "Unlock",
-    check: async (p) => { for (const x of notebook.past) if (await unlockPast(x, p)) return true; return "That password isn't right."; } });
-  if (pw === null) return false;
-  await unsealAll();
-  return true;
+// The server has no Notes password any more, and nothing shows who turned it off (stores/notebook.js sayUnsure): the
+// person says what it was. Closed without an answer, nothing changes.
+export async function settleOff() {
+  const got = await askChoice("Was the Notes password turned off?", "An earlier version of Notes on another device may have done it. If it wasn't you, someone else can reach your server.", "Continue", { danger: false, choice: "keep", choices: [
+    { value: "keep", label: "Keep my notes encrypted", note: "Your Notes password goes back to the server, and your other devices ask for it again." },
+    { value: "off", label: "It was me, turn it off here too", note: "Your encrypted notes go back to your server readable." },
+  ] });
+  if (!got || !notebook.unsure) return;
+  if (got.choice === "off") return acceptOff();
+  const { off: _off, ...rec } = notebook.vault;
+  try { await saveVault(rec, null); await syncNotebook(); } catch (e) { toast("Your notes aren't encrypted on the server yet", { message: e?.status === 409 ? "Another device made a new Notes password just now. Unlock with that one." : "The server couldn't be reached. Try again when it can.", level: "error" }); }
 }
 // An earlier version that's still locked: with a password of its own (rec: its record), or with the Notes password.
 export async function openShut({ id, enc, rec, cipher }) {
   if (enc === 2) { const l = lockOfCopy({ id, rec, cipher }); return l ? openLock(l, "this version") : false; }
-  return notebook.vault && !vault.key ? needKey() : notebook.past.length ? openPast() : false;
+  if (notebook.vault && !vault.key) return needKey();
+  return (await pastShut(notebook.past)).length ? openPast() : false;
 }
 // A new password (security audit M-6): the notes get a new key with it, and a new recovery code (the old code opened the
 // old key). Shown first, kept only after Done (CS-1). A server from before 0.1.25 can't keep the earlier keys: there
@@ -148,12 +166,14 @@ export async function unlockApp(pw) {
   return ok;
 }
 // Opens a folder or a note that's locked (lockOf(n) or a folder's own lock): true when it's open now.
-export async function openLock(l, name) {
+// what: what it's called in the question, “Trip” (quoted) or "this note". why: what it's needed for, when that isn't plain.
+export const quoted = (name) => `“${name}”`;
+export async function openLock(l, what, why = "") {
   if (!l || l.value === "none") return true;
   if (l.value === "app") {
     if (vault.open.has(l.owner)) return true;
     if (!notebook.vault) return true; // (no Notes password any more: nothing to ask)
-    const pw = await askPassword({ title: `Unlock “${name}”`, text: "Use your Notes password.", alt: fingerprint(),
+    const pw = await askPassword({ title: `Unlock ${what}`, text: why || "Use your Notes password.", alt: fingerprint(),
       check: async (p) => (await checkPassword(notebook.vault, p)) || "That password isn't right." });
     if (pw === null) return false;
     vault.open = new Set([...vault.open, l.owner]);
@@ -162,7 +182,7 @@ export async function openLock(l, name) {
   if (!l.rec || ownFor(l)) return true;
   let key = null, owner = l.owner;
   // (another lock's password only counts when it opens this too)
-  const pw = await askPassword({ title: `Unlock “${name}”`, text: l.owner.startsWith("rec:") ? "It's still locked with the password it had before." : "It has a password of its own.",
+  const pw = await askPassword({ title: `Unlock ${what}`, text: [l.owner.startsWith("rec:") ? "It's still locked with the password it had before." : why ? "" : "It has a password of its own.", why].filter(Boolean).join(" "),
     check: async (p) => { for (const rec of [l.rec, ...(l.also ?? [])]) if ((key = await openOwnLock(rec, p)) && (rec === l.rec || (await opensFor(key, l.rec, l.copy)))) { if (rec !== l.rec) owner = "rec:" + saltOf(rec); return true; } return "That password isn't right."; } });
   if (pw === null || !key) return false;
   // (a key open here under that name for an earlier password stays open, under its own)
@@ -176,7 +196,7 @@ export async function openLock(l, name) {
 export async function setLock(target, kind, value) {
   const name = target.name ?? target.title ?? "it";
   const cur = kind === "folder" ? lockOf({ folder: target.id, set: {} }) : lockOf(target);
-  if (cur.value !== "none" && !(await openLock(cur, name))) return false;
+  if (cur.value !== "none" && !(await openLock(cur, quoted(name), "Type its password to change its lock."))) return false;
   if (value === "app" && !notebook.vault && !(await setUpPassword())) return false;
   let rec = null, key = null;
   if (value === "own") {
@@ -208,7 +228,7 @@ export async function turnOffPassword() {
   const was = notebook.vault, no = (message) => toast("Encryption wasn't turned off", { message, level: "error" });
   if (!noServer() && !notebook.caps.includes("relock")) return no("Your server needs the newest version of Notes first, or deleted notes and earlier versions would stay locked.");
   // (N-65) first everything goes back readable, then the key goes: until then the password still opens what is left
-  try { await saveVault({ ...was, off: Date.now() }, was.check); } catch { return no("The server couldn't be reached."); }
+  try { await saveVault({ ...was, off: await sealOff(was) }, was.check); } catch { return no("The server couldn't be reached."); }
   await unsealAll();
   relocked((n) => n.enc === 1);
   let done = false;

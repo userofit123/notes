@@ -25,7 +25,7 @@ const kept = computed(() => {
 });
 const saved = computed(() => {
   if (noServer() || props.note?.link) return "";
-  return { saved: `Saved to ${srv.value}`, saving: "Saving…", here: "Waiting for the server. Your changes are kept here", failed: "Not saved: this device can't keep it" }[props.state] ?? "";
+  return { saved: `Saved to ${srv.value}`, saving: "Saving…", here: "Waiting for the server. Your changes are kept here", password: "Waiting for its password. Your changes are kept here", answer: "Waiting for your answer. Your changes are kept here", failed: "Not saved: this device can't keep it" }[props.state] ?? "";
 });
 const rows = computed(() => {
   const n = props.note;

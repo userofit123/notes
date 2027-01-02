@@ -1,17 +1,21 @@
-// Several devices at once do anything a person can do with folders, locks and passwords, in any order, offline and back,
-// each stopped at any moment; in the end every word written is there and opens with its password, on a new device, and
-// nothing that's locked is readable on the server.
+// Several devices at once do anything a person can do with folders, locks, passwords, pictures and books, in any order,
+// offline and back, each stopped at any moment or updated, with a server that fails now and then; in the end every word,
+// picture and book is there and opens with its password, on a new device, and nothing that's locked is readable on the
+// server, or on a device that locked itself.
 // LOCK_SEEDS: which runs ("1-40"; a few by default). NOTES_OLD_APP: a folder with the source of an earlier version, which
 // one of the devices then runs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { world } from "./lib-devices.js";
+import { world, beforeUpdate } from "./lib-devices.js";
 
 const [from, to] = (process.env.LOCK_SEEDS ?? "1-6").split("-").map(Number), OLD = process.env.NOTES_OLD_APP;
 const random = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order (${seed})`, async (t) => {
-  const r = random(seed), pick = (l) => l[Math.floor(r() * l.length)], w = world(t), log = [];
+  const r = random(seed), faults = random(seed + 1e6), pick = (l) => l[Math.floor(r() * l.length)], w = world(t), log = [];
+  // (one request in eight fails, and half of those were done all the same)
+  const real = w.ask; let faulty = false;
+  w.ask = async (...a) => { if (!faulty || faults() >= 0.12) return real(...a); if (faults() < 0.5) await real(...a); return { status: 503, headers: {}, body: Buffer.from("{}") }; };
   const devices = [await w.device(), await w.device(), ...(OLD ? [await w.device({ root: OLD })] : [])];
   const pws = ["notes 0"], typed = new Map(); // a word typed → the device that kept it
   let no = 0;
@@ -20,20 +24,21 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
   await devices[0].run((D, p) => D.withPasswords([p], () => D.Lk.setUpPassword(), false), pws[0]);
   await devices[0].run((D) => { const a = D.S.saveFolder("one"); D.S.saveFolder("two", undefined, { parent: a }); D.S.saveFolder("three"); return D.L.settle(50); });
   for (const d of devices) await d.run((D) => D.sync(2));
+  faulty = true;
   const see = (d) => d.run((D) => ({ folders: D.S.notebook.folders.filter((f) => !f.gone).map((f) => f.id), notes: D.S.notebook.notes.filter((n) => !n.gone).map((n) => n.id), down: D.L.net.down }));
   for (let step = 0; step < 45; step++) {
     const k = Math.floor(r() * devices.length), d = devices[k], old = k === 2;
     if (d.stopped) { await d.restart(); say(`${k} starts again`); }
     const { folders, notes, down } = (await see(d)) ?? { folders: [], notes: [], down: true }, f = pick([null, ...folders]), g = pick([null, ...folders]), n = pick(notes);
     if (!old && r() < 0.2 && !down) { d.stopAt = { in: Math.floor(r() * 8), applied: r() < 0.5 }; }
-    const op = pick(["write", "write", "edit", "edit", "edit", "move", "moveFolder", "newFolder", "rename", "lock", "lock", "lock", "encrypt", "delete", "deleteFolder", "restore", "offline", "relock", "unlock", "sync", "sync", "later", "password", "restart"]);
+    const op = pick(["write", "write", "edit", "edit", "edit", "move", "moveFolder", "newFolder", "rename", "lock", "lock", "lock", "encrypt", "delete", "deleteFolder", "restore", "offline", "relock", "unlock", "sync", "sync", "later", "password", "restart", "turnOff", "setUp", "remember", "version", "undoDelete", "picture", "samePicture", "book"]);
     const gaveUp = old && !["write", "edit", "rename", "offline", "relock", "unlock", "sync", "restart"].includes(op);
     if (gaveUp) continue;
     say(`${step}: ${k} ${op} ${JSON.stringify({ f, g, n, stop: d.stopAt })}`);
     const word = `word${seed}x${++no}y`, pw = `password ${no}`;
     let wrote = false;
     if (op === "write") wrote = await d.run(async (D, a) => { const id = D.S.newNote({ folder: a.f, type: "plain" }); D.S.editNote(id, { title: a.word.replace("word", "name"), body: a.word }); await D.L.settle(300); return true; }, { f, word });
-    if (op === "edit" && n) wrote = await d.run(async (D, a) => { const x = D.S.noteById(a.n); if (!x || x.sealed || x.thin || D.S.isShut(x)) return false; D.S.editNote(a.n, { body: `${x.body}\n${a.word}` }); await D.L.settle(300); return true; }, { n, word });
+    if (op === "edit" && n) wrote = await d.run(async (D, a) => { const x = D.S.noteById(a.n); if (!x || x.sealed || x.thin || x.type === "book" || D.S.isShut(x)) return false; D.S.editNote(a.n, { body: `${x.body}\n${a.word}` }); await D.L.settle(300); return true; }, { n, word });
     if (wrote) typed.set(word, k); else if (wrote === undefined) typed.set(word, -1);
     if (op === "move" && n) await d.run(async (D, a) => { if (a.ask) await D.withPasswords(a.pws, () => D.Lk.openLock(D.S.lockOf({ folder: a.f, set: {} }), "it")); D.S.editNote(a.n, { folder: a.f }, { touch: false }); await D.L.settle(300); }, { n, f, pws: known(), ask: r() < 0.6 });
     if (op === "moveFolder" && f) await d.run(async (D, a) => { if (a.ask) await D.unlockAll(a.pws); D.S.saveFolder(null, a.f, { parent: a.g }); await D.L.settle(100); }, { f, g, pws: known(), ask: r() < 0.5 });
@@ -50,22 +55,45 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
     if (op === "unlock") await d.run((D, p) => D.unlockAll(p), known());
     if (op === "sync") await d.run((D) => D.sync(2));
     if (op === "later") w.later(20 * 60_000);
-    if (op === "password" && !down) { const next = `notes ${no}`; pws.push(next); await d.run((D, a) => D.S.notebook.vault && !D.S.notebook.vault.off ? D.withPasswords([...a.pws], () => D.Lk.changePassword()) : null, { pws: known() }); }
-    if (op === "restart") await d.restart();
+    if (op === "password" && !down) { const next = `notes ${no}`; pws.push(next); await d.run((D, a) => D.S.notebook.vault && !D.S.notebook.off ? D.withPasswords([...a.pws], () => D.Lk.changePassword()) : null, { pws: known() }); }
+    if (op === "restart") { await d.stop(); if (!old && r() < 0.3) { say("  (updated)"); d.state = beforeUpdate(d.state); } await d.restart(); }
+    if (op === "turnOff" && !down && r() < 0.6) await d.run((D, p) => (D.S.notebook.vault ? D.withPasswords(p, () => D.Lk.turnOffPassword()) : null), known());
+    if (op === "setUp" && !down) { const next = `notes ${no}`; pws.push(next); await d.run((D, p) => (D.S.notebook.vault ? null : D.withPasswords([p], () => D.Lk.setUpPassword())), next); }
+    if (op === "remember") await d.run((D, on) => D.V.setRemember(on), r() < 0.5);
+    if (op === "version" && n && !down) await d.run(async (D, n) => { const x = D.S.noteById(n); if (!x || x.sealed || x.thin) return; const l = await D.S.versionList(x).catch(() => []), v = l.length && (await D.S.versionOf(x, l[0].at).catch(() => null)); if (v && !v.shut) await D.S.restoreVersion(x, v); await D.L.settle(300); }, n);
+    if (op === "undoDelete" && n) await d.run(async (D, a) => { const x = D.S.noteById(a.n); if (!x) return; const was = D.S.forUndo(x); D.S.deleteNote(a.n); await D.L.settle(150); if (a.lock) { D.V.relockAll(); await D.L.settle(30); } D.S.undelete(was); await D.L.settle(300); }, { n, lock: r() < 0.5 });
+    if (op === "picture" || op === "samePicture") await d.run(async (D, a) => {
+      const x = D.S.noteById(a.n), from = D.S.liveNotes().map((y) => y.body.match(/!\[x\]\(note-image:[0-9a-f-]{36}\)/)?.[0]).find(Boolean); if (!x || x.sealed || x.thin || x.type === "book" || D.S.isShut(x)) return;
+      const add = a.same ? from : `![x](${await D.S.addPicture(new File([D.PNG], "dot.png", { type: "image/png" }))})`;
+      if (add && !x.sealed) D.S.editNote(a.n, { body: `${x.body}\n${add}` }); await D.L.settle(300); }, { n, same: op === "samePicture" });
+    if (op === "book") await d.run(async (D, a) => { await D.S.addBook(new File(["%PDF-1.4 a book"], `${a.word}.pdf`), { folder: a.f, kind: "pdf" }); await D.L.settle(300); }, { f, word });
   }
+  faulty = false;
   for (const d of devices) { d.stopAt = null; await d.stopping; if (d.stopped) await d.restart(); await d.run((D) => { D.L.net.down = false; }); }
   for (let k = 0; k < 4; k++) for (const d of devices) { await d.run((D) => D.sync(2)); await d.run((D, p) => D.unlockAll(p), known());
-    // (and a note that says it waits for a password gets it)
-    await d.run(async (D, p) => { for (const y of D.S.toasts.filter((z) => /waits for its password/.test(z.title))) await D.withPasswords(p, () => y.action.run()); }, known());
+    // (and a pop-up that asks for something gets it: a password, or whether the Notes password was turned off)
+    await d.run(async (D, p) => { for (const y of D.S.toasts.filter((z) => /waits? for (its|their) password|Notes password (was )?turned off/.test(z.title) && z.action)) await D.withPasswords(p, () => y.action.run()); }, known());
     await d.run((D) => D.sync(3)); }
-  const waits = await Promise.all(devices.map((d) => d.run((D) => D.S.notebook.notes.filter((n) => n.dirty && !n.stuck).map((n) => ({ id: n.id, enc: n.enc, sealed: n.sealed, waits: n.waits, gone: n.gone, lock: D.S.lockOf(n).value, rec: !!D.S.lockOf(n).rec, rest: !!n.rest, cipher: !!n.cipher, body: n.body, gen: D.S.notebook.vault?.gen, prev: D.S.notebook.vault?.olds?.length ?? Object.keys(D.S.notebook.vault ?? {}), key: !!D.V.ownFor?.(D.S.lockOf(n)), vault: !!D.V.vault.key, said: D.S.notebook.syncError, toasts: D.S.toasts.map((y) => y.title) })))));
+  // (a book that couldn't be sent is tried again after half a minute)
+  for (let k = 0; k < 90; k++) {
+    const left = await Promise.all(devices.map((d) => d.run(async (D) => { const live = D.S.liveNotes().map((n) => n.body).join(); return Object.values(await D.L.idbDump())[0].books.some((b) => !b.sent && live.includes(b.id)); })));
+    if (!left.slice(0, 2).some(Boolean)) break;
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  for (const d of devices) await d.run((D) => D.sync(2));
+  const waits = await Promise.all(devices.map((d) => d.run((D) => D.S.notebook.notes.filter((n) => n.dirty && !n.stuck).map((n) => ({ id: n.id, enc: n.enc, sealed: n.sealed, waits: n.waits, gone: n.gone, lock: D.S.lockOf(n).value, rec: !!D.S.lockOf(n).rec, rest: !!n.rest, cipher: !!n.cipher, body: n.body, gen: D.S.notebook.vault?.gen, prev: D.S.notebook.vault?.olds?.length ?? Object.keys(D.S.notebook.vault ?? {}), key: !!D.V.ownFor?.(D.S.lockOf(n)), vault: !!D.V.vault.key, unsure: D.S.notebook.unsure, said: D.S.notebook.syncError, toasts: D.S.toasts.map((y) => y.title) })))));
   const x = await w.device(); await x.run((D) => D.sync(3)); await x.run((D, p) => D.unlockAll(p), known());
   const got = await x.run(async (D, pws) => {
     // (an earlier version or a deleted note that kept a password nothing else has now: asked for where it is, as on the screen)
     const opened = async (get) => { let o = await get(); for (let k = 0; k < 4 && o.shut; k++) { await D.withPasswords(pws, () => D.Lk.openShut(o)); o = await get(); } return o; };
-    const { S } = D, out = { text: "", shut: [], locked: [] };
+    const { S } = D, out = { text: "", open: "", shut: [], locked: [], files: [] };
+    const files = async (n) => {
+      for (const [, p] of n.body.matchAll(/note-image:([0-9a-f-]{36})/g)) if (!(await S.pictureBlob(p).catch(() => null))?.size) out.files.push(`picture ${p} of ${n.id}`);
+      if (n.type === "book" && !n.sealed) { const b = await S.bookFile(n, { keep: false }).then((y) => y?.slice(0, 5).text()).catch(String); if (b !== "%PDF-") out.files.push(`book ${n.id}: ${b}`); }
+    };
     for (const n of S.liveNotes()) {
       if (n.sealed) out.shut.push(n.id); out.text += `${n.title}\n${n.body}\n`;
+      await files(n); if (!S.encOf(n)) out.open += n.body;
       if (S.encOf(n) || n.enc) out.locked.push({ id: n.id, want: S.encOf(n), words: n.body.split("\n").filter(Boolean) });
       for (const v of await S.versionList(n)) { const o = await opened(() => S.versionOf(n, v.at)); if (o.shut) out.shut.push(`${n.id} version ${v.enc} ${JSON.stringify({ rec: o.rec, at: v.at })}`); out.text += `${o.body ?? ""}\n`; }
     }
@@ -78,6 +106,7 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
   }, known());
   const told = () => `\n${log.slice(-60).join("\n")}\nwaiting: ${JSON.stringify(waits)}`;
   assert.deepEqual(got.shut, [], "everything opens with its password" + told());
+  if (!OLD) assert.deepEqual(got.files, [], "every picture and book opens" + told());
   // (what the earlier version typed is left out: it can lose words itself)
   const lost = [...typed].filter(([word, k]) => k >= 0 && k !== 2 && !got.text.includes(word)).map(([word]) => word);
   assert.deepEqual(lost, [], "no word is lost" + told());
@@ -86,5 +115,11 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
     const files = new Map(w.files());
     const bare = got.locked.filter((n) => n.want).flatMap((n) => n.words.filter((word) => [...files].some(([f, s]) => f.includes(n.id) && s.includes(word))).map((word) => `${n.id} ${word}`));
     assert.deepEqual(bare, [], "nothing that's locked is readable on the server" + told());
+    // (each device locks itself, and doesn't remember the Notes password)
+    for (const [k, d] of devices.entries()) {
+      const kept = await d.run(async (D) => { await D.sync(2); await D.V.setRemember(false); D.V.relockAll(); await D.L.settle(150); return JSON.stringify([await D.L.idbDump(), [...D.L.kept]]); });
+      const left = got.locked.filter((n) => n.want).flatMap((n) => n.words.filter((word) => /^word/.test(word) && !got.open.includes(word) && kept.includes(word)));
+      assert.deepEqual(left, [], `nothing that's locked is readable on device ${k}` + told());
+    }
   }
 });

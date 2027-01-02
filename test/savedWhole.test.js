@@ -38,12 +38,15 @@ async function all(s) {
   return JSON.parse(JSON.stringify(out));
 }
 const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(200, 7)]);
+// (encrypted notes need a Notes password on the server)
+const VAULT = { vault: { salt: "c2FsdA==", iter: 600_000, key: "a2V5", recovery: "cmVj", check: "Y2hlY2s=" } };
 const steps = [
   (s) => s.ask("PUT /api/notebook/folder", { id: id(50), name: "Work" }),
   (s) => s.put({ id: id(1), title: "One", body: "first words", folder: id(50) }, 0),
   (s) => s.put({ id: id(1), title: "One", body: "first words and more", folder: id(50) }, 1),
   (s) => s.ask("POST /api/notebook/picture", png, "?id=" + id(70)),
   (s) => s.put({ id: id(2), title: "Two", body: `a picture note-image:${id(70)}` }, 0),
+  (s) => s.ask("PUT /api/notebook/vault", VAULT),
   (s) => s.ask("POST /api/notebook/version/seal", { id: id(1), at: 1_800_000_000_000 + SESSION * 4, body: "SEALED" }),
   (s) => s.put({ id: id(1), title: "", body: "CIPHER", enc: 1, folder: id(50) }, 2),
   (s) => s.ask("POST /api/notebook/delete", { id: id(2), base: 1 }),
@@ -229,7 +232,7 @@ test("a deleted note written in on another device comes back, and the words it w
   assert.ok(now.versions[id(1)].some((v) => v.body === "milk eggs"));
   // encrypted when it comes back: no readable version is left, as with any note (its count of changes goes on from before)
   await s.ask("POST /api/notebook/delete", { id: id(1), base: 3 });
-  await s.put({ id: id(1), body: "CIPHER", enc: 1 }, 0);
+  await s.ask("PUT /api/notebook/vault", VAULT); await s.put({ id: id(1), body: "CIPHER", enc: 1 }, 0);
   assert.deepEqual((await all(s)).versions[id(1)], []);
   assert.ok(!/List/.test(fs.readFileSync(path.join(s.me, "index.json.bak"), "utf8")));
 });
@@ -308,7 +311,7 @@ test("a history whose list is missing or damaged keeps every version, also after
     assert.deepEqual((await all(open(dir, clock))).versions[id(1)].map((v) => v.body), ["words 4", "words 3", "words 2", "words 1", "words 0"], `${bad}`);
     // one locked on a device is known as that, and the readable ones still go when the note is locked
     fs.writeFileSync(path.join(path.dirname(list), `${at[0]}.md`), locked); fs.rmSync(list);
-    await s.put({ id: id(1), body: locked, enc: 1 }, 6);
+    await s.ask("PUT /api/notebook/vault", VAULT); await s.put({ id: id(1), body: locked, enc: 1 }, 6);
     assert.deepEqual((await all(s)).versions[id(1)].map((v) => [v.enc, v.body]), [[1, locked]]);
     assert.deepEqual(fs.readdirSync(path.dirname(list)).sort(), [`${at[0]}.md`, "list.json"].sort());
   }

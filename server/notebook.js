@@ -88,8 +88,9 @@ export function cleanVault(v) {
   // with them is ever unreadable; never more than the last 100.
   const old = Array.isArray(v.old) ? v.old.filter((o) => o && Number.isInteger(o.gen) && o.gen >= 0 && b64(o.k, 200)).slice(0, 100).map((o) => ({ gen: o.gen, k: o.k })) : [];
   return ok ? { salt: v.salt, iter: v.iter, key: v.key, recovery: v.recovery, check: v.check, at: Number(v.at) || 0, gen: Number.isInteger(v.gen) && v.gen >= 0 ? v.gen : 0, ...(old.length ? { old } : {}),
-    // off: the Notes password is being turned off: everything goes back readable first, and the record goes last
-    ...(Number(v.off) > 0 ? { off: Number(v.off) } : {}) } : null;
+    // off: the Notes password is being turned off: everything goes back readable first, and the record goes last. A text
+    // locked with the notes' key (src/core/vault.js sealOff), so devices know it comes from one that has the password
+    ...(b64(v.off, 200) && v.off ? { off: v.off } : {}) } : null;
 }
 // ---- locks with a password of their own ----
 // The record of the password (never the password) goes with everything locked with it: the folder's, and also each note,
@@ -279,12 +280,16 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       put[`v/${id}/list.json`] = JSON.stringify(vs);
     }
   }
-  // Is anything still locked with the notes' key? (Then its record is kept when the Notes password is turned off.)
-  function keyNeeded(b) {
-    const all = [...Object.entries(b.db.notes), ...Object.entries(b.db.trash.notes)], locked = (x) => x.enc === 1;
-    if (all.some(([, n]) => locked(n) || n.folderNameEnc) || [...Object.values(b.db.folders), ...Object.values(b.db.trash.folders)].some(locked)) return true;
-    const open = all.filter(([, n]) => n.enc !== 2);
-    return open.some(([, n]) => (n.pictures ?? []).some((p) => b.db.pictures[p]?.type === "application/octet-stream") || (n.books ?? []).some((p) => b.db.books[p]?.enc)) || all.some(([id]) => b.versions(id).some(locked));
+  // Words locked with the notes' key are only taken while there is a Notes password, and it's the one they were locked with
+  // (key: its salt, which an app up to 0.1.27 doesn't say). A device that was away while the password was turned off is
+  // told "no-vault": it reads the notebook first, and sends its words again the way they are kept now.
+  const noVault = (b, key) => !b.db.vault || (typeof key === "string" && key !== b.db.vault.salt);
+  // How a note is locked here, as the devices call it (src/stores/notebook.js tagOf)
+  const tagOf = (n) => (n.enc === 2 ? "2:" + saltOf(n.lock) : String(n.enc ?? 0));
+  // A picture that is still locked here, though every note that shows it is readable: the readable one may take its place
+  function openAgain(b, id) {
+    const shows = Object.values(b.db.notes).filter((n) => (n.pictures ?? []).includes(id));
+    return b.db.pictures[id]?.type === "application/octet-stream" && shows.length > 0 && shows.every((n) => !n.enc);
   }
   // A change that failed (a full disk) is no change: the list is read from the disk again, as the devices were told no.
   function safely(user, fn) {
@@ -429,8 +434,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   const routes = {
     "GET /api/notebook": (req, res, url, send) => {
       const { db } = book(req.user.id);
+      // (books still locked though their notes are readable: the device that has the file sends it again)
+      const lockedBooks = Object.values(db.books).some((f) => f.enc) ? [...new Set(Object.values(db.notes).filter((n) => !n.enc).flatMap((n) => n.books ?? []))].filter((id) => own(db.books, id)?.enc) : [];
       send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: Number.isFinite(f.order) ? f.order : null, ...(f.enc ? { enc: 1 } : {}), ...(f.recs?.length ? { recs: f.recs } : {}) })),
-        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null, ...(db.retired?.length ? { retired: db.retired } : {}), caps: CAPS });
+        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null, ...(db.retired?.length ? { retired: db.retired } : {}), ...(lockedBooks.length ? { lockedBooks } : {}), caps: CAPS });
     },
     // Several notes with their text: as many of those asked for as fit in one answer (the device asks again for the rest).
     "POST /api/notebook/read": change((b, { ids }, reply) => {
@@ -451,7 +458,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       }
       reply(200, { notes, ...(unreadable.length ? { unreadable } : {}) });
     }),
-    "PUT /api/notebook/note": change((b, { note: n, base, from, keep, sealsVersions, sameWords, send, locks }, reply, user) => {
+    "PUT /api/notebook/note": change((b, { note: n, base, from, keep, sealsVersions, sameWords, send, locks, key }, reply, user) => {
       if (!n || !isId(n.id) || typeof n.body !== "string") return reply(400, { error: "bad-request" });
       if (n.body.length > LIMITS.text) return reply(413, { error: "too-big" });
       const old = own(b.db.notes, n.id);
@@ -464,12 +471,14 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         lock: enc === 2 ? (b64(n.lock, LOCK_MAX) && n.lock ? n.lock : recFor(b, n.id, { folder: n.folder, set: n.set })) : null, link: cleanLink(n.link), by: cleanBy(n.by, old?.by),
         // (CS-2) a copy made when the same note was changed on two devices: which note it's the copy of
         ...(isId(n.copyOf) ? { copyOf: n.copyOf } : old?.copyOf ? { copyOf: old.copyOf } : {}) };
-      const missing = () => (enc ? (Array.isArray(n.pictures) ? n.pictures.filter(isId) : []) : pictureIds(n.body)).filter((p) => !Object.hasOwn(b.db.pictures, p));
+      const missing = () => (enc ? (Array.isArray(n.pictures) ? n.pictures.filter(isId) : []) : pictureIds(n.body)).filter((p) => !Object.hasOwn(b.db.pictures, p) || (!enc && openAgain(b, p)));
       // (R) the book files it names (a locked note's are named beside it), and those not here yet
       const books = enc ? (Array.isArray(n.books) ? n.books.filter(isId).slice(0, 4) : []) : bookIds(n.body);
       const missingBooks = () => books.filter((p) => !Object.hasOwn(b.db.books, p));
       // (null: the note's file is gone from this server: what this device has is then the best there is, and is taken)
       const was = old ? b.textOrGone(n.id) : "";
+      // (the note as it is here goes with it: an app up to 0.1.27 settles with that, and sends its words readable next time)
+      if (enc === 1 && noVault(b, key) && !(old?.enc === 1 && was === n.body)) return reply(409, { error: "no-vault", ...(old && was !== null ? { note: b.full(n.id, { settling: true }) } : {}) });
       if ((old?.rev ?? 0) !== (Number(base) || 0) && was !== null) {
         // the very same change again (its answer got lost on the way): nothing to settle
         if (old && ["title", "type", "folder", "pinned", "enc"].every((k) => (old[k] ?? 0) === (next[k] ?? 0)) && ["set", "lock", "link"].every((k) => JSON.stringify(old[k] ?? {}) === JSON.stringify(next[k] ?? {})) && was === n.body) return reply(200, { rev: old.rev, missing: missing(), missingBooks: missingBooks() });
@@ -536,15 +545,16 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     // A version encrypted where it's kept, by the device that has the key (body: its cipher, as a note's): a readable one,
     // before its note goes encrypted (turning encryption on keeps the history: review of hard1), or one locked with the
     // notes' earlier key, locked again with the new one (M-6). One with a password of its own is left as it is.
-    "POST /api/notebook/version/seal": change((b, { id, at, body, relock, enc, lock, title }, reply) => {
+    "POST /api/notebook/version/seal": change((b, { id, at, body, relock, enc, lock, title, pictures }, reply) => {
       if (!isId(id) || !(own(b.db.notes, id) || own(b.db.trash.notes, id))) return reply(404, { error: "gone" });
       if (typeof body !== "string" || (!body && !(relock === true && enc === 0)) || body.length > LIMITS.text * 2) return reply(400, { error: "bad-request" });
+      if ((relock !== true || enc === 1) && noVault(b)) return reply(409, { error: "no-vault" });
       const list = b.versions(id), v = Number.isFinite(at) ? list.find((x) => x.at === at) : null;
       if (!v) return reply(404, { error: "gone" });
       // relock: under the lock the note has now: none (0), the notes' key (1) or a password of its own (2, with its record)
       if (relock === true) {
         if (![0, 1, 2].includes(enc) || (enc === 2 && !(b64(lock, LOCK_MAX) && lock))) return reply(400, { error: "bad-request" });
-        Object.assign(v, { enc, title: enc ? "" : String(title ?? "").slice(0, 200), lock: enc === 2 ? lock : null, size: body.length });
+        Object.assign(v, { enc, title: enc ? "" : String(title ?? "").slice(0, 200), lock: enc === 2 ? lock : null, size: body.length, ...(!enc ? { pictures: pictureIds(body) } : Array.isArray(pictures) ? { pictures: pictures.filter(isId).slice(0, 500) } : {}) });
       } else {
         if (v.enc === 2) return reply(409, { error: "own-lock" });
         Object.assign(v, { enc: 1, title: "", size: body.length });
@@ -566,7 +576,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     }),
     // A folder: its name, the folder it's in (a subfolder) and its own settings (src/lib/settings.js). lock: a folder
     // with a password of its own keeps that password's check here, locked (src/core/vault.js), never the password.
-    "PUT /api/notebook/folder": change((b, { id, name, enc, parent, set, lock, link, order, changed, wasLock, from }, reply, user) => {
+    "PUT /api/notebook/folder": change((b, { id, name, enc, parent, set, lock, link, order, changed, wasLock, key, from }, reply, user) => {
       const old = own(b.db.folders, id);
       // enc: the name is encrypted on the device (an encrypted or locked folder, security audit M-7): kept as given.
       // A device from before 0.1.25 sends an encrypted name back as it got it, without saying so: it stays encrypted.
@@ -577,6 +587,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       // instead of the folder coming back empty while it also waits there (functionality audit S-15)
       if (!old && own(b.db.trash.folders, id)) return reply(410, { error: "deleted" });
       if (!old && Object.keys(b.db.folders).length >= LIMITS.folders) return reply(409, { error: "too-many" });
+      // (an app up to 0.1.27 only goes on with the rest, and sends the folder again in its next round, readable, when it's
+      // told there's no room)
+      if (enc === 1 && noVault(b, key) && name !== old?.name) return reply(409, { error: key === undefined ? "too-many" : "no-vault" });
       const next = { name, ...(enc === 1 ? { enc: 1 } : {}), parent: parentFor(b, id, parent), set: pickFrom(SETTINGS.folder, set), lock: b64(lock, LOCK_MAX) && lock ? lock : null, link: cleanLink(link), order: Number.isFinite(order) ? Math.max(-1e9, Math.min(1e9, order)) : null };
       if (old) keepTheirs(next, old, Array.isArray(changed) ? changed : null, wasLock);
       const files = { put: {} };
@@ -677,6 +690,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const n = own(b.db.trash.notes, id);
       if (!n) return reply(404, { error: "gone" });
       if (typeof body !== "string" || (!body && !(relock === true && enc === 0)) || body.length > LIMITS.text * 2) return reply(400, { error: "bad-request" });
+      if ((relock === true ? enc === 1 : true) && noVault(b)) return reply(409, { error: "no-vault" });
       if (relock === true) {
         // under another lock, or none (enc: 0, 1 or 2), as a version (version/seal)
         if (![0, 1, 2].includes(enc) || (enc === 2 && !(b64(lock, LOCK_MAX) && lock))) return reply(400, { error: "bad-request" });
@@ -730,9 +744,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       const v = vault === null ? null : cleanVault(vault);
       if (vault !== null && !v) return reply(400, { error: "bad-request" });
       if (b.db.vault && old !== b.db.vault.check) return reply(409, { error: "changed", vault: b.db.vault });
-      // (turned off while something is still locked with the notes' key, by an app up to 0.1.27: the record is kept, so that
-      // still opens with the password it had)
-      if (!v && b.db.vault && keyNeeded(b)) { const { off, ...rec } = b.db.vault; b.db.retired = [rec, ...(b.db.retired ?? [])].slice(0, 20); }
+      // (turned off: the record is always kept aside. What is still locked with it, here or on a device that is away, opens
+      // with the password it had, and the devices see by it that it was turned off by someone who has the password: off)
+      const aside = (b.db.retired ?? []).filter((x) => x.salt !== (v ?? b.db.vault)?.salt);
+      b.db.retired = (!v && b.db.vault ? [b.db.vault, ...aside] : aside).slice(0, 20);
       b.db.vault = v; b.commit();
       told(user, { from });
       reply(200, { ok: true });
@@ -752,9 +767,13 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
       // or of one locked with the notes' earlier key (rekey=1, M-6)
       // (relock=1: as its note is kept now, readable again too. note: that note)
       const rekey = enc && url.searchParams.get("rekey") === "1", relock = url.searchParams.get("relock") === "1", had = own(b.db.pictures, id);
-      if (had && !relock && !(enc && (rekey || had.type !== "application/octet-stream"))) return send(res, 200, { ok: true });
+      if (had && !relock && !(enc ? rekey || had.type !== "application/octet-stream" : openAgain(b, id))) return send(res, 200, { ok: true });
+      // (as: the lock it goes under. A deleted note shows it too, under another one: the sender gives its note a copy, so the
+      // deleted one still has its picture when it's put back)
+      const as = url.searchParams.get("as"), by = url.searchParams.get("note");
+      if (had && relock && as && Object.entries(b.db.trash.notes).some(([k, x]) => k !== by && tagOf(x) !== as && (x.pictures ?? []).includes(id))) return send(res, 409, { error: "shared" });
       // (a readable note shows it too: it stays readable, or that note would lose it)
-      if (had && enc && had.type !== "application/octet-stream" && relock && Object.entries(b.db.notes).some(([k, x]) => k !== url.searchParams.get("note") && !x.enc && (x.pictures ?? []).includes(id))) return send(res, 200, { ok: true });
+      if (had && enc && had.type !== "application/octet-stream" && relock && Object.entries(b.db.notes).some(([k, x]) => k !== by && !x.enc && (x.pictures ?? []).includes(id))) return send(res, 200, { ok: true, stays: true });
       if (Object.values(b.db.pictures).reduce((s, p) => s + p.size, 0) - (had?.size ?? 0) + n > LIMITS.pictures) return send(res, 413, { error: "pictures-full" });
       safely(req.user.id, (mine) => { mine.db.pictures[id] = { type, size: n }; mine.commit({ put: { ["p/" + id]: buf } }); });
       send(res, 200, { ok: true });

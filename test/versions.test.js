@@ -20,6 +20,8 @@ function make() {
   };
   return { ask, tick: (ms) => { clock += ms; }, now: () => clock };
 }
+// (encrypted notes need a Notes password on the server)
+const VAULT = { vault: { salt: "c2FsdA==", iter: 600_000, key: "a2V5", recovery: "cmVj", check: "Y2hlY2s=" } };
 const note = (over) => ({ id: id(1), title: "Plan", body: "one", type: "rich", folder: null, pinned: false, ...over });
 
 test("one version per sitting: the note as it was is kept when a save comes a sitting later", async () => {
@@ -37,7 +39,7 @@ test("one version per sitting: the note as it was is kept when a save comes a si
   assert.equal((await ask("GET /api/notebook/versions", undefined, `?id=../x`)).status, 404);
 });
 test("a locked note's versions stay as given (the server can't read them)", async () => {
-  const { ask, tick, now } = make();
+  const { ask, tick, now } = make(); await ask("PUT /api/notebook/vault", VAULT);
   let rev = (await ask("PUT /api/notebook/note", { note: note({ title: "", body: "CIPHER1", enc: 1, at: now() }), base: 0 })).data.rev;
   tick(SESSION + 1);
   await ask("PUT /api/notebook/note", { note: note({ title: "", body: "CIPHER2", enc: 1, at: now() }), base: rev });
@@ -46,7 +48,7 @@ test("a locked note's versions stay as given (the server can't read them)", asyn
   assert.equal((await ask("GET /api/notebook/version", undefined, `?id=${id(1)}&at=${v.at}`)).data.body, "CIPHER1");
 });
 test("turning encryption on leaves no readable version behind", async () => {
-  const { ask, tick, now } = make();
+  const { ask, tick, now } = make(); await ask("PUT /api/notebook/vault", VAULT);
   let rev = (await ask("PUT /api/notebook/note", { note: note({ at: now() }), base: 0 })).data.rev;
   tick(SESSION + 1); rev = (await ask("PUT /api/notebook/note", { note: note({ body: "two", at: now() }), base: rev })).data.rev;
   assert.equal((await ask("GET /api/notebook/versions", undefined, `?id=${id(1)}`)).data.versions.length, 1);

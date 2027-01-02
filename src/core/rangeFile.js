@@ -123,12 +123,14 @@ export async function sealPieces(seal, key, blob, onProgress = null) {
 }
 
 // A reader of a URL's bytes by range (the server's books and folders). headers: the sign-in.
-export function urlReader(url, headers = () => ({})) {
+// (as: is this answer still of the file as it was when it was opened? One locked meanwhile is another one)
+export function urlReader(url, headers = () => ({}), as = null) {
   return async (start, end) => {
     const res = await fetch(url, { headers: { ...headers(), range: `bytes=${start}-${end - 1}` }, cache: "no-store" });
     if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "The file isn't on the server any more" : "The file couldn't be read"), { status: res.status });
     // (a page in the server's place, as a Wi-Fi's sign-in: never taken for the book)
     if (/^text\/html/i.test(res.headers?.get?.("content-type") ?? "")) throw new Error("The file couldn't be read");
+    if (as && !as(res)) throw Object.assign(new Error("The file changed while it was read"), { changed: true });
     const b = new Uint8Array(await res.arrayBuffer());
     // a server that ignores ranges sends the whole file: the part that was asked for is cut out of it
     return res.status === 206 ? b : b.subarray(start, end);

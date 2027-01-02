@@ -29,7 +29,7 @@
 .nb .n-rbar { flex: none; flex-wrap: nowrap; height: var(--nb-bar); padding-block: 0; padding-inline: 16px 8px; }
 .nb .n-rbar .seg button { height: 30px; }
 .nb-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--tx2); font-size: var(--fs-small); white-space: nowrap; }
-.nb-state.here { color: var(--soon-fg); }
+.nb-state:is(.here, .password, .answer) { color: var(--soon-fg); }
 .nb-state.failed { color: var(--down-fg); font-weight: var(--fw-medium); }
 .nb-page { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; max-width: calc(68ch + 56px); margin: 0 auto; padding: 20px 28px 0; font-size: var(--read-fs); }
 /* the title and the text are the page itself, not boxes on it */

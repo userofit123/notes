@@ -4,19 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { world, DAY } from "./lib-devices.js";
-
-const words = (d, id) => d.run((D, id) => { const n = D.S.noteById(id); return n && { title: n.title, body: n.body, sealed: !!n.sealed, shut: D.S.isShut(n), dirty: !!n.dirty }; }, id);
-const write = (d, folder, body, more = {}) => d.run(async (D, a) => { const id = D.S.newNote({ folder: a.folder, type: "plain" }); D.S.editNote(id, { title: a.title ?? "A note", body: a.body }); await D.L.settle(320); return id; }, { folder, body, ...more });
-const edit = (d, id, body) => d.run(async (D, a) => { D.S.editNote(a.id, { body: a.body }); await D.L.settle(320); }, { id, body });
-const folder = (d, name, parent = null) => d.run((D, a) => D.S.saveFolder(a.name, undefined, { parent: a.parent }), { name, parent });
-// (a new password needs 8 characters: a shorter one here would lock nothing)
-const lock = async (d, id, value, pws) => { const done = await d.run((D, a) => D.withPasswords(a.pws, () => D.Lk.setLock(D.S.notebook.folders.find((f) => f.id === a.id) ?? D.S.noteById(a.id), D.S.noteById(a.id) ? "note" : "folder", a.value)), { id, value, pws }); assert.ok(done || d.stopped || d.stopAt === null && done === undefined, "locked"); };
-const sync = (d, n = 3) => d.run((D, n) => D.sync(n), n);
-const unlock = (d, pws) => d.run((D, p) => D.unlockAll(p), pws);
-const password = (d, pw, all = true) => d.run((D, a) => D.withPasswords([a.pw], () => D.Lk.setUpPassword(), a.all), { pw, all });
-const relock = (d) => d.run((D) => { D.V.relockAll(); return D.L.settle(60); });
-const readable = (w, text) => w.files().filter(([, s]) => s.includes(text)).map(([f]) => f);
+import { world, DAY, words, write, edit, folder, lock, sync, unlock, password, relock, net, readable } from "./lib-devices.js";
 
 for (const alone of [true, false]) {
   const where = alone ? "without a server" : "with a server";
@@ -191,17 +179,26 @@ test("a picture only an earlier version shows is kept without a server", async (
   w.later(2 * DAY); await a.restart(); await a.run((D) => D.L.settle(150));
   assert.ok(await a.run(async (D, p) => (await D.S.pictureBlob(p))?.size, pic));
 });
-test("a locked note deleted before its last words were sent, and changed on another device: every word is still there", async (t) => {
+test("a locked note deleted offline with words that weren't sent, and changed on another device: both are there, and never readable", async (t) => {
   const w = world(t), a = await w.device(), id = await write(a, null, "one"); await lock(a, id, "own", ["note pw 1"]); await sync(a);
-  const b = await w.device(); await sync(b); await unlock(b, ["note pw 1"]);
-  await b.run((D) => { D.L.net.down = true; }); await edit(b, id, "one\nfrom b");
+  const b = await w.device(); await sync(b); await unlock(b, ["note pw 1"]); await net(b, true); await edit(b, id, "one\nfrom b");
   await edit(a, id, "one\nfrom a"); await sync(a);
-  b.stopAt = { in: 0, applied: false }; await b.restart(); // (shut again: only its locked copy is here)
-  await b.run(async (D, id) => { D.S.deleteNote(id); await D.L.settle(50); }, id); await sync(b);
-  await b.run((D) => D.unlockAll(["note pw 1"])); await b.run(async (D) => { for (const x of D.S.toasts.filter((y) => /waits/.test(y.title))) await D.withPasswords(["note pw 1"], () => x.action.run()); });
-  await sync(b); await sync(a);
-  const all = await b.run(async (D) => { let s = D.S.liveNotes().map((n) => n.body).join("\n"); for (const n of (await D.S.trashList()).notes) { let x = await D.S.trashNote(n); if (x.enc) { await D.withPasswords(["note pw 1"], () => D.Lk.openShut(x)); x = await D.S.trashNote(n); } s += `\n${x.body}`; } return s; });
+  await b.restart(); await net(b, true); // (only its locked copy is here now)
+  assert.equal((await words(b, id)).sealed, true);
+  await b.run(async (D, id) => { D.S.deleteNote(id); await D.L.settle(50); }, id); await net(b, false); await sync(b);
+  // (its words can't be put beside the others before the password is given: it says so, and nothing is lost meanwhile)
+  await b.run(async (D) => { const x = D.S.toasts.find((y) => y.title === "A locked note waits for its password"); await D.withPasswords(["note pw 1"], () => x.action.run()); });
+  await sync(b, 4); await sync(a);
+  const all = await a.run(async (D) => {
+    const out = D.S.liveNotes().map((n) => n.body), add = async (get) => { let o = await get(); if (o.enc) { await D.withPasswords(["note pw 1"], () => D.Lk.openShut(o)); o = await get(); } out.push(o.body); };
+    for (const n of D.S.liveNotes()) for (const v of await D.S.versionList(n)) await add(() => D.S.versionOf(n, v.at));
+    for (const n of (await D.S.trashList()).notes) { await add(() => D.S.trashNote(n)); await D.S.restoreTrash({ ...n, kind: "note" }); }
+    await D.sync(3); await D.unlockAll(["note pw 1"]);
+    for (const n of D.S.liveNotes()) { out.push(n.body); for (const v of await D.S.versionList(n)) await add(() => D.S.versionOf(n, v.at)); }
+    return out.join("\n");
+  });
   assert.match(all, /from a/); assert.match(all, /from b/);
+  assert.deepEqual(readable(w, "from"), []);
 });
 test("a note deleted on one device and locked on another: the words it was deleted with are an earlier version, locked too", async (t) => {
   const w = world(t), a = await w.device(), id = await write(a, null, "one"); await sync(a);

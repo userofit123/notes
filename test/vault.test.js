@@ -49,6 +49,7 @@ test("CS-1: a new recovery code can be made while unlocked; the old one stops wo
 
 test("M-6: a new password on another device makes this device forget the key it remembered", async () => {
   assert.ok(V.vault.key, "this device has the key");
+  await S.syncNotebook(); // (none still on its way, that was asked before the change)
   const rec = (await onServer()).vault;
   // the other device: a new password, a new generation of the key
   await fetch("api/notebook/vault", { method: "PUT", body: JSON.stringify({ vault: { ...rec, gen: (rec.gen ?? 0) + 1 }, old: rec.check }) });

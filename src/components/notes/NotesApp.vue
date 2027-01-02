@@ -27,7 +27,7 @@ import { accounts, activeAccount, thisDevice } from "../../core/accounts.js";
 import { animate, moves, motionMs, EASE } from "../../core/motion.js";
 import { ownChecker, spelling, mistakes, suggestions, addWord, ignoreWord, WORD } from "../../core/spell.js";
 import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
-import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName, reviveFolder, reviveDeleted } from "../../stores/notebook.js";
+import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, forUndo, waitsOn, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName, reviveFolder, reviveDeleted } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
 import { ancestors, canNest, descendants, roomInside, canTakeFolders } from "../../lib/folders.js";
@@ -52,7 +52,7 @@ import { linked, openLinked, refreshFolder, copyIntoNotes, forgetFile } from "..
 import { isShut, lockOf, lockToOpen, mayAsk, maySoon } from "../../stores/notebook.js";
 import { theme } from "../../core/theme.js";
 import { ownFor, vault } from "../../core/vault.js";
-import { openLock, setLock, needKey } from "../../core/locks.js";
+import { openLock, quoted, setLock, needKey } from "../../core/locks.js";
 import { importFiles, pickFiles } from "../../core/importFiles.js";
 import { arriving } from "../../core/arrive.js";
 import { saveFile, fileName } from "../../lib/saveFile.js";
@@ -709,18 +709,20 @@ const folderLock = (id) => lockOf({ folder: id, set: {} });
 const folderShut = (id) => { const l = folderLock(id); return (l.value === "app" && !vault.open.has(l.owner)) || (l.value === "own" && !ownFor(l)); };
 // (N-60, N-61) Notes under a password of their own go somewhere else, or something goes where there is one: the passwords
 // are asked for first, so the notes can be locked the new way. false: one wasn't given, and nothing moves.
-async function openToMove(ns, to = null, fs = []) {
-  for (const id of [...fs, ...(to ? [to] : [])]) { const l = folderLock(id); if (l.value === "own" && !(await openLock(l, folderName(l.owner) ?? folderName(id)))) return false; }
-  for (const n of ns) {
-    if (n.sealed && n.enc === 1 && !(await needKey())) return false;
-    for (let k = 0; k < 3 && n.sealed && n.enc === 2; k++) if (!(await openLock(lockToOpen(n), lockOf(n).owner === n.id || !n.folder ? "a note" : folderName(n.folder) ?? "a note"))) return false;
+// (fs: the folders that move; out: they stay or go, and only what's in them moves)
+async function openToMove(ns, to = null, fs = [], out = false) {
+  const live = ns.filter(Boolean), what = out ? "the notes" : fs.length ? quoted(folderName(fs[0])) : live.length > 1 ? `these ${live.length} notes` : live.length && !shut(live[0]) ? quoted(titleOf(live[0])) : "the locked note";
+  for (const id of [...fs, ...(to ? [to] : [])]) { const l = folderLock(id); if (l.value === "own" && !(await openLock(l, quoted(folderName(l.owner) ?? folderName(id)), id === to ? `Type its password to move ${what} there.` : out ? "Type its password to move its notes." : l.owner === fs[0] ? "Type its password to move it." : `Type its password to move ${what}.`))) return false; }
+  for (const n of live) {
+    if (n.sealed && n.enc === 1 && !(await needKey("Type your Notes password to move it."))) return false;
+    for (let k = 0; k < 3 && n.sealed && n.enc === 2; k++) if (!(await openLock(lockToOpen(n), lockOf(n).owner === n.id || !folderName(n.folder) ? "a note" : quoted(folderName(n.folder)), live.length > 1 ? "Type its password to move the notes." : "Type its password to move it."))) return false;
   }
   return true;
 }
 const lockedHere = (f) => f?.set?.lock === "app" || f?.set?.lock === "own";
 async function pick(id) {
   const tag = typeof id === "string" && id.startsWith("tag:");
-  if (!tag && id && id !== "pinned" && folderShut(id) && !(await openLock(folderLock(id), folderName(id)))) return;
+  if (!tag && id && id !== "pinned" && folderShut(id) && !(await openLock(folderLock(id), quoted(folderName(id))))) return;
   // (audit L-6) picked in a phone's sidebar: the new list is built and drawn under the sidebar first, then the sidebar
   // slides away over a list that's ready (no list building in the slide's frames, and no list fade the slide would hide)
   const fromDrawer = stack.value && overlay.value && drawer.value;
@@ -838,13 +840,13 @@ async function removeFolder(f) {
     if (!got) return;
     if (got.choice === "move") {
       const to = got.place || null;
-      if (!(await openToMove(inside, to, [f.id, ...below]))) return;
+      if (!(await openToMove(inside, to, [f.id, ...below], true))) return;
       for (const c of subsOf(f.id)) saveFolder(null, c.id, { parent: to });
       for (const n of all.value.filter((x) => x.folder === f.id)) editNote(n.id, { folder: to }, { touch: false });
       deleteFolder(f.id);
       toast(`“${f.name}” deleted`, { message: `Its ${what} ${inside.length + subs === 1 ? "is" : "are"} now in ${to ? folderName(to) : "All notes"}.` });
     } else {
-      const was = inside.map((n) => ({ ...n }));
+      const was = inside.map(forUndo);
       // the deepest folders first; a copy of each is kept, outermost first, to put them back
       const deepest = [...below].sort((a, b) => ancestors(folders.value, b).length - ancestors(folders.value, a).length);
       const dirs = JSON.parse(JSON.stringify([f, ...[...deepest].reverse().map(folderOf).filter(Boolean)]));
@@ -933,7 +935,7 @@ async function flatten(f) {
   });
   if (!got) return;
   const inside = [f.id, ...descendants(folders.value, f.id)];
-  if (!(await openToMove(all.value.filter((n) => inside.includes(n.folder)), to, inside))) return;
+  if (!(await openToMove(all.value.filter((n) => inside.includes(n.folder)), to, inside, true))) return;
   const was = placeOf([f.id, ...subs.map((x) => x.id), ...subsOf(to).map((x) => x.id)]), copy = JSON.parse(JSON.stringify(f)), notesWere = notesHere.map((n) => [n.id, n.folder]);
   // they take this folder's place among its neighbours, in their own order
   let after = f.id;
@@ -1258,7 +1260,7 @@ const setOffline = (n, v) => setNoteHere(n, "offline", v); // this device's own 
 // Opening a note: in its tab if it has one; else in the tab that's showing (or a new tab, asked for or Ctrl+click).
 async function open(id, opts = {}) {
   const n = noteById(id);
-  if (n?.sealed && n.enc === 1 && !(await needKey())) return;
+  if (n?.sealed && (n.enc === 1 || n.rest) && !(await needKey())) return;
   if (n && isShut(n) && !(await openLock(lockToOpen(n), "this note"))) return;
   openNow(id, opts);
 }
@@ -1720,7 +1722,7 @@ const browsing = ref(false); // the file browser (server and device files): File
 // "Imported" and "Linked"
 const filesFor = ref(null);
 async function showFiles(folder = null) {
-  if (folder && folderShut(folder) && !(await openLock(folderLock(folder), folderName(folder)))) return;
+  if (folder && folderShut(folder) && !(await openLock(folderLock(folder), quoted(folderName(folder))))) return;
   filesFor.value = folder; browsing.value = true;
 }
 const bringItem = (folder) => ({ label: "Import or link here…", icon: "linkfile", run: () => showFiles(folder) });
@@ -2087,6 +2089,8 @@ const source = ref(false); // a rich note's Markdown, to read and copy
 const save = (patch) => editNote(note.value.id, patch);
 const vFocus = { mounted: (el) => el.focus({ preventScroll: true }) };
 const STATE = { saving: ["sync", "Saving…"], saved: ["check", "Saved"], here: ["sync", "Waiting for the server", "Your changes are kept on this device and go to the server when it answers"],
+  password: ["lock", "Waiting for its password", "Your changes are kept on this device and go to the server once you type it"],
+  answer: ["info", "Waiting for your answer", "The Notes password is gone from your server. Your changes are kept on this device until you choose what to do"],
   failed: ["info", "Not saved", "This device has no room or doesn't let Notes keep notes. Copy the text to keep it."] };
 // (R) Details. On a computer, the open note's details sit in a panel beside it (its menu, the ⓘ button or Ctrl+.); a
 // note's menu anywhere else (the sidebar, a list, a tile) opens them in a small window, for any note. A phone: a sheet.
@@ -2095,7 +2099,7 @@ const detailsPanel = ref(localStorage.getItem(DETS) === "1");
 const detailsPop = ref(null);
 function setDetailsPanel(on) { detsFrom = detsCol()?.getBoundingClientRect().left ?? null; detailsPanel.value = !!on; localStorage.setItem(DETS, on ? "1" : "0"); }
 function showDetails(n, inBar) { if (inBar && desk.value && !overlay.value && n.id === win.nitem) setDetailsPanel(!detailsPanel.value); else detailsPop.value = n.id; }
-const stateOf = (n) => (!n?.dirty ? "saved" : notebook.state === "failed" ? "failed" : notebook.state === "here" ? "here" : "saving");
+const stateOf = (n) => (!n?.dirty ? "saved" : notebook.state === "failed" ? "failed" : waitsOn(n) ?? (notebook.state === "here" ? "here" : "saving"));
 // (R, Round B) "Linked from": the notes whose words link to this one, most recently edited first
 const linkedFrom = (n) => linksTo(notebook.notes, n.id, isShut).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).map((x) => ({ id: x.id, name: nameOf(x), folder: folderName(x.folder) ?? "" }));
 const detailsOf = (n) => ({ note: n, server: whereName.value, device: thisDevice, folder: pathName(n.folder) ?? "", offline: !!offlineOf(n).value, state: stateOf(n), linked: linkedFrom(n) });
@@ -2136,14 +2140,14 @@ function detsOut(el, done) {
 // (R3) The open note's own state: "Saved" once this note is on the server, whatever else is still waiting. (Before, the
 // whole notebook's state showed in every note, so one folder not yet sent made every note say it.)
 const noteDirty = computed(() => !!note.value?.dirty);
-const noteStateKey = computed(() => (notebook.state === "failed" && noteDirty.value ? "failed" : !noteDirty.value ? "saved" : notebook.state === "here" ? "here" : "saving"));
+const noteStateKey = computed(() => (notebook.state === "failed" && noteDirty.value ? "failed" : !noteDirty.value ? "saved" : waitsOn(note.value) ?? (notebook.state === "here" ? "here" : "saving")));
 const state = computed(() => STATE[noteStateKey.value]);
 // (audit A-12) a screen reader hears when saving stops working ("Not saved", "Waiting for the server") and when it's
 // fine again ("Saved"); not every save as you type
 const saveSay = ref("");
 // (audit A-23) the window's title names the open note
-watch(() => (note.value ? nameOf(note.value) : ""), (t) => { document.title = t ? `${t} · Notes` : "Notes"; }, { immediate: true });
-watch(noteStateKey, (k, was) => { if (k === "failed" || k === "here") saveSay.value = STATE[k][1]; else if (k === "saved" && (was === "failed" || was === "here")) saveSay.value = "Saved"; });
+watch(() => (note.value ? titleOf(note.value) : ""), (t) => { document.title = t ? `${t} · Notes` : "Notes"; }, { immediate: true });
+watch(noteStateKey, (k, was) => { if (!["saved", "saving"].includes(k)) saveSay.value = STATE[k][1]; else if (k === "saved" && was !== "saving") saveSay.value = "Saved"; });
 // The server hasn't answered for a few seconds: one calm line says so (and that nothing is lost); it goes when it answers.
 const awayLong = ref(false);
 let awayT = 0;
@@ -2265,7 +2269,7 @@ async function unlinkFolderAsk(f) {
 }
 function remove(n, { quiet = false } = {}) {
   if (n.link) return unlink(n);
-  const was = JSON.parse(JSON.stringify(n)), name = titleOf(n), wasOpen = win.nitem === n.id;
+  const was = forUndo(n), name = titleOf(n), wasOpen = win.nitem === n.id;
   // (audit CS-5, N-5) on a computer a deleted note's tab closes, as a file's does in an editor: the tab beside it takes
   // over. Only when no tab is left does the next row of the list on screen open in its place (D-25), and only for the
   // note that was open: deleting another row opens nothing
@@ -3598,7 +3602,7 @@ function onKey(e) {
         </div></div></Transition>
       </div>
       <!-- encrypted notes from another device, and this one doesn't have the key yet -->
-      <div v-if="sealedCount && !vault.key" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
+      <div v-if="sealedCount && (!vault.key || notebook.past.length)" class="nb-sealed" role="status"><Icon name="lock" :size="16" /><span>{{ sealedCount === 1 ? "A note is" : `${sealedCount} notes are` }} encrypted. Unlock them with your Notes password.</span><button class="btn tonal sm" @click="needKey()">Unlock</button></div>
       <!-- (N-4) the list's pane hidden: its rows aren't kept (they come back in steps when it shows again) -->
       <div v-if="!listLive" class="nb-listgone" aria-hidden="true" />
       <div v-else-if="!notebook.loaded || (notebook.firstPull && !list.length && !subList.length)" class="n-wait w-loading" aria-label="Loading notes" role="status"><span v-for="i in 4" :key="i" class="sk" /></div>

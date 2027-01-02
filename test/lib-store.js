@@ -25,6 +25,8 @@ globalThis.localStorage = {
   setItem: (k, v) => { if (storage.full) throw Object.assign(new Error("The quota has been exceeded."), { name: "QuotaExceededError", code: 22 }); kept.set(k, String(v)); },
   removeItem: (k) => kept.delete(k),
 };
+// (a pop-up that stays for a day doesn't keep a test waiting for it)
+{ const real = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => { const t = real(fn, ms, ...a); if (ms >= 3_600_000) t.unref(); return t; }; }
 await import("vue"); // before the page below is made up: Vue looks for a real one
 globalThis.window = globalThis;
 const listeners = new Map();
