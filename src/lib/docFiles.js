@@ -9,7 +9,7 @@ import JSZip from "jszip";
 import { cleanHtml, htmlToMarkdown, markdownToHtml, isHtml, noHandlers } from "./noteFormat.js";
 import { plainText, pictureIds, safePicture } from "./notebook.js";
 import { toBlocks, toRtf, toDocx, toOdt, nestLists, MARK } from "./docWrite.js";
-import { decoded, encoded, sameBytes, spliced, mark, unmarked, sameBlocks, cleaned, newPictures, outline, docxUnits, docxNumbering, patchDocx, odtUnits, patchOdt, htmlUnits, patchHtml, patchRtf } from "./docKeep.js";
+import { decoded, encoded, sameBytes, spliced, mark, unmarked, sameBlocks, cleaned, newPictures, outline, trailOf, placedIn, step, packed, unpacked, harmed, seenDocx, seenOdt, seenHtml, seenRtf, docxUnits, docxNumbering, patchDocx, odtUnits, patchOdt, htmlUnits, patchHtml, patchRtf } from "./docKeep.js";
 
 export const FORMATS = {
   md: { label: "Markdown", ext: "md", mime: "text/markdown", type: "plain", write: true },
@@ -80,7 +80,7 @@ export async function read(file, { name = file?.name, picture = null, keep = fal
     doc.querySelectorAll("script, style, noscript, iframe, object, embed").forEach((e) => e.remove());
     return { ...rich(cleanHtml(doc.body?.innerHTML ?? ""), { text }), title: t || title };
   }
-  if (format === "docx") return rich(await readDocx(b, picture));
+  if (format === "docx") { const got = await readDocx(b, picture); return { ...rich(got.html), ...(got.strict ? { readonly: true, why: "It's saved as a “Strict” Word document, which Notes can show but not change. To edit it here, save it in Word as a Word Document (.docx)." } : {}) }; }
   if (format === "odt") return rich(await readOdt(b, picture));
   if (format === "rtf") {
     // (its letters are bytes, in the alphabet it names; some programs write UTF-8 there all the same)
@@ -120,7 +120,8 @@ async function readDocx(b, picture) {
   const deep = [6, 7, 8, 9].flatMap((n) => [["unordered", "ul"], ["ordered", "ol"]].map(([k, tag]) => `p:${k}-list(${n}) => ${"ul|ol > li > ".repeat(n - 1)}${tag} > li:fresh`));
   const { value } = await mammoth.convertToHtml({ arrayBuffer: await slim.generateAsync({ type: "arraybuffer" }) }, { convertImage,
     styleMap: ["u => u", "strike => s", "p[style-name='Title'] => h1:fresh", "p[style-name='Subtitle'] => h2:fresh", ...deep] });
-  return cleanHtml(wordLists(value));
+  // (Word's "Strict" kind has its own names for everything in it: it can be shown, not written)
+  return { html: cleanHtml(wordLists(value)), strict: doc?.documentElement.namespaceURI !== W };
 }
 // Word's lists as they are numbered in it: one that starts at 5, two in a row, and checklists (each item's mark tells)
 function wordLists(html) {
@@ -435,26 +436,68 @@ export async function writeBack(n, format, kept, { picture = storePicture } = {}
     const text = spliced(kept.text.text, format === "md" ? mdOf(n) : n.type === "plain" ? n.body : plainText(mdOf(n))), bytes = encoded(text, kept.text);
     return bytes ? out(bytes) : out(encoded(text, { enc: "utf-8", bom: new Uint8Array() }), true, { alphabet: kept.text.enc });
   }
-  const html = htmlOf(n), news = cleaned(toBlocks(html));
-  if (sameBlocks(kept.blocks, news)) return out(kept.bytes);
+  follow(n, kept, true); // (handed over already, unless it's from before)
+  const html = htmlOf(n), { olds, news: plain, trail } = trailOn(kept), news = placedIn(plain, trail);
+  if (sameBlocks(olds, news)) return out(kept.bytes);
   const some = (ids) => picturesOf([...ids].map((id) => `note-image:${id}`).join(" "), picture, format === "html" ? null : format === "rtf" ? KINDS.slice(0, 2) : KINDS);
+  kept.seen ??= await seenOf(format, kept.bytes, kept);
+  // (whatever wrote it: the file is read again before it's saved, to see that nothing anyone left alone is another way)
+  const safe = async (bytes, rtf) => { const why = harmed(kept.seen, await seenOf(format, bytes, rtf), olds, news); if (why) console.debug("linked file, not placed:", why); return !why; };
   if (format === "rtf") {
-    const got = patchRtf(kept.rtf, kept.rec, kept.blocks, news), fits = got && (!got.check || outline(toBlocks(readRtf(got.rtf, { utf8: kept.utf8 }))) === outline(news));
+    const got = patchRtf(kept.rtf, kept.rec, olds, news), rec = [], body = got && readRtf(got.rtf, { utf8: kept.utf8, rec });
+    const fits = got && (!got.check || outline(toBlocks(body)) === outline(news)) && await safe(null, { rtf: got.rtf, rec });
     return fits ? out(kept.utf8 ? new TextEncoder().encode(got.rtf) : Uint8Array.from(got.rtf, (c) => c.charCodeAt(0))) : out(await write(n, "rtf", { picture }), true, await goesFrom(format, kept));
   }
   const patch = async (pics, all = false) => {
-    if (format === "docx") return patchDocx(kept.bytes, kept.blocks, news, pics, f.mime, all);
-    if (format === "odt") return patchOdt(kept.bytes, kept.blocks, news, pics, f.mime, odtListKinds(await (await unpack(kept.bytes)).doc("styles.xml")), all);
+    if (format === "docx") return patchDocx(kept.bytes, olds, news, pics, f.mime, all);
+    if (format === "odt") return patchOdt(kept.bytes, olds, news, pics, f.mime, odtListKinds(await (await unpack(kept.bytes)).doc("styles.xml")), all);
     const data = (id) => (pics.has(id) ? `data:${pics.get(id).type};base64,${base64(pics.get(id).bytes)}` : /^[0-9a-f-]{36}$/.test(id) ? `note-image:${id}` : id);
-    const got = patchHtml(noHandlers(kept.text.text), kept.blocks, news, { pic: safePicture, data, all, whole: () => withData(cleanHtml(html), pics) });
+    const got = patchHtml(noHandlers(kept.text.text), olds, news, { pic: safePicture, data, all, whole: () => withData(cleanHtml(html), pics) });
     return { blob: encoded(got.text.replaceAll("data-was-on", "on"), kept.text, { html: true }), lost: got.lost, check: got.check };
   };
-  let got = await patch(await some(newPictures(kept.blocks, news)));
-  // (more than words changed: the file is read again to see that it says what the note says, before it's saved)
-  // (a picture in it only counts as one: which it is, isn't compared)
-  const good = async () => outline(toBlocks((await read(new Uint8Array(await new Blob([got.blob]).arrayBuffer()), { name: `x.${f.ext}`, picture: async () => "note-image:00000000-0000-4000-8000-000000000000" })).body)) === outline(news);
-  if ((got.lost && got.lost !== "code") || (got.check && !(await good()))) got = await patch(await some(pictureIds(n.body)), true);
+  let got = await patch(await some(newPictures(olds, news)));
+  // (more than words changed: that it says what the note says, too. A picture in it only counts as one: which it is, isn't compared)
+  const bytes = new Uint8Array(await new Blob([got.blob]).arrayBuffer()), says = async () => { const ok = outline(toBlocks((await read(bytes, { name: `x.${f.ext}`, picture: async () => "note-image:00000000-0000-4000-8000-000000000000" })).body)) === outline(news); if (!ok) console.debug("linked file, not placed: reads back otherwise"); return ok; };
+  if ((got.lost && got.lost !== "code") || !(await safe(bytes)) || (got.check && !(await says()))) got = await patch(await some(pictureIds(n.body)), true);
   return out(got.blob, got.lost, got.lost ? await goesFrom(format, kept, got.lost) : []);
+}
+// What is seen of a file's text, for the last look before it's saved (docKeep.js harmed). rtf: { rtf, rec } for RTF
+async function seenOf(format, bytes, rtf) {
+  if (format === "rtf") return seenRtf(rtf.rtf, rtf.rec);
+  if (format === "html") return seenHtml(new DOMParser().parseFromString(decoded(bytes, { html: true }).text, "text/html"), safePicture);
+  const zip = await unpack(bytes);
+  return format === "docx" ? seenDocx(await zip.doc("word/document.xml"), await zip.doc("word/styles.xml"), await zip.doc("word/_rels/document.xml.rels")) : seenOdt(await zip.doc("content.xml"), await zip.doc("styles.xml"));
+}
+// A linked document's text as the editor has it now, each time it changes: one step at a time it's plain which letter is
+// which (docKeep.js). The texts only wait here until they're looked at; one that types on where the last stopped takes its place.
+// before: the words before the caret, where that is known (docKeep.js step)
+export function follow(n, kept, rough = false, before = null) {
+  if (!kept?.blocks) return;
+  const wait = (kept.wait ??= []), on = kept.on ?? kept, last = wait.at(-1) ?? on, was = wait.at(-2) ?? on;
+  if (last.body === n.body) return;
+  if (wait.length && !rough && !last.rough) {
+    const ends = (a, b) => { const most = Math.min(a.length, b.length); let p = 0, s = 0; while (p < most && a[p] === b[p]) p++; while (s < most - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++; return [p, s]; };
+    const [p1, s1] = ends(was.body, last.body), [p2, s2] = ends(last.body, n.body), end = last.body.length - s1;
+    // (only letters put in, in a place that is sure, and then more right after them)
+    if (p1 + s1 === was.body.length && end > p1 && last.body[end - 1] !== was.body[p1 - 1] && p2 === end && p2 + s2 === last.body.length) wait.pop();
+  }
+  wait.push({ type: n.type, body: n.body, rough, before });
+  if (wait.length > 40) trailOn(kept);
+}
+const first = (kept) => (kept.first ??= (() => { const trail = trailOf(kept.blocks); return { olds: placedIn(kept.blocks, trail), all: trail.ls, trail }; })());
+function trailOn(kept) {
+  const { olds, all, trail } = first(kept);
+  kept.on ??= { body: kept.body, news: kept.blocks, trail };
+  for (const x of kept.wait ?? []) { const news = cleaned(toBlocks(htmlOf(x))); kept.on = { body: x.body, news, trail: step(kept.on.trail, news, all, x.rough, x.before) }; }
+  kept.wait = [];
+  return { olds, ...kept.on };
+}
+// The trail, to keep with words that wait for their file (null: a text so long that it would hold up the keys), and taken up again
+export function trailFor(n, kept) { if (!kept?.blocks || n.body.length > (n.type === "rich" ? 300_000 : 20_000)) return null; follow(n, kept); return packed(trailOn(kept).trail); }
+export function takeUp(n, kept, trail) {
+  if (!kept?.blocks || !trail) return;
+  const news = cleaned(toBlocks(htmlOf(n))), t = unpacked(trail, news, first(kept).all);
+  if (t) { kept.wait = []; kept.on = { body: n.body, news, trail: t }; }
 }
 // What a file has that goes when its text is written again: [words for the person]
 async function goesFrom(format, kept, lost = true) {

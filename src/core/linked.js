@@ -83,14 +83,16 @@ export async function pickOnDevice(folder = false) {
   }
   return [];
 }
+// (no answer at all: the browser's own words for that say nothing to a person)
+const asked = (url, opts) => fetch(url, opts).catch(() => { throw new Error("The server can't be reached right now."); });
 // A file's bytes and when it last changed
 export async function readFile(l) {
   if (l.where === "server") {
-    const res = await fetch(api(`files/read?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}`), { headers: token() ? { authorization: "Bearer " + token() } : {} });
+    const res = await asked(api(`files/read?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}`), { headers: token() ? { authorization: "Bearer " + token() } : {} });
     if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "The file isn't there any more." : "The server couldn't read the file."), { status: res.status });
     // (without it, it isn't Notes that answered but a page in its place, as a Wi-Fi's sign-in: never taken for the file)
     if (!res.headers.get("x-mtime")) throw new Error("The server couldn't read the file.");
-    return { bytes: new Uint8Array(await res.arrayBuffer()), mtime: Number(res.headers.get("x-mtime")) || 0 };
+    return { bytes: new Uint8Array(await res.arrayBuffer().catch(() => { throw new Error("The server can't be reached right now."); })), mtime: Number(res.headers.get("x-mtime")) || 0 };
   }
   if (desktop()) { const r = await desktop().read(l.path); if (!r) throw new Error("Notes isn't allowed to open this file any more. Link it again."); return { bytes: r.bytes, mtime: r.mtime }; }
   if (android()) { const r = await android().read({ uri: l.path }); return { bytes: base64Bytes(r.base64), mtime: r.mtime ?? 0 }; }
@@ -104,7 +106,7 @@ export async function bookFrom(l) {
   if (l.where === "server") {
     const url = new URL(api(`files/read?root=${encodeURIComponent(l.root)}&path=${encodeURIComponent(l.path)}`), location.href).href;
     const auth = () => (token() ? { authorization: "Bearer " + token() } : {});
-    const res = await fetch(url, { headers: { ...auth(), range: "bytes=0-0" }, cache: "no-store" });
+    const res = await asked(url, { headers: { ...auth(), range: "bytes=0-0" }, cache: "no-store" });
     if (!res.ok) throw Object.assign(new Error(res.status === 404 ? "The file isn't there any more." : res.status === 413 ? "It's larger than 500 MB." : "The server couldn't read the file."), { status: res.status });
     const mtime = Number(res.headers.get("x-mtime")) || 0;
     // (a server that sends the whole file for a range: what came is the file)
@@ -205,6 +207,7 @@ export async function refreshFolder(id) {
 
 // ---- opening and saving ----
 const mtimes = new Map(), timers = new Map(), formats = new Map(), kept = new Map(); // (kept: each file as it was read, lib/docFiles.js writeBack)
+let files = null; // (lib/docFiles.js, here from the first file that is read)
 const unsaved = new Set(); // notes with words typed here that their file doesn't have yet
 // Until the file has them, the words typed wait on this device (stores/notebook.js keepTypedHere), with what says whether
 // the file is still the one they were typed in: the file as it was last read or saved (file), and as it was last sent
@@ -218,7 +221,7 @@ function keepWords(id, closing = false) {
   const n = noteById(id);
   if (!n?.link || !unsaved.has(id) || n.thin || n.sealed) return null;
   const s = sent.get(id), f = inFile.get(id);
-  return keepTypedHere(n, { title: n.title, name: n.link.name, folder: n.folder, type: n.type, body: n.body, file: f && { sum: f.sum, pics: f.pics }, sent: s && { sum: s.sum, pics: s.pics, all: s.body === n.body }, no: declined.has(id) }, closing);
+  return keepTypedHere(n, { title: n.title, name: n.link.name, folder: n.folder, type: n.type, body: n.body, trail: files?.trailFor(n, kept.get(id)), file: f && { sum: f.sum, pics: f.pics }, sent: s && { sum: s.sum, pics: s.pics, all: s.body === n.body }, no: declined.has(id) }, closing);
 }
 const behind = new Map(); // note id → words from before that are on its page now, and not kept by this page to stay
 function wordsSaved(id) { unsaved.delete(id); clearTimeout(keeping.get(id)); keeping.delete(id); dropTyped(id); (behind.get(id) ?? []).forEach(dropTyped); behind.delete(id); }
@@ -250,6 +253,7 @@ function putLeft(n, left, file, readonly) {
     // (each reading of a file gives its pictures new addresses: the same ones, in the same order)
     const now = was.pics.length === file.pics.length ? new Map(was.pics.map((p, i) => [p, file.pics[i]])) : new Map();
     Object.assign(n, { body: w.body.replace(/note-image:([0-9a-f-]{36})/g, (m, p) => (now.has(p) ? `note-image:${now.get(p)}` : m)), type: w.type });
+    files.takeUp(n, kept.get(n.id), w.trail);
     typedIn(n);
   }
   // (only once they're kept as this page's own, in their note or in the file, do the old ones go)
@@ -282,14 +286,14 @@ export async function openLinked(id, { again = false } = {}) {
   reading.set(id, p);
   return p;
 }
-const reading = new Map();
+const reading = new Map(), saidWhy = new Set();
 async function readLinked(n) {
   const { id } = n;
   linked.state[id] = "reading";
   let waits = false;
   if (n.type === "book" || isBookName(n.link.name)) return openLinkedBook(n);
   try {
-    const { read, FORMATS, formatOf: fmt } = await import("../lib/docFiles.js");
+    const { read, FORMATS, formatOf: fmt } = files = await import("../lib/docFiles.js");
     const { addPicture } = await import("../stores/notebook.js");
     const typed = isShut(n) ? { left: [], shut: [] } : await takeTyped(n), { shut } = typed, left = typed.left.filter((x) => !besides.has(x.row));
     waits = left.length + shut.length > 0;
@@ -308,7 +312,11 @@ async function readLinked(n) {
     Object.assign(n, { body: got.body, type: got.type, thin: false, readonly });
     // (opening only reads: "Saved to the file" waits for a save, so it never reads as if opening wrote the file)
     linked.state[id] = n.readonly ? "readonly" : "linked";
-    delete linked.why[id];
+    if (got.why) {
+      linked.why[id] = got.why;
+      if (!saidWhy.has(id)) toast(`“${n.link.name}” opens read only`, { message: got.why, level: "warn", life: 12000 });
+      saidWhy.add(id);
+    } else delete linked.why[id];
     if (left.length) putLeft(n, left, file, readonly);
     if (shut.length) sayShut(n, shut);
     return true;
@@ -350,7 +358,16 @@ addEventListener("notes:linked-edit", (e) => {
   const id = e.detail, n = noteById(id);
   if (n?.link && !n.readonly) typedIn(n);
 });
-function typedIn({ id }) {
+// (the words before the caret in a rich note: where a change was made, if two places could be it)
+function beforeCaret() {
+  const at = globalThis.getSelection?.(), el = at?.isCollapsed ? (at.anchorNode?.parentElement ?? null)?.closest(".ProseMirror") : null;
+  if (!el) return null;
+  const r = document.createRange(); r.selectNodeContents(el); r.setEnd(at.anchorNode, at.anchorOffset);
+  return r.toString();
+}
+function typedIn(n) {
+  const { id } = n;
+  files?.follow(n, kept.get(id), false, beforeCaret()); // (which letter is which is plain now, one change after the other, and not when it's saved)
   unsaved.add(id); declined.delete(id);
   linked.state[id] = "saving";
   clearTimeout(timers.get(id));

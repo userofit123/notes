@@ -2,7 +2,9 @@
 // in the file (its styles, pictures, comments, footnotes, headers, a web page's code) stays as it was.
 // How: when a file is read, each of its paragraphs gets a mark that goes through the reading with it, so every block of
 // the note knows the paragraph it came from (docWrite.js MARK, block.src). On saving, the note's blocks are compared with
-// the ones first read, and only what differs is written into the file as it was opened. What can't be placed that way
+// the ones first read, and only what differs is written into the file as it was opened. Which letter is which is never
+// guessed from the two texts: each is followed through the editing ("where each letter comes from"), and the file as it
+// would be written is read once more by readers that know nothing of that ("the last look"). What can't be placed that way
 // throws Complex: then the file's text is written anew inside the same file, and the person is asked first (core/linked.js).
 import JSZip from "jszip";
 import { MARK, isBlock, joined, docxBlocks, docxRun, docxProps, docxParaProps, docxLists, docxNums, DOCX_STYLES, W_NS, odtBlocks, odtPara, odtRun, odtWords, spanProps, odtLists, odtStyles, ODT_LIST, ODT_NS, rtfText, clean } from "./docWrite.js";
@@ -99,6 +101,13 @@ export function spliced(raw, now) {
   return raw.slice(0, at(p)) + now.slice(p, now.length - s).replace(/\n/g, eol) + raw.slice(at(was.length - s));
 }
 
+// The most of these pairs that go up in both places (they come in the order of the first)
+function rising(pairs) {
+  const tops = [], before = new Map(), out = [];
+  for (const q of pairs) { let lo = 0, hi = tops.length; while (lo < hi) { const c = (lo + hi) >> 1; if (tops[c][1] < q[1]) lo = c + 1; else hi = c; } before.set(q, tops[lo - 1]); tops[lo] = q; }
+  for (let q = tops.at(-1); q; q = before.get(q)) out.push(q);
+  return out.reverse();
+}
 // The items two lists share, in one order: [[place in a, place in b]] (the shortest way from one to the other, Myers;
 // where they have little in common, the items each has only once)
 export function shared(a, b, most = 1500) {
@@ -125,9 +134,7 @@ export function shared(a, b, most = 1500) {
       mid.reverse();
     } else {
       const once = (l) => { const c = new Map(); for (let i = p; i < l.length - s; i++) c.set(l[i], c.has(l[i]) ? -1 : i); return c; };
-      const B = once(b), all = [...once(a)].flatMap(([x, i]) => (i >= 0 && B.get(x) >= 0 ? [[i, B.get(x)]] : [])), tops = [], before = new Map();
-      for (const q of all) { let lo = 0, hi = tops.length; while (lo < hi) { const c = (lo + hi) >> 1; if (tops[c][1] < q[1]) lo = c + 1; else hi = c; } before.set(q, tops[lo - 1]); tops[lo] = q; }
-      const kept = []; for (let q = tops.at(-1); q; q = before.get(q)) kept.unshift(q);
+      const B = once(b), kept = rising([...once(a)].flatMap(([x, i]) => (i >= 0 && B.get(x) >= 0 ? [[i, B.get(x)]] : [])));
       let i = p, j = p;
       for (const [x, y] of [...kept, [a.length - s, b.length - s]]) {
         if (x < i || y < j) continue;
@@ -181,15 +188,17 @@ function edited(text, edits) {
 // ---- what changed ----
 const LOOKS = ["b", "i", "u", "s", "code", "sup", "sub", "href", "color", "back", "size", "font"];
 const lookOf = (r) => LOOKS.map((k) => r[k] || "").join("|");
-// a block's letters, one by one, each with its look; a picture counts as one
-const letters = (runs) => runs.flatMap((r) => { const k = lookOf(r); return r.pic ? [{ ch: "\ufffc", k: "", r, pic: r.pic }] : Array.from({ length: r.text.length }, (_, i) => ({ ch: r.text[i], k, r })); });
+// a block's letters, one by one, each with its look and where it comes from (id: "where each letter comes from", below);
+// a picture counts as one
+const letters = (runs) => runs.flatMap((r) => { const k = lookOf(r); return r.pic ? [{ ch: "\ufffc", k: "", r, pic: r.pic, id: r.ids?.[0] ?? null }] : Array.from({ length: r.text.length }, (_, i) => ({ ch: r.text[i], k, r, id: r.ids?.[i] ?? null, or: r.or?.[i] })); });
 const sameLetter = (x, y) => x.ch === y.ch && x.pic === y.pic;
-const runsOf = (ls) => { const out = []; let was = null; for (const l of ls) { if (l.pic) { out.push(l.r); was = null; } else if (was && was.k === l.k) was.run.text += l.ch; else { was = { k: l.k, run: { ...l.r, text: l.ch } }; out.push(was.run); } } return out; };
+const runsOf = (ls) => { const out = []; let was = null; for (const l of ls) { if (l.pic) { out.push(l.r); was = null; } else if (was && was.k === l.k) { was.run.text += l.ch; was.run.ids.push(l.id); } else { was = { k: l.k, run: { ...l.r, text: l.ch, ids: [l.id], or: undefined } }; out.push(was.run); } } return out; };
 const shape = (b) => (b.kind === "li" ? `li ${b.list} ${b.depth} ${b.cont ? 1 : 0} ${b.align ?? ""}` : `${b.kind} ${b.align ?? ""}`);
 const keyOf = (b) => (b.kind === "table" ? "table" + JSON.stringify(b.rows.map((r) => r.map((c) => [c.head, c.blocks.map(keyOf)]))) : shape(b) + "\u0001" + JSON.stringify(runsOf(letters(b.runs)).map((r) => [r.pic || r.text, r.pic ? "" : lookOf(r)])));
 const wordsOf = (b) => (b.kind === "table" ? b.rows.flat().flatMap((c) => c.blocks.map(wordsOf)).join(" ") : b.runs.map((r) => r.text || (r.pic ? "\ufffc" : "")).join(""));
 const close = (x, y) => { const [p, s] = ends(x, y); return !!x.trim() && !!y.trim() && (p + s) * 2 >= Math.max(x.length, y.length); };
 const isTable = (b) => b.kind === "table";
+const textual = (b) => (b.kind === "li" ? "p" : b.kind); // (an item's words look as a paragraph's do)
 // (what was typed or pasted, without the letters a document can't hold)
 export const cleaned = (blocks) => blocks.map((b) => (isTable(b) ? { ...b, rows: b.rows.map((r) => r.map((c) => ({ ...c, blocks: cleaned(c.blocks) }))) } : { ...b, runs: b.runs.map((r) => ({ ...r, text: clean(r.text), ...(r.href ? { href: clean(r.href) } : {}) })) }));
 // The old and the new in one order: [[old | null, new | null]]. gap(old ones, new ones, out): the pairs of a stretch that differs
@@ -199,39 +208,175 @@ function lined(a, b, key, gap) {
   for (const [x, y] of [...shared(a.map(key), b.map(key)), [a.length, b.length]]) { if (x > i || y > j) gap(a.slice(i, x), b.slice(j, y), out); if (x < a.length) out.push([a[x], b[y]]); i = x + 1; j = y + 1; }
   return out;
 }
-// Which letter of the old each new one is (null: typed): word by word (first those that look the same as well), then what
-// a changed word still shares at its ends
+// ---- where each letter comes from ----
+// Which letter of the file a letter of the note is can't be told from the two texts alone ("then" twice, one of them red):
+// so it is followed while the note is edited, from each text the editor hands over to the next (lib/docFiles.js follow),
+// where only one thing changed. A trail: { ls: the note's letters, from: for each, its place among the letters first read
+// (null: typed), or: letters that may as well be another one (place in ls → those), cut: what was taken out last, past: how it was before }. "a|a", one of them taken out: no one
+// can tell which stayed, so what is written has to be right for both (harmed, below).
 const WORDS = /\[\d+\]|[\p{L}\p{N}\p{M}]+|[^]/gu, SEP = "\u2029";
-function traced(a, b) {
-  const words = (ls) => [...ls.map((l) => l.ch).join("").matchAll(WORDS)].map((m) => { const key = ls[m.index].pic ?? m[0]; return { key, seen: `${key} ${ls[m.index].k}`, from: m.index, to: m.index + m[0].length }; });
-  const A = words(a), B = words(b), out = Array(b.length).fill(null), pair = (x, y) => { for (let k = A[x].from; k < A[x].to; k++) out[B[y].from + k - A[x].from] = k; };
-  const first = shared(A.map((w) => w.seen), B.map((w) => w.seen));
-  for (const [x, y] of first) pair(x, y);
-  for (const [i0, i1, j0, j1] of between(first, A.length, B.length)) for (const [x, y] of shared(A.slice(i0, i1).map((w) => w.key), B.slice(j0, j1).map((w) => w.key))) pair(i0 + x, j0 + y);
-  return filled(a, b, out);
+const leaves = (blocks) => blocks.flatMap((b) => (isTable(b) ? b.rows.flat().flatMap((c) => leaves(c.blocks)) : [b]));
+const flat = (blocks) => leaves(blocks).flatMap((b) => [...letters(b.runs), { ch: SEP }]);
+const textOf = (ls) => ls.map((l) => l.ch).join("");
+export function trailOf(blocks) { const ls = flat(blocks); return { ls, from: ls.map((_, i) => i), or: new Map() }; }
+// The blocks with each letter's place in the ones first read, and the others it may be (run.or)
+export function placedIn(blocks, { from, or }) {
+  let at = 0;
+  const go = (list) => list.map((b) => { if (isTable(b)) return { ...b, rows: b.rows.map((r) => r.map((c) => ({ ...c, blocks: go(c.blocks) }))) }; const runs = b.runs.map((r) => { const n = r.pic ? 1 : r.text.length; at += n; const maybe = or.size ? from.slice(at - n, at).map((_, k) => or.get(at - n + k)) : []; return { ...r, ids: from.slice(at - n, at), ...(maybe.some(Boolean) ? { or: maybe } : {}) }; }); at++; return { ...b, runs }; });
+  return go(blocks);
 }
-const pairsOf = (from) => from.flatMap((x, y) => (x === null ? [] : [[x, y]]));
-function filled(a, b, out) {
-  for (const [i0, i1, j0, j1] of between(pairsOf(out), a.length, b.length)) {
-    let [p, s] = ends(a.slice(i0, i1), b.slice(j0, j1), sameLetter);
-    // (an emoji is two halves: never between them)
-    if (p && /[\ud800-\udbff]/.test(a[i0 + p - 1].ch)) p--;
-    if (s && /[\udc00-\udfff]/.test(a[i1 - s].ch)) s--;
-    for (let k = 0; k < p; k++) out[j0 + k] = i0 + k;
-    for (let k = 1; k <= s; k++) out[j1 - k] = i1 - k;
-  }
+// Which letter of a each one of b is (null: a new one), when a became b in one step
+function stepped(a, b) {
+  const out = Array(b.length).fill(null), [p, s] = ends(a, b, sameLetter), pair = (i, j, n) => { for (let k = 0; k < n; k++) out[j + k] = i + k; };
+  // (an emoji is two halves: never between them)
+  const half = (l, re) => !!l && re.test(l.ch), p0 = p && half(a[p - 1], /[\ud800-\udbff]/) && p < a.length ? p - 1 : p, s0 = s && half(a[a.length - s], /[\udc00-\udfff]/) && s < a.length ? s - 1 : s;
+  pair(0, 0, p0); pair(a.length - s0, b.length - s0, s0);
+  const within = (i0, i1, j0, j1, cuts) => {
+    if (i0 === i1 || j0 === j1) return;
+    const [cutIn, ...rest] = cuts;
+    if (!cutIn) { const [f, l] = ends(a.slice(i0, i1), b.slice(j0, j1), sameLetter); pair(i0, j0, f); pair(i1 - l, j1 - l, l); return; }
+    const A = cutIn(a, i0, i1), B = cutIn(b, j0, j1), same = shared(A.map((x) => x.key), B.map((x) => x.key));
+    for (const [x, y] of same) pair(A[x].from, B[y].from, A[x].to - A[x].from);
+    for (const [x0, x1, y0, y1] of between(same, A.length, B.length)) within(A[x0]?.from ?? i1, x1 > x0 ? A[x1 - 1].to : A[x0]?.from ?? i1, B[y0]?.from ?? j1, y1 > y0 ? B[y1 - 1].to : B[y0]?.from ?? j1, rest);
+  };
+  const blocks = (ls, from, to) => { const list = []; for (let i = from; i < to;) { let z = i; while (z < to && ls[z].ch !== SEP) z++; z = Math.min(to, z + 1); list.push({ key: ls.slice(i, z).map((l) => l.pic ?? l.ch).join(""), from: i, to: z }); i = z; } return list; };
+  const words = (ls, from, to) => [...textOf(ls.slice(from, to)).matchAll(WORDS)].map((m) => ({ key: ls[from + m.index].pic ?? m[0], from: from + m.index, to: from + m.index + m[0].length }));
+  within(p0, a.length - s0, p0, b.length - s0, [blocks, words]);
   return out;
 }
-// Where letters were taken out, the one that stayed may be either of two alike ("offer … our": whose "o"?). When those
-// two look different in the file, only the person knows. sign(i): the look of an old letter
-function sure(a, b, from, sign) {
-  const two = (x, y, l) => sameLetter(a[x], a[y]) && a[x].k === l.k && a[y].k === l.k;
-  for (const [i0, i1, j0, j1] of between(pairsOf(from), a.length, b.length)) {
-    if (j0 !== j1) continue;
-    const differ = (x, y) => /\S/.test(a[x].ch) && sign(x) !== sign(y);
-    for (let k = 0; i1 + k < a.length && from[j0 + k] === i1 + k && two(i0 + k, i1 + k, b[j0 + k]); k++) if (differ(i0 + k, i1 + k)) complex("either of two");
-    for (let k = 1; i0 >= k && from[j0 - k] === i0 - k && two(i0 - k, i1 - k, b[j0 - k]); k++) if (differ(i0 - k, i1 - k)) complex("either of two");
+// Something only dragged to another place, in one step: every way it can have gone (for each letter of b, which one of a)
+function moved(a, b) {
+  if (a.length !== b.length || a.every((x, i) => sameLetter(x, b[i]))) return [];
+  const [p, s] = ends(a, b, sameLetter), ways = new Map(), A = textOf(a), B = textOf(b), most = a.length - p - s < 1000 ? 40 : 12;
+  if (p + s >= a.length || a.length - p - s > 20_000) return [];
+  // (what it changed places with may begin or end as it does: a few letters more on both sides)
+  for (let c = 0; c <= Math.min(p, most); c++) for (let d = 0; d <= Math.min(s, most); d++) {
+    const from = p - c, to = a.length - s + d, n = to - from, twice = A.slice(from, to).repeat(2), now = B.slice(from, to);
+    for (let r = twice.indexOf(now, 1), tries = 0; r > 0 && r < n && tries < 20; r = twice.indexOf(now, r + 1), tries++) {
+      const way = a.map((_, j) => (j < from || j >= to ? j : from + ((j - from + r) % n)));
+      if (way.every((i, j) => sameLetter(a[i], b[j]))) ways.set(way.join(), way);
+    }
   }
+  // (it takes its look along, where that's shown)
+  const all = [...ways.values()], best = all.filter((way) => way.every((i, j) => a[i].k === b[j].k));
+  return best.length ? best : all;
+}
+// Is a place among the letters the one where the caret is? (null: not known, or the words before it are others)
+function caretIn(b, before) {
+  if (before === null) return null;
+  const words = before.replace(/\s/g, ""), seen = [0];
+  for (const l of b) { const n = seen.at(-1), more = !l.pic && !/\s/.test(l.ch); if (more && n < words.length && words[n] !== l.ch) return null; seen.push(n + (more ? 1 : 0)); }
+  return seen.at(-1) < words.length ? null : (j) => seen[j] === words.length;
+}
+// Something put in or taken out may as well have stood a few letters before (-) or after: how far, each way
+const slides = (ls, x, y, stays) => { let l = 0, r = 0; while (l < 40 && x - l > 0 && stays(-l - 1) && sameLetter(ls[x - l - 1], ls[y - l - 1])) l++; while (r < 40 && y + r < ls.length && stays(r) && sameLetter(ls[x + r], ls[y + r])) r++; return Array.from({ length: l + r + 1 }, (_, k) => k - l).sort((p, q) => Math.abs(p) - Math.abs(q)); };
+const pairsOf = (from) => from.flatMap((x, y) => (x === null ? [] : [[x, y]]));
+// The trail goes on to the next text. all: the letters first read. rough: more than one change may lie between the two
+// (words kept by an older Notes): then a word that comes or goes may be any that says the same
+// before: the words that stand before the caret after the change, where the editor shows them: a change ends there, so
+// which of two same letters went or came is known. (said by nothing else, they may be either)
+export function step(t, blocks, all, rough = false, before = null) {
+  const a = t.ls, b = flat(blocks), ways = moved(a, b), by = ways[0] ?? stepped(a, b);
+  // (each line of what went or came, without the spaces at its ends: [first letter, how many])
+  const lines = (ls, x, y) => [...textOf(ls.slice(x, y)).matchAll(/[^\s\u2029](?:[^\u2029]*[^\s\u2029])?/g)].map((m) => [x + m.index, m[0].length, m[0]]);
+  const sure = new Set(), perhaps = [], caret = caretIn(b, before);
+  if (!ways.length) for (const [i0, i1, j0, j1] of between(pairsOf(by), a.length, b.length)) {
+    if ((i0 === i1) === (j0 === j1)) continue;
+    const out = j0 === j1, may = out ? slides(a, i0, i1, (k) => by[j0 + k] === (k < 0 ? i0 : i1) + k) : slides(b, j0, j1, (k) => by[k < 0 ? j0 + k : j1 + k] === i0 + k), known = caret && may.find((k) => caret(j1 + k));
+    if (known !== undefined && known !== null) sure.add(j0 + known);
+    if (out) {
+      for (let k = 1; k <= -known; k++) by[j0 - k] = i1 - k;
+      for (let k = 0; k < known; k++) by[j0 + k] = i0 + k;
+      continue;
+    }
+    // (or what was taken out a moment ago comes back: that, whole, and not the same letters beside it)
+    if (t.cut && known === undefined || known === null) for (const k of may) for (const [x, n, w] of lines(b, j0 + k, j1 + k)) if (n > 1) t.cut?.get(w)?.from.forEach((q, i) => perhaps.push([x + i, q]));
+    const d = known ?? (t.cut ? may : []).find((k) => { const l = lines(b, j0 + k, j1 + k); return l.length && l.every((x) => x[1] > 3 && t.cut.has(x[2])); }); // (a few letters alone may be anyone's)
+    if (d === undefined) continue;
+    for (let k = 1; k <= -d; k++) { by[j1 - k] = i0 - k; by[j0 - k] = null; }
+    for (let k = 0; k < d; k++) { by[j0 + k] = i0 + k; by[j1 + k] = null; }
+  }
+  const from = by.map((x) => (x === null ? null : t.from[x])), or = new Map(), maybe = (j, x) => { if (x !== null && x !== undefined) or.set(j, [...new Set([...(or.get(j) ?? []), x])]); };
+  const as = (j, i) => { maybe(j, t.from[i]); t.or.get(i)?.forEach((y) => maybe(j, y)); };
+  for (const [j, x] of perhaps) maybe(j, x);
+  by.forEach((x, j) => t.or.get(x)?.forEach((y) => maybe(j, y)));
+  for (const way of ways.slice(1)) way.forEach((i, j) => { if (i !== by[j] && !blank(b[j])) as(j, i); });
+  const gaps = ways.length ? [] : between(pairsOf(by), a.length, b.length), went = gaps.filter((g) => g[1] > g[0]), came = gaps.filter((g) => g[3] > g[2]);
+  for (const [i0, i1, j0, j1] of gaps) {
+    if ((i0 === i1) === (j0 === j1) || sure.has(j0)) continue;
+    // (what was taken out, or put in, may as well have stood a few letters before or after)
+    const out = j0 === j1, may = (i, j) => { const ok = a[i] && b[j] && sameLetter(a[i], b[j]); if (ok && !blank(b[j])) as(j, i); return ok; };
+    for (let k = 1; i0 >= k && by[j0 - k] === i0 - k && (out ? may(i1 - k, j0 - k) : may(i0 - k, j1 - k)); k++);
+    for (let k = 0; (out ? by[j0 + k] === i1 + k : by[j1 + k] === i0 + k) && may(i0 + k, j0 + k); k++);
+  }
+  if (rough) {
+    const words = (ls, which) => { const m = new Map(); for (const [i, n, w] of [...textOf(ls).matchAll(/[\p{L}\p{N}\p{M}]{2,}/gu)].map((x) => [x.index, x[0].length, x[0]])) if (which(i)) m.set(w, [...(m.get(w) ?? []), [i, n]]); return m; };
+    const used = new Set(by), olds = words(a, () => true), lost = words(a, (i) => !used.has(i));
+    for (const [w, at] of words(b, () => true)) for (const [j, n] of at) for (const [i] of (by[j] === null ? olds : lost).get(w) ?? []) for (let k = 0; k < n; k++) as(j + k, i + k);
+  }
+  // (words that came and say what just went, or went last, without it being sure they're those: they may be)
+  if (came.length && !ways.length) {
+    const lost = new Map(), add = (w, from) => { if (w.length > 1 && lost.size < 300) lost.set(w, [...(lost.get(w) ?? []), from]); }, ANY = /[\p{L}\p{N}\p{M}]+/gu, text = textOf(a), used = new Set(by);
+    for (const [x, y] of went) for (const m of text.slice(x, y).matchAll(ANY)) add(m[0], t.from.slice(x + m.index, x + m.index + m[0].length));
+    for (const m of went.length ? text.matchAll(ANY) : []) { const ks = Array.from({ length: m[0].length }, (_, k) => m.index + k); if (ks.some((k) => !used.has(k)) && ks.some((k) => used.has(k))) add(m[0], ks.map((k) => t.from[k])); }
+    for (const [w, x] of t.cut ?? []) for (const m of w.matchAll(ANY)) add(m[0], x.from.slice(m.index, m.index + m[0].length));
+    const now = lost.size ? textOf(b) : "";
+    for (const [w, all] of lost) for (let j = now.indexOf(w); j >= 0; j = now.indexOf(w, j + 1)) if (by.slice(j, j + w.length).includes(null)) for (const from of all) from.forEach((q, k) => maybe(j + k, q));
+  }
+  let cut = t.cut;
+  if (went.length) {
+    cut = new Map();
+    for (const [x0, y0, j0, j1] of went) for (const d of j0 === j1 && !sure.has(j0) ? slides(a, x0, y0, (k) => by[j0 + k] === (k < 0 ? x0 : y0) + k) : [0]) for (const [x, n, w] of lines(a, x0 + d, y0 + d)) if (!cut.has(w)) cut.set(w, { from: t.from.slice(x, x + n), or: Array.from({ length: n }, (_, k) => t.or.get(x + k)) });
+  }
+  // what was taken out before and comes back: in its own place (undone, typed again), or moved
+  if (came.length) {
+    const here = new Set(from), put = (j, x) => { from[j] = x; here.add(x); }, free = (q) => all[q] && !here.has(q);
+    let text = null;
+    for (const [, , j0, j1] of came) {
+      const back = (at, n, w) => { const was = cut?.get(w); if (!was) return false; was.from.forEach((q, k) => maybe(at + k, q));
+        // (one of them is still there, or so it seemed: then that one is the other it may be)
+        for (const q of was.from) if (q !== null && here.has(q)) { const k = from.indexOf(q), other = or.get(k)?.find((y) => !here.has(y)); if ((k >= at && k < at + n) || other === undefined) return false; from[k] = other; maybe(k, q); here.delete(q); here.add(other); }
+        was.from.forEach((q, k) => { if (q !== null) put(at + k, q); was.or[k]?.forEach((o) => maybe(at + k, o)); }); return true; };
+      const told = lines(b, j0, j1); if (told.length && told.every((l) => cut?.has(l[2])) && told.filter((l) => !back(...l)).length === 0) continue;
+      let j = j0, z = j1, x = (j0 ? from[j0 - 1] ?? NaN : -1) + 1, y = (j1 < b.length ? from[j1] ?? NaN : all.length) - 1;
+      while (j < z && free(x) && sameLetter(all[x], b[j])) put(j++, x++);
+      while (j < z && free(y) && sameLetter(all[y], b[z - 1])) put(--z, y--);
+      for (const [at, n, w] of lines(b, j, z)) {
+        if (back(at, n, w)) continue;
+        const whole = (!b[at - 1] || b[at - 1].ch === SEP) && b[at + n]?.ch === SEP;
+        if (!(n > (whole ? 2 : 7) || /\S\s+\S/.test(w))) continue;
+        text ??= textOf(all);
+        let first = -1;
+        for (let q = text.indexOf(w); q >= 0; q = text.indexOf(w, q + 1)) {
+          if (![...Array(n).keys()].every((k) => free(q + k) && sameLetter(all[q + k], b[at + k]))) continue;
+          if (first >= 0) { for (let k = 0; k < n; k++) maybe(at + k, q + k); break; }
+          first = q;
+        }
+        if (first >= 0) for (let k = 0; k < n; k++) put(at + k, first + k);
+      }
+    }
+  }
+  // the same text as a moment ago: undone most likely, or moved back by hand (what differs may be either)
+  const now = textOf(b), past = t.past ?? [], was = textOf(a) !== now && past.find((x) => x.text === now);
+  if (was) was.from.forEach((x, j) => { const y = from[j]; from[j] = x; if (y !== x && x !== null && !blank(b[j])) maybe(j, y); was.or.get(j)?.forEach((o) => maybe(j, o)); });
+  return { ls: b, from, or, cut, past: [{ text: textOf(a), from: t.from, or: t.or }, ...past].slice(0, Math.min(30, 1 + 2_000_000 / (a.length + 1))) };
+}
+// A trail in few numbers, to keep with words that wait for their file, and back
+export function packed({ from, or }) {
+  const runs = [];
+  from.forEach((x, j) => { const l = runs.at(-1); if (l && (x === null ? l[0] === -1 : l[0] >= 0 && x === l[0] + l[1])) l[1]++; else runs.push([x ?? -1, 1]); });
+  return { runs: runs.flat(), or: [...or] };
+}
+export function unpacked({ runs, or }, blocks, all) {
+  const ls = flat(blocks), from = [];
+  for (let i = 0; i + 1 < runs.length; i += 2) for (let k = 0; k < runs[i + 1]; k++) from.push(runs[i] < 0 ? null : runs[i] + k);
+  return from.length === ls.length && from.every((x, j) => x === null || (all[x] && sameLetter(all[x], ls[j]))) ? { ls, from, or: new Map(or) } : null;
+}
+// Which old letter each new one is, as far as they stand in the same order (null: typed, or from another place)
+function traced(a, b) {
+  const at = new Map(a.flatMap((l, i) => (l.id === null || l.id === undefined ? [] : [[l.id, i]]))), out = Array(b.length).fill(null), pairs = b.flatMap((l, j) => (at.has(l.id) ? [[j, at.get(l.id)]] : []));
+  for (const [j, i] of rising(pairs)) out[j] = i;
+  return out;
 }
 const WORD = /[\p{L}\p{N}\ufffc\ud800-\udfff]/u;
 
@@ -295,19 +440,18 @@ function takeOut(unit, gone, ctx) {
 function patchWords(unit, was, now, ctx) {
   const a = letters(was.runs), b = letters(now.runs);
   if (a.length === b.length && a.every((l, i) => sameLetter(l, b[i]) && l.k === b[i].k)) return;
-  const from = was.from ? filled(a, b, [...was.from]) : traced(a, b);
+  const from = traced(a, b);
   let map = found(unit, was, ctx), stale = a.length + 1;
-  if (!was.from) sure(a, b, from, (i) => ctx.sign(map[i]));
   // (a footnote's sign, [1], is one thing: there as a whole, or gone)
   const at = new Map(from.map((x, j) => [x, j]));
   map.forEach((it, i) => { if ((it.note || it.sym) && !at.has(i)) map.forEach((x, k) => { if (x === it && at.has(k)) from[at.get(k)] = null; }); });
-  const jobs = [], pairs = pairsOf(from), looks = from.map((x, j) => (x === null ? ctx.stray?.get(now)?.[j] : a[x].k === b[j].k ? ctx.sign(map[x]) : undefined));
+  const jobs = [], pairs = pairsOf(from), alike = (x, y) => x.node === y.node || (x.node.parentNode === y.node.parentNode && ctx.sign(x) === ctx.sign(y));
   for (const h of between(pairs, a.length, b.length)) jobs.push([...h, false]);
   // (only the look of some words: each piece of the file by itself, so each keeps the rest of its own look)
   for (const [x, j] of pairs) {
     if (a[x].k === b[j].k || !map[x].node) continue;
     const l = jobs.at(-1);
-    if (l?.[4] && l[1] === x && l[3] === j && map[l[0]].node.parentNode === map[x].node.parentNode && a[l[0]].k === a[x].k && b[l[2]].k === b[j].k) { l[1]++; l[3]++; } else jobs.push([x, x + 1, j, j + 1, true]);
+    if (l?.[4] && l[1] === x && l[3] === j && alike(map[l[0]], map[x]) && a[l[0]].k === a[x].k && b[l[2]].k === b[j].k) { l[1]++; l[3]++; } else jobs.push([x, x + 1, j, j + 1, true]);
   }
   // (from the last to the first, so the places of the ones before stay right)
   jobs.sort((x, y) => y[0] - x[0] || y[2] - x[2]);
@@ -321,11 +465,9 @@ function patchWords(unit, was, now, ctx) {
     const gone = map.slice(i0, i1), mid = b.slice(j0, j1), k = mid[0]?.k;
     const plain = !look && mid.length && mid.every((l) => !l.pic && l.ch !== "\n" && l.k === k);
     const fits = (i) => a[i] && a[i].k === k && map[i]?.node;
-    const put = !plain ? null : gone.length && fits(i0) ? [map[i0], 0] : i0 && fits(i0 - 1) ? [map[i0 - 1], 1] : fits(i1) ? [map[i1], 0] : null;
-    if (!look) {
-      if (gone.length) ctx.went.gone.push({ text: a.slice(i0, i1).map((l) => l.ch).join(""), looks: gone.map(ctx.sign) });
-      if (mid.length) { const by = put?.[0] ?? gone[0] ?? map[i0 - 1] ?? map[i1]; ctx.went.come.push({ text: mid.map((l) => l.ch).join(""), look: by ? ctx.sign(by) : null, whole: mid.length === b.length }); }
-    }
+    const brought = mid.map((l) => ctx.origin?.get(l.id)), asBeside = (it) => brought.every((o) => !o || (o[0].node && ctx.sign(o[0]) === ctx.sign(it)));
+    let put = !plain ? null : gone.length && fits(i0) ? [map[i0], 0] : i0 && fits(i0 - 1) ? [map[i0 - 1], 1] : fits(i1) ? [map[i1], 0] : null;
+    if (put && !asBeside(put[0])) put = null;
     if (put) {
       const [it, more] = put, t = it.node.nodeValue, words = mid.map((l) => l.ch).join(""), here = it.off + more;
       it.node.nodeValue = t.slice(0, here) + words + t.slice(here);
@@ -334,7 +476,9 @@ function patchWords(unit, was, now, ctx) {
       ctx.check = true;
       const last = gone.at(-1), beside = last ?? map[i0 - 1] ?? null, near = gone.find((x) => x.node) ?? map[i0 - 1] ?? map[i1] ?? null, l = gone.length ? a[i0] : a[i0 - 1] ?? a[i1] ?? null;
       const same = mid.every((x) => (x.r.href ?? "") === (l?.r.href ?? "")), hold = beside ? ctx.holder(beside, same, unit.root) : unit.root;
-      const nodes = ctx.inline(runsOf(mid), near, l, hold);
+      // (words from another place bring their own look)
+      const parts = []; mid.forEach((x, i) => { const o = brought[i], p = parts.at(-1); if (p && !p.o === !o && (!o || (p.o[1].k === o[1].k && ctx.sign(p.o[0]) === ctx.sign(o[0])))) p.ls.push(x); else parts.push({ o, ls: [x] }); });
+      const nodes = parts.flatMap(({ o, ls }) => ctx.inline(runsOf(ls), o?.[0] ?? near, o?.[1] ?? l, hold));
       if (beside) { const at = cut(hold, beside, ctx), next = ctx.past ? ctx.past(at, beside, same) : at; for (const n of nodes) hold.insertBefore(n, next); } else ctx.start(unit, nodes);
     }
     if (gone.some((g) => !g.node)) ctx.check = true;
@@ -343,9 +487,6 @@ function patchWords(unit, was, now, ctx) {
   }
   ctx.hollow(unit, empty);
   ctx.touched?.(unit);
-  // (every letter that stayed looks as it did, however few they are)
-  const is = placed(b, ctx.items(unit)) ?? complex("words not found");
-  if (looks.some((l, j) => l !== undefined && !/\s/.test(b[j].ch) && ctx.sign(is[j]) !== l)) complex("words that would look different");
 }
 
 // ---- paragraphs cut in two, put together, moved ----
@@ -356,9 +497,8 @@ function splitAt(piece, k, n, ctx) {
   const made = ctx.split(unit, map[k - 1], n);
   ctx.touched?.(unit); ctx.touched?.(made);
   ctx.units.push(made);
-  const ids = piece.ids;
-  piece.runs = runsOf(ls.slice(0, k)); piece.ids = ids.slice(0, k);
-  return { ...piece, ids: ids.slice(k), runs: runsOf(ls.slice(k)), src: ctx.units.length - 1, ...(n.cont && piece.kind === "li" ? { cont: true } : {}) };
+  piece.runs = runsOf(ls.slice(0, k));
+  return { ...piece, runs: runsOf(ls.slice(k)), src: ctx.units.length - 1, ...(n.cont && piece.kind === "li" ? { cont: true } : {}) };
 }
 function joinTo(one, two, ctx) {
   const u = ctx.units[one.src], v = ctx.units[two.src];
@@ -367,10 +507,9 @@ function joinTo(one, two, ctx) {
   const a = ctx.items(u), b = ctx.items(v), same = (s) => (t) => s && (s.node ? s.node === t.node && s.off === t.off : s.el === t.el), x = one.runs.length ? a.findLastIndex(same(found(u, one, ctx).at(-1))) : -1, y = two.runs.length ? b.findIndex(same(found(v, two, ctx)[0])) : b.length;
   takeOut(u, a.slice(x + 1).filter((it) => !it.pic), ctx);
   takeOut(v, b.slice(0, Math.max(0, y)).filter((it) => !it.pic), ctx);
-  ctx.join(u, v, one.kind === two.kind);
+  ctx.join(u, v, textual(one) === textual(two));
   ctx.touched?.(u);
   one.runs = [...one.runs, ...two.runs];
-  one.ids = [...one.ids, ...two.ids];
 }
 // A stretch where old and new differ: which old pieces each new one is made of. out gets [piece of the file | null, new | null]
 function matched(X, Y, ctx, out) {
@@ -401,15 +540,11 @@ function matched(X, Y, ctx, out) {
     count.set(k, c);
   });
   const kin = (i, j) => { const c = count.get(`${i} ${j}`); return !!c && (c.n * 2 >= Math.max(1, Math.min(sx[i], sy[j])) || (c.words && (c.end || c.run > 7))); };
-  // (the looks of letters that stay, for those that don't stay in a piece of their own)
-  const signs = new Map(), sign = (x) => { const [i, k] = a.at[x]; if (i < 0) return ""; if (!signs.has(i)) signs.set(i, xs[i].src === undefined ? null : placed(letters(xs[i].runs), ctx.items(ctx.units[xs[i].src]))?.map(ctx.sign) ?? null); return signs.get(i)?.[k] ?? ""; };
-  sure(a.ls, b.ls, from, sign);
-  from.forEach((x, q) => { const i = x === null ? -1 : a.at[x][0], [j, l] = b.at[q]; if (i < 0 || j < 0 || kin(i, j) || a.ls[x].k !== b.ls[q].k || !/\S/.test(a.ls[x].ch)) return; if (!ctx.stray.has(ys[j])) ctx.stray.set(ys[j], []); ctx.stray.get(ys[j])[l] = sign(x); });
   // each new piece's letters in the old: the first and the last
   const spans = ys.map(() => null);
   from.forEach((x, q) => { if (x === null) return; const [i, k] = a.at[x], [j, l] = b.at[q]; if (i < 0 || j < 0 || !kin(i, j)) return; spans[j] = { first: spans[j]?.first ?? [i, k, l], last: [i, k, l] }; });
   const kept = new Map(), linked = spans.flatMap((s, j) => (s ? [j] : [])), olds = new Map();
-  const use = (i) => { if (!olds.has(i)) olds.set(i, { piece: { ...xs[i], of: xs[i], ids: a.at.flatMap(([p], x) => (p === i ? [x] : [])) }, cut: 0 }); return olds.get(i); };
+  const use = (i) => { if (!olds.has(i)) olds.set(i, { piece: { ...xs[i], of: xs[i] }, cut: 0 }); return olds.get(i); };
   for (let q = 0; q < linked.length; q++) {
     const j = linked[q], { first, last } = spans[j], next = spans[linked[q + 1]], mine = [];
     for (let i = first[0]; i <= last[0]; i++) if (kin(i, j)) mine.push(i);
@@ -425,21 +560,26 @@ function matched(X, Y, ctx, out) {
       if (kept.has(j)) joinTo(kept.get(j), got, ctx); else kept.set(j, got);
     }
   }
-  for (const [j, p] of kept) { const where = new Map(p.ids.map((x, k) => [x, k])); p.from = []; from.forEach((x, q) => { if (b.at[q][0] === j) p.from.push(where.get(x) ?? null); }); }
   let done = 0;
   const gone = (to) => { for (; done < to; done++) if (!olds.has(done)) out.push([xs[done], null]); };
   for (const n of Y) { const j = ys.indexOf(n); if (j >= 0 && kept.has(j)) { gone(spans[j].first[0]); out.push([kept.get(j), n]); } else out.push([null, n]); }
   gone(xs.length);
 }
+// (the same words, and the same ones: two lines that say the same are still two)
+const idsOf = (b) => leaves([b]).flatMap((x) => letters(x.runs)).filter((l) => l.id !== null && /\S/.test(l.ch)).map((l) => l.id), ownKey = (b) => `${idsOf(b)[0] ?? ""} ${keyOf(b)}`;
 function paired(olds, news, ctx) {
-  const pairs = lined(olds, news, keyOf, (x, y, out) => matched(x, y, ctx, out)), moved = new Set();
+  const pairs = lined(olds, news, ownKey, (x, y, out) => matched(x, y, ctx, out)), moved = new Set();
   // what went from one place and came in another is the same piece, moved
   const gone = pairs.filter(([, n]) => !n), fresh = pairs.filter(([o, n]) => !o && wordsOf(n).trim());
-  const take = (same) => { for (const f of fresh) { if (f[1].from) continue; const g = gone.find((x) => !moved.has(x) && same(x[0], f[1])); if (g) { moved.add(g); f[1] = { ...f[1], from: g[0] }; } } };
   if (gone.length && fresh.length) {
-    const keys = new Map([...gone.map((x) => x[0]), ...fresh.map((x) => x[1])].map((b) => [b, keyOf(b)]));
-    take((o, n) => keys.get(o) === keys.get(n));
-    if (gone.length * fresh.length < 10_000) take((o, n) => !isTable(o) && !isTable(n) && close(wordsOf(o), wordsOf(n)));
+    const by = new Map(gone.flatMap((g, k) => idsOf(g[0]).map((x) => [x, k])));
+    for (const f of fresh) {
+      const n = new Map(), ids = idsOf(f[1]);
+      for (const x of ids) if (by.has(x)) n.set(by.get(x), (n.get(by.get(x)) ?? 0) + 1);
+      const [k, most] = [...n].sort((x, y) => y[1] - x[1])[0] ?? [], g = gone[k];
+      if (!g || moved.has(g) || isTable(g[0]) !== isTable(f[1]) || (isTable(f[1]) ? ownKey(g[0]) !== ownKey(f[1]) : most * 2 < Math.min(wordsOf(f[1]).replace(/\s/g, "").length, idsOf(g[0]).length))) continue;
+      moved.add(g); f[1] = { ...f[1], from: g[0] };
+    }
   }
   // what was written in the place of another takes that one's place in the file
   const out = [];
@@ -458,24 +598,30 @@ function paired(olds, news, ctx) {
 const tableOf = (b, ctx) => { const src = b.rows.flat().flatMap((c) => c.blocks).find((x) => x.src !== undefined)?.src; return src === undefined ? complex("a table not found") : up(ctx.units[src].root, ["tbl", "table"]); };
 const placeOf = (b, ctx) => (b.kind === "table" ? tableOf(b, ctx) : b.src === undefined ? complex("a piece not found") : ctx.units[b.src].root);
 const kids = (el, names) => [...el.children].flatMap((c) => (names.includes(c.localName) ? [c] : ["thead", "tbody", "tfoot", "table-header-rows", "table-rows", "table-row-group"].includes(c.localName) ? kids(c, names) : []));
+// Where the file has the letters that stand in another place now: [the piece of the file, the letter], by where they come from
+function originsOf(olds, news, ctx) {
+  const home = new Map(leaves(olds).flatMap((b) => letters(b.runs).map((l) => [l.id, b]))), out = new Map();
+  const stay = leaves(news).every((b) => { const ids = letters(b.runs).flatMap((l) => (l.id === null ? [] : [l.id])); return ids.every((x, i) => !i || (x > ids[i - 1] && home.get(x) === home.get(ids[0]))); });
+  // (a copy of each with what holds it, as it is now: the piece itself may be changed or gone by the time it's needed)
+  const copies = new Map(), copy = (node, root) => { if (node.parentNode === root) return node; const own = node.cloneNode(true); let c = own; for (let e = node.parentNode; e && e !== root; e = e.parentNode) { const k = like(e), look = ctx.look?.(e); if (look) k.append(look.cloneNode(true)); k.append(c); c = k; } return own; };
+  const as = (it, root) => { if (!it.node) return it; if (!copies.has(it.node)) copies.set(it.node, copy(it.node, root)); return { ...it, node: copies.get(it.node) }; };
+  if (!stay) for (const b of leaves(olds)) if (b.src !== undefined) { const u = ctx.units[b.src], ls = letters(b.runs); placed(ls, ctx.items(u))?.forEach((it, i) => out.set(ls[i].id, [as(it, u.root), ls[i]])); }
+  return out;
+}
 function patchBlocks(olds, news, ctx) {
+  ctx.origin ??= originsOf(olds, news, ctx);
   // (an empty line that isn't in the file, as in one with no words yet: what is written there is new.
   // An item moved to another depth or kind of list, where lists stand one in the other: taken out and put in anew)
-  const note = ctx.went, whole = (b, list) => { if (isTable(b)) { b.rows.flat().forEach((c) => c.blocks.forEach((x) => whole(x, list))); return; } list(b); };
-  const pairs = paired(olds, news, ctx).flatMap(([o, n]) => (o && n && !isTable(o) && o.src === undefined && !wordsOf(o).trim() && keyOf(o) !== keyOf(n) ? [[null, n]] : o && n && ctx.moves?.(o, n) ? [[null, { ...n, from: o }], [o, null]] : [[o, n]])), drop = [], carried = new Set(pairs.map((x) => x[1]?.from).filter(Boolean));
-  // (words that stay, in a paragraph that is made anew)
-  for (const [o, n] of pairs) if (!o && n && (ctx.stray.get(n) ?? []).some((l) => l)) complex("words that would look different");
+  const pairs = paired(olds, news, ctx).flatMap(([o, n]) => (o && n && !isTable(o) && o.src === undefined && !wordsOf(o).trim() && keyOf(o) !== keyOf(n) ? [[null, n]] : o && n && ctx.moves?.(o, n) ? [[null, { ...n, from: o }], [o, null]] : [[o, n]])), drop = [];
   let prev = null, last = null; // (last: the last piece whose place in the file is known)
   for (let i = 0; i < pairs.length; i++) {
     const [o, n] = pairs[i];
     if (!n && o.src === undefined && !wordsOf(o).trim() && !isTable(o)) continue;
     if (!o || !n || o.of || shape(o) !== shape(n)) ctx.check = true;
-    if (!n && !carried.has(o)) whole(o, (b) => { const at = b.src === undefined ? null : placed(letters(b.runs), ctx.items(ctx.units[b.src])); if (at) note.gone.push({ text: wordsOf(b), looks: at.map(ctx.sign) }); });
-    if (!o && !n.from) whole(n, (b) => note.come.push({ text: wordsOf(b), look: null, whole: true }));
     if (!n) { if (o.kind === "table") { const t = tableOf(o, ctx); drop.push(() => t.remove()); } else { if (o.src === undefined) complex("a piece not found"); drop.push(() => ctx.remove(ctx.units[o.src], o)); } continue; }
     if (!o) {
       const batch = [n];
-      while (pairs[i + 1] && !pairs[i + 1][0]) { batch.push(pairs[++i][1]); if (!batch.at(-1).from) whole(batch.at(-1), (b) => note.come.push({ text: wordsOf(b), look: null, whole: true })); }
+      while (pairs[i + 1] && !pairs[i + 1][0]) { batch.push(pairs[++i][1]); }
       // (the pieces on both sides, or the nearest ones that are known in the file: those are no part of its list)
       const known = (x) => x && (x.el || x.src !== undefined || (x.kind === "table" && x.rows.flat().some((c) => c.blocks.some((y) => y.src !== undefined)))), far = (x) => (x?.kind === "li" ? { ...x, kind: "p" } : x ?? null);
       const after = pairs.slice(i + 1).map((x) => x[1] && x[0]).filter(Boolean);
@@ -483,8 +629,6 @@ function patchBlocks(olds, news, ctx) {
       const before = known(prev) ? prev : known(after[0]) ? null : far(last);
       const at = (prev ?? last)?.of ?? prev ?? last;
       const made = joined(batch);
-      // (a piece that goes in as a line of another has no place for a look only the file knows)
-      for (const b of batch) if (b.from?.src !== undefined && !made.some((x) => x.from === b.from)) { const ls = letters(b.from.runs), map = placed(ls, ctx.items(ctx.units[b.from.src])); if (!map || map.some((it, k) => /\S/.test(ls[k].ch) && ctx.sign(it))) complex("words that would look different"); }
       prev = last = { ...ctx.insert(made, before, next, olds), of: olds.includes(at) ? at : undefined };
       continue;
     }
@@ -572,22 +716,12 @@ export function newPictures(olds, news) {
 const PLAIN = ["b", "i", "u", "s", "sup", "sub", "href"];
 const looksIn = (runs) => { const out = []; for (const r of runs) { const k = PLAIN.map((x) => r[x] || "").join("|"), t = r.pic ? "\ufffc" : r.text.replace(/\s+/g, ""); if (!t) continue; if (out.at(-1)?.[0] === k) out.at(-1)[1] += t.length; else out.push([k, t.length]); } return out; };
 export const outline = (blocks) => JSON.stringify(joined(blocks).map((b) => (b.kind === "table" ? { rows: b.rows.map((r) => r.map((c) => outline(c.blocks))) } : [b.kind === "li" ? `${b.list} ${b.depth}` : b.kind, b.runs.map((x) => x.text).join("").replace(/\s+/g, " ").trim(), looksIn(b.runs)])).filter((x) => x.rows || x[1] !== ""));
-// Words taken from one place and put in another come as typed ones: they lose a look the note doesn't show, if they had one
-function keptLooks({ gone, come }) {
-  const real = (t, whole) => t.length > (whole ? 2 : 7) || /\S\s+\S/.test(t);
-  for (const c of come) for (const g of gone) {
-    const a = c.text.trim(), b = g.text.trim();
-    if (!real(a, c.whole) || !real(b, c.whole)) continue;
-    const at = g.text.includes(a) ? [g.text.indexOf(a), a.length] : a.includes(b) ? [g.text.indexOf(b), b.length] : null;
-    if (at && g.looks.slice(at[0], at[0] + at[1]).some((l, k) => /\S/.test(g.text[at[0] + k]) && l !== (c.look ?? ""))) complex("words moved");
-  }
-}
 // Runs the change; what can't be placed is written anew as a whole, on a fresh copy (ctx() makes one)
 const anew = (c, news) => { c.whole(news); c.lost = true; c.check = false; return c; };
 async function patched(ctx, olds, news, all) {
   let c = await ctx();
   if (all) return anew(c, news);
-  try { patchBlocks(olds, news, c); keptLooks(c.went); } catch (e) { if (!(e instanceof Complex)) console.warn("linked file:", e); c = anew(await ctx(), news); }
+  try { patchBlocks(olds, news, c); } catch (e) { console[e instanceof Complex ? "debug" : "warn"]("linked file, not placed:", e.message); c = anew(await ctx(), news); }
   return c;
 }
 const nearest = (olds, like, at) => { const i = Math.max(0, olds.indexOf(at?.of ?? at)); return olds.filter((o) => o.src !== undefined && like(o)).sort((x, y) => Math.abs(olds.indexOf(x) - i) - Math.abs(olds.indexOf(y) - i))[0] ?? null; };
@@ -733,7 +867,7 @@ export async function patchDocx(bytes, olds, news, pics, mime, all = false) {
     const marked = (pr) => { const m = pr && w(pr, "rPr"); return !!m && [...m.children].some((x) => TRACKED.includes(x.localName)); };
     // (what a removal leaves with nothing in it: a content control, a cell with no paragraph)
     const settle = (over) => { if (over.localName === "sdtContent" && !over.children.length) { const sdt = over.parentNode, above = sdt.parentNode; sdt.remove(); settle(above); } else if (over.localName === "tc" && !w(over, "p")) over.append(doc.createElementNS(W, "w:p")); };
-    const c = { lost: false, went: { gone: [], come: [] }, stray: new Map(), units: docxUnits(doc), items: docxItems, make, inline,
+    const c = { lost: false, units: docxUnits(doc), items: docxItems, make, inline,
       // (what the note doesn't show of a letter's look)
       sign: (it) => { const r = up(it.node ?? it.el, ["r"]), pr = r && w(r, "rPr"); return r ? [...(pr?.children ?? [])].filter((x) => !["b", "bCs", "i", "iCs", "u", "strike", "lang", "noProof"].includes(x.localName)).map((x) => new XMLSerializer().serializeToString(x)).join("") + (up(r, ["ins"]) ? "ins" : "") : ""; },
       look: (el) => (el.localName === "r" ? w(el, "rPr") : null),
@@ -1020,7 +1154,7 @@ export async function patchOdt(bytes, olds, news, pics, mime, listKinds, all = f
       return put(pieces(r.href && !a ? odtRun({ text: "\u0001", href: r.href }, env).replace("\u0001", "").replace("></text:a>", `>${t}</text:a>`) : t, doc, ODT_NS));
     });
     const para = (b, like) => pieces(odtPara(b, env, like ? styleOf(c.units[like.src].root) : null), doc, ODT_NS);
-    const c = { lost: false, went: { gone: [], come: [] }, stray: new Map(), 
+    const c = { lost: false, 
       // (the looks of the spans a letter is in, without those the note shows)
       sign: (it) => { const has = {}; for (let e = (it.node ?? it.el).parentNode; e && !["p", "h"].includes(e.localName); e = e.parentNode) if (e.localName === "span") { const [style, look] = ownLook(styleOf(e)); has.style ??= style; for (const [k, v] of look) if (!SHOWN.test(k)) has[k] ??= v; } return Object.keys(has).filter((k) => has[k]).sort().map((k) => `${k}=${has[k]}`).join(); },
       // (a paragraph whose style is bold or slanted: no example for a new one)
@@ -1213,7 +1347,7 @@ export function patchHtml(text, olds, news, { pic, whole, data, all = false }) {
       make: (like, b) => { const li = like.cloneNode(false); li.removeAttribute("id"); li.removeAttribute("value"); const box = [...like.children].some((x) => x.localName === "p") ? doc.createElement("p") : li; box.append(...b.runs.map((r) => runHtml(r, doc, data))); if (box !== li) li.append(box); if (li.hasAttribute("data-checked")) li.setAttribute("data-checked", String(b.list === "done")); return li; },
       para: (b) => { const p = doc.createElement("p"); p.append(...b.runs.map((x) => runHtml(x, doc, data))); return p; },
       bare: (b) => { const l = doc.createElement(b.list === "ol" ? "ol" : "ul"), li = doc.createElement("li"); if (b.list === "ol" && b.n !== 1) l.setAttribute("start", b.n); if (b.list === "todo" || b.list === "done") { l.setAttribute("data-type", "taskList"); li.setAttribute("data-type", "taskItem"); li.setAttribute("data-checked", String(b.list === "done")); } li.append(...b.runs.map((r) => runHtml(r, doc, data))); l.append(li); return l; } };
-    const c = { lost: false, went: { gone: [], come: [] }, stray: new Map(), 
+    const c = { lost: false, 
       sign: (it) => { let t = ""; for (let e = (it.node ?? it.el).parentNode; e && !isBlock(e); e = e.parentNode) { if (!e.attributes.length && MARKED.includes(e.localName)) continue; const x = e.cloneNode(false); x.removeAttribute("id"); t += x.outerHTML; } return t; },
       // (words that go into another paragraph keep the look their own gave them, where a span can say it)
       carry: (one, two, mine) => {
@@ -1231,7 +1365,7 @@ export function patchHtml(text, olds, news, { pic, whole, data, all = false }) {
         const a = r.href && r.href === look?.r.href && !r.pic ? up(near?.node?.parentNode ?? null, ["a"]) : null;
         let n = runHtml(a ? { ...r, href: undefined } : r, doc, data, look?.r);
         const wrap = (e) => { const o = e.cloneNode(false); o.removeAttribute("id"); o.append(n); n = o; };
-        for (let e = near?.node?.parentNode; e && e !== hold && !isBlock(e) && !r.pic; e = e.parentNode) if (plainTags.includes(e.localName)) wrap(e);
+        for (let e = near?.node?.parentNode; e && e !== hold && !isBlock(e) && !r.pic; e = e.parentNode) if (plainTags.includes(e.localName)) wrap(e); else if (MARKED.includes(e.localName) && e.attributes.length) { const s = doc.createElement("span"); for (const x of e.attributes) s.setAttribute(x.name, x.value); wrap(s); } // (bold words with a colour of their own, no longer bold)
         if (a && !(hold && a.contains(hold))) wrap(a);
         return n;
       }),
@@ -1253,8 +1387,8 @@ export function patchHtml(text, olds, news, { pic, whole, data, all = false }) {
     return c;
   };
   let c = ctx();
-  try { if (all) complex("as a whole"); patchBlocks(olds, news, c); keptLooks(c.went); } catch (e) {
-    if (!(e instanceof Complex)) console.warn("linked page:", e);
+  try { if (all) complex("as a whole"); patchBlocks(olds, news, c); } catch (e) {
+    console[e instanceof Complex ? "debug" : "warn"]("linked page, not placed:", e.message);
     c = ctx(); c.lost = true; c.check = false; c.doc.body.innerHTML = whole();
   }
   // (a page written out again has its tags and quotes put in order, which nobody asked for: only the change goes in)
@@ -1316,7 +1450,7 @@ export function patchRtf(rtf, rec, olds, news) {
     return on + (near && v === near.v ? "" : { sup: "\\super", sub: "\\sub", "": "\\nosupersub" }[v]);
   };
   const typed = (r, near, head = false) => { const on = plainly(r, near, head), t = []; r.text.split("\n").forEach((x, i) => { if (i) { const e = doc.createElement("br"); info.set(e, { t: "\\line " }); t.push(e); } if (x) { const e = doc.createTextNode(x); info.set(e, { ...near, t: null, ch: null }); t.push(e); } }); return on ? [...raw("{"), ...raw(on + " "), ...t, ...raw("}")] : t; };
-  const c = { lost: false, went: { gone: [], come: [] }, stray: new Map(), units, items, sign: (it) => info.get(it.node ?? it.el)?.look ?? "", holder: (it, same, root) => root, make: () => complex("a table"), turn: () => complex("another kind of paragraph"),
+  const c = { lost: false, units, items, sign: (it) => info.get(it.node ?? it.el)?.look ?? "", holder: (it, same, root) => root, make: () => complex("a table"), turn: () => complex("another kind of paragraph"),
     inline: (runs, near) => { c.check = true; return runs.flatMap((r) => typed(r, near ? info.get(near.node ?? near.el) : null)); },
     // (words after a link, and not in it: past the end of its group)
     past: (next, it, same) => { let n = same ? 0 : info.get(it.node ?? it.el)?.out ?? 0; while (n && isRaw(next) && next.nextSibling) { if (signOf(next) === "}") n--; else if (signOf(next) === "{") complex("inside a link"); next = next.nextSibling; } return n && signOf(next) === "}" ? null : next; },
@@ -1384,7 +1518,7 @@ export function patchRtf(rtf, rec, olds, news) {
       }
       return { kind: "made", el: one.root };
     } };
-  try { patchBlocks(was, joined(news), c); keptLooks(c.went); } catch (e) { if (!(e instanceof Complex)) console.warn("linked file:", e); return null; }
+  try { patchBlocks(was, joined(news), c); } catch (e) { console[e instanceof Complex ? "debug" : "warn"]("linked file, not placed:", e.message); return null; }
   // (a code word ends at the first space or sign: one is put where a letter comes to stand right after it)
   let out = "";
   const add = (t) => { if (t && /\\[a-z]+-?\d*$/i.test(out.slice(-40)) && /^[a-z0-9 -]/i.test(t)) out += " "; out += t; };
@@ -1402,6 +1536,122 @@ export function patchRtf(rtf, rec, olds, news) {
   }
   add(rtf.slice(before));
   return { rtf: out, check: c.check };
+}
+
+// ---- the last look ----
+// What is about to be saved is read again as a file, by these readers and nothing of what wrote it: every letter's whole
+// look (with what its paragraph's style gives it, except what the note shows), its link, and what stands between letters
+// (a bookmark, a comment). A letter that stayed has to have what it had: harmed() says whether one hasn't.
+//   seen: { units: [[letter]], between: [{ key, el, at }] }, a letter: an item with own, full (looks by name) and link;
+//   at: how many letters come before it
+const own = (names, get) => { const o = {}; for (const e of names) for (const [k, v] of get(e)) if (!(k in o)) o[k] = v; return o; };
+const real = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
+function seenIn(root, units, items, lookAt, hiddenKey) {
+  const looks = new Map(), of = new Map(), out = units.map((u) => items(u).filter((x) => x.pic || /\S/.test(x.ch)).map((x) => { const el = x.node?.parentNode ?? x.el.parentNode; if (!looks.has(el)) looks.set(el, lookAt(el, u)); return { ...x, ...looks.get(el) }; }));
+  for (const x of out.flat()) of.set(x.node ?? x.el, (of.get(x.node ?? x.el) ?? 0) + 1);
+  const between = [], walk = root.ownerDocument.createTreeWalker(root, 133); // (elements, text and comments)
+  let at = 0;
+  for (let n = walk.currentNode; n; n = walk.nextNode()) { const key = hiddenKey(n); if (key) between.push({ key, el: n, at }); at += of.get(n) ?? 0; }
+  return { units: out, between };
+}
+const attrs = (e, skip) => [...(e?.attributes ?? [])].filter((a) => a.prefix !== "xmlns" && a.name !== "xmlns" && !skip.test(a.localName)).map((a) => `${a.localName}=${a.value}`).sort().join(" ");
+export function seenDocx(doc, styles, rels) {
+  const by = new Map([...(styles?.getElementsByTagNameNS(W, "style") ?? [])].map((s) => [s.getAttributeNS(W, "styleId"), s])), to = new Map([...(rels?.documentElement.children ?? [])].map((r) => [r.getAttribute("Id"), r.getAttribute("Target")]));
+  const plain = [...by.values()].find((x) => x.getAttributeNS(W, "type") === "paragraph" && ["1", "true"].includes(x.getAttributeNS(W, "default"))), rest = styles?.getElementsByTagNameNS(W, "rPrDefault")[0]?.firstElementChild;
+  const chain = (s) => { const out = []; for (let k = 0; s && k < 10; k++, s = by.get(val(w(s, "basedOn")))) out.push(w(s, "rPr")); return out; };
+  const props = (pr) => [...(pr?.children ?? [])].filter((x) => !/^(b|bCs|i|iCs|u|strike|vertAlign|lang|noProof|rStyle)$/.test(x.localName)).flatMap((x) => {
+    if (x.localName === "rFonts") return [...x.attributes].map((a) => [`font ${a.localName}`, a.value]);
+    const v = attrs(x, /^rsid/), none = /^val=(0|false|off|none|auto)$/.test(v) || (/^szC?s?$/.test(x.localName) && v === "val=20");
+    return [[x.localName, none ? "" : v || "on"]];
+  });
+  return seenIn(doc.documentElement, docxUnits(doc), docxItems, (el, { root }) => {
+    const r = el.localName === "r" ? el : up(el, ["r"]), pr = r && w(r, "rPr"), mine = [pr, ...chain(by.get(val(pr && w(pr, "rStyle"))))], p = w(root, "pPr"), in_ = [];
+    for (let e = r?.parentNode; e && e !== root; e = e.parentNode) if (!["hyperlink", "sdtContent"].includes(e.localName)) in_.push(e.localName);
+    const a = up(el, ["hyperlink"], root), inside = [["in", in_.join(" ")]];
+    return { own: real(own([...mine, inside], (x) => (Array.isArray(x) ? [x[0]] : props(x)))), full: real(own([...mine, ...chain(by.get(val(p && w(p, "pStyle"))) ?? plain), rest, inside], (x) => (Array.isArray(x) ? [x[0]] : props(x)))), link: a ? `${to.get(a.getAttributeNS(R, "id")) ?? ""} ${attrs(a, /^(id|history|rsid.*)$/)}` : "",
+      para: p ? [...p.children].filter((x) => !["rPr", "sectPr", "pPrChange", "pageBreakBefore"].includes(x.localName)).map((x) => new XMLSerializer().serializeToString(x)).join("") : "" };
+  }, (n) => (n.nodeType !== 1 ? null : ENDS.test(n.localName) ? `${n.localName} ${n.getAttributeNS(W, "id")}` : n.localName === "fldChar" ? `field ${n.getAttributeNS(W, "fldCharType")}` : /^(commentReference|instrText|delText|drawing|pict|object|sym|oMath)$/.test(n.localName) && !inside(n, ["AlternateContent", "object"]) ? `${n.localName} ${/^(instrText|delText)$/.test(n.localName) ? n.textContent : n.getAttributeNS(W, "id") ?? ""}` : null));
+}
+export function seenOdt(doc, styles) {
+  const by = new Map([styles, doc].flatMap((d) => [...(d?.getElementsByTagNameNS(S, "style") ?? [])].map((s) => [`${s.getAttributeNS(S, "family")} ${s.getAttributeNS(S, "name")}`, s]))), rest = [...(styles?.getElementsByTagNameNS(S, "default-style") ?? [])].find((x) => x.getAttributeNS(S, "family") === "paragraph"), name = (e) => e.getAttributeNS(T, "style-name");
+  const part = (s, k) => [...(s?.children ?? [])].find((x) => x.localName === k), chain = (kind, n) => { const out = []; let s = by.get(`${kind} ${n}`); for (let k = 0; s && k < 10; k++, s = by.get(`${kind} ${s.getAttributeNS(S, "parent-style-name")}`)) out.push(s); return out; };
+  const props = (s) => (Array.isArray(s) ? [s] : [...(part(s, "text-properties")?.attributes ?? [])].filter((x) => x.prefix !== "xmlns" && !SHOWN.test(x.localName) && !/rsid|language|country/.test(x.localName)).map((x) => (x.localName === "use-window-font-color" ? ["color", x.value === "true" ? "" : undefined] : [x.localName, /^(none|normal|transparent)$/.test(x.value) ? "" : x.value])).filter((x) => x[1] !== undefined));
+  return seenIn(doc.documentElement, odtUnits(doc), odtItems, (el, { root }) => {
+    const mine = [], in_ = [];
+    for (let e = el; e && e !== root; e = e.parentNode) if (e.localName === "span") mine.push(...chain("text", name(e))); else if (e.localName !== "a") in_.push(e.localName);
+    const a = el.localName === "a" ? el : up(el, ["a"], root), ps = chain("paragraph", name(root)), inside = ["in", in_.join(" ")];
+    return { own: real(own([...mine, inside], props)), full: real(own([...mine, ...ps, rest, inside], props)), link: a ? attrs(a, /^$/) : "", para: ps.map((s) => attrs(part(s, "paragraph-properties"), /^$/) + (part(s, "paragraph-properties")?.innerHTML ?? "")).join("|") };
+  }, (n) => (n.nodeType === 1 && /^(bookmark|reference-mark|change|annotation|toc-mark|alphabetical-index-mark|user-index-mark|note$|frame$)/.test(n.localName) && !inside(n, ["tracked-changes", "annotation"]) ? `${n.localName} ${n.getAttributeNS(T, "name") ?? n.getAttributeNS(T, "change-id") ?? n.getAttributeNS(T, "id") ?? ""}` : null));
+}
+export function seenHtml(doc, pic) {
+  const props = (e) => [...[...e.style].filter((k) => k !== "text-align" && !(MARKED.includes(e.localName) && /^(font-weight|font-style|text-decoration)/.test(k))).map((k) => [k, e.style.getPropertyValue(k)]), ...[...e.classList].map((c) => [`.${c}`, "on"]), ...[...e.attributes].filter((a) => !/^(style|class|id|start|value|align|data-(type|checked))$/.test(a.name)).map((a) => [a.name, a.value || "on"])];
+  const tag = (e) => (MARKED.includes(e.localName) || ["span", "a", "font"].includes(e.localName) ? [] : [[`<${e.localName}>`, "on"]]);
+  return seenIn(doc.documentElement, htmlUnits(doc, pic), (u) => htmlItems(u, pic), (el, { root }) => {
+    const mine = []; let link = "";
+    for (let e = el; e && e !== root && !isBlock(e); e = e.parentNode) if (e.localName === "a" && e.hasAttribute("href")) link = attrs(e, /^id$/); else mine.push(e);
+    const inline = mine.length ? own(mine, (e) => [...props(e), ...tag(e)]) : {};
+    return { own: inline, full: own([inline, root], (x) => (x === inline ? Object.entries(x) : props(x))), link, para: attrs(root, /^$/) };
+  }, (n) => (n.nodeType === 8 ? `comment ${n.data}` : n.nodeType !== 1 || n.localName === "hr" ? null : NO_WORDS.includes(n.localName) || /^(img|input|button|select|textarea|video|audio|canvas|svg)$/.test(n.localName) ? `${n.localName} ${attrs(n, /^(style|class|width|height)$/)}` : n.id && !n.textContent ? `#${n.id}` : null));
+}
+const SPOT = /\\(bkmkstart|bkmkend|footnote|pict|annotation|atnid|shp|object|xe|tc)(?![a-z])[^{}]*/g;
+export function seenRtf(rtf, rec) {
+  const units = [[]], between = [];
+  let was = 0, at = 0;
+  for (const x of rec) {
+    for (const m of rtf.slice(was, x.from).matchAll(SPOT)) between.push({ key: m[0].trim(), at });
+    was = x.to;
+    if (x.end) { units.push([]); continue; }
+    if (!/\S/.test(x.ch)) continue;
+    const look = Object.fromEntries((x.look ?? "").split(" ").filter((k) => k && k !== "cf0").map((k) => [k.replace(/-?\d+$/, ""), k])); at++;
+    units.at(-1).push({ ...x, own: look, full: look, link: "", para: "" });
+  }
+  return { units: units.filter((u) => u.length), between };
+}
+// (what a person changed themselves about some words)
+const CHANGED = { color: /^(color|cf|themeColor)$/, back: /^(highlight|shd|background|cb|chcbpat|chshdng)/, size: /^(sz|font-size|fs)/, font: /^(font|f$)/, code: /^(font|f$|shd|sz|background)/, href: /^(color|cf|text-underline)/ };
+// olds: the blocks first read, each letter with its place in them (trailOf). was: what was seen of the file then
+export function harmed(was, now, olds, news) {
+  const solid = (bs) => leaves(bs).filter((b) => b.kind !== "hr").flatMap((b, i) => letters(b.runs).flatMap((l) => (l.pic || /\S/.test(l.ch) ? [{ ...l, b, i }] : []))), side = textual;
+  const before = new Map(), is = now.units.flat();
+  const all = was.units.flat();
+  // (the letters first read, in the file as it was: paragraph by paragraph, so an odd one doesn't matter to the rest)
+  const whole = placed(solid(olds), all);
+  if (whole) solid(olds).forEach((l, k) => before.set(l.id, { l, it: whole[k] })); else for (const b of leaves(olds)) { const u = was.units[b.src], ls = solid([b]), m = u && placed(ls, u); m?.forEach((it, k) => before.set(ls[k].id, { l: ls[k], it })); }
+  // (words the note has from elsewhere, as footnotes under the text, aren't in there: then paragraph by paragraph too)
+  let N = solid(news), map = placed(N, is);
+  if (!map) {
+    const lines = []; for (const l of N) if (lines.at(-1)?.[0].i === l.i) lines.at(-1).push(l); else lines.push([l]);
+    N = []; map = [];
+    let at = 0;
+    for (const ls of lines) {
+      const known = ls.some((l) => l.id === null || before.has(l.id)), u = known ? now.units.findIndex((x, k) => k >= at && placed(ls, x)) : -1;
+      if (u < 0) { if (known) return "words"; continue; }
+      N.push(...ls); map.push(...placed(ls, now.units[u])); at = u + 1;
+    }
+  }
+  for (let j = 0; j < N.length; j++) {
+    const n = N[j], it = map[j];
+    for (const id of [n.id, ...(n.or ?? [])]) {
+      const o = before.get(id); if (!o || n.pic || it.sym || it.note) continue;
+      const changed = Object.keys(CHANGED).filter((k) => (o.l.r[k] ?? "") !== (n.r[k] ?? "")).map((k) => CHANGED[k]), part = side(o.l.b) === side(n.b) ? "full" : "own", a = o.it[part], b = it[part];
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[k] !== b[k] && !changed.some((c) => c.test(k))) return `look ${k}: ${a[k]} > ${b[k]}`;
+      if ((o.l.r.href ?? "") === (n.r.href ?? "") && o.it.link !== it.link) return `link: ${o.it.link} > ${it.link}`;
+    }
+  }
+  // (what stood between two letters that stayed stands between them still)
+  const order = (seen) => { const m = new Map(); let i = 0; for (const x of seen.units.flat()) m.set(x, i++); return m; }, A = order(was), B = order(now), at = new Map(), shown = new Set([...before.values()].map((x) => x.it.el).filter(Boolean));
+  N.forEach((n, j) => { const o = before.get(n.id); if (o) at.set(A.get(o.it), B.get(map[j])); });
+  const keys = new Map(); for (const x of now.between) keys.set(x.key, [...(keys.get(x.key) ?? []), x.at]);
+  for (const h of was.between) { const x = at.get(h.at - 1), y = at.get(h.at); if (shown.has(h.el) || x === undefined || y === undefined || y <= x) continue; if (!keys.get(h.key)?.some((k) => k > x && k <= y)) return `gone: ${h.key}`; }
+  // (a paragraph nobody cut, joined or turned has its own settings)
+  const lines = new Map(); N.forEach((n, j) => lines.set(n.i, [...(lines.get(n.i) ?? []), { n, it: map[j] }]));
+  for (const ls of lines.values()) {
+    const o = before.get(ls.find((x) => x.n.id !== null)?.n.id);
+    if (!o || shape(o.l.b) !== shape(ls[0].n.b) || o.l.b.cont || ls[0].n.b.cont) continue;
+    const mine = solid([o.l.b]).map((l) => l.id), ids = ls.map((x) => x.n.id).filter((x) => x !== null);
+    if (mine.length === ids.length && mine.every((x, q) => x === ids[q]) && o.it.para !== ls[0].it.para) return `paragraph: ${o.it.para} > ${ls[0].it.para}`;
+  }
+  return null;
 }
 
 // ---- marks ----

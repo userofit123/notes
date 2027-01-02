@@ -31,8 +31,9 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
       zip: async (files) => { const z = new JSZip(); for (const [k, v] of Object.entries(files)) z.file(k, v); return bytes(await z.generateAsync({ type: "blob", compression: "DEFLATE" })); },
       parts: async (u) => { const z = await JSZip.loadAsync(u), out = {}; for (const k of Object.keys(z.files)) if (!z.files[k].dir) out[k] = latin(await z.file(k).async("uint8array")); return out; },
       // opens a file as a linked one, changes the note, saves it back: { lost, same, out, body, again }
-      round: async (u, name, edit) => {
-        const got = await F.read(u, { name, keep: true }), body = edit(got.body);
+      round: async (u, name, edit, before = null) => {
+        const got = await F.read(u, { name, keep: true }), hand = (body, at = null) => F.follow({ type: got.type, body }, got.kept, false, at), body = edit(got.body, hand);
+        hand(body, before);
         const { blob, lost, goes } = await F.writeBack({ type: got.type, body, link: { name } }, F.formatOf(name), got.kept, { picture: async () => null });
         const out = await bytes(blob), again = (await F.read(out, { name })).body;
         return { lost, goes, same: out.length === u.length && out.every((x, i) => x === u[i]), out, before: got.body, body, again };
@@ -208,7 +209,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     const words = (list) => { const out = new Map(); for (const [t, k] of list) for (const m of t.matchAll(/[a-z]{2,}/g)) out.set(m[0], [...(out.get(m[0]) ?? []), k]); return out; };
     const hidden = { docx: [/<w:delText[^>]*>struck out/, /w:commentReference/, /<w:ins /, /fldCharType="begin"/, /fldCharType="end"/, /instrText/, /w:sectPr/, /w:after="111"/, /w:tooltip="tip"/], odt: [/Remark/, /"P9"/, /xlink:href/], html: [/<!-- top -->/, /<HTML><HEAD><TITLE>x<\/TITLE><META CHARSET=utf-8><\/HEAD>\n<BODY BGCOLOR=white>/, /<!-- hidden -->/, /<SCRIPT>var a = "<p>";<\/SCRIPT>/, /<\/BODY>\n<\/HTML>\n<!-- after -->\n$/, /CLASS="?lead/i] };
     let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
-    const edit = (body, steps, log) => {
+    const edit = (body, steps, log, hand) => {
       const d = new DOMParser().parseFromString(body, "text/html"), was = [], ps = () => [...d.querySelectorAll("p")].filter((x) => x.textContent), blockOf = (x) => (x.parentNode.localName === "li" ? x.parentNode : x);
       const spot = (x, at) => { const w = d.createTreeWalker(x, 4); let n; while ((n = w.nextNode())) { if (at <= n.length) return [n, at]; at -= n.length; } return null; };
       for (let k = 0; k < steps; k++) {
@@ -221,6 +222,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
         else if (op === "type") { const [n, o] = spot(x, rnd(len + 1)); n.insertData(o, [" XX ", "Q", "\u05d0", "&<"][rnd(4)]); }
         else if (op === "word") { const m = [...x.textContent.matchAll(/[a-z]+/g)]; if (m.length < 2) continue; const w = m[rnd(m.length)], g = d.createRange(); g.setStart(...spot(x, w.index)); g.setEnd(...spot(x, w.index + w[0].length)); g.deleteContents(); }
         else { const w = d.createTreeWalker(x, 4).nextNode(), b = d.createElement("strong"); if (!w || w.length < 3) continue; const t = w.splitText(1 + rnd(w.length - 1)); t.replaceWith(b); b.append(t); }
+        hand(d.body.innerHTML);
       }
       return d.body.innerHTML.replace(/<(a|strong)[^>]*><\/\1>/g, "");
     };
@@ -230,7 +232,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
       const text = (x) => (f === "html" ? { page: new TextDecoder().decode(x) } : T.parts(x)), part = { docx: "word/document.xml", odt: "content.xml", html: "page" }[f], first = await text(u), base = words(looks[f](first[part]));
       out.done[f] = 0; out.asked[f] = 0;
       for (let k = 0; k < 130; k++) {
-        const log = [], got = await T.round(u, "a." + f, (x) => edit(x, 1 + (k % 4), log)), now = await text(got.out), list = looks[f](now[part]);
+        const log = [], got = await T.round(u, "a." + f, (x, hand) => edit(x, 1 + (k % 4), log, hand)), now = await text(got.out), list = looks[f](now[part]);
         out.done[f]++;
         if (got.lost) { out.asked[f]++; out["why " + f] = [...(out["why " + f] ?? []), log.join("; ")].slice(0, 12); continue; }
         const say = (w) => out.bad.push([f, k, log.join("; "), w].join(" | "));
@@ -242,8 +244,8 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
       }
     }
     // ---- the single cases ----
-    const one = async (k, body, f, name = "a.docx") => { const x = typeof body === "string" ? await docxOf(body) : body, g = await T.round(x, name, f).catch((e) => ({ lost: String(e), body: "", before: "", again: "", out: x, goes: [] })); out[k] = { edited: g.body !== g.before, lost: g.lost, goes: g.goes ?? [], doc: name.endsWith("docx") ? (await T.parts(g.out))["word/document.xml"] : T.latin(g.out), body: g.body, again: g.again }; };
-    await one("toc", BODY, (x) => x.replace("<p>contents line</p>", ""));
+    const one = async (k, body, f, name = "a.docx", before = null) => {  const x = typeof body === "string" ? await docxOf(body) : body, g = await T.round(x, name, f, before).catch((e) => ({ lost: String(e), body: "", before: "", again: "", out: x, goes: [] })); out[k] = { edited: g.body !== g.before, lost: g.lost, goes: g.goes ?? [], doc: name.endsWith("docx") ? (await T.parts(g.out))["word/document.xml"] : T.latin(g.out), body: g.body, again: g.again }; };
+    await one("toc", BODY, (x) => x.replace("<p>contents line</p>", ""), "a.docx", BODY.slice(0, BODY.indexOf("contents line")).replace(/<w:del .*?<\/w:del>|<w:instrText.*?<\/w:instrText>|<[^>]+>/g, ""));
     await one("tocAll", BODY, (x) => x.replace("<p>contents line</p><p>contents next</p><p>contents last</p>", ""));
     await one("sdt", para(r("before", "1")) + `<w:sdt><w:sdtPr><w:text/></w:sdtPr><w:sdtContent>${para(r("filled", "2"))}</w:sdtContent></w:sdt>` + para(`<w:sdt><w:sdtPr><w:text/></w:sdtPr><w:sdtContent>${r("inline", "3")}</w:sdtContent></w:sdt>` + r(" rest", "4")), (x) => x.replace("<p>filled</p>", "").replace("inline", ""));
     await one("address", BODY, (x) => x.replace('href="https://example.org/"', 'href="https://example.org/\u000bnew"'));
@@ -261,7 +263,7 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     const OFFER = "Our offer holds until Friday at noon.", TOTAL = "Total price is 400 euros for everyone coming.";
     const offer = { docx: await docxOf(para(`<w:r><w:t>${OFFER}</w:t></w:r>`) + para(`<w:r><w:rPr>${GREEN}</w:rPr><w:t>${TOTAL}</w:t></w:r>`)), html: new TextEncoder().encode(`<p>${OFFER}</p>\n<p><span class="green">${TOTAL}</span></p>`), rtf: bytes(R`{\rtf1\ansi{\fonttbl{\f0 Arial;}{\f1 Georgia;}}{\colortbl;\red0\green128\blue0;}\pard\f0 ${OFFER}\par\pard\cf1\f1 ${TOTAL}\par\pard\cf0\f0 Last.\par}`) };
     for (const [f, u] of Object.entries(offer)) { await one(`short ${f}`, u, two("Our offer", "coming."), `a.${f}`); await one(`long ${f}`, u, two("Our offer", "everyone coming."), `a.${f}`); }
-    for (const [k, f] of Object.entries({ enter: (x) => x.replace(" until ", "</p><p>"), line: (x) => x.replace("until ", "until<br>"), next: (x) => x.replace("noon.</p>", "noon.</p><p>Fresh words</p>"), join: (x) => x.replace(/<\/p><p>Total/, " Total"), gone: (x) => x.replace(/<p>Total.*?<\/p>/, "") })) await one(`rtf ${k}`, offer.rtf, f, "a.rtf");
+    for (const [k, f] of Object.entries({ enter: (x) => x.replace(" until ", "</p><p>"), line: (x) => x.replace("until ", "until<br>"), next: (x) => x.replace("noon.</p>", "noon.</p><p>Fresh words</p>"), join: (x) => x.replace(/<\/p><p>Total/, " Total"), gone: (x) => x.replace(/<p>Total.*?<\/p>/, "") })) await one(`rtf ${k}`, offer.rtf, f, "a.rtf", k === "gone" ? OFFER : null);
     await one("sign", para(r("before ", "1") + '<w:r><w:sym w:font="Wingdings" w:char="F0FC"/></w:r>' + r(" after", "2")), (x) => x.replace(" after", " x after"));
     const TABLE = "<table><tbody><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></tbody></table>", wider = (x) => x.replace(/<p>([ac])<\/p><\/td>/g, "$&<td><p>new $1</p></td>");
     for (const f of ["docx", "odt", "html"]) await one(`column ${f}`, await T.bytes(await T.F.write({ title: "", type: "rich", body: `<p>x</p>${TABLE}<p>y</p>` }, f)), wider, `a.${f}`);
@@ -293,6 +295,29 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
   check("RTF: letters typed where the file counts stand-ins its own way", ["uc0", "uc2"].every((k) => mix[k].edited && !mix[k].lost && mix[k].again === mix[k].body), [mix.uc0, mix.uc2]);
   check("RTF: two words edited leave the one between them alone", mix.rtfTwo.doc === String.raw`{\rtf1\ansi ONE {\cf1 red} THREE\par}`, mix.rtfTwo);
 
+  // ---- letters that could be another one, and what can't be written ----
+  const told = await p.evaluate(async () => {
+    const R = String.raw, bytes = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0)), out = {};
+    const rtf = bytes(R`{\rtf1\ansi{\colortbl;\red200\green0\blue0;}Plain black words then {\cf1 red words follow} end.\par}`), colour = (doc, word) => { const at = doc.indexOf(word); return at >= 0 && at < doc.indexOf("\\cf1") ? "plain" : at < 0 ? "gone" : "red"; };
+    const bold = await T.round(rtf, "a.rtf", (x) => x.replace("then red", "<strong>then red</strong>"));
+    out.bold = [!!bold.lost, colour(T.latin(rtf), "then"), colour(T.latin(bold.out), "then")];
+    // one "then" of two taken out, in one sitting; the words wait for their file, and go on from there in the next
+    const two = bytes(R`{\rtf1\ansi{\colortbl;\red200\green0\blue0;}one then {\cf1 then} end.\par}`), link = { name: "a.rtf" };
+    const first = await T.F.read(two, { name: "a.rtf", keep: true }), n = { type: "rich", body: first.body, link };
+    for (const body of ["<p>one  then end.</p>", "<p>one then end.</p>"]) { n.body = body; T.F.follow(n, first.kept); }
+    const trail = JSON.parse(JSON.stringify(T.F.trailFor(n, first.kept))), next = await T.F.read(two, { name: "a.rtf", keep: true });
+    T.F.takeUp(n, next.kept, trail);
+    const kept = await T.F.writeBack(n, "rtf", next.kept, { picture: async () => null }); out.kept = [!!kept.lost, /\\cf1 ?then/.test(T.latin(await T.bytes(kept.blob)))];
+    const strict = await T.zip({ "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+      "_rels/.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      "word/document.xml": '<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main" w:conformance="strict"><w:body><w:p><w:r><w:t>Strict words</w:t></w:r></w:p></w:body></w:document>' });
+    const got = await T.F.read(strict, { name: "a.docx", keep: true }); out.strict = [got.body, !!got.readonly, got.why];
+    return out;
+  });
+  check("linked RTF: a word made bold beside a red one stays as it was", told.bold.join() === "false,plain,plain", told.bold);
+  check("words kept for the next time still know which letter of the file each is", told.kept.join() === "false,true", told.kept);
+  check("a Strict Word document opens read only, and says why", told.strict[0].includes("Strict words") && told.strict[1] && /Strict/.test(told.strict[2] ?? ""), told.strict);
+
   // ---- saving a linked file: what it says, and when it asks ----
   const saving = await p.evaluate(async () => {
     const store = {}, out = {}, wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -306,10 +331,14 @@ const check = (name, ok, got) => { results[name] = ok ? "ok" : "FAILED " + JSON.
     L.linked.state[a] = "saving"; const two = await change(a, (x) => x + "\u044f"); out.again = two.asked; if (two.asked) A.answer(true); await two.done; out.state = L.linked.state[a];
     store.a = latin; await L.openLinked(a, { again: true }); L.linked.state[a] = "saving"; const three = await change(a, (x) => x + "\u044f"); out.reopened = three.asked; if (three.asked) { A.answer(false); await three.done; } out.no = L.linked.state[a];
     const b = await open("fails", "b.txt", latin); L.linked.state[b] = "saving"; const four = await change(b, (x) => x + "!").catch(() => null); await four?.done.catch(() => {}); out.failed = [L.linked.state[b], L.linked.why[b]];
+    const own = window.fetch; window.fetch = (u, ...x) => (/files\//.test(String(u?.url ?? u)) ? Promise.reject(new TypeError("Failed to fetch")) : own(u, ...x));
+    out.away = await L.readFile({ where: "server", root: "r", path: "x.docx", name: "x.docx" }).then(() => "read", (e) => e.message); window.fetch = own;
     return out;
   });
   check("a linked file asks before it's written another way, once while it's open, and again when it's opened again", saving.first && saving.before && /UTF-8/.test(saving.text) && !saving.again && saving.state === "saved" && saving.reopened && saving.no === "failed", saving);
   check("a file that can't be saved says so, with why", saving.failed[0] === "failed" && !!saving.failed[1], saving.failed);
+
+  check("a server that can't be reached is said in plain words", saving.away === "The server can't be reached right now.", saving.away);
 
   // ---- files that unpack to too much, and text that took long ----
   const big = await p.evaluate(async () => {

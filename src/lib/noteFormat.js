@@ -67,6 +67,30 @@ export const CodeBlock = CodeBlockLowlight.configure({ lowlight, defaultLanguage
 export const LANGUAGES = { "": "Auto", plaintext: "Plain text", bash: "Shell", javascript: "JavaScript", typescript: "TypeScript", json: "JSON", python: "Python", xml: "HTML / XML", css: "CSS", scss: "SCSS",
   sql: "SQL", yaml: "YAML", markdown: "Markdown", java: "Java", kotlin: "Kotlin", c: "C", cpp: "C++", csharp: "C#", go: "Go", rust: "Rust", php: "PHP", ruby: "Ruby", swift: "Swift", ini: "INI / TOML", diff: "Diff", makefile: "Makefile", lua: "Lua", perl: "Perl", r: "R", graphql: "GraphQL", shell: "Shell session", mermaid: "Diagram (Mermaid)", math: "Formula (LaTeX)" };
 
+// Every mark that nothing closes ("*_a*_a…", "`a", "[a](") is looked for to the end of its paragraph, again for each one: a
+// long text of them took minutes, whatever the mark. All those fruitless looks together get so many letters a text; once
+// they're used up, a mark's end is looked for only nearby. No text anyone writes comes near it, so all others read the same.
+const LOOKS = 3_000_000, NEAR = 300, MARKED = { emStrong: /^[*_]/, del: /^~/, codespan: /^`/, link: /^!?\[/, reflink: /^!?\[/, tag: /^</, autolink: /^</ };
+const Tokenizer = new MarkdownManager({ extensions: [] }).instance.Tokenizer;
+const reading = () => {
+  const t = new Tokenizer(), used = new WeakMap(); // (by the reading it's for: an editor reads many texts)
+  for (const [rule, opens] of Object.entries(MARKED)) {
+    const own = t[rule];
+    t[rule] = function (src, masked, ...more) {
+      if (!opens.test(src)) return own.call(this, src, masked, ...more);
+      const so = used.get(this.lexer) ?? 0;
+      if (so > LOOKS && src.length > NEAR) { if (typeof masked === "string") masked = masked.slice(masked.length - src.length).slice(0, NEAR); src = src.slice(0, NEAR); }
+      const got = own.call(this, src, masked, ...more);
+      used.set(this.lexer, so + (got ? got.raw.length : src.length));
+      return got;
+    };
+  }
+  // (and plain words: each time it's looked whether they begin an e-mail address, which is never this long)
+  const words = t.inlineText;
+  t.inlineText = function (src) { return words.call(this, /^[\w.!#$%&'*+/=?`{|}~-]{300}/.test(src) && !src.slice(0, NEAR).includes("@") ? src.slice(0, NEAR) : src); };
+  return { gfm: true, tokenizer: t };
+};
+
 export const formatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) => [
   codeBlock,
   StarterKit.configure({
@@ -82,7 +106,7 @@ export const formatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) =>
   TableKit.configure({ table: false }),
   Tasks,
   TaskItem.configure({ nested: true }),
-  Markdown.configure({ markedOptions: { gfm: true } }),
+  Markdown.configure({ markedOptions: reading() }),
 ];
 export { Picture };
 
@@ -112,7 +136,7 @@ export const isHtml = (s) => /^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|hr|div|i
 export function htmlToMarkdown(html) {
   if (!isHtml(html)) return String(html ?? "");
   const ext = documentFormatting();
-  const m = new MarkdownManager({ extensions: ext, markedOptions: { gfm: true } });
+  const m = new MarkdownManager({ extensions: ext, markedOptions: reading() });
   let md = m.serialize(generateJSON(html, ext)).trimEnd();
   while (md.endsWith("&nbsp;")) md = md.slice(0, -6).trimEnd();
   return md;
@@ -165,7 +189,7 @@ function calm(text) {
 export function markdownToHtml(md) {
   if (isHtml(md)) return md;
   const ext = documentFormatting();
-  const m = new MarkdownManager({ extensions: ext, markedOptions: { gfm: true } });
+  const m = new MarkdownManager({ extensions: ext, markedOptions: reading() });
   return generateHTML(m.parse(tame(md)), ext);
 }
 // Some HTML (a file, a page) as a rich note's: only what a rich note has stays.
@@ -181,6 +205,6 @@ export const noHandlers = (html) => String(html).replace(/<[a-z][^>]*/gi, (tag) 
 
 // A text read as rich and written back, to see what would be lost on the way (lib/notebook.js losesWords).
 export function throughRich(md) {
-  const m = new MarkdownManager({ extensions: formatting(), markedOptions: { gfm: true } });
+  const m = new MarkdownManager({ extensions: formatting(), markedOptions: reading() });
   return m.serialize(m.parse(tame(md)));
 }
