@@ -57,6 +57,27 @@ test("a Notes password that couldn't be saved, and one made on another device th
 });
 
 // ---- who turned it off ----
+// (the device never had the Notes password, so it can't read the folder's name: its change of the lock waits for that password)
+for (const renamed of [false, true]) test(`a folder's lock changed where its name can't be read, and the Notes password turned off elsewhere: what's written in it is sent${renamed ? " (renamed there too)" : ""}`, async (t) => {
+  const w = world(t), a = await w.device(); await password(a, "notes pw", false);
+  const f = await folder(a, "Plans"); await lock(a, f, "own", ["folder pw"]); await sync(a);
+  const b = await w.device(); await sync(b);
+  const there = () => b.run((D, id) => { const x = D.S.notebook.folders.find((y) => y.id === id); return { name: x.name, dirty: !!x.dirty, shut: !!x.sealedName }; }, f);
+  assert.deepEqual(await there(), { name: "Encrypted folder", dirty: false, shut: true });
+  await lock(b, f, "app", ["folder pw"]); if (renamed) await b.run((D, id) => { D.S.saveFolder("Trips", id); }, f);
+  const id = await write(b, f, "written meanwhile"); await sync(b);
+  // while there is a Notes password it waits for it, and says so; nothing goes readable
+  assert.deepEqual(readable(w, "written meanwhile"), []); assert.equal(await b.run((D, x) => D.S.waitsOn(D.S.noteById(x)), id), "password");
+  await turnOff(a, ["notes pw"]); assert.equal((await index(w)).vault, null);
+  // nor before the person here says that turning it off was right
+  await b.run((D) => { D.agrees = false; }); await sync(b, 3);
+  assert.ok((await said(b)).includes(ASKED)); assert.deepEqual(readable(w, "written meanwhile"), []);
+  await b.restart(); await sync(b, 5);
+  assert.deepEqual(await there(), { name: renamed ? "Trips" : "Plans", dirty: false, shut: false }); assert.equal((await words(b, id)).dirty, false);
+  const c = await w.device(); await sync(c);
+  assert.equal((await words(c, id)).body, "written meanwhile"); assert.equal((await index(w)).folders.find((x) => x.id === f).name, renamed ? "Trips" : "Plans");
+});
+
 test("turned off by something that hasn't got the password: nothing goes readable, and the person is asked", async (t) => {
   for (const off of [1, "bm90IHRoZSBrZXk="]) {
     const w = world(t), a = await w.device(); await a.run((D) => { D.agrees = false; }); await password(a, "notes pw"); await write(a, null, "very private words"); await sync(a);

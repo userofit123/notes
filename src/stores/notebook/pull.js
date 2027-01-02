@@ -8,7 +8,7 @@ import { toast } from "../notes.js";
 import { logError } from "../../core/errorLog.js";
 import { notebook, plain, page, setPast, noted, copyOf } from "./state.js";
 import { vaultSaves, rekeep, keepSettings } from "./settings.js";
-import { folderName, allow, encOf, inUse, isAllowed, checkOff, relocked, covered, lockOf, staying, fromServer, unsealed, tagOf, holds, hold, encryptLeftOvers, openLeftOvers, askedOff, settleLeft, setPulled } from "./locked.js";
+import { folderName, LOCKED_FOLDER, allow, encOf, inUse, isAllowed, checkOff, relocked, covered, lockOf, staying, fromServer, unsealed, tagOf, holds, hold, encryptLeftOvers, openLeftOvers, askedOff, settleLeft, setPulled } from "./locked.js";
 import { keep, db, handIn, keptAs, keepAll } from "./keep.js";
 import { unwritten } from "./edit.js";
 import { keepFolder } from "./folders.js";
@@ -22,6 +22,16 @@ import { askOff, opening, setVaultThere, setChangedSaid, setOpening } from "./of
 export const folderBase = (f) => ({ name: f.name, parent: f.parent ?? null, set: { ...(f.set ?? {}) }, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, enc: f.enc ? 1 : 0 });
 // A folder as the server gives it, as it's kept here (old: its name was locked with an earlier key)
 export const folderAsHere = async (f) => ({ ...(await folderName(f)), parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, enc: f.enc ? 1 : 0, recs: f.recs ?? [] });
+// A folder changed here whose name this device can't read yet waits for the Notes password (push). Its name as the server has it
+// now is taken all the same: once that can be read (the password was turned off on another device), no password will come any
+// more, and the folder, with every note in it, would wait here for good. What was changed here stays, a new name too.
+async function nameHere(have, f) {
+  const { name, sealedName } = await folderName(f);
+  if (!have.dirty || !have.sealedName || have.sealedName === sealedName) return;
+  Object.assign(have, { ...(have.name === LOCKED_FOLDER ? { name } : {}), sealedName, enc: f.enc ? 1 : 0, ...(have.base ? { base: { ...have.base, name, enc: f.enc ? 1 : 0 } } : {}) });
+  keepFolder(have);
+  if (!sealedName) setAgain(true);
+}
 const loose = new Set(); // notes the server itself has in a folder it doesn't have: read once, not at every sync
 export async function pull() {
   const saves = vaultSaves, { folders, notes, settings, vault: sent, retired, prefs, caps, need, under = [] } = await call("notebook");
@@ -74,7 +84,7 @@ export async function pull() {
   let moved = false;
   for (const f of folders) {
     const have = folderAt.has(f.id) ? notebook.folders[folderAt.get(f.id)] : null;
-    if (have?.dirty) continue;
+    if (have?.dirty) { if (have.sealedName) await nameHere(have, f); continue; }
     const { old, ...next } = /** @type {any} */ (await folderAsHere(f)), base = folderBase(next), mine = { folder: f.id, set: {} };
     if (have && (isAllowed("f:" + f.id) || covered(f.id).length)) {
       const then = [...notebook.folders.map((x) => (x.id === f.id ? { ...x, ...next } : x)), ...folders.filter((x) => !folderAt.has(x.id))];
