@@ -37,8 +37,8 @@ without thinking about saving, syncing or the connection. **(inferred)**
 - Appearance: light, dark, automatic or by the clock; 18 colour sets; ten wallpapers or a photo; textures; four surfaces;
   three corner styles; four fonts; four levels of motion. **Every design change has to hold across all of these.**
 - The desktop and Android apps work with no server, keeping notes on the device.
-- Self-hosted, no telemetry. It asks other addresses only for a newer version (GitHub) and for a web picture in a note,
-  after a tap.
+- Self-hosted, no telemetry. It asks other addresses only for a newer version (GitHub), for a spelling dictionary the app doesn't carry
+  (GitHub, when its language is picked) and for a web picture in a note, after a tap.
 
 ## Brand Commitments
 

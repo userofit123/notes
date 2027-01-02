@@ -29,11 +29,10 @@ export async function open(key, sealed, ad = null) {
   const b = new Uint8Array(sealed);
   return new Uint8Array(await subtle().decrypt({ name: "AES-GCM", iv: b.subarray(0, 12), ...(ad ? { additionalData: te.encode(ad) } : {}) }, key, b.subarray(12)));
 }
-// Text locked bound to what it belongs to starts "n2:" (base64 never has a colon). Text from before, unbound, still
-// opens. Bound text is written only from the release after this one (BIND), once every device can read it: a device
-// still on 0.1.22 couldn't open a note saved bound, so for one release this only reads it.
-export const BIND = false;
-export const sealText = async (key, text, ad = null) => (BIND && ad ? "n2:" + b64(await seal(key, te.encode(text), "notes:" + ad)) : b64(await seal(key, te.encode(text))));
+// Text locked bound to what it belongs to starts "n2:" (base64 never has a colon). Text from before, unbound, still opens.
+// (R, N-20) A device on 0.1.22 or older can't open bound text. Bound says which note it is, not which save of it: an
+// earlier text of the same note opens in its place.
+export const sealText = async (key, text, ad = null) => (ad ? "n2:" + b64(await seal(key, te.encode(text), "notes:" + ad)) : b64(await seal(key, te.encode(text))));
 export async function openText(key, s, ad = null) {
   const str = String(s ?? "");
   if (str.startsWith("n2:")) { if (!ad) throw new Error("bound to something not named"); return td.decode(await open(key, unb64(str.slice(3)), "notes:" + ad)); }

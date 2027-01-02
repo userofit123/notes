@@ -44,17 +44,18 @@ function paint(view) {
   return { lines: lb.finish(), marks: mb.finish() };
 }
 const look = ViewPlugin.fromClass(class {
-  constructor(view) { this.v = paint(view); }
+  /** @param {any} view */
+  constructor(view) { this.v = /** @type {any} */ (paint(view)); }
   update(u) { if (u.docChanged || u.viewportChanged) this.v = paint(u.view); }
 }, { provide: (p) => [EditorView.decorations.of((view) => view.plugin(p)?.v.lines ?? Decoration.none), EditorView.decorations.of((view) => view.plugin(p)?.v.marks ?? Decoration.none)] });
 // ---- the red lines of the spelling check, and the find match being shown ----
-const setMisses = StateEffect.define(), setFind = StateEffect.define();
+const setMisses = /** @type {any} */ (StateEffect.define()), setFind = /** @type {any} */ (StateEffect.define());
 const missMark = (at) => Decoration.mark({ tagName: "mark", class: "nb-miss", attributes: { "data-at": String(at) } });
 const misses = StateField.define({
   create: () => Decoration.none,
   update(deco, tr) {
     deco = deco.map(tr.changes);
-    for (const e of tr.effects) if (e.is(setMisses)) { const b = new RangeSetBuilder(); for (const m of [...e.value].sort((x, y) => x.at - y.at)) if (m.len > 0 && m.at + m.len <= tr.state.doc.length) b.add(m.at, m.at + m.len, missMark(m.at)); deco = b.finish(); }
+    for (const e of tr.effects) if (e.is(setMisses)) { const b = /** @type {any} */ (new RangeSetBuilder()); for (const m of [...e.value].sort((x, y) => x.at - y.at)) if (m.len > 0 && m.at + m.len <= tr.state.doc.length) b.add(m.at, m.at + m.len, missMark(m.at)); deco = b.finish(); }
     return deco;
   },
   provide: (f) => EditorView.decorations.from(f),

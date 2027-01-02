@@ -52,6 +52,7 @@ export function motionLevel() {
   const m = MOTIONS.some(([k]) => k === theme.motion) ? theme.motion : "normal";
   return deviceCalm.value && (m === "normal" || m === "lively") ? "calm" : m;
 }
+/** @type {[string, string, number][]} */
 export const PARTS = [["morning", "Morning", 5], ["day", "Day", 11], ["evening", "Evening", 17], ["night", "Night", 21]];
 
 let saved = {};

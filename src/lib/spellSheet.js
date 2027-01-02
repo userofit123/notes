@@ -6,6 +6,7 @@ import { suggestions, addWord, ignoreWord } from "../core/spell.js";
 // It opens at once with "Looking…" and fills in when the corrections come. use(word) puts a correction in the note;
 // after() runs once a choice is made that changes nothing in the note (back to writing).
 export const sheetSpelling = () => document.documentElement.classList.contains("phone");
+/** @param {any} word @param {any} rect @param {{ use?: (word: string) => void, after?: () => void }} [o] */
 export function spellSheet(word, rect, { use, after } = {}) {
   const ev = { preventDefault() {}, stopPropagation() {}, clientX: rect.left + rect.width / 2, clientY: rect.bottom, type: "spell" };
   const tail = ["-", { label: `Add “${word}” to your words`, icon: "plus", run: () => { addWord(word); after?.(); } },

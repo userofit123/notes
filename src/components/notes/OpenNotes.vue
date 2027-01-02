@@ -10,7 +10,7 @@ import { useBack } from "../../core/back.js";
 import { useSheetSwipe } from "../../lib/sheetSwipe.js";
 import { phone } from "../../core/device.js";
 
-const props = defineProps({ ids: { type: Array, required: true }, current: { type: String, default: null }, title: { type: Function, required: true }, where: { type: Function, required: true }, shut: { type: Function, required: true } });
+defineProps({ ids: { type: Array, required: true }, current: { type: String, default: null }, title: { type: Function, required: true }, where: { type: Function, required: true }, shut: { type: Function, required: true } });
 const emit = defineEmits(["close", "open", "shut", "shut-others", "shut-all", "menu"]);
 useBack(() => true, () => emit("close"));
 const box = ref(null);

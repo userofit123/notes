@@ -65,7 +65,7 @@ export async function getReady(text) {
     const img = new Image(); img.src = url; loaded.push(img); await img.decode().catch(() => {});
   });
   for (const m of blocks) if (m[2] === "mermaid") jobs.push(drawDiagram(m[3].replace(/\n$/, ""), true));
-  if (math) jobs.push(katex().then(() => Promise.all([...document.fonts].filter((f) => f.family.includes("KaTeX")).map((f) => f.load()))));
+  if (math) jobs.push(katex().then(() => Promise.all([...document.fonts].filter((f) => f.family.includes("KaTeX")).map((f) => f.load()))).then(() => {}));
   await Promise.allSettled(jobs);
   if (was === locks) held.splice(0, held.length, ...loaded); // (not when Notes locked meanwhile)
 }

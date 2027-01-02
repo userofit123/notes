@@ -17,7 +17,7 @@ import { vSheet } from "../../lib/sheetSwipe.js";
 // Tab goes through it as if it sat right after its field: past its last control the focus goes back to the field and on
 // to what follows it; Shift+Tab before its first control goes back to the field. Either way it closes (close(true)).
 // focus: what in it takes the focus when it opens (none: the field keeps it, as the time picker's typing does).
-const props = defineProps({ anchor: Object, width: Number, label: String, role: { type: String, default: "dialog" }, focus: String });
+const props = defineProps({ anchor: /** @type {import("vue").PropType<any>} */ (Object), width: Number, label: String, role: { type: String, default: "dialog" }, focus: String });
 const emit = defineEmits(["close"]);
 defineOptions({ inheritAttrs: false });
 const pop = ref(null), up = ref(false);

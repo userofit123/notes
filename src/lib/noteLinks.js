@@ -9,7 +9,7 @@ import { PluginKey } from "@tiptap/pm/state";
 export const linkKey = new PluginKey("noteLink");
 export const NoteLinks = Extension.create({
   name: "noteLinks",
-  addOptions() { return { items: () => [], render: () => ({}) }; },
+  addOptions() { return { items: (_q) => [], render: () => ({}) }; },
   addProseMirrorPlugins() {
     return [Suggestion({
       editor: this.editor,

@@ -3,6 +3,7 @@ import { ACCOUNT_KEYS, refusedText } from "./session.js";
 import { serverAddress, startState, baseFor, addServerTo, removeFrom, blockedMixed, plainRefused, plainRefusedText, cleanName } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
 import { dropCopies } from "./fileCopies.js";
+import { forgetKeys } from "./vault.js";
 
 // Accounts, in the apps (desktop and Android): the app can hold several side by side and switch between them.
 //  - local: everything stays on this device. In the desktop app that's the app's own server running inside the
@@ -58,7 +59,9 @@ if (host !== undefined) {
   }
   save();
   // notes kept for an account that was taken off this device go with it
-  clearNotebooks((name) => !accounts.list.some((a) => name.startsWith(notebookPrefix(a.id))), { unsent: true });
+  const gone = (name) => !accounts.list.some((a) => name.startsWith(notebookPrefix(a.id)));
+  clearNotebooks(gone, { unsent: true });
+  forgetKeys((name) => name.startsWith("notes-notebook:") && gone(name), { all: true });
   const acc = activeAccount();
   if (acc.kind === "local") {
     // Its port changes from start to start; the key is the local server's own person.

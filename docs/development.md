@@ -34,7 +34,7 @@ docker compose -f docker-compose.dev.yml logs web | grep "setup code" | tail -1
 - After changing `index.html`, `vite.config.js`, `package.json` or `package-lock.json`, run
   `docker compose -f docker-compose.dev.yml restart web`. These are mounted one by one, and an editor that saves by
   replacing the file leaves the container with the old one.
-- **Not in the development copy**, because `npm run build` makes them: the spelling dictionaries, and the service worker
+- **Not in the development copy**, because `npm run build` makes them: the common spelling dictionaries, and the service worker
   (opening offline, installing the app). Check those with `npm run build` and `DATA_DIR=$(mktemp -d) npm start`.
 
 ## Name and HTTPS
@@ -69,7 +69,7 @@ docker compose -f docker-compose.dev.yml logs web | grep "setup code" | tail -1
 ```sh
 npm test                 # one test compiles a Java file: skipped without a JDK (javac)
 npm run lint
-npm run typecheck        # the server's code
+npm run typecheck        # the server's and the app's code
 npm run build
 npm run build:android    # when src/ changed
 ```

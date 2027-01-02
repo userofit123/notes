@@ -314,7 +314,7 @@ function onKey(e) {
 }
 
 // ---- the bars (a phone: they go while reading, a tap in the middle brings them back) ----
-let hideT = 0;
+let hideT = /** @type {any} */ (0);
 function toggleChrome(v = !chromeOn.value) { chromeOn.value = v; emit("chrome", v); clearTimeout(hideT); }
 // on opening the bars show for a moment, then the page has the screen
 function peek() { if (!phone.value) return; toggleChrome(true); hideT = setTimeout(() => { if (!panel.value) toggleChrome(false); }, 2200); }
@@ -322,7 +322,7 @@ watch(panel, (p) => { if (p) clearTimeout(hideT); });
 
 // ---- how it looks ----
 const cssFor = () => {
-  const [bg, fg, link] = COLORS[tone.value];
+  const [, fg, link] = COLORS[tone.value];
   const family = look.font === "serif" ? "'Literata', 'Iowan Old Style', Georgia, 'Noto Serif', serif" : look.font === "sans" ? "'Inter Variable', system-ui, sans-serif" : null;
   return `
     html { color-scheme: ${tone.value === "dark" ? "dark" : "light"}; background: transparent !important; color: ${fg} !important; font-size: ${look.size}% !important; }
@@ -409,7 +409,7 @@ async function search() {
   }
   if (run === searchRun) Object.assign(found, { busy: false, done: true, count: found.list.length });
 }
-let searchT = 0;
+let searchT = /** @type {any} */ (0);
 watch(query, () => { clearTimeout(searchT); searchT = setTimeout(search, 350); });
 async function goFound(r) {
   panel.value = null;

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from "vue";
+import { ref } from "vue";
 import { theme, ATM, BGS, TEXS, SURFS, RADS, FONTS, swatch, resetTheme, photoUrl, PARTS, partOfDay, MOTIONS } from "../../core/theme.js";
 import { call } from "../../core/server.js";
 import { shrink, asDataUrl } from "../../lib/photo.js";

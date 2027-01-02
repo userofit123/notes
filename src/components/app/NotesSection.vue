@@ -4,7 +4,7 @@ import Icon from "../Icon.vue";
 import { ref } from "vue";
 import { noServer } from "../../core/server.js";
 import { computed } from "vue";
-import { notebook, saveSettings, accountNow, templateNotes } from "../../stores/notebook.js";
+import { saveSettings, accountNow, templateNotes } from "../../stores/notebook.js";
 import { desk, setAutostart, setKeepRunning } from "../../core/desktopApp.js";
 import { isDesktopApp } from "../../core/platform.js";
 import { phone } from "../../core/device.js";
@@ -90,7 +90,7 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
       <label class="srow tog"><span class="lbl"><b>Check spelling</b><small class="wrap">Misspelt words get a red line. Tap or right-click one for its corrections.</small></span>
         <input type="checkbox" v-model="spelling.on" /></label>
       <div v-if="spelling.on" class="srow col">
-        <span class="lbl"><b>Languages</b><small class="wrap">Pick two or more for notes that mix them. They come with Notes and work offline.</small></span>
+        <span class="lbl"><b>Languages</b><small class="wrap">Pick two or more for notes that mix them. Common ones come with Notes; others download once, then work offline.</small></span>
         <div class="sp-langs" role="group" aria-label="Chosen languages">
           <button v-for="code in spelling.langs" :key="code" type="button" class="chip sp-lang on" :aria-label="`${LANGS[code].label}: remove`" :disabled="spelling.langs.length === 1" @click="toggleLang(code)">{{ LANGS[code].label }}<Icon v-if="spelling.langs.length > 1" name="close" :size="13" /></button>
         </div>
@@ -104,6 +104,7 @@ function setView(v) { view.value = v; localStorage.setItem("notes:view", v); dis
         </ul>
         <small v-if="spelling.state === 'loading'" class="muted" role="status">Getting the dictionaries…</small>
         <small v-else-if="spelling.state === 'failed'" class="sp-err" role="alert">Couldn't open a dictionary for this language. Try choosing it again.</small>
+        <small v-else-if="spelling.missing.length" class="sp-err" role="alert">Couldn't download {{ spelling.missing.map((c) => LANGS[c].label).join(", ") }}. It needs a connection the first time. Notes tries again when you're back online.</small>
       </div>
       <div v-if="spelling.on && spelling.words.length" class="srow"><span class="lbl"><b>Your words</b><small class="wrap">{{ spelling.words.length }} {{ spelling.words.length === 1 ? "word" : "words" }} you added, kept on this device.</small></span>
         <button class="btn ghost sm" @click="clearWords">Forget them</button></div>

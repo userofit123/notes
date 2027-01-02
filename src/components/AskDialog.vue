@@ -34,6 +34,7 @@ watch(() => asking.open && asking.title, async (open) => {
           <span class="ask-bar" aria-hidden="true"><i v-for="k in 4" :key="k" :class="{ on: strength(asking.input) >= k }" /></span>
           <small>{{ asking.input ? STRENGTH[strength(asking.input)] : `At least ${asking.min} characters` }}<template v-if="asking.input && asking.input.length < asking.min"> · at least {{ asking.min }} characters</template></small>
         </div>
+        <p v-if="asking.twice && asking.cost && asking.input && strength(asking.input) < 3" class="ask-cost">Too easy to guess. {{ asking.cost }}</p>
         <input v-if="asking.twice" ref="again" v-model="asking.input2" class="ask-in" type="password" placeholder="The same again" aria-label="The same password again" autocomplete="new-password" @input="asking.error = ''" @keydown.enter.prevent="submit()" />
         <div v-if="asking.choices" class="ask-choices" role="radiogroup" :aria-label="asking.title">
           <label v-for="c in asking.choices" :key="c.value" class="ask-choice" :class="{ on: asking.choice === c.value }">

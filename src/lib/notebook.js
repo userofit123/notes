@@ -86,7 +86,7 @@ export const textDir = (s) => (RTL_FIRST.test(String(s ?? "")) ? "rtl" : "ltr");
 export const nameOf = (n) => n.title?.trim().replace(/^#{1,6}\s+/, "") || firstLines(String(n.body ?? "").slice(0, 2000))[0]?.slice(0, 80) || "New note";
 
 // Pinned first, then the last edited.
-export const byEdited = (a, b) => (!!b.pinned - !!a.pinned) || (b.at ?? 0) - (a.at ?? 0) || (a.id < b.id ? -1 : 1);
+export const byEdited = (a, b) => (+!!b.pinned - +!!a.pinned) || (b.at ?? 0) - (a.at ?? 0) || (a.id < b.id ? -1 : 1);
 // (audit P-H3) a note's searchable text is worked out once per version of its words, not again for every key typed
 const found = new Map();
 function searchText(n) {
@@ -131,6 +131,7 @@ export function settleSet(base, mine, theirs) {
   }
   return { set, lock: (mineWins ? mine : theirs).lock ?? null };
 }
+/** @returns {{ note: any, copy: any, wasNamed?: string }} */
 export function settle(base, mine, theirs, { label = "" } = {}) {
   const pick = (k) => ((mine[k] ?? null) !== (base?.[k] ?? null) ? mine[k] : theirs[k]);
   const meta = { folder: pick("folder") ?? null, pinned: !!pick("pinned"), type: pick("type"), ...("set" in mine || "set" in theirs ? settleSet(base, mine, theirs) : {}),

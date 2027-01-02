@@ -44,7 +44,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
         </div>
       </template>
       <div v-if="!noServer()" class="srow">
-        <span class="lbl"><b>What the server can still see</b><small class="wrap">When each encrypted note was made and changed, its size, kind, folder and pin, the kind of device, and how many pictures it has. Linked files aren't encrypted, even in an encrypted folder: their name and path stay readable, and so do the words of those on the server. Anyone with the server's files can read all this.</small></span>
+        <span class="lbl"><b>What the server can still see</b><small class="wrap">When each encrypted note was made and changed, its size, kind, folder and pin, the kind of device, and how many pictures it has. Linked files aren't encrypted, even in an encrypted folder: their name and path stay readable, and so do the words of those on the server. Anyone with the server's files can read all this, and can try to guess your Notes password for as long as they like: a short one is soon found, and then they can read your encrypted notes.</small></span>
       </div>
     </div>
   </section>

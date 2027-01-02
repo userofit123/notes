@@ -110,8 +110,9 @@ function rising(pairs) {
 }
 // The items two lists share, in one order: [[place in a, place in b]] (the shortest way from one to the other, Myers;
 // where they have little in common, the items each has only once)
+/** @returns {[number, number][]} */
 export function shared(a, b, most = 1500) {
-  const [p, s] = ends(a, b), n = a.length - p - s, m = b.length - p - s, out = Array.from({ length: p }, (_, i) => [i, i]), mid = [];
+  const [p, s] = ends(a, b), n = a.length - p - s, m = b.length - p - s, out = Array.from({ length: p }, (_, i) => /** @type {[number, number]} */ ([i, i])), mid = /** @type {[number, number][]} */ ([]);
   if (n && m) {
     const max = Math.min(n + m, most), v = new Int32Array(2 * max + 3), o = max + 1, trace = [];
     let found = -1;
@@ -805,7 +806,7 @@ export function newPictures(olds, news) {
 // (nothing empty: Word's aren't shown)
 const PLAIN = ["b", "i", "u", "s", "sup", "sub", "href"];
 const looksIn = (runs) => { const out = []; for (const r of runs) { const k = PLAIN.map((x) => r[x] || "").join("|"), t = r.pic ? "\ufffc" : r.text.replace(/\s+/g, ""); if (!t) continue; if (out.at(-1)?.[0] === k) out.at(-1)[1] += t.length; else out.push([k, t.length]); } return out; };
-export const outline = (blocks) => JSON.stringify(joined(blocks).map((b) => (b.kind === "table" ? { rows: b.rows.map((r) => r.map((c) => outline(c.blocks))) } : [b.kind === "li" ? `${b.list} ${b.depth}` : b.kind, b.runs.map((x) => x.text).join("").replace(/\s+/g, " ").trim(), looksIn(b.runs)])).filter((x) => x.rows || x[1] !== ""));
+export const outline = (blocks) => JSON.stringify(joined(blocks).map((b) => (b.kind === "table" ? { rows: b.rows.map((r) => r.map((c) => outline(c.blocks))) } : [b.kind === "li" ? `${b.list} ${b.depth}` : b.kind, b.runs.map((x) => x.text).join("").replace(/\s+/g, " ").trim(), looksIn(b.runs)])).filter((x) => "rows" in x || x[1] !== ""));
 // Runs the change; what can't be placed is written anew as a whole, on a fresh copy (ctx() makes one)
 const anew = (c, news) => { c.whole(news); c.lost = true; c.check = false; return c; };
 async function patched(ctx, olds, news, all) {
@@ -1199,6 +1200,7 @@ const tidy = (el, names) => { for (let e = el; e?.nodeType === 1 && names.includ
 const O = "urn:oasis:names:tc:opendocument:xmlns:", T = O + "text:1.0", S = O + "style:1.0";
 const SHOWN = /^(font-weight|font-style|text-underline|text-line-through|text-position)/, FO = O + "xsl-fo-compatible:1.0";
 // (a look that is only in the paragraph the words go to, undone: none of it)
+/** @type {Record<string, [string, string, string]>} */
 const PLAINLY = { color: [S, "style:use-window-font-color", "true"], "font-weight": [FO, "fo:font-weight", "normal"], "font-style": [FO, "fo:font-style", "normal"], "background-color": [FO, "fo:background-color", "transparent"], "text-underline-style": [S, "style:text-underline-style", "none"], "text-line-through-style": [S, "style:text-line-through-style", "none"], "text-transform": [FO, "fo:text-transform", "none"], "font-variant": [FO, "fo:font-variant", "normal"], "letter-spacing": [FO, "fo:letter-spacing", "normal"], "text-position": [S, "style:text-position", "0% 100%"] };
 const SKIP_ODT = ["annotation", "tracked-changes"];
 function odtItems({ root }) {
@@ -1240,7 +1242,7 @@ export async function patchOdt(bytes, olds, news, pics, mime, listKinds, all = f
       if (r.pic || !name) return put(pieces(odtRun(a ? { ...r, href: undefined } : r, env), doc, ODT_NS));
       // (the font, size and colour of the words beside it, with the new words' own boldness)
       const from = auto.get(name), props = from && [...from.children].find((x) => x.localName === "text-properties");
-      const own = spanProps(r), mine = own ? [...pieces(own, doc, ODT_NS)[0].attributes] : [], now = props?.cloneNode(false) ?? doc.createElementNS(S, "style:text-properties");
+      const own = spanProps(r), mine = own ? [...pieces(own, doc, ODT_NS)[0].attributes] : [], now = /** @type {Element} */ (props?.cloneNode(false) ?? doc.createElementNS(S, "style:text-properties"));
       for (const x of [...now.attributes]) if (/^(font-weight|font-style|text-underline|text-line-through|text-position)/.test(x.localName) || mine.some((y) => y.localName === x.localName)) now.removeAttributeNode(x);
       for (const x of mine) if (x.prefix !== "xmlns") now.setAttributeNS(x.namespaceURI, x.name, x.value);
       const t = `<text:span text:style-name="${st.style(new XMLSerializer().serializeToString(now), "text", from ? from.getAttributeNS(S, "parent-style-name") || null : name)}">${odtWords(r.text)}</text:span>`;
@@ -1258,7 +1260,7 @@ export async function patchOdt(bytes, olds, news, pics, mime, listKinds, all = f
         const was = auto.get(styleOf(root));
         if (!was) { root.setAttributeNS(T, "text:style-name", st.style(`<style:paragraph-properties fo:text-align="${al}"/>`, "paragraph", styleOf(root) ?? "Standard")); return; }
         // (a look of this paragraph's own: the same, with the new side)
-        const now = was.cloneNode(true), name = `Notes${n}A${auto.size}`;
+        const now = /** @type {Element} */ (was.cloneNode(true)), name = `Notes${n}A${auto.size}`;
         let pr = [...now.children].find((x) => x.localName === "paragraph-properties");
         if (!pr) { pr = doc.createElementNS(S, "style:paragraph-properties"); now.prepend(pr); }
         pr.setAttributeNS(O + "xsl-fo-compatible:1.0", "fo:text-align", al); now.setAttributeNS(S, "style:name", name);
@@ -1319,6 +1321,7 @@ export async function patchOdt(bytes, olds, news, pics, mime, listKinds, all = f
 
 // ---- web pages ----
 const NO_WORDS = ["script", "style", "noscript", "template", "iframe", "object", "embed"];
+/** @param {{ nodes?: any[], root?: any }} o */
 function htmlItems({ nodes, root }, pic) {
   const out = [], take = (c) => {
     if (c.nodeType === 3) { for (let off = 0; off < c.length; off++) out.push({ ch: c.nodeValue[off], node: c, off }); return; }
@@ -1721,7 +1724,7 @@ export function seenDocx(doc, styles, rels) {
     return { own: real(own([...mine, inside], (x) => (Array.isArray(x) ? [x[0]] : props(x)))), full: real(own([...mine, ...chain(by.get(val(p && w(p, "pStyle"))) ?? plain), rest, inside], (x) => (Array.isArray(x) ? [x[0]] : props(x)))), link: a ? `${to.get(a.getAttributeNS(R, "id")) ?? ""} ${attrs(a, /^(id|history|rsid.*)$/)}` : "",
       para: p ? [...p.children].filter((x) => !["rPr", "sectPr", "pPrChange", "pageBreakBefore"].includes(x.localName)).map(asXml).join("") : "" };
   }, (n) => (n.nodeType !== 1 ? null : ENDS.test(n.localName) ? `${n.localName} ${n.getAttributeNS(W, "id")}` : n.localName === "fldChar" ? `field ${n.getAttributeNS(W, "fldCharType")}` : /^(commentReference|instrText|delText|drawing|pict|object|sym|oMath)$/.test(n.localName) && !inside(n, ["AlternateContent", "object"]) ? `${n.localName} ${/^(instrText|delText)$/.test(n.localName) ? n.textContent : n.getAttributeNS(W, "id") ?? ""}` : null),
-  new Map([...[...by].map(([k, s]) => [`style ${k}`, asXml(s)]), ["rest", rest ? asXml(rest) : ""], ...[...to].map(([k, t]) => [`to ${k}`, t])]), ({ root }) => asXml(root));
+  new Map(/** @type {[string, string][]} */ ([...[...by].map(([k, s]) => [`style ${k}`, asXml(s)]), ["rest", rest ? asXml(rest) : ""], ...[...to].map(([k, t]) => [`to ${k}`, t])])), ({ root }) => asXml(root));
 }
 export function seenOdt(doc, styles) {
   const by = new Map([styles, doc].flatMap((d) => [...(d?.getElementsByTagNameNS(S, "style") ?? [])].map((s) => [`${s.getAttributeNS(S, "family")} ${s.getAttributeNS(S, "name")}`, s]))), rest = [...(styles?.getElementsByTagNameNS(S, "default-style") ?? [])].find((x) => x.getAttributeNS(S, "family") === "paragraph"), name = (e) => e.getAttributeNS(T, "style-name");
@@ -1733,7 +1736,7 @@ export function seenOdt(doc, styles) {
     const a = el.localName === "a" ? el : up(el, ["a"], root), ps = chain("paragraph", name(root)), inside = ["in", in_.join(" ")];
     return { own: real(own([...mine, inside], props)), full: real(own([...mine, ...ps, rest, inside], props)), link: a ? attrs(a, /^$/) : "", para: ps.map((s) => attrs(part(s, "paragraph-properties"), /^$/) + (part(s, "paragraph-properties")?.innerHTML ?? "")).join("|") };
   }, (n) => (n.nodeType === 1 && /^(bookmark|reference-mark|change|annotation|toc-mark|alphabetical-index-mark|user-index-mark|note$|frame$)/.test(n.localName) && !inside(n, ["tracked-changes", "annotation"]) ? `${n.localName} ${n.getAttributeNS(T, "name") ?? n.getAttributeNS(T, "change-id") ?? n.getAttributeNS(T, "id") ?? ""}` : null),
-  new Map([...[...by].map(([k, s]) => [k, asXml(s)]), ["rest", rest ? asXml(rest) : ""]]), ({ root }) => asXml(root));
+  new Map(/** @type {[string, string][]} */ ([...[...by].map(([k, s]) => [k, asXml(s)]), ["rest", rest ? asXml(rest) : ""]])), ({ root }) => asXml(root));
 }
 export function seenHtml(doc, pic) {
   const props = (e) => [...[...e.style].filter((k) => k !== "text-align" && !(MARKED.includes(e.localName) && /^(font-weight|font-style|text-decoration)/.test(k))).map((k) => [k, e.style.getPropertyValue(k)]), ...[...e.classList].map((c) => [`.${c}`, "on"]), ...[...e.attributes].filter((a) => !/^(style|class|id|start|value|align|data-(type|checked))$/.test(a.name)).map((a) => [a.name, a.value || "on"])];

@@ -71,8 +71,8 @@ const nearby = (mark) => { const own = mark.config.markdownTokenizer; return mar
   return at >= 0 || end >= 0 || src.length <= on + WORDS ? at : on + Math.max(near.search(/\s\S*$/), 0) || on + WORDS;
 }, tokenize: (src, ...a) => own.tokenize(src.slice(0, MOST), ...a) } }); };
 // HTML in a Markdown text comes tag by tag, and each was read with all the editor's rules made anew for it: made once
-const schemas = new WeakMap(), readTag = MarkdownManager.prototype.parseHTMLToken;
-MarkdownManager.prototype.parseHTMLToken = function (token) {
+const schemas = new WeakMap(), readTag = /** @type {any} */ (MarkdownManager.prototype).parseHTMLToken;
+/** @type {any} */ (MarkdownManager.prototype).parseHTMLToken = /** @this {any} */ function (token) {
   const html = token.text || token.raw || "";
   if (!html.trim() || html.startsWith("<!--") || typeof window === "undefined" || this.isUnrecognizedHtml(html)) return readTag.call(this, token);
   if (!schemas.has(this)) schemas.set(this, Reader.fromSchema(getSchema(this.baseExtensions)));

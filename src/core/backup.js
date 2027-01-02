@@ -70,7 +70,7 @@ async function gather({ unlock = needKey, books = false, onBook = null }) {
   const pictures = {};
   let missed = 0;
   // (the picture itself, never fetched back from its page address: the page may not read blob: addresses, S-4)
-  for (const id of new Set(notes.flatMap((n) => pictureIds(n.book ?? n.body)))) {
+  for (const id of new Set(notes.flatMap((n) => pictureIds(/** @type {any} */ (n).book ?? /** @type {any} */ (n).body)))) {
     try { const blob = await pictureBlob(id); if (!blob) throw new Error("gone"); pictures[id] = await asData(blob); } catch { missed++; }
   }
   const folders = notebook.folders.filter((f) => !f.gone).map((f) => ({ id: f.id, name: f.name, parent: f.parent ?? null, order: Number.isFinite(f.order) ? f.order : null, set: f.set ?? {}, lock: f.lock ?? null }));
@@ -125,6 +125,7 @@ export async function openBackup(file, { most = MOST } = {}) {
 // A note that goes under a password of its own needs that password first: without it the note is left out and counted.
 // { added, same, badPictures, books (files put back), noFile (books whose file is nowhere), damaged (books whose file in
 // the backup can't be read whole), locked }
+/** @param {any} b @param {{ fileOf?: (id: string) => Promise<Blob | null>, onBook?: (done: number, of: number) => void }} [o] */
 export async function putBack(b, { fileOf = async () => null, onBook = null } = {}) {
   if (b?.app !== "notes" || !Array.isArray(b.notes)) throw new Error("not a backup");
   await ensureNotebook();
@@ -168,7 +169,7 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     const itsFile = async () => {
       if (link) return;
       if (book && !looked.has(book.file)) {
-        let there = await bookThere(book.file);
+        let there = /** @type {any} */ (await bookThere(book.file));
         if (there === false) {
           try { const blob = await fileOf(book.file).catch(() => { there = "damaged"; return null; }); if (blob) { onBook?.(++done, bookFiles); await putBookFile(book.file, blob, book.kind); books++; there = true; } } catch { /* counted below */ }
         }

@@ -13,7 +13,7 @@ const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 const props = defineProps({
   file: { type: Object, required: true }, // a File
   kind: { type: String, required: true },
-  folders: { type: Array, default: () => [] }, // [{ id, name, lvl }] to save into
+  folders: { type: /** @type {import("vue").PropType<any[]>} */ (Array), default: () => [] }, // [{ id, name, lvl }] to save into
   saving: { type: Boolean, default: false },
   tabbed: { type: Boolean, default: false }, // a computer: it has a tab, so a press beside it doesn't close it
 });

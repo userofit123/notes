@@ -5,7 +5,7 @@ import Icon from "../Icon.vue";
 import { computed } from "vue";
 import { openMenu } from "../../core/menu.js";
 
-const props = defineProps({ modelValue: { type: [String, Number, null], default: null }, options: { type: Array, required: true }, label: String, disabled: Boolean });
+const props = defineProps({ modelValue: { type: [String, Number, null], default: null }, options: { type: /** @type {import("vue").PropType<any[]>} */ (Array), required: true }, label: String, disabled: Boolean });
 const emit = defineEmits(["update:modelValue"]);
 const current = computed(() => props.options.find((o) => (o.value ?? null) === (props.modelValue ?? null)) ?? props.options[0]);
 function pick(e) {

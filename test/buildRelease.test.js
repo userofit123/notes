@@ -28,13 +28,16 @@ test("BP-6: Checks runs on every push to main and on pull requests", () => {
   assert.ok(fs.existsSync(path.join(root, ".github/dependabot.yml")), "library updates are offered (Dependabot)");
 });
 
-test("BP-16: the code is linted and the server type-checked on every push", () => {
+test("BP-16: the code is linted and type-checked on every push, the server and the app with its screens", () => {
   const pkg = JSON.parse(read("package.json"));
   assert.equal(pkg.scripts?.lint, "eslint .");
-  assert.equal(pkg.scripts?.typecheck, "tsc -p jsconfig.json");
+  assert.equal(pkg.scripts?.typecheck, "node scripts/typecheck.mjs");
   for (const d of ["eslint", "@eslint/js", "eslint-plugin-vue", "typescript"]) assert.ok(pkg.devDependencies?.[d], d);
   assert.ok(fs.existsSync(path.join(root, "eslint.config.js")) && fs.existsSync(path.join(root, "jsconfig.json")));
   assert.match(JSON.parse(read("jsconfig.json").replace(/^\s*"\/\/".*$/m, "")).include.join(), /server/);
+  assert.match(read("scripts/typecheck.mjs"), /run\("jsconfig\.json"\)/); assert.match(read("scripts/typecheck.mjs"), /extends: "\.\.\/src\/jsconfig\.json"/);
+  assert.match(JSON.parse(read("src/jsconfig.json").replace(/^\s*"\/\/".*$/m, "")).include.join(), /\*\*\/\*\.js/);
+  assert.doesNotMatch(read("eslint.config.js"), /"warn"/, "a mistake fails the check, in the screens too");
   assert.match(read(".github/workflows/checks.yml"), /run: npm run lint && npm run typecheck/);
 });
 

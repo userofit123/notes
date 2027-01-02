@@ -5,7 +5,7 @@ import vue from "eslint-plugin-vue";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/", "dev-dist/", "android/android/", "android/node_modules/", "desktop/node_modules/", "desktop/dist/", "desktop/build/", "android/www/", "dist-android/", "node_modules/", "test/fixtures/"] },
+  { ignores: ["dist/", "dev-dist/", "android/android/", "android/node_modules/", "desktop/node_modules/", "desktop/dist/", "desktop/build/", "android/www/", "dist-android/", "node_modules/", ".types-*/", "test/fixtures/"] },
   js.configs.recommended,
   ...vue.configs["flat/essential"],
   {
@@ -17,7 +17,6 @@ export default [
     },
   },
   { files: ["**/*.cjs"], languageOptions: { sourceType: "commonjs" } },
-  // (the screens: what's flagged there (unused code, two names alike) is tidied with the screen work after 0.1.25, so
-  // the two branches don't change the same lines; shown as warnings until then)
-  { files: ["src/components/**/*.vue"], rules: { "no-unused-vars": "warn", "no-dupe-keys": "warn", "vue/no-dupe-keys": "warn", "vue/no-ref-as-operand": "warn", "vue/no-side-effects-in-computed-properties": "warn" } },
+  // (what a template names has to be there: a mistake in it is otherwise only seen when that part is opened)
+  { files: ["src/**/*.vue"], rules: { "vue/no-undef-properties": "error" } },
 ];

@@ -21,3 +21,4 @@ android/www
 /workflow/
 .claude/settings.local.json
 .claude/worktrees/
+.types-*/

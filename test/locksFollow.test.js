@@ -12,6 +12,7 @@ const OLD = process.env.NOTES_OLD_APP;
 const picture = (d) => d.run(async (D) => (await D.S.addPicture(new File([D.PNG], "dot.png", { type: "image/png" }))).slice(11));
 const pictureSize = (d, id) => d.run(async (D, x) => { const p = D.S.noteById(x).body.match(/note-image:([0-9a-f-]{36})/)?.[1]; return (await D.S.pictureBlob(p).catch(() => null))?.size ?? 0; }, id);
 const versions = (d, id) => d.run(async (D, x) => { const n = D.S.noteById(x), out = []; for (const v of await D.S.versionList(n)) { const o = await D.S.versionOf(n, v.at); out.push(o.shut ? "shut" : o.body); } return out; }, id);
+const ASKED = "Encryption was turned off on another device. Is that right?";
 const SITTING = 20 * 60_000;
 
 // ---- the Notes password turned off while another device is away ----
@@ -20,11 +21,12 @@ for (const root of [undefined, ...(OLD ? [OLD] : [])]) test(`the Notes password 
   const b = await w.device({ root }); await sync(b); await unlock(b, ["notes pw"]); await net(b, true);
   const made = await write(b, null, "written offline"); await edit(b, id, "one and two"); await folder(b, "Made offline");
   await turnOff(a, ["notes pw"]); assert.equal((await index(w)).vault, null);
-  await net(b, false); await sync(b, 5);
+  await net(b, false);
+  if (!root) { await b.run((D) => { D.agrees = false; }); await sync(b, 2); assert.ok((await said(b)).includes(ASKED)); await b.run((D) => { D.agrees = true; }); }
+  await sync(b, 5);
   const c = await w.device(); await sync(c);
   assert.equal((await words(c, made)).body, "written offline"); assert.equal((await words(c, id)).body, "one and two");
   const f = (await index(w)).folders.find((x) => x.name === "Made offline"); assert.ok(f && !f.enc, "the folder's name too");
-  if (!root) assert.ok((await said(b)).includes("The Notes password was turned off on another device"));
 });
 test("the Notes password turned off and a new one made while another device is away: its words open with the new one", async (t) => {
   const w = world(t), a = await w.device(); await password(a, "notes pw"); await sync(a);
@@ -57,17 +59,17 @@ test("a Notes password that couldn't be saved, and one made on another device th
 // ---- who turned it off ----
 test("turned off by something that hasn't got the password: nothing goes readable, and the person is asked", async (t) => {
   for (const off of [1, "bm90IHRoZSBrZXk="]) {
-    const w = world(t), a = await w.device(); await password(a, "notes pw"); await write(a, null, "very private words"); await sync(a);
+    const w = world(t), a = await w.device(); await a.run((D) => { D.agrees = false; }); await password(a, "notes pw"); await write(a, null, "very private words"); await sync(a);
     const { vault } = await index(w);
     await w.ask("PUT", "/api/notebook/vault", JSON.stringify({ vault: { ...vault, off }, old: vault.check }));
     await sync(a, 4); assert.deepEqual(readable(w, "very private words"), []);
     const now = (await index(w)).vault; await w.ask("PUT", "/api/notebook/vault", JSON.stringify({ vault: null, old: now.check }));
     await sync(a, 4); const id = await write(a, null, "private and new"); await sync(a, 4);
     assert.deepEqual([...readable(w, "very private words"), ...readable(w, "private and new")], []);
-    assert.ok((await said(a)).includes("Was the Notes password turned off?"));
+    assert.ok((await said(a)).includes(ASKED));
     assert.equal(await a.run((D, x) => D.S.waitsOn(D.S.noteById(x)), id), "answer");
     // kept on: the password is there again, and the words go encrypted
-    await a.run(async (D) => { const p = D.Lk.settleOff(); while (!D.A.asking.open) await D.L.settle(5); D.A.answer(true); await p; });
+    await a.run((D) => D.answerOff("keep"));
     await sync(a, 4);
     assert.ok((await index(w)).vault); assert.deepEqual(readable(w, "private and new"), []);
     const c = await w.device(); await sync(c); await unlock(c, ["notes pw"]); assert.equal((await words(c, id)).body, "private and new");

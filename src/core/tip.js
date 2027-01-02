@@ -9,7 +9,7 @@ const GAP = 8;            // px between the tip and its element
 const EDGE = 6;           // px kept clear of the window edge
 
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-let tip = null, target = null, timer = 0, hiddenAt = 0, open = false;
+let tip = null, target = null, timer = /** @type {any} */ (0), hiddenAt = 0, open = false;
 let held = false; // a mouse button is down: no tips while something is pressed or dragged
 
 function el() {
@@ -38,7 +38,7 @@ const sweep = (root = document) => root.querySelectorAll?.("[data-tip]").forEach
 new MutationObserver((list) => {
   for (const m of list) {
     if (m.type === "attributes") { if (m.target.dataset?.tip != null) label(m.target); continue; }
-    for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.dataset.tip != null) label(n); sweep(n); }
+    for (const n of /** @type {NodeListOf<any>} */ (m.addedNodes)) if (n.nodeType === 1) { if (n.dataset.tip != null) label(n); sweep(n); }
   }
   if (target && !target.isConnected) hide(true);
 }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-tip"] });
@@ -150,7 +150,7 @@ addEventListener("notes:menu", () => { if (target) hide(true, true); });
 // (R) Touch: holding an icon button (half a second, finger still) shows its name, as on a phone's own apps. Letting go
 // then doesn't press the button; the name stays a moment and fades. A row or a text box keeps its own long press.
 const HOLD = 450;
-let holdT = 0, holdAt = null, holdOn = null, eatClick = false;
+let holdT = /** @type {any} */ (0), holdAt = null, holdOn = null, eatClick = false;
 const holdable = (n) => n?.closest?.("button.ib[data-tip], button.nb-tool[data-tip]");
 addEventListener("pointerdown", (ev) => {
   if (ev.pointerType !== "touch") return;

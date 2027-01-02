@@ -30,6 +30,7 @@ export function atTop(t, s) {
   return true;
 }
 
+/** @param {any} el @param {any} close @param {{ handle?: string, handOff?: boolean, follow?: (dy: number, what?: string, speed?: number) => any }} [o] */
 export function useSheetSwipe(el, close, { handle, handOff = false, follow } = {}) {
   let start = null;
   // (R) the dim behind fades as the sheet is pulled down (--pull 0..1 on the sheet's backdrop, menu.css / app.css)

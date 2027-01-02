@@ -215,9 +215,9 @@ test("the Notes password changed on two devices at once: one change holds, and e
   const b = await w.device(); await sync(b); await unlock(b, ["notes pw"]);
   // (b has typed the password it has now when a's change arrives)
   await b.run(async (D) => { globalThis.going = D.Lk.changePassword(); await new Promise((r) => setTimeout(r, 20)); D.A.asking.input = "notes pw"; await D.A.submit(); });
-  await a.run((D) => D.withPasswords(["pw of a", "notes pw"], () => D.Lk.changePassword())); await edit(a, id, "one\ntwo"); await sync(a);
-  await sync(b); await b.run((D) => D.withPasswords(["pw of b"], () => globalThis.going)); await sync(b); await sync(a);
-  const c = await w.device(); await sync(c); await unlock(c, ["pw of b", "pw of a"]);
+  await a.run((D) => D.withPasswords(["pass of a", "notes pw"], () => D.Lk.changePassword())); await edit(a, id, "one\ntwo"); await sync(a);
+  await sync(b); await b.run((D) => D.withPasswords(["pass of b"], () => globalThis.going)); await sync(b); await sync(a);
+  const c = await w.device(); await sync(c); await unlock(c, ["pass of b", "pass of a"]);
   assert.equal((await words(c, id)).body, "one\ntwo");
 });
 test("a note deleted, back again with new words, and written in on a third device: every word is there", async (t) => {

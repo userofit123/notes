@@ -1,7 +1,7 @@
 <script setup>
 import { ref, nextTick } from "vue";
 import { session, call, plainHttp } from "../../core/server.js";
-import { signOut } from "../../core/session.js";
+import { leave } from "../../core/locks.js";
 import { accounts, inApp, isLocalApp, canAddLocal, thisDevice, addLocal, addServer, switchTo, removeAccount, renameAccount, activeAccount } from "../../core/accounts.js";
 import { setPref, serverName } from "../../core/prefs.js";
 import { notebook } from "../../stores/notebook.js";
@@ -36,9 +36,11 @@ async function savePw() {
   catch (e) { pwErr.value = e.status === 401 ? "The current password isn't right." : e.status === 429 ? "Too many tries. Wait a few minutes." : "Couldn't change it. Try again."; }
   finally { pwBusy.value = false; }
 }
+const leaving = ref(""); // (sending what waits takes a moment: which of the two was pressed)
 async function out(everywhere) {
   if (everywhere && !(await ask("Sign out everywhere?", "Every device signed in to this account will need the password again.", "Sign out everywhere"))) return;
-  signOut(everywhere);
+  leaving.value = everywhere ? "all" : "here";
+  try { await leave(thisDevice.toLowerCase(), everywhere); } finally { leaving.value = ""; }
 }
 const phoneApp = !!window.notesApp?.android;
 // A nickname for where notes are kept ("Home server"), shown instead of its address: here, and first along the top bar.
@@ -75,8 +77,8 @@ const canPassword = () => session.status === "in" && session.via === "password" 
             </form>
           </template>
           <div v-if="session.via === 'password'" class="set-btns">
-            <button class="btn ghost sm" @click="out(false)">Sign out</button>
-            <button class="btn ghost sm" @click="out(true)">Sign out everywhere</button>
+            <button class="btn ghost sm" :disabled="!!leaving" @click="out(false)">{{ leaving === "here" ? "Signing out…" : "Sign out" }}</button>
+            <button class="btn ghost sm" :disabled="!!leaving" @click="out(true)">{{ leaving === "all" ? "Signing out…" : "Sign out everywhere" }}</button>
           </div>
         </section>
 

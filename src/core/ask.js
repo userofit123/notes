@@ -3,8 +3,8 @@ import { reactive } from "vue";
 // "Are you sure?" windows: ask(title, text, yes) gives true or false.
 // askText(title, text, yes, { value, placeholder }) asks for a short text (a name): it gives the text, or null.
 export const asking = reactive({ open: false, title: "", text: "", yes: "", danger: true, input: null, placeholder: "", resolve: null,
-  password: false, twice: false, min: 8, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" });
-const plainAsk = { no: "", password: false, twice: false, min: 8, input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" };
+  password: false, twice: false, min: 8, cost: "", input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" });
+const plainAsk = { no: "", password: false, twice: false, min: 8, cost: "", input2: "", error: "", busy: false, check: null, alt: null, choices: null, choice: null, places: null, place: "" };
 export function ask(title, text, yes = "OK", { danger = true, no = "" } = {}) {
   asking.resolve?.(false);
   return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, no, danger, input: null, resolve }));
@@ -16,6 +16,7 @@ export function askText(title, text, yes = "OK", { value = "", placeholder = "" 
 }
 // A choice: askChoice(title, text, yes, { choices: [{ value, label, note }], choice, places: [{ value, label }], place })
 // gives { choice, place } or null. `places` is a list to pick from beside the choice "move" (where things move to).
+/** @param {any} title @param {any} text @param {any} yes @param {{ choices?: any[], choice?: string, places?: any[], place?: string, danger?: boolean }} [o] */
 export function askChoice(title, text, yes, { choices, choice, places = null, place = "", danger = true } = {}) {
   asking.resolve?.(false);
   return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger, input: null, choices, choice: choice ?? choices?.[0]?.value, places, place,
@@ -29,10 +30,10 @@ export function answer(v) {
 // A password: askPassword({ title, text, yes, twice (type it again, for a new one), check(pw) → true, or the reason it
 // isn't right (the window stays open and says so), alt: { label, run() → true } (another way, like a fingerprint) }).
 // Gives the password, or null.
-// (R, decision 8) a new Notes password needs at least 4 characters (min), and a bar under it hints how strong it is
-export function askPassword({ title, text = "", yes = "Unlock", twice = false, min = 8, check = null, alt = null, placeholder = "Password" }) {
+// A new password: at least min characters, and a bar under it hints how strong it is. cost: what a weak one costs, said there
+export function askPassword({ title, text = "", yes = "Unlock", twice = false, min = 8, cost = "", check = null, alt = null, placeholder = "Password" }) {
   asking.resolve?.(false);
-  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger: false, input: "", placeholder, password: true, twice, min, check, alt,
+  return new Promise((resolve) => Object.assign(asking, { ...plainAsk, open: true, title, text, yes, danger: false, input: "", placeholder, password: true, twice, min, cost, check, alt,
     resolve: (ok) => resolve(ok === "alt" ? "" : ok ? asking.input : null) }));
 }
 // The window's main button, for a password: checked first, and the window stays open with the reason when it's wrong.

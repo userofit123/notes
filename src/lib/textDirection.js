@@ -118,7 +118,7 @@ export const TextDirection = Extension.create({
       // Auto → right-to-left → left-to-right → Auto, starting from what the block shows now
       cycleTextDirection: () => ({ state, commands, view }) => {
         const $f = state.selection.$from; let d = null;
-        for (let i = $f.depth; i > 0; i--) { const n = $f.node(i); if (DIR_TYPES.includes(n.type.name) && !["listItem", "taskItem"].includes(n.type.name)) { d = n.attrs.dir; if (!d) { const el = view.nodeDOM($f.before(i)); d = el && getComputedStyle(el).direction === "rtl" ? "auto-rtl" : "auto-ltr"; } break; } }
+        for (let i = $f.depth; i > 0; i--) { const n = $f.node(i); if (DIR_TYPES.includes(n.type.name) && !["listItem", "taskItem"].includes(n.type.name)) { d = n.attrs.dir; if (!d) { const el = /** @type {any} */ (view.nodeDOM($f.before(i))); d = el && getComputedStyle(el).direction === "rtl" ? "auto-rtl" : "auto-ltr"; } break; } }
         const next = d === "rtl" ? "ltr" : d === "ltr" ? null : d === "auto-rtl" ? "ltr" : "rtl";
         return commands.setTextDirection(next);
       },

@@ -12,7 +12,7 @@ export function startTray({ open, newNote }) {
     pct: self.pct < 0 ? -1 : Math.floor(self.pct * 20) / 20, // every 5%: the menu is built again each time
     auto: { check: auto.check, download: auto.download },
   }), (s) => app.trayState(s), { immediate: true, deep: true });
-  app.on("tray", ({ a, v } = {}) => {
+  app.on("tray", ({ a, v } = /** @type {any} */ ({})) => {
     if (a === "check") lookForUpdate(true);
     else if (a === "download") getUpdate();
     else if (a === "install") installUpdate();

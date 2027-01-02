@@ -12,14 +12,6 @@
 /* ----- folders ----- */
 .n-nav { overflow-x: hidden; width: 288px; flex: none; display: flex; flex-direction: column; gap: 4px; padding: 14px 10px 24px; border-inline-end: 1px solid var(--ol); }
 .panes.stack .n-nav { width: auto; }
-/* headers that fit any width: when there isn't room, the buttons move under the title instead of squeezing it */
-.n-navhead { display: flex; align-items: center; padding: 0 2px 6px 4px; }
-.n-navhead h2:not(.w-sr) { flex: 1 0 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.n-navhead .ib { width: 38px; height: 38px; }
-.n-navhead .btn { white-space: nowrap; }
-.n-navbtns { flex: 1; display: flex; align-items: center; gap: 2px; min-width: 0; }
-/* New folder leads the row */
-.n-navbtns .n-addbtn { margin-inline-end: auto; }
 .spin svg { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .n-boxes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--ol); }
@@ -36,7 +28,7 @@
 .n-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; font-size: var(--fs-label); font-weight: var(--fw-medium); text-align: center; font-variant-numeric: tabular-nums; }
 .n-nav .n-count { color: var(--tx2); }
 .n-nav .n-box.on .n-count { background: var(--acc); color: var(--on); }
-.n-dim, .n-chev { color: var(--tx2); flex: none; }
+.n-chev { color: var(--tx2); flex: none; }
 /* --chev is the room a row's end takes in one pane at a time: the chevron, or the ⋯ that sits in the same place */
 .panes { --chev: 32px; }
 .panes.is-phone { --chev: 44px; }
@@ -88,7 +80,6 @@
 .n-item.unread .n-title { font-weight: var(--fw-medium); color: var(--tx); }
 .n-item.on .n-title { color: var(--tx); }
 .n-sum { font-size: var(--fs-small); color: var(--tx2); line-height: 1.4; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.n-host { -webkit-line-clamp: 1; }
 /* with room to spare, the rows get a little more air */
 @container (min-width: 560px) {
   .n-item { padding: 12px; padding-inline-start: 20px; }
@@ -118,12 +109,9 @@
 .n-read:focus { outline: none; } /* it takes focus only so the keys scroll it; the page itself is the focus */
 .n-rbar .btn { text-decoration: none; margin-inline-start: 4px; }
 /* on: accent ink, outline kept */
-.ib.act, .ib.n-on { color: var(--acc); }
+.ib.act { color: var(--acc); }
 /* a reading column of about 65–70 characters, whatever the window width */
 .n-read { --read-fs: var(--fs-read); --read-lh: 1.7; --read-font: var(--font); }
-.n-page { width: 100%; max-width: calc(58ch + 56px); margin: 0 auto; padding: 28px 28px 72px; font-size: var(--read-fs); }
-.n-page > .n-meta { font-size: var(--fs-small); flex-wrap: wrap; white-space: normal; row-gap: 2px; }
-.n-page h1 { margin: 10px 0 24px; font-size: var(--fs-h1); line-height: 1.2; font-weight: var(--fw-bold); letter-spacing: -.025em; text-wrap: balance; overflow-wrap: anywhere; }
 .n-body { font-family: var(--read-font); line-height: var(--read-lh); overflow-wrap: break-word; text-wrap: pretty; }
 .n-body > * + * { margin-top: 1em; }
 .n-body h2, .n-body h3, .n-body h4 { margin-top: 1.6em; line-height: 1.3; letter-spacing: -.01em; font-weight: var(--fw-bold); text-wrap: balance; }
@@ -142,7 +130,6 @@
 .n-body li:has(img) { display: flow-root; }
 .n-body ul:has(> li img) { list-style: none; padding-inline-start: 0; }
 .n-body ul:has(> li img) > li + li { margin-top: .9em; }
-.n-body .n-center { text-align: center; }
 .n-body figcaption { margin-top: 8px; font-family: var(--font); font-size: var(--fs-small); line-height: 1.45; color: var(--tx2); text-align: center; }
 .n-body a { color: var(--acc); text-underline-offset: .18em; text-decoration-thickness: 1px; }
 .n-body a:hover { text-decoration-thickness: 2px; }
@@ -157,18 +144,7 @@
 .n-body td, .n-body th { padding: 6px 10px; border: 1px solid var(--ol); }
 .n-body ul, .n-body ol { padding-inline-start: 1.4em; }
 .n-body li + li { margin-top: .35em; }
-.n-note { margin-top: 28px; font-size: var(--fs-small); }
-.n-loading { display: grid; gap: 14px; padding-top: 6px; }
-.n-loading span { height: 14px; border-radius: 999px; background: var(--s2); animation: pulse 1.2s ease-in-out infinite; }
-.n-loading span:nth-child(2) { width: 92%; }
-.n-loading span:nth-child(3) { width: 84%; }
-.n-loading span:nth-child(4) { width: 58%; }
 @keyframes pulse { 50% { opacity: .45; } }
-
-/* On a computer the page reads a step larger, with more air above the title. The column stays in ch, so it grows with the type. */
-.panes:not(.stack) .n-page { padding-top: 40px; }
-.panes:not(.is-phone) .n-page h1 { font-size: var(--fs-xl); }
-.panes:not(.stack) .n-page h1 { margin-bottom: 28px; }
 
 /* Wide window, list ⇄ page: the panes swap at once (nothing waits on an animation, so it's never in the way);
    the page arriving rises a few pixels into place and the list coming back fades in. Starting styles, so a quick
@@ -191,8 +167,6 @@
 .panes.stack .n-lhead .s-back { justify-self: start; }
 .panes.is-phone .n-nav { padding: 12px 12px 40px; }
 .panes.is-phone .n-box { min-height: 46px; }
-.panes.is-phone .n-page { padding: 20px 20px 64px; }
-.panes.is-phone .n-page h1 { font-size: var(--fs-h1); }
 /* The push: going deeper, the new pane slides in from the edge over the old one, which drifts a quarter
    back and fades; going back is the same, reversed and a little quicker. Reduced motion keeps only the fades (motion.css). */
 /* (audit P-L17) going deeper runs as keyframes, which start in the very frame the page is put in, so the push
@@ -220,18 +194,7 @@
 .panes.stack .m-push-fwd-leave-active, .panes.stack .m-push-back-leave-active { transition: transform var(--dur-3) var(--ease-drawer), opacity calc(var(--dur-3) * .45) var(--ease-out) !important; }
 
 /* ----- motion (tokens: --dur-*, --move, --ease-*) ----- */
-.n-items { position: relative; }
-/* new rows (another folder, a search) fade up into place */
-.n-row-enter-active, .n-swap-enter-active { transition: opacity var(--dur-2, 200ms) var(--ease-out), transform var(--dur-2, 200ms) var(--ease-out); }
-.n-row-enter-from, .n-swap-enter-from { opacity: 0; transform: translateY(calc(var(--move, 12px) / 2)); }
-/* a row that goes slides away, and the rows under it close the gap */
-.n-row-leave-active { position: absolute; inset-inline: calc(6px + var(--rpad)); transition: opacity var(--dur-2, 200ms) var(--ease-out), transform var(--dur-2, 200ms) var(--ease-out); pointer-events: none; }
-.n-row-leave-to { opacity: 0; transform: translateX(calc(var(--move, 12px) * -1)); }
-.n-row-move { transition: transform var(--dur-3, 320ms) var(--ease-out); }
-@media (prefers-reduced-motion: reduce) {
-  .n-row-enter-from, .n-swap-enter-from, .n-row-leave-to { transform: none; }
-  .n-row-move { transition: none; }
-}/* (R) the page that leaves is hidden outright at the end of its move, so it can never stay visible behind the new one,
+.n-items { position: relative; }/* (R) the page that leaves is hidden outright at the end of its move, so it can never stay visible behind the new one,
    even where a browser leaves its fade unfinished; the page that comes is drawn on top of it */
 .panes.stack :is(.m-push-fwd-leave-active, .m-push-back-leave-active) { pointer-events: none; }
 .panes.stack :is(.m-push-fwd-leave-to, .m-push-back-leave-to) { visibility: hidden; transition-property: transform, opacity, visibility !important; }

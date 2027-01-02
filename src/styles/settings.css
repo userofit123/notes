@@ -7,14 +7,14 @@
 .set .set-body { gap: 16px; }
 .set-pane-h { display: grid; gap: 2px; }
 .set-pane-d { margin: 0; color: var(--tx2); font-size: var(--fs-small); line-height: 1.45; }
-.set .set-tab, .set .cs-body { gap: 16px; }
+.set .set-tab { gap: 16px; }
 
 /* a part of a tab: the card */
-.set :is(.set-sec, .cs-sec, .grp) {
+.set :is(.set-sec, .grp) {
   display: grid; gap: 10px; align-content: start; min-width: 0; margin: 0; padding: 14px 16px 16px;
   border-radius: var(--r-lg); background: var(--card); border: var(--card-bd); box-shadow: var(--card-sh);
 }
-.set :is(.set-sec, .cs-sec, .grp) > h3 {
+.set :is(.set-sec, .grp) > h3 {
   margin: 0; padding: 0; font-size: var(--fs-title); font-weight: var(--fw-medium); color: var(--tx);
   text-transform: none; letter-spacing: 0;
 }
@@ -22,14 +22,10 @@
 .set .grp > .sbox { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .set .grp > .sbox > .srow { padding-inline: 0; }
 .set .grp > .sbox > .srow + .srow::before { inset-inline: 0; }
-.set .grp > .sbox.spad { padding: 14px 0 0; border-top: 1px solid var(--ol); }
 .set .arow2 { justify-content: flex-start; }
 
-/* small titles inside a card */
-.set .cs-sec h5 { font-size: var(--fs-body); font-weight: var(--fw-medium); color: var(--tx); text-transform: none; letter-spacing: 0; }
-
 /* notes: quiet, short lines */
-.set :is(.set-note, .cs-hint) { margin: 0; color: var(--tx2); font-size: var(--fs-small); line-height: 1.45; }
+.set .set-note { margin: 0; color: var(--tx2); font-size: var(--fs-small); line-height: 1.45; }
 .set .set-sec > p.muted { margin: 0; font-size: var(--fs-small); }
 
 /* rows: label left, control right, a hairline between rows */
@@ -37,8 +33,6 @@
 .set .set-row + .set-row { border-top: 1px solid var(--ol); }
 .set label.tog:not(.srow) { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; }
 .set label.tog:not(.srow) > span { display: grid; gap: 1px; }
-.set .cs-hol { gap: 0 24px; }
-.set .cs-row:last-of-type { border-block-end: 0; }
 
 /* every on/off in Settings is a switch */
 input[type=checkbox].switch, .set .set-body input[type=checkbox] {
@@ -91,13 +85,9 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   .set .srow > .seg:has(> button:nth-child(6)) { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); --seg-max: 20px; }
   /* Mode: four side by side, each its icon over its word (two rows of two didn't read as one switch). Own rule:
      inside the :is() above it would lose to the :has() weight. */
-  .set .srow > .seg.even { grid-auto-flow: column; grid-template-columns: none; }
+  .set .srow > .seg.even { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(min-content, 1fr); }
   .set .srow > .seg.even > button { flex-direction: column; gap: 3px; height: auto; min-height: 52px; padding: 7px 2px; font-size: var(--fs-label); line-height: 1.15; white-space: nowrap; }
-  .set .srow > .seg > button { min-width: 0; padding-inline: 6px; }
-  /* a row of real tabs: every tab in view, in as many lines as they take (none hidden off to the
-     side) */
-  .set .cs-sec > .seg[role=tablist] { display: flex; flex-wrap: wrap; overflow: visible; --seg-max: 20px; max-width: 100%; justify-self: stretch; }
-  .set .cs-sec > .seg[role=tablist] > button { flex: 1 1 auto; }
+  .set .srow > .seg > button { min-width: 0; padding-inline: 6px; white-space: normal; text-align: center; }
   .set :is(.set-btns, .set-acts, .arow2) > :is(.btn, label.btn) { flex: 1 1 auto; justify-content: center; }
   .set .set-form .set-btns > .btn { flex: 1 1 0; }
   .set .set-row { flex-wrap: wrap; }
@@ -106,13 +96,6 @@ input[type=checkbox].switch:focus-visible, .set .set-body input[type=checkbox]:f
   .set .look-parts { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 }
 /* Appearance > Your area, for places: the town's box and its buttons on one line under the words where there's room */
-/* Your location: its words across the card, then Automatic / A town, then the town (they were squeezed into a column) */
-.area-row { flex-wrap: wrap; row-gap: 10px; }
-.area-row > .lbl { flex: 1 1 100%; }
-.area-row > .seg { flex: none; }
-.area-set { display: flex; flex: 1 1 260px; flex-wrap: wrap; gap: 6px; align-items: center; }
-.area-set input { flex: 1 1 10em; min-width: 0; }
-.area-err { flex: 1 1 100%; color: var(--tx2); font-size: var(--fs-small); }
 /* M-20: straight hairlines between rows (a border on a rounded row curved up at both ends) */
 .set .set-row + .set-row { border-top: 0; position: relative; }
 .set .set-row + .set-row::before { content: ""; position: absolute; inset-inline: 12px; top: 0; height: 1px; background: var(--ol); }

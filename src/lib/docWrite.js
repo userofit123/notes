@@ -21,7 +21,7 @@ export const toBlocksEach = (pieces) => [...parsed(pieces.map((x) => `<div>${x}<
 let lists = 0; // (each list has a number of its own)
 function blocksIn(el, title = "") {
   const out = title ? [{ kind: "h1", runs: [{ text: title }] }] : [];
-  const runsOf = (nodes, st = {}) => {
+  const runsOf = (nodes, st = /** @type {any} */ ({})) => {
     const r = [];
     for (const c of nodes) {
       if (c.nodeType === 3) { if (c.nodeValue) r.push({ text: c.nodeValue, ...st }); continue; }

@@ -1,18 +1,60 @@
-// (R) The spelling checker, off the page's thread so typing never waits on it. The dictionaries are part of the app
-// (the Hunspell "dictionary-*" packages, wooorm/dictionaries, packed at build time by scripts/dictionaries.mjs into
-// dictionaries/<code>.aff.z and .dic.z beside the page): nothing is fetched from outside, and each is read only when
-// its language is chosen, then kept in the browser's cache.
+// (R) The spelling checker, off the page's thread so typing never waits on it. The common dictionaries are part of the
+// app (the Hunspell "dictionary-*" packages, wooorm/dictionaries, packed at build time by scripts/dictionaries.mjs into
+// dictionaries/<code>.aff.z and .dic.z beside the page); another one is fetched when its language is chosen (from where
+// the page says) and kept on the device. Each is read only when chosen.
 import nspell from "nspell";
 import { WRITINGS } from "./writings.js";
 
 const spellers = new Map(); // code → { sp, rtl }
 let personal = [];
+let wanted = [], missing = []; // the chosen languages, and those of them that couldn't be had
+const coming = new Map(); // code → its load under way, so two askings fetch it once
+function bring(l) {
+  if (!coming.has(l.code)) coming.set(l.code, Promise.all([file(l.code, "aff", l.from), file(l.code, "dic", l.from)]).then(([aff, dic]) => {
+    if (!wanted.includes(l.code)) return; // (taken off while it came)
+    const sp = nspell(aff, dic);
+    for (const w of personal) sp.add(w);
+    spellers.set(l.code, { sp });
+  }).finally(() => coming.delete(l.code)));
+  return coming.get(l.code);
+}
 
 let base = null; // the app's dictionaries folder (a URL), from the page
-async function file(code, ext) {
+// What was fetched stays on the device (IndexedDB: also for a page on plain http or opened from a file, where the
+// browser's cache isn't to be had). get: the text or undefined; with a value, keeps it.
+function kept(key, value) {
+  return new Promise((yes) => {
+    try {
+      const open = indexedDB.open("notes-dictionaries", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("files");
+      open.onerror = () => yes(undefined);
+      open.onsuccess = () => {
+        const db = open.result, t = db.transaction("files", value === undefined ? "readonly" : "readwrite"), s = t.objectStore("files");
+        const r = value === undefined ? s.get(key) : s.put(value, key);
+        t.oncomplete = () => { db.close(); yes(value === undefined ? r.result : value); };
+        t.onerror = t.onabort = () => { db.close(); yes(undefined); };
+      };
+    } catch { yes(undefined); }
+  });
+}
+// from: { aff, dic, headers } for a dictionary the app doesn't carry. The browser's cache is looked in first either way:
+// a language used when it was still inside the app is there.
+async function file(code, ext, from) {
   const url = `${base}${code}.${ext}.z`;
   let cache;
   try { cache = await caches.open("notes-dictionaries"); const hit = await cache.match(url); if (hit) return await unpack(hit); } catch { cache = null; }
+  if (from) {
+    const key = `${code}.${ext}`, have = await kept(key);
+    if (have !== undefined) return have;
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 180_000);
+    try {
+      const r = await fetch(from[ext], { headers: from.headers, signal: stop.signal });
+      if (!r.ok || /text\/html/.test(r.headers.get("content-type") ?? "")) throw new Error(`The ${code} dictionary couldn't be fetched (${r.status})`);
+      const text = await r.text();
+      await kept(key, text);
+      return text;
+    } finally { clearTimeout(t); }
+  }
   const r = await fetch(url);
   // (a server answers a file it doesn't have with the page: not a dictionary)
   if (!r.ok || /text\/html/.test(r.headers.get("content-type") ?? "")) throw new Error(`The ${code} dictionary couldn't be read (${r.status})`);
@@ -41,7 +83,8 @@ function correct(w) {
     looked = true;
     if (sp.correct(w)) return true;
   }
-  return !looked; // a word no loaded dictionary covers (another alphabet) is left alone
+  // a word no loaded dictionary covers (another alphabet) is left alone, and so is one a missing language might know
+  return !looked || missing.some((code) => fits(code, w));
 }
 
 self.onmessage = async (e) => {
@@ -50,15 +93,12 @@ self.onmessage = async (e) => {
     if (m.t === "load") {
       personal = m.words ?? [];
       base = m.base;
-      for (const code of [...spellers.keys()]) if (!m.langs.some((l) => l.code === code)) spellers.delete(code);
-      for (const l of m.langs) {
-        if (spellers.has(l.code)) continue;
-        const [aff, dic] = await Promise.all([file(l.code, "aff"), file(l.code, "dic")]);
-        const sp = nspell(aff, dic);
-        for (const w of personal) sp.add(w);
-        spellers.set(l.code, { sp });
-      }
-      self.postMessage({ t: "ready", id: m.id, langs: [...spellers.keys()] });
+      wanted = m.langs.map((l) => l.code);
+      for (const code of [...spellers.keys()]) if (!wanted.includes(code)) spellers.delete(code);
+      // one that can't be had leaves the others at work
+      await Promise.allSettled(m.langs.filter((l) => !spellers.has(l.code)).map(bring));
+      missing = wanted.filter((code) => !spellers.has(code));
+      self.postMessage({ t: "ready", id: m.id, langs: [...spellers.keys()], missing });
     } else if (m.t === "words") {
       personal = m.words ?? [];
       for (const { sp } of spellers.values()) for (const w of personal) sp.add(w);

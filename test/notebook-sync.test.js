@@ -137,7 +137,7 @@ test("an unsent note left on this device after signing out and in again goes out
   localStorage.removeItem("notes:notebook-unsent"); // signing out takes the mark away
   assert.equal((await onServer()).notes.some((x) => x.id === id), false);
   const fresh = await import("../src/stores/notebook.js?unsent"); // a page that has not opened Notes yet
-  await fresh.sendUnsent();
+  await fresh.ensureNotebook(); await fresh.syncNotebook();
   assert.equal((await onServer()).notes.some((x) => x.id === id), true);
   delete globalThis.indexedDB;
 });

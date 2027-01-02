@@ -172,7 +172,7 @@ npm start        # the server on :8080 (data in ./data)
 npm run dev      # the web app with live reload, in another terminal
 npm test
 npm run lint      # ESLint
-npm run typecheck # the server's code, type-checked
+npm run typecheck # the code, type-checked
 npm run build    # the web app into dist/
 ```
 
@@ -233,6 +233,6 @@ nothing is public: choose *Re-run failed jobs*, or fix main and run it again wit
 it or using it to make money is not allowed.
 
 Every copy of Notes carries the licenses of the font and the libraries it is made with (Settings → About, or the file
-`licenses.txt`). The spelling dictionaries that come with the app are the Hunspell
-[dictionary packages](https://github.com/wooorm/dictionaries), each under its own licence: the app carries each one's
-licence beside it (`dictionaries/<language>.license.txt`).
+`licenses.txt`). The spelling dictionaries (the common ones come with the app, the others are fetched from their project when picked) are the Hunspell
+[dictionary packages](https://github.com/wooorm/dictionaries), each under its own licence: the app carries, beside each one inside it,
+its licence (`dictionaries/<language>.license.txt`).

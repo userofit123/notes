@@ -29,6 +29,7 @@ export const withoutProperties = (md) => md.replace(/^\uFEFF?---[ \t]*\r?\n([\s\
 // [[Target]], [[Target|Words]], [[Target#Part]], ![[Picture.png|300]]: what each names
 const WIKI = /(!?)\[\[([^\]\n|#^]+)(#[^\]\n|]*)?(?:\|([^\]\n]*))?\]\]/g;
 
+/** @param {any} entries @param {{ name?: string, parent?: string, onProgress?: (done: number, of: number) => void }} [o] */
 export async function copyTree(entries, { name, parent = null, onProgress = null } = {}) {
   const { canOpen, read } = await import("../lib/docFiles.js");
   entries = entries.filter((e) => !hidden(e.rel));

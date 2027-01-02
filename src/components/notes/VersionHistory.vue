@@ -146,7 +146,7 @@ async function copy() {
 .vh-row.on b { color: var(--acc); }
 .vh-show { min-height: 0; overflow-y: auto; padding: 8px 24px 24px; }
 .vh-meta { margin: 0 0 4px; color: var(--tx3, var(--tx2)); font-size: var(--fs-label); }
-.vh-title { margin: 0 0 8px; font-size: 1.35rem; font-weight: var(--fw-bold); overflow-wrap: anywhere; }
+.vh-title { margin: 0 0 8px; font-size: 1.18125rem; font-weight: var(--fw-bold); overflow-wrap: anywhere; }
 .vh-read .nb-body { padding: 0; }
 .vh-empty { display: grid; justify-items: center; gap: 4px; padding: 40px 16px; color: var(--tx2); text-align: center; }
 .vh-empty .btn { margin-top: 8px; }

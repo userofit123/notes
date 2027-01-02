@@ -28,14 +28,14 @@ const TABS = [
 const OLD = {}; // (a page that was renamed: where it went)
 const KEY = "notes.settingsTab";
 const asked = OLD[props.tab] ?? props.tab, kept = localStorage.getItem(KEY), start = TABS.some((t) => t.id === asked) ? asked : OLD[kept] ?? kept;
-const tab = ref(TABS.some((t) => t.id === start) ? start : "look");
-const current = computed(() => TABS.find((t) => t.id === tab.value));
-function pick(id) { if (tab.value !== id) part.value = ""; tab.value = id; localStorage.setItem(KEY, id); nextTick(() => body.value?.scrollTo({ top: 0 })); }
+const onTab = ref(TABS.some((t) => t.id === start) ? start : "look");
+const current = computed(() => TABS.find((t) => t.id === onTab.value));
+function pick(id) { if (onTab.value !== id) part.value = ""; onTab.value = id; localStorage.setItem(KEY, id); nextTick(() => body.value?.scrollTo({ top: 0 })); }
 // A section under a page: that page, scrolled to the section (its heading at the top), once the page has drawn it.
 const part = ref("");
 const headOf = (label) => [...(body.value?.querySelectorAll("h3:not(.set-pane-t)") ?? [])].find((h) => h.textContent.trim() === label);
 async function goPart(t, label) {
-  if (tab.value !== t.id) { pick(t.id); await nextTick(); await new Promise((r) => setTimeout(r, 60)); }
+  if (onTab.value !== t.id) { pick(t.id); await nextTick(); await new Promise((r) => setTimeout(r, 60)); }
   const h = headOf(label);
   if (!h) return;
   part.value = label;
@@ -57,13 +57,13 @@ function onScroll() {
   for (const h of body.value.querySelectorAll("h3:not(.set-pane-t)")) if (h.getBoundingClientRect().top <= top) at = h.textContent.trim();
   part.value = at;
 }
-watch(tab, () => (part.value = ""));
+watch(onTab, () => (part.value = ""));
 // The open page lists only the sections it shows now (a section can wait on something, like a server): the side
 // never offers a link to nothing. Other pages list theirs as written.
 const shown = ref(null);
 let headWatch = null;
 function readHeads() { shown.value = body.value ? [...body.value.querySelectorAll("h3:not(.set-pane-t)")].map((h) => h.textContent.trim()) : null; }
-const partsOf = (t) => (t.id === tab.value && shown.value ? t.parts.filter((p) => shown.value.includes(p)) : t.parts);
+const partsOf = (t) => (t.id === onTab.value && shown.value ? t.parts.filter((p) => shown.value.includes(p)) : t.parts);
 onMounted(() => { headWatch = new MutationObserver(readHeads); if (body.value) headWatch.observe(body.value, { childList: true, subtree: true }); readHeads(); });
 onBeforeUnmount(() => headWatch?.disconnect());
 
@@ -80,10 +80,10 @@ const moved = ref(false);
 function holdOut(el) { const r = el.getBoundingClientRect(), p = el.parentElement.getBoundingClientRect(); Object.assign(el.style, { position: "absolute", top: `${r.top - p.top}px`, left: "0", width: `${r.width}px`, height: `${r.height}px` }); }
 const letGo = (el) => { el.style.cssText = ""; };
 watch(home, () => { moved.value = true; });
-watch(tab, () => { if (phone.value) return; nextTick(() => body.value?.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+watch(onTab, () => { if (phone.value) return; nextTick(() => body.value?.animate?.([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
   { duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 120 : 180 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 0), easing: "cubic-bezier(.23, 1, .32, 1)" })); });
 // Back goes to the tab you were on before, then closes Settings. (On a phone the list is the one step back from a page.)
-useBackTrail(() => (phone.value ? "" : tab.value), () => tab.value, (t) => pick(t));
+useBackTrail(() => (phone.value ? "" : onTab.value), () => onTab.value, (t) => pick(t));
 const box = ref(null), body = ref(null);
 // On a phone this is a sheet from the bottom: a drag down closes it, from its title bar always, from anywhere else
 // while the tab under the finger is scrolled to its top
@@ -99,7 +99,7 @@ function navWheel(e) {
 }
 // Arrow keys move between the tabs, as in any tab list.
 function navKey(e) {
-  const i = TABS.findIndex((t) => t.id === tab.value);
+  const i = TABS.findIndex((t) => t.id === onTab.value);
   const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
   if (!d) return;
   e.preventDefault();
@@ -111,7 +111,7 @@ function navKey(e) {
 
 <template>
   <div class="set-catch" @pointerdown.self="emit('close')">
-    <section v-trap ref="box" class="set set-wide glass-pop" role="dialog" aria-modal="true" :aria-labelledby="phone && !home ? undefined : 'set-t'" :aria-label="phone && !home ? `Settings: ${TABS.find((t) => t.id === tab)?.label ?? ''}` : undefined" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
+    <section v-trap ref="box" class="set set-wide glass-pop" role="dialog" aria-modal="true" :aria-labelledby="phone && !home ? undefined : 'set-t'" :aria-label="phone && !home ? `Settings: ${TABS.find((t) => t.id === onTab)?.label ?? ''}` : undefined" tabindex="-1" @keydown.esc.stop="emit('close')" @touchstart="swipe.onStart" @touchmove="swipe.onMove" @touchend="swipe.onEnd" @touchcancel="swipe.onEnd">
       <header class="set-head">
         <button v-if="phone && !home" class="s-back set-back" @click="home = true"><Icon name="chevron" :size="18" class="flip" />Settings</button>
         <h2 v-else id="set-t">Settings</h2>
@@ -129,26 +129,26 @@ function navKey(e) {
       <div v-else class="set-split">
         <nav v-if="!phone" v-seg-glide class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical" @keydown="navKey" @wheel="navWheel">
           <template v-for="t in TABS" :key="t.id">
-            <button :id="`set-tab-${t.id}`" role="tab" type="button" class="set-navb" :class="{ on: tab === t.id }"
-              :aria-selected="tab === t.id" :aria-controls="`set-pane-${t.id}`" :tabindex="tab === t.id ? 0 : -1" @click="pick(t.id)">
+            <button :id="`set-tab-${t.id}`" role="tab" type="button" class="set-navb" :class="{ on: onTab === t.id }"
+              :aria-selected="onTab === t.id" :aria-controls="`set-pane-${t.id}`" :tabindex="onTab === t.id ? 0 : -1" @click="pick(t.id)">
               <Icon :name="t.icon" :size="17" /><span>{{ t.label }}</span>
             </button>
             <!-- the open page's sections only, folding open under it, along a thin line; the one in sight marked. A shortcut
                  for the mouse: a list of tabs holds only tabs, and a screen reader has the page's own headings -->
-            <div class="set-parts" :class="{ open: tab === t.id }" aria-hidden="true">
+            <div class="set-parts" :class="{ open: onTab === t.id }" aria-hidden="true">
               <div class="set-parts-in">
-                <button v-for="p in partsOf(t)" :key="p" type="button" class="set-part" :class="{ here: tab === t.id && part === p }" tabindex="-1" @click="goPart(t, p)">{{ p }}</button>
+                <button v-for="p in partsOf(t)" :key="p" type="button" class="set-part" :class="{ here: onTab === t.id && part === p }" tabindex="-1" @click="goPart(t, p)">{{ p }}</button>
               </div>
             </div>
           </template>
         </nav>
-        <div ref="body" :id="`set-pane-${tab}`" class="set-body" role="tabpanel" :aria-labelledby="phone ? undefined : `set-tab-${tab}`" :aria-label="phone ? TABS.find((t) => t.id === tab)?.label : undefined" @scroll.passive="onScroll">
+        <div ref="body" :id="`set-pane-${onTab}`" class="set-body" role="tabpanel" :aria-labelledby="phone ? undefined : `set-tab-${onTab}`" :aria-label="phone ? TABS.find((t) => t.id === onTab)?.label : undefined" @scroll.passive="onScroll">
           <div class="set-pane-h"><h3 class="set-pane-t">{{ current.label }}</h3><p class="set-pane-d">{{ current.about }}</p></div>
-          <NotesSection v-if="tab === 'notes'" />
-          <SecuritySection v-else-if="tab === 'security'" />
-          <BackupSection v-else-if="tab === 'backup'" />
-          <LookSection v-else-if="tab === 'look'" />
-          <AccountSection v-else-if="tab === 'account'" />
+          <NotesSection v-if="onTab === 'notes'" />
+          <SecuritySection v-else-if="onTab === 'security'" />
+          <BackupSection v-else-if="onTab === 'backup'" />
+          <LookSection v-else-if="onTab === 'look'" />
+          <AccountSection v-else-if="onTab === 'account'" />
           <AboutSection v-else />
         </div>
       </div>

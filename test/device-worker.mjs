@@ -39,7 +39,16 @@ async function withPasswords(list, fn, yes = true) {
   if (err) throw err;
   return got;
 }
-const sync = async (n = 2) => { for (let i = 0; i < n; i++) { await S.syncNotebook(); await L.settle(5); } };
+// "Encryption was turned off on another device. Is that right?": "off" says yes, "keep" no, null leaves it open
+async function answerOff(choice) {
+  const p = Lk.settleOff();
+  for (let k = 0; k < 400 && !A.asking.open; k++) await L.settle(5);
+  const shown = { title: A.asking.title, text: A.asking.text, choice: A.asking.choice };
+  A.asking.choice = choice; A.answer(!!choice);
+  await p;
+  return shown;
+}
+const sync = async (n = 2) => { for (let i = 0; i < n; i++) { await S.syncNotebook(); await L.settle(5); if (D.agrees && S.askedOff?.()) { await answerOff("off"); await S.syncNotebook(); } } };
 // The password of everything that's shut here is given, as long as one of these opens something
 async function unlockAll(list) {
   if (S.notebook.vault && !V.vault.key) await withPasswords(list, () => Lk.needKey());
@@ -48,7 +57,7 @@ async function unlockAll(list) {
   for (let k = 0; k < 6; k++) for (const n of S.notebook.notes.filter((x) => x.sealed || S.isShut(x))) await withPasswords(list, () => Lk.openLock((S.lockToOpen ?? S.lockOf)(n), "a note"));
 }
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a3bc0000000049454e44ae426082", "hex");
-const D = { S, L, Lk, A, V, withPasswords, sync, unlockAll, PNG };
+const D = { S, L, Lk, A, V, withPasswords, sync, answerOff, agrees: true, unlockAll, PNG };
 parentPort.on("message", async (m) => {
   if (m.answer) { waits.get(m.answer)?.(m); waits.delete(m.answer); return; }
   if ("shift" in m) { shift = m.shift; return; }

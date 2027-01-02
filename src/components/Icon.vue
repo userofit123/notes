@@ -8,8 +8,6 @@ const P = {
   // (find in the note: a page with a magnifier, so it never reads as the search button or as zoom out)
   find: "M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M13 3l6 6v1M13 3v6h6M16.5 19.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18.7 18.7 21 21",
   swap: "M7 7h11l-3-3M17 17H6l3 3",
-  arrowup: "M12 19V5M6 11l6-6 6 6",
-  arrowdown: "M12 5v14M6 13l6 6 6-6",
   cloud: "M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18.5z",
   flatten: "M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM12 17v-6M9 13.5l3-3 3 3",
   folderplus: "M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5zM12 11v6M9 14h6",

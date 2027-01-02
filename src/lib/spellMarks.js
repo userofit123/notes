@@ -29,7 +29,7 @@ export function wordsIn(doc) {
 
 export const SpellMarks = Extension.create({
   name: "spellMarks",
-  addOptions() { return { ver: () => 0 }; },
+  addOptions() { return { ver: () => /** @type {number} */ (0) }; },
   addProseMirrorPlugins() {
     const opts = this.options;
     return [new Plugin({
@@ -40,7 +40,7 @@ export const SpellMarks = Extension.create({
       },
       props: { decorations: (state) => spellKey.getState(state) },
       view(view) {
-        let timer = 0, typed = false, run = 0, lastVer = -1, gone = false;
+        let timer = /** @type {any} */ (0), typed = false, run = 0, lastVer = -1, gone = false;
         const check = async () => {
           if (gone) return;
           const mine = ++run;

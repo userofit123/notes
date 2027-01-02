@@ -12,7 +12,7 @@
     "start": "node server/index.js",
     "test": "NOTES_IN_CONTAINER=0 node --test test/*.test.js",
     "lint": "eslint .",
-    "typecheck": "tsc -p jsconfig.json"
+    "typecheck": "node scripts/typecheck.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

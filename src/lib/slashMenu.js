@@ -8,7 +8,7 @@ import { PluginKey } from "@tiptap/pm/state";
 export const slashKey = new PluginKey("slash");
 export const SlashMenu = Extension.create({
   name: "slashMenu",
-  addOptions() { return { items: () => [], render: () => ({}) }; },
+  addOptions() { return { items: (_q) => [], render: () => ({}) }; },
   addProseMirrorPlugins() {
     return [Suggestion({
       editor: this.editor,

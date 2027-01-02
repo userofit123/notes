@@ -19,7 +19,7 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
   const real = w.ask; let faulty = false, noBooks = false;
   w.ask = async (...a) => { if (noBooks && a[0] === "POST" && /notebook\/book\?/.test(a[1])) return { status: 503, headers: {}, body: Buffer.from("{}") }; if (!faulty || faults() >= 0.12) return real(...a); if (faults() < 0.5) await real(...a); return { status: 503, headers: {}, body: Buffer.from("{}") }; };
   const devices = [await w.device(), await w.device(), ...(OLD ? [await w.device({ root: OLD })] : [])];
-  const pws = ["notes 0"], forgot = new Set(), typed = new Map(); // a word typed → the device that kept it
+  const pws = ["notes pw 0"], forgot = new Set(), typed = new Map(); // a word typed → the device that kept it
   let no = 0;
   const known = () => [...pws].reverse();
   const say = (s) => { log.push(s); if (process.env.LOCK_LOG) console.log(s); };
@@ -39,6 +39,8 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
   for (let step = 0; step < 45; step++) {
     const k = Math.floor(r() * devices.length), d = devices[k], old = k === 2;
     if (d.stopped) { await d.restart(); say(`${k} starts again`); }
+    // (whether the person here says at once that encryption may be turned off, or leaves the question open for a while)
+    await d.run((D, v) => { D.agrees = v; }, (seed * 7 + step * 3) % 5 < 2);
     const { folders, notes, filed, down } = (await see(d)) ?? { folders: [], notes: [], filed: [], down: true }, f = pick([null, ...folders]), g = pick([null, ...folders]), n = pick(sharing && filed.length ? filed : notes);
     if (!old && r() < 0.2 && !down) { d.stopAt = { in: Math.floor(r() * 8), applied: r() < 0.5 }; }
     const op = pick(sharing && r() < 0.75 ? ["move", "move", "lock", "lock", "lockNote", "lockNote", "lockNote", "delete", "forget", "restore", "samePicture", "samePicture", "dropPicture", "sameBook", "version", "sync", "sync", "swap", "offline", "encrypt", "unlock", "later", "bookWaits", "bareLock", "rollback"] : ["write", "write", "edit", "edit", "edit", "move", "moveFolder", "newFolder", "rename", "lock", "lock", "lock", "encrypt", "delete", "deleteFolder", "restore", "offline", "relock", "unlock", "sync", "sync", "later", "password", "restart", "turnOff", "setUp", "remember", "version", "undoDelete", "picture", "samePicture", "samePicture", "book", "sameBook", "dropPicture", "forget", "swap", "bookWaits", "bareLock", "rollback"]);
@@ -67,10 +69,10 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
     if (op === "unlock") await d.run((D, p) => D.unlockAll(p), known());
     if (op === "sync") await d.run((D) => D.sync(2));
     if (op === "later") w.later(20 * 60_000);
-    if (op === "password" && !down) { const next = `notes ${no}`; pws.push(next); await d.run((D, a) => D.S.notebook.vault && !D.S.notebook.off ? D.withPasswords([...a.pws], () => D.Lk.changePassword()) : null, { pws: known() }); }
+    if (op === "password" && !down) { const next = `notes pw ${no}`; pws.push(next); await d.run((D, a) => D.S.notebook.vault && !D.S.notebook.off ? D.withPasswords([...a.pws], () => D.Lk.changePassword()) : null, { pws: known() }); }
     if (op === "restart") { await d.stop(); if (!old && r() < 0.3) { say("  (updated)"); d.state = beforeUpdate(d.state); } await d.restart(); }
     if (op === "turnOff" && !down && r() < 0.6) await d.run((D, p) => (D.S.notebook.vault ? D.withPasswords(p, () => D.Lk.turnOffPassword()) : null), known());
-    if (op === "setUp" && !down) { const next = `notes ${no}`; pws.push(next); await d.run((D, p) => (D.S.notebook.vault ? null : D.withPasswords([p], () => D.Lk.setUpPassword())), next); }
+    if (op === "setUp" && !down) { const next = `notes pw ${no}`; pws.push(next); await d.run((D, p) => (D.S.notebook.vault ? null : D.withPasswords([p], () => D.Lk.setUpPassword())), next); }
     if (op === "remember") await d.run((D, on) => D.V.setRemember(on), r() < 0.5);
     if (op === "version" && n && !down) await d.run(async (D, n) => { const x = D.S.noteById(n); if (!x || x.sealed || x.thin) return; const l = await D.S.versionList(x).catch(() => []), v = l.length && (await D.S.versionOf(x, l[0].at).catch(() => null)); if (v && !v.shut) await D.S.restoreVersion(x, v); await D.L.settle(300); }, n);
     if (op === "undoDelete" && n) await d.run(async (D, a) => { const x = D.S.noteById(a.n); if (!x) return; const was = D.S.forUndo(x); D.S.deleteNote(a.n); await D.L.settle(150); if (a.lock) { D.V.relockAll(); await D.L.settle(30); } D.S.undelete(was); await D.L.settle(300); }, { n, lock: r() < 0.5 });
@@ -128,10 +130,10 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
     if (op === "book") await d.run(async (D, a) => { await D.S.addBook(new File(["%PDF-1.4 a book"], `${a.word}.pdf`), { folder: a.f, kind: "pdf" }); await D.L.settle(300); }, { f, word });
   }
   faulty = false;
-  for (const d of devices) { d.stopAt = null; await d.stopping; if (d.stopped) await d.restart(); await d.run((D) => { D.L.net.down = false; }); }
+  for (const d of devices) { d.stopAt = null; await d.stopping; if (d.stopped) await d.restart(); await d.run((D) => { D.L.net.down = false; D.agrees = true; }); }
   for (let k = 0; k < 4; k++) for (const d of devices) { await d.run((D) => D.sync(2)); await d.run((D, p) => D.unlockAll(p), known());
     // (and a pop-up that asks for something gets it: a password, or whether the Notes password was turned off)
-    await d.run(async (D, p) => { for (const y of D.S.toasts.filter((z) => /waits? for (its|their) password|Notes password (was )?turned off/.test(z.title) && z.action)) await D.withPasswords(p, () => y.action.run()); }, known());
+    await d.run(async (D, p) => { for (const y of D.S.toasts.filter((z) => /waits? for (its|their) password|Notes password (was )?turned off|^Encryption was turned off/.test(z.title) && z.action)) await D.withPasswords(p, () => y.action.run()); }, known());
     await d.run((D) => D.sync(3)); }
   // (a book that couldn't be sent is tried again after half a minute)
   for (let k = 0; k < 90; k++) {

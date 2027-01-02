@@ -89,7 +89,7 @@ function send() {
   known = md;
   emit("change", md, props.id); // with its id: the last words of a note being left arrive when another is already open
 }
-const pictures = (list) => [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
+const picturesIn = (list) => [...(list ?? [])].filter((f) => f.type.startsWith("image/"));
 async function insert(files, at = null) {
   for (const f of files) {
     const src = await addPicture(f);
@@ -178,6 +178,7 @@ function listRender(target) {
     // (audit P-L9) under the line being typed whenever three choices fit there; above it, kept short, only when they don't
     const up = roomBelow < 150 && roomAbove > roomBelow;
     const max = Math.max(96, Math.min(up ? 232 : 300, up ? roomAbove : roomBelow));
+    // eslint-disable-next-line vue/no-ref-as-operand -- (which of the two it is, not its value)
     const left = Math.max(8, Math.min(r.left, innerWidth - (target === linkPick ? 288 : 248)));
     return up ? { top: null, bottom: innerHeight - r.top + 6, left, max } : { top: r.bottom + 6, bottom: null, left, max };
   };
@@ -235,7 +236,7 @@ function glideItems() {
   }
 }
 const toolsShown = computed(() => !phone.value || (editing.value && keyboard.open));
-let blurT = 0;
+let blurT = /** @type {any} */ (0);
 const editor = useEditor({
   onFocus: () => { clearTimeout(blurT); editing.value = true; },
   // (a tap on the bar or its sheet takes the focus a moment: only a real leave hides the bar)
@@ -261,13 +262,13 @@ const editor = useEditor({
       return doc.body.innerHTML;
     },
     handlePaste(view, e) {
-      const files = pictures(e.clipboardData?.files), text = e.clipboardData?.getData("text/plain") ?? "";
+      const files = picturesIn(e.clipboardData?.files), text = e.clipboardData?.getData("text/plain") ?? "";
       if (files.length && !text) { insert(files); return true; }
       if (text && !e.clipboardData.getData("text/html") && looksMarkdown(text) && !editor.value.isActive("codeBlock")) return editor.value.commands.insertContent(text, { contentType: "markdown" });
       return false;
     },
     handleDrop(view, e, slice, moved) {
-      const files = pictures(e.dataTransfer?.files);
+      const files = picturesIn(e.dataTransfer?.files);
       if (moved || !files.length) return false;
       e.preventDefault();
       insert(files, view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? null);
@@ -572,13 +573,13 @@ const TOOLS = computed(() => {
 });
 const hidden = computed(() => [...skipped.value.map((i) => TOOL_LIST[i]), ...TOOL_LIST.slice(fitted.value)].map((x) => x.t));
 // + : the tools there's no room for, as a menu (the lists as their own submenus)
-const moreMenu = (e) => pick(e, hidden.value.map((t) => (t.menu ? { label: t.name, icon: typeof t.icon === "function" ? t.icon() : t.icon ?? "font", items: t.items() }
+const moreMenu = (e) => pick(e, hidden.value.map((/** @type {any} */ t) => (t.menu ? { label: t.name, icon: typeof t.icon === "function" ? t.icon() : t.icon ?? "font", items: t.items() }
   : { label: t[1], icon: t[0], hint: t[2] ? key(t[2]) : undefined, checked: t[4] ? !!editor.value?.isActive(t[4], t[5]) : undefined, run: t[3] })));
 // The phone's bar: the eight things used most, in reach of the thumb. Aa holds the text's look (style, alignment, font,
 // size, colour, highlight and the rest); + holds what goes into the note (lists, table, quote, code, line, link, picture).
 const lookMenu = (e) => pick(e, groups(
   [null, [
-    { label: "Style", seg: [["Text", (c) => c.setParagraph(), () => styleNow() === "Text"], ...[1, 2, 3].map((l) => [`H${l}`, (c) => c.toggleHeading({ level: l }), () => styleNow() === `Heading ${l}`])].map(([label, fn, on]) => ({ label, on: on(), run: go(fn) })) },
+    { label: "Style", seg: [["Text", (c) => c.setParagraph(), () => styleNow() === "Text"], ...[1, 2, 3].map((l) => [`H${l}`, (c) => c.toggleHeading({ level: l }), () => styleNow() === `Heading ${l}`])].map((/** @type {any[]} */ [label, fn, on]) => ({ label, on: on(), run: go(fn) })) },
     { label: "Align", seg: ALIGNS.map(([a, l]) => ({ label: { left: "Left", center: "Centre", right: "Right", justify: "Full" }[a], on: alignSet() === a, run: go((c) => c.setTextAlign(a)) })) },
   ]],
   ["Text", [
@@ -625,7 +626,7 @@ const PHONE_TOOLS = doc ? [[
 const NOOP_WHY = { outdent: "Put the cursor in a list to change its indent.", indent: "Put the cursor in a list to change its indent." };
 const NOTHING = { undo: "Nothing to undo yet.", redo: "Nothing to redo: you have not undone anything." };
 const why = (icon, offIf) => ((icon === "undo" || icon === "redo") && !editor.value?.can()[icon]() ? NOTHING[icon] : offIf?.() ? NOOP_WHY[icon] ?? "" : "");
-function picked(e) { insert(pictures(e.target.files)); e.target.value = ""; }
+function picked(e) { insert(picturesIn(e.target.files)); e.target.value = ""; }
 // At once: Tiptap's own focus() waits a frame, and what is typed in that moment would still go to the title.
 // where: "start" (a new note's body), or "end" (a journal note: you open it to write at its end)
 // (audit F-1) the editor's own focus waits a frame; the next key (typed right after Enter in the title) would still go to

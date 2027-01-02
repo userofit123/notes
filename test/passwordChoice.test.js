@@ -1,6 +1,7 @@
 // (R, decisions 1 and 8) making the Notes password encrypts nothing by itself: after the recovery code is saved, Notes
-// asks "Encrypt all your notes now?", and "Not now" leaves the notes as they were. A new Notes password needs 4
-// characters at least, with a strength hint. 0.1.25 encrypted every note at once and wanted 8 characters.
+// asks "Encrypt all your notes now?", and "Not now" leaves the notes as they were.
+// (R, N-17) On a server a new Notes password needs 8 characters at least, with a hint that says what a weak one costs; a
+// shorter one made before goes on working.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -15,14 +16,14 @@ const waitFor = async (t) => { for (let i = 0; i < 300 && !t(); i++) await settl
 const n = S.newNote({}); S.editNote(n, { title: "Plain words", body: "still readable on the server" });
 await S.syncNotebook();
 
-test("a 4-letter Notes password is taken (3 is not), with a strength hint as it's typed", async () => {
+test("an 8-letter Notes password is taken (7 is not), with a strength hint as it's typed", async () => {
   const made = L.setUpPassword();
   await waitFor(() => A.asking.open);
-  assert.equal(A.asking.min, 4);
-  A.asking.input = "abc"; A.asking.input2 = "abc"; await A.submit();
-  assert.match(A.asking.error, /at least 4/);
+  assert.equal(A.asking.min, 8); assert.match(A.asking.cost, /copy of your server.s files could find it/);
+  A.asking.input = "abcdefg"; A.asking.input2 = "abcdefg"; await A.submit();
+  assert.match(A.asking.error, /at least 8/);
   assert.ok(A.strength("abcd") <= 2 && A.strength("Long-and-Varied-9!") === 4 && A.strength("password") === 1);
-  A.asking.input = "abcd"; A.asking.input2 = "abcd"; await A.submit();
+  A.asking.input = "abcdefgh"; A.asking.input2 = "abcdefgh"; await A.submit();
   assert.ok(await waitFor(() => !!L.shown.code), "the recovery code is shown");
   // nothing is asked about encrypting until the code is saved
   assert.ok(!(A.asking.open && /Encrypt all/.test(A.asking.title)));
@@ -35,4 +36,11 @@ test("a 4-letter Notes password is taken (3 is not), with a strength hint as it'
   const onSrv = (await onServer()).notes.find((x) => x.id === n);
   assert.equal(S.notebook.settings.encrypt, false);
   assert.ok(!onSrv.enc, "Not now: the note stays as it was on the server");
+});
+
+test("a Notes password of 4 letters from before still unlocks, and only its next one needs 8", async () => {
+  const V = await src("core/vault.js");
+  const { record } = await V.createVault("abcd");
+  V.relockAll();
+  assert.ok(await V.unlockVault(record, "abcd"));
 });

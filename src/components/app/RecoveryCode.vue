@@ -27,7 +27,7 @@ const download = () => saveFile("notes-recovery-code.txt", `Notes recovery code\
 <style>
 .rc h2 { display: flex; align-items: center; gap: 8px; }
 .rc h2 .icon { color: var(--acc); }
-.rc-code { display: block; padding: 14px 10px; border-radius: var(--r-md); background: var(--s1); border: 1px solid var(--ol); font-size: 15px; letter-spacing: .02em; text-align: center; user-select: all; word-break: break-all; }
+.rc-code { display: block; padding: 14px 10px; border-radius: var(--r-md); background: var(--s1); border: 1px solid var(--ol); font-size: .9375rem; letter-spacing: .02em; text-align: center; user-select: all; word-break: break-all; }
 .rc-acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .rc-ok { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); }
 .rc .rc-ok input[type=checkbox] { flex: none; width: 18px; height: 18px; padding: 0; margin: 0; accent-color: var(--acc); }

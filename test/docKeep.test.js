@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { decoded, encoded, spliced, sameBytes, shared } from "../src/lib/docKeep.js";
 import { nestLists, xml } from "../src/lib/docWrite.js";
 import { noHandlers, throughRich, tame } from "../src/lib/noteFormat.js";
-import { mdPaint, mdMarks } from "../src/lib/mdPaint.js";
+import { mdPaint } from "../src/lib/mdPaint.js";
 
 // A linked file is the person's own: what wasn't edited is written back as it was (the rest in e2e/documents.cjs)
 test("a linked text keeps its own line endings where it wasn't edited", () => {
@@ -35,8 +35,8 @@ test("text with many unclosed tags or marks is read at once", () => {
   assert.equal(noHandlers(`<img src=x onerror="a()" onload=b><p on>one on=1</p>`), `<img src=x data-was-onerror="a()" data-was-onload=b><p on>one on=1</p>`);
 });
 test("marks in a very long line are still dimmed, past the first stretch too", () => {
-  const line = "word ".repeat(3000) + "**strong** end", at = line.indexOf("**");
-  assert.ok(mdMarks(line).some(([a, z, k]) => k === "b" && a === at + 2 && z === at + 8));
+  const line = "word ".repeat(3000) + "**strong** end";
+  assert.match(mdPaint(line), /<span class="md-m">\*\*<\/span><span class="md-b">strong<\/span>/);
   assert.equal(mdPaint(line).replace(/<[^>]+>/g, ""), line + "\n");
 });
 // (each text in the alphabet it's written in, none of them saying which)

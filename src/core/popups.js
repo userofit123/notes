@@ -11,7 +11,7 @@ export function popupRules(isOpen, close, sel, { typing = true } = {}) {
   const away = (e) => { if (isOpen() && !e.target?.closest?.(sel)) close(); };
   // (a list that follows what's typed, like "/" or a link's name, stays while typing: typing is how it's used)
   const key = (e) => { if (!typing || !isOpen() || e.target?.closest?.(sel) || e.key === "Escape") return; if (e.key.length === 1 || ["Backspace", "Delete", "Enter", "Tab"].includes(e.key)) close(); };
-  const on = [["pointerdown", away], ["touchmove", away], ["wheel", away], ["keydown", key], ["notes:menu", shut], ["notes:popups", shut]];
+  const on = /** @type {[string, (e: any) => void][]} */ ([["pointerdown", away], ["touchmove", away], ["wheel", away], ["keydown", key], ["notes:menu", shut], ["notes:popups", shut]]);
   for (const [t, f] of on) addEventListener(t, f, { capture: true, passive: true });
   // (review 3b) Escape closes it first, before the note's editor uses the key for something of its own
   const esc = (e) => { if (e.key !== "Escape" || !isOpen()) return; close(); e.preventDefault(); e.stopImmediatePropagation(); };

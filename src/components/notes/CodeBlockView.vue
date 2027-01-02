@@ -20,7 +20,7 @@ const known = computed(() => (lang.value && !(lang.value in LANGUAGES) ? { [lang
 // View mode (notes.css hides the code then); a mistake shows in plain words instead of the picture
 const kind = computed(() => (lang.value === "mermaid" ? "diagram" : ["math", "latex"].includes(lang.value) ? "math" : null));
 const picture = ref(null); // { svg } | { html } | { error }
-let drawT = 0, drawRun = 0;
+let drawT = /** @type {any} */ (0), drawRun = 0;
 async function draw() {
   const run = ++drawRun, code = props.node.textContent;
   const got = kind.value === "diagram" ? await drawDiagram(code) : kind.value === "math" ? await drawMath(code, true) : null;
@@ -37,7 +37,7 @@ looks.observe(document.documentElement, { attributes: true, attributeFilter: ["d
 addEventListener("notes:relock", again);
 onBeforeUnmount(() => { clearTimeout(drawT); looks.disconnect(); removeEventListener("notes:relock", again); });
 const copied = ref(false);
-let t = 0;
+let t = /** @type {any} */ (0);
 async function copy() {
   try { await navigator.clipboard.writeText(props.node.textContent); }
   catch { const a = document.createElement("textarea"); a.value = props.node.textContent; a.style.cssText = "position:fixed;opacity:0"; document.body.append(a); a.select(); document.execCommand("copy"); a.remove(); }

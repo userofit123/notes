@@ -7,7 +7,7 @@ import { Plugin, PluginKey } from "@tiptap/pm/state";
 export const doneKey = new PluginKey("doneLast");
 export const DoneLast = Extension.create({
   name: "doneLast",
-  addOptions() { return { on: () => false }; },
+  addOptions() { return { on: () => /** @type {boolean} */ (false) }; },
   addProseMirrorPlugins() {
     const on = this.options.on;
     return [new Plugin({

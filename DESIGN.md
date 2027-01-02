@@ -114,7 +114,7 @@ Counts use `tabular-nums`. A Markdown note reads in the same font as a rich one,
 ## Elevation & Depth
 
 1. **The wallpaper** (`--wall`), with an optional texture.
-2. **Panels and cards** (`--panel`, `--card`): solid, outline, raised or glass, as chosen in Settings. Glass is the default.
+2. **Panels and cards** (`--card`): solid, outline, raised or glass, as chosen in Settings. Glass is the default.
 3. **Bars that text slides under**: `--bar-bg` with `--bar-fx`, and `--frost-bg` with `--frost-fx` on a phone.
 4. **What floats**: `.glass-pop`, with one border, one shadow and a 24px blur.
 
@@ -139,7 +139,7 @@ them. Buttons, segments and chips are pills on Round, and square off with the re
 - **Menus**: `openMenu()` (`core/menu.js`), from a right click, a long press or a ⋯ button; a sheet on a phone.
 - **Questions**: `ask()`, `askText()`, `askChoice()`, `askPassword()` (`core/ask.js`), never the browser's own windows.
 - **Pop-up messages** (`Toasts.vue`): top corner on a computer, bottom on a phone. **Tooltips**: `data-tip`.
-- **Motion**: `--dur-1` to `--dur-4` (120, 220, 320, 480ms) and `--ease-out`; `--ease-drawer` for sheets and pushes, `--ease-move`
+- **Motion**: `--dur-1` to `--dur-3` (120, 220, 320ms) and `--ease-out`; `--ease-drawer` for sheets and pushes, `--ease-move`
   for panes and rows changing place. All follow the person's motion setting; animations made in code use `motionMs()`, `moves()`
   and `animate()` (`core/motion.js`). A press shrinks to 97%. Hover styles only where there is a real pointer.
 

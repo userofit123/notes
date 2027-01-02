@@ -46,7 +46,7 @@ async function unpack(b) {
     if (!f) { ok(null); return; }
     const parts = [], most = /\.(xml|rels)$/i.test(name) ? MOST.text : MOST.all;
     let n = 0;
-    const st = f.internalStream("uint8array");
+    const st = /** @type {any} */ (f).internalStream("uint8array");
     st.on("data", (x) => {
       n += x.length; all += x.length;
       if (n > most || all > MOST.all) { st.pause(); parts.length = 0; no(Object.assign(new Error("It's too large for Notes once it's unpacked."), { why: "size" })); return; }
@@ -381,12 +381,12 @@ function* rtfReader(rtf, { utf8 = false, rec = null, words = true } = {}) {
 async function readPdf(b) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = (await import("./pdfWorker.js?worker&url")).default;
-  const pdf = await pdfjs.getDocument({ data: b, isEvalSupported: false }).promise;
+  const pdf = await pdfjs.getDocument({ data: b }).promise;
   let html = "";
   for (let p = 1; p <= Math.min(pdf.numPages, 500); p++) {
     const page = await pdf.getPage(p), tc = await page.getTextContent();
     let lines = [], y = null, line = "";
-    for (const it of tc.items) {
+    for (const it of /** @type {any[]} */ (tc.items)) {
       const iy = Math.round(it.transform?.[5] ?? 0);
       if (y !== null && Math.abs(iy - y) > 2) { lines.push(line); line = ""; }
       line += it.str; y = iy;
@@ -436,7 +436,7 @@ export async function write(n, format, { picture = n.link ? null : storePicture 
 // file's own couldn't be kept, so the person is asked first; goes: what that is in this file, in their words, or
 // { alphabet } when a letter isn't in the alphabet the file is written in.
 export async function writeBack(n, format, kept, { picture = storePicture } = {}) {
-  const f = FORMATS[format], out = (bytes, lost = false, goes = []) => ({ blob: bytes instanceof Blob ? bytes : new Blob([bytes], { type: f.mime }), lost: !!lost, goes });
+  const f = FORMATS[format], out = (bytes, lost = false, goes = /** @type {any} */ ([])) => ({ blob: bytes instanceof Blob ? bytes : new Blob([bytes], { type: f.mime }), lost: !!lost, goes });
   if (n.body === kept.body) return out(kept.bytes);
   if (format === "md" || format === "txt") {
     const text = spliced(kept.text.text, format === "md" ? mdOf(n) : n.type === "plain" ? n.body : plainText(mdOf(n))), bytes = encoded(text, kept.text);
@@ -543,6 +543,7 @@ export function takeUp(n, kept, trail) {
   if (t) { kept.wait = []; kept.on = { body: n.body, news, trail: t }; } else follow(n, kept, true);
 }
 // What a file has that goes when its text is written again: [words for the person]
+/** @param {string} format @param {any} kept @param {boolean | string} [lost] */
 async function goesFrom(format, kept, lost = true) {
   if (lost === "code") return ["the way the page's own code is written"];
   const text = format === "rtf" ? kept.rtf : format === "html" ? kept.text.text.replace(/^[^]*?<body\b/i, "<body") : new TextDecoder().decode((await (await unpack(kept.bytes)).bytes(format === "docx" ? "word/document.xml" : "content.xml")) ?? new Uint8Array());

@@ -7,7 +7,7 @@ export function linkChoices(notes, query, self, nameOf, max = 8) {
   const ok = notes.filter((n) => !n.gone && n.id !== self);
   const at = (t, typed) => (!typed ? 1 : t.startsWith(typed) ? 2 : t.includes(typed) ? 1 : 0);
   // (of two names that match the same way, the one with the accents as typed comes first)
-  const hit = (n) => { const name = nameOf(n), h = at(fold(name), q); return h && h * 2 + (at(spelled(name), as) === h); };
+  const hit = (n) => { const name = nameOf(n), h = at(fold(name), q); return h && h * 2 + Number(at(spelled(name), as) === h); };
   return ok.map((n) => [hit(n), n]).filter(([h]) => h).sort((a, b) => b[0] - a[0] || (b[1].at ?? 0) - (a[1].at ?? 0)).slice(0, max).map(([, n]) => n);
 }
 

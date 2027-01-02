@@ -16,6 +16,7 @@ export const sealedSize = (size) => size + Math.ceil(size / SEALED_PIECE) * SEAL
 
 export class RangeFile {
   // a view of [start, end) of the source (src: { size, read, cache })
+  /** @param {{ size?: number, name?: string, type?: string, read?: any, key?: any }} o @param {{ src: any, start: number, end: number } | null} [view] */
   constructor({ size, name = "file", type = "", read, key = null }, view = null) {
     this.name = name;
     this.type = type;

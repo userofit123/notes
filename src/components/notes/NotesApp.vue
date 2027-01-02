@@ -24,10 +24,10 @@ import { toast, notes, dismissToast } from "../../stores/notes.js";
 import { saveSettings, setNoteHere, accountNow } from "../../stores/notebook.js";
 import { refreshUpdate } from "../../core/update.js";
 import { accounts, activeAccount, thisDevice } from "../../core/accounts.js";
-import { animate, moves, motionMs, EASE } from "../../core/motion.js";
+import { animate, motionMs, EASE } from "../../core/motion.js";
 import { ownChecker, spelling, mistakes, suggestions, addWord, ignoreWord, WORD } from "../../core/spell.js";
 import { sheetSpelling, spellSheet } from "../../lib/spellSheet.js";
-import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, liveNotes, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, forUndo, waitsOn, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName, reviveFolder, reviveDeleted } from "../../stores/notebook.js";
+import { unlinkNote, unlinkFolder, notebook, ensureNotebook, syncNotebook, noteById, editNote, newNote, wordless, unwritten, dropEmpty, deleteNote, undelete, forUndo, waitsOn, saveFolder, deleteFolder, addPicture, templateNotes, noteFromTemplate, saveAsTemplate, todayName, reviveFolder, reviveDeleted } from "../../stores/notebook.js";
 import { noServer } from "../../core/server.js";
 import { setPref, serverName } from "../../core/prefs.js";
 import { ancestors, canNest, descendants, roomInside, canTakeFolders } from "../../lib/folders.js";
@@ -46,8 +46,8 @@ import NoteBlock from "./NoteBlock.vue";
 import { rowBlocks } from "../../lib/rowBlocks.js";
 import { scrollPane } from "../../lib/scrollPane.js";
 import BookCover from "./BookCover.vue";
-import { bookOf, bookShown, KINDS, sizeText, pickAccept, isBookName, cantSay } from "../../lib/books.js";
-import { bookFile, addBook, bookHere, bookState, bookWaits, bookKind, addNote } from "../../stores/notebook.js";
+import { bookOf, bookShown, KINDS, sizeText, pickAccept, cantSay } from "../../lib/books.js";
+import { bookFile, addBook, bookWaits, bookKind, addNote } from "../../stores/notebook.js";
 // (R) the reader loads only when a book is opened (foliate-js, PDF.js)
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 const AddBookFile = defineAsyncComponent(() => import("./AddBookFile.vue"));
@@ -556,7 +556,7 @@ watch(drawer, async (on) => {
   else if (overlay.value && navEl.value?.contains(document.activeElement)) (stack.value ? sideBtn : topSideBtn).value?.focus({ preventScroll: true });
 });
 // The sidebar's slide, drag and flick: useDrawer.js
-const { swipeStart, swipeMove, swipeEnd, quietLeave, scrimEl, drawerDim, drawerMoving, drawerHooks, shownPart, moveDrawer } = useDrawer({ drawer, navEl, root, stack, overlay });
+const { swipeStart, swipeMove, swipeEnd, quietLeave, scrimEl, drawerDim, drawerMoving, drawerHooks } = useDrawer({ drawer, navEl, root, stack, overlay });
 
 // ---- folders ----
 // Folders, and subfolders one level down (a subfolder's parent is a top folder).
@@ -671,7 +671,7 @@ const atOf = (n) => (n.id === held.value.id ? held.value.at : n.at ?? 0);
 watch(() => win.nitem, (id) => { const n = id && noteById(id); held.value = { id: n ? id : null, at: n?.at ?? 0 }; }, { immediate: true });
 // (the blank note Notes opened on isn't listed before it's written in: the click that replaces it would move the rows
 // under the pointer, and a double click then opened the next note)
-const all = computed(() => { listTick.value; held.value; return toRaw(notebook.notes).filter((n) => !n.gone && !(n.id === blankId.value && unwritten(n))).sort((a, b) => (!!b.pinned - !!a.pinned) || atOf(b) - atOf(a) || (a.id < b.id ? -1 : 1)); });
+const all = computed(() => { listTick.value; held.value; return toRaw(notebook.notes).filter((n) => !n.gone && !(n.id === blankId.value && unwritten(n))).sort((a, b) => (+!!b.pinned - +!!a.pinned) || atOf(b) - atOf(a) || (a.id < b.id ? -1 : 1)); });
 // how many notes each folder holds, its folders' included: counted once per change, in one pass (D-1)
 // (R2) One way of counting everywhere: a folder's number is the notes directly in it (its folders show as folders:
 // "2 folders · 3 notes" in the headers, the folder rows and the tiles)
@@ -694,7 +694,7 @@ const navRows = computed(() => folderRows(true));
 const boxKey = computed(() => (win.nbox?.kind ?? "all") + ":" + (win.nbox?.id ?? ""));
 // (layout audit L-1) the phone list's own arrival plays when what it holds changes in view (another folder, up a level),
 // on the render that brings the new rows; not when the list comes back into view from a note
-const listIn = ref(false); let listInT = 0, listInSkip = false;
+const listIn = ref(false); let listInT = /** @type {any} */ (0), listInSkip = false;
 watch(boxKey, () => { if (!stack.value || note.value || listInSkip) return; listIn.value = true; clearTimeout(listInT); listInT = setTimeout(() => { listIn.value = false; }, 600); });
 // which way a folder change goes (M-6): into a folder inside ("in"), back up to one around it ("out"), or another ("swap")
 const fdir = ref("swap");
@@ -829,7 +829,6 @@ async function removeFolder(f) {
   const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   const what = [subs ? plural(subs, "folder", "folders") : "", inside.length ? plural(inside.length, "note", "notes") : ""].filter(Boolean).join(" and ");
   const copies = inside.filter((n) => !n.link).length, links = inside.length - copies;
-  const where = f.parent && folderOf(f.parent) ? folderName(f.parent) : "All notes";
   const linkNote = linkedHere ? ` “${f.name}” is linked to a folder ${f.link?.where === "server" ? "on the server" : "on this device"}: only the link goes, and the files stay where they are.` : "";
   if (!what) {
     if (!(await ask(`Delete the folder “${f.name}”?`, `It's empty. You can put it back from Recently deleted for 30 days.${linkNote}`, "Delete folder"))) return;
@@ -1052,7 +1051,7 @@ const SORT_BY = {
   created: (a, b) => (b.created ?? 0) - (a.created ?? 0),
   name: (a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true }),
 };
-const sorter = (key, dir) => { const by = SORT_BY[key] ?? SORT_BY.edited, k = dir === "up" ? -1 : 1; return (a, b) => (!!b.pinned - !!a.pinned) || k * by(a, b); };
+const sorter = (key, dir) => { const by = SORT_BY[key] ?? SORT_BY.edited, k = dir === "up" ? -1 : 1; return (a, b) => (+!!b.pinned - +!!a.pinned) || k * by(a, b); };
 const sortOf = (folder) => { const o = { folder, folders: notebook.folders, account: notebook.settings }; return sorter(effective("sort", o).value, effective("dir", o).value); };
 // the order and its direction, for the folder that's open (or every note)
 const setOrder = (key, v) => (inFolder.value ? saveFolder(folderName(inFolder.value), inFolder.value, { set: { ...ownSet("folder", folderOf(inFolder.value)), [key]: v } }) : saveSettings({ [key]: v }));
@@ -1081,7 +1080,7 @@ function inTree(fid, top) { for (let f = fid, i = 0; f && i < 20; i++) { if (f =
 // (audit P-H3) in a big notebook the list waits for a short pause in typing before it searches again, so each key shows
 // at once in the box; a small notebook searches on every key as before
 const qFind = ref("");
-let qWait = 0;
+let qWait = /** @type {any} */ (0);
 watch(q, (v) => { clearTimeout(qWait); if (!v.trim() || !qFind.value.trim() || visible.value.length < 400) qFind.value = v; else qWait = setTimeout(() => { qFind.value = q.value; }, 140); }, { flush: "sync" });
 const list = computed(() => {
   const q = qFind;
@@ -1167,7 +1166,7 @@ function marks(n) {
 // notes are fetched again and a newer Notes has been looked for (and taken, when there is one).
 const listEl = ref(null), pullBody = ref(null);
 const PULL_AT = 64;
-const pull = ref({ y: 0, on: false, held: false, turn: 0, at: "list" });
+const pull = ref(/** @type {any} */ ({ y: 0, on: false, held: false, turn: 0, at: "list" }));
 let pullFrom = null;
 // (R) the same pull works on an open note: from its top, with the keyboard closed and nothing picked in its text (a
 // drag there is choosing words, not pulling), so it never fires while scrolling the note or dragging over its text
@@ -1198,7 +1197,7 @@ function pullMove(e) {
 // (never over the title), until the refresh is done; then both glide back up together. Not far enough: it glides back.
 const PULL_HOLD = 52;
 const pullEase = ref(false);
-let easeT = 0;
+let easeT = /** @type {any} */ (0);
 const easeFor = (ms) => { clearTimeout(easeT); pullEase.value = true; easeT = setTimeout(() => { pullEase.value = false; }, ms); };
 function pullEnd() {
   if (!pull.value.on) { pullFrom = null; return; }
@@ -1401,7 +1400,7 @@ function closeTab(id, { now = false } = {}) {
   if (hold && !tabHoldRaf) tabHoldRaf = requestAnimationFrame(() => { tabHoldRaf = requestAnimationFrame(() => { tabHoldRaf = 0; const go = tabHold ?? []; tabHold = null; for (const a of go) a.play(); }); });
   freeCapSoon();
 }
-let tabHoldRaf = 0, tabCap = null, tabOverRow = false, tabCapT = 0;
+let tabHoldRaf = 0, tabCap = null, tabOverRow = false, tabCapT = /** @type {any} */ (0);
 // the tabs still waiting in ▾ come back (sliding in, the row moving with them) once the pointer isn't on the row
 function freeCap() { if (tabCap == null || tabOverRow) return; const before = tabPlaces(), ends = endPlaces(); tabCap = null; nextTick(() => slideRow(before, ends)); }
 function rowIn(on) { tabOverRow = on; if (!on) freeCap(); }
@@ -1440,7 +1439,7 @@ function keepTab(id) { if (previewTab.value === id) previewTab.value = null; }
 // (R) a click in the note, or writing in it, makes its preview tab a tab of its own (a blank note: only writing does)
 const noteUsed = () => { if (!unwritten(note.value)) keepTab(win.nitem); };
 // and so does a change made from the bar or a menu
-watch(() => [previewTab.value, previewTab.value && noteById(previewTab.value)?.at], ([id, at], [was, wasAt] = []) => { if (id && id === was && wasAt && at !== wasAt) previewTab.value = null; });
+watch(() => [previewTab.value, previewTab.value && noteById(previewTab.value)?.at], ([id, at], [was, wasAt] = /** @type {any} */ ([])) => { if (id && id === was && wasAt && at !== wasAt) previewTab.value = null; });
 // what a row of the list asks of the page (one object, so a row's props stay the same between draws: NoteRow.vue)
 const rowFx = { click: (e, id) => itemClick(e, id), full: (id) => itemFull(id), tab: (id) => open(id, { tab: true }), menu: (e, n) => noteMenu(e, noteById(n.id) ?? n), drag: (e, n) => noteDrag(e, n),
   title: (n) => titleOf(n), shut: (n) => shut(n), path: (id) => pathName(id), marks: (n) => marks(n),
@@ -1476,7 +1475,7 @@ function barLongest() {
   const cs = getComputedStyle(document.documentElement);
   const font = `400 ${cs.getPropertyValue("--fs-label").trim() || "12px"} ${cs.fontFamily}`;
   if (font === barFont) return barText;
-  const c = (barLongest.c ??= document.createElement("canvas").getContext("2d")); c.font = font;
+  const c = (/** @type {any} */ (barLongest).c ??= document.createElement("canvas").getContext("2d")); c.font = font;
   const day = new Date(2026, 8, 30).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   barFont = font; barText = Math.max(...["Edited 59 min ago", "Edited 23 h ago", "Edited Yesterday", `Edited ${day}`].map((t) => c.measureText(t).width));
   return barText;
@@ -1606,7 +1605,7 @@ function pasteEarly(e) {
 }
 function leaveEarly() { const sure = maySoon() ? heldBefore : early; if (sure.trim() && !props.solo && !mayAsk()) { try { localStorage.setItem(HELD, sure); early = ""; } catch { /* full */ } } }
 const backAgain = (e) => { if (e.persisted) { heldBack(); if (!blankDue()) keepEarly(); } };
-const EARLY = [["keydown", holdEarly], ["paste", pasteEarly], ["pagehide", leaveEarly], ["pageshow", backAgain]];
+const EARLY = /** @type {[string, (e: any) => void][]} */ ([["keydown", holdEarly], ["paste", pasteEarly], ["pagehide", leaveEarly], ["pageshow", backAgain]]);
 for (const [t, f] of EARLY) addEventListener(t, f, true);
 onUnmounted(() => { for (const [t, f] of EARLY) removeEventListener(t, f, true); });
 watch([mayAsk, () => notebook.loaded], ([asks]) => { if (asks) early = ""; }, { flush: "sync" });
@@ -2016,7 +2015,7 @@ watch(() => [note.value?.id, note.value?.body, preview.value], () => nextTick(()
 watch([mdText, mdSegs, area], () => { const a = area.value; if (!a?.setMisses) return; const t = mdText.value, segs = mdSegs.value, same = segs.length && segs.map((g) => g.t).join("") === t;
   a.setMisses(same ? segs.filter((g) => g.bad).map((g) => ({ at: g.at, len: g.t.length })) : []); });
 const mdPop = ref(null);
-let mdT = 0, mdRun = 0, mdTyped = false;
+let mdT = /** @type {any} */ (0), mdRun = 0, mdTyped = false;
 const mdSoon = () => { mdTyped = true; clearTimeout(mdT); mdT = setTimeout(mdCheck, 450); };
 function mdSkips(text) {
   const out = [];
@@ -2172,7 +2171,7 @@ watch(() => (note.value ? titleOf(note.value) : ""), (t) => { document.title = t
 watch(noteStateKey, (k, was) => { if (!["saved", "saving"].includes(k)) saveSay.value = STATE[k][1]; else if (k === "saved" && was !== "saving") saveSay.value = "Saved"; });
 // The server hasn't answered for a few seconds: one calm line says so (and that nothing is lost); it goes when it answers.
 const awayLong = ref(false);
-let awayT = 0;
+let awayT = /** @type {any} */ (0);
 watch(() => notebook.away, (t) => { clearTimeout(awayT); awayLong.value = false; if (t) awayT = setTimeout(() => (awayLong.value = !!notebook.away), Math.max(0, 5000 - (Date.now() - t))); }, { immediate: true });
 // (audit C-18a, CS-11) the server out of reach is said as a notice like the others: in the notices' corner (never over the
 // note's bar or the list's first row), with a close button; it goes by itself when the server is back. The default
@@ -2184,14 +2183,6 @@ watch(() => awayLong.value && !noServer(), (on) => {
 });
 // (M-25) a new note with nothing in it yet has nothing saved to speak of
 const blankNote = (n) => !n || wordless({ ...n, body: String(n.body ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ") });
-// (M-24) the words a search found, marked in a row's title and preview: [{ t, m }] pieces of the text
-function found(text) {
-  const words = q.value.trim().toLowerCase().split(/\s+/).filter((w) => w.length > 1).slice(0, 6);
-  const s = String(text ?? "");
-  if (!words.length || !s) return [{ t: s, m: false }];
-  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
-  return s.split(re).filter(Boolean).map((t) => ({ t, m: words.includes(t.toLowerCase()) }));
-}
 const LINKSTATE = { reading: "Opening the file…", linked: "Linked to the file", saved: "Saved to the file", saving: "Saving to the file…", readonly: "Read only", changed: "Changed elsewhere", failed: "Not saved", away: "On another device" };
 // (on the phone the file's state stands under the folder's name; a book that has none to say keeps its own line)
 const lineOfFile = (n) => !!n.link && (n.type !== "book" || ["reading", "failed", "away"].includes(linked.state[n.id]));
@@ -2202,7 +2193,7 @@ watch(() => [source.value, note.value?.body], async ([on]) => { if (on && note.v
 // (R) Copy note: the title and the whole note, as formatted text (it pastes into a document with its formatting) and as
 // plain Markdown (title, a blank line, the note; checklists as - [ ] and - [x]). The button shows a tick for a moment.
 const copiedId = ref(null);
-let copiedTimer = 0;
+let copiedTimer = /** @type {any} */ (0);
 async function shareNote(n) {
   const md = await asMarkdown(n), title = titleOf(n);
   try { await navigator.share({ title: title || "Note", text: (n.title ? `${title}\n\n` : "") + md }); } catch { /* closed, or not allowed here */ }
@@ -2237,10 +2228,6 @@ async function copyNote(n) {
   clearTimeout(copiedTimer); copiedId.value = n.id; copiedTimer = setTimeout(() => (copiedId.value = null), 1500);
   if (!(desk.value && win.nitem === n.id)) toast("Copied", { message: `${title || "The note"} is on the clipboard.`, key: "copied" });
 }
-async function copyMarkdown(n) {
-  try { await navigator.clipboard.writeText((n.title ? `# ${n.title}\n\n` : "") + await asMarkdown(n)); toast("Copied as Markdown"); }
-  catch { if (win.nitem !== n.id) open(n.id); n.type === "plain" ? (preview.value = false) : (source.value = true); toast("Couldn't copy", { message: "Select the text and copy it from here.", level: "warn" }); }
-}
 // what a rich note has that Markdown can't hold, in words
 function markdownLoss(html) {
   if (!html || !/^\s*</.test(html)) return [];
@@ -2255,7 +2242,7 @@ function markdownLoss(html) {
   return out;
 }
 async function switchType(n) {
-  const { throughRich, htmlToMarkdown, isHtml } = await import("../../lib/noteFormat.js");
+  const { throughRich, htmlToMarkdown } = await import("../../lib/noteFormat.js");
   if (n.type === "rich") {
     // (audit E-7) what Markdown can't keep is said before the switch, every kind of it (the words stay; Version history
     // keeps the rich note as it was)
@@ -2530,7 +2517,7 @@ const taFind = ref({ q: "", cs: false, exact: false, list: [], at: 0 }); // (lis
 const plainWriting = () => !!(note.value?.type === "plain" && !preview.value && !source.value && area.value);
 // The browser's own Print gives no time: what it can't make at once is got ready while a Markdown note is written,
 // once the typing rests (only for a note with pictures, diagrams or formulas)
-let readyT = 0;
+let readyT = /** @type {any} */ (0);
 watch(() => (note.value?.type === "plain" && !preview.value ? note.value.body : null), (body) => {
   clearTimeout(readyT);
   if (body) readyT = setTimeout(async () => { if (/note-image:|\$|(```|~~~)[ \t]*(mermaid|math|latex)/.test(body)) { await loadWhole(); getReady?.(body); } }, 1200);
@@ -2586,7 +2573,7 @@ function titleUnder(box) {
   // the words' own width (a title on one line is short): it's under the box only where its words reach
   const cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight) || 40, lines = Math.round(ta.scrollHeight / lh);
   if (lines <= 1) {
-    const c = (titleUnder.c ??= document.createElement("canvas").getContext("2d")); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const c = (/** @type {any} */ (titleUnder).c ??= document.createElement("canvas").getContext("2d")); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     const w = c.measureText(ta.value || ta.placeholder || "").width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), rtl = ta.matches(":dir(rtl)");
     const [l, r] = rtl ? [t.right - w, t.right] : [t.left, t.left + w];
     if (r <= box.left || l >= box.right) return 0;
@@ -2731,11 +2718,13 @@ const tabRoom = ref(Infinity), tabMin = ref(136), tabGap = ref(2), tabFont = ref
 const TAB_MAX = 220;
 let lastStart = 0, measureCtx = null;
 // (coordinator) each tab is as wide as its title (136 to 220px), and as many whole tabs show as fit
-const tabWidths = computed(() => {
+function textWidth(text, font) {
   measureCtx ??= document.createElement("canvas").getContext("2d");
-  if (measureCtx) measureCtx.font = tabFont.value || "13px sans-serif";
-  return tabs.value.map((t) => Math.min(TAB_MAX, Math.max(tabMin.value, Math.ceil((measureCtx?.measureText(titleOf(noteById(t))).width ?? 100) + tabExtra.value))));
-});
+  if (!measureCtx) return 100;
+  measureCtx.font = font;
+  return measureCtx.measureText(text).width;
+}
+const tabWidths = computed(() => { const font = tabFont.value || "13px sans-serif"; return tabs.value.map((t) => Math.min(TAB_MAX, Math.max(tabMin.value, Math.ceil(textWidth(titleOf(noteById(t)), font) + tabExtra.value)))); });
 // (R "it should adjust right away") the row follows the room it has on every frame, while the sidebar slides or is
 // dragged too: the same answer comes back as the same object, so a frame whose room changes nothing redraws nothing
 const tabWin = computed((prev) => { const w = tabWinOf(); return prev && prev.s === w.s && prev.k === w.k && prev.over === w.over ? prev : w; });
@@ -3080,7 +3069,6 @@ const countText = computed(() => { if (!notebook.loaded || (notebook.firstPull &
 // drawn: first the sort's words, then the count (never shown cut off), and only then is the name cut.
 const lheadEl = ref(null), lheadLevel = ref(0), lheadW = ref(0);
 let lheadRo = null;
-const lheadTight = computed(() => lheadLevel.value >= 1);
 watch([lheadW, () => boxName.value, () => !!q.value.trim(), () => countText.value, () => sortBy.value, () => sortDir.value, () => view.value], () => { lheadLevel.value = 0; });
 watch([lheadLevel, lheadW, () => boxName.value, () => countText.value, () => view.value], () => {
   const el = lheadEl.value; if (!el) return;
@@ -3180,7 +3168,6 @@ function dqKey(e) {
   else if (e.key === "ArrowUp") { e.preventDefault(); dqAt.value = (dqAt.value - 1 + n) % n; }
   else if (e.key === "Enter") { e.preventDefault(); dqPick(dqRows.value[dqAt.value]); }
 }
-function dqOut(e) { if (!e.currentTarget.contains(e.relatedTarget)) dqOpen.value = false; }
 // (the panel hangs under the search box, as wide as it; it lives on the page itself so it's drawn over everything)
 const dqBox = ref({});
 function placeDq() { dqBox.value = {}; }
@@ -3310,7 +3297,7 @@ function menuKey(e) {
   el.dispatchEvent(ev);
 }
 // a phone: a long press on an empty place (not on text, not on a row or tile, which have their own)
-let holdT = 0, holdAt = null;
+let holdT = /** @type {any} */ (0), holdAt = null;
 function holdStart(e) {
   clearTimeout(holdT); holdAt = null;
   if (!phone.value || e.touches.length !== 1) return;
@@ -3543,7 +3530,7 @@ function onKey(e) {
         <!-- (R) on a computer: one row of icons, each named on hover and on keyboard focus; the theme is a small menu -->
         <div v-if="desk" class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
           <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @pointerenter="fetchPage('files')" @pointerdown="fetchPage('files')" @focus="fetchPage('files')" @click="showFiles()"><Icon name="linkfile" :size="18" /></button>
-          <button class="ib nb-footbtn" :class="{ on: trashOpen }" aria-label="Recently deleted" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" aria-label="Recently deleted" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /></button>
           <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
           <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD}+,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
         </div>
@@ -3689,7 +3676,7 @@ function onKey(e) {
       <div v-if="browse && !stack" class="nb-navend nb-xend">
         <div class="nb-footicons" role="toolbar" aria-label="Sidebar tools">
           <button class="ib nb-footbtn" :class="{ on: browsing }" :aria-current="browsing ? 'page' : undefined" aria-label="Files" data-tip="Files" @pointerenter="fetchPage('files')" @pointerdown="fetchPage('files')" @focus="fetchPage('files')" @click="showFiles()"><Icon name="linkfile" :size="18" /></button>
-          <button class="ib nb-footbtn" :class="{ on: trashOpen }" aria-label="Recently deleted" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /><span v-if="trashN" class="nb-footbadge" aria-hidden="true">{{ trashN > 99 ? "99+" : trashN }}</span></button>
+          <button class="ib nb-footbtn" :class="{ on: trashOpen }" aria-label="Recently deleted" data-tip="Recently deleted" @pointerenter="fetchPage('trash')" @pointerdown="fetchPage('trash')" @focus="fetchPage('trash')" @click="trashOpen = true"><Icon name="trash" :size="18" /></button>
           <button class="ib nb-footbtn" aria-haspopup="menu" aria-label="Theme" data-tip="Theme" @click="themeMenu"><Icon :name="themeIcon" :size="18" /></button>
           <button class="ib nb-footbtn" aria-label="Settings" :aria-keyshortcuts="MOD === '⌘' ? 'Meta+,' : 'Control+,'" :data-tip="`Settings · ${MOD}+,`" @click="emit('settings')"><Icon name="settings" :size="18" /></button>
         </div>

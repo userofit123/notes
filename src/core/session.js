@@ -2,6 +2,7 @@ import { api, call, token, setToken, session, setServerBase, serverBase, noServe
 import { plainRefusedText } from "./serverList.js";
 import { clearNotebooks, notebookPrefix } from "./notebookDb.js";
 import { dropCopies } from "./fileCopies.js";
+import { forgetKeys, stopRemembering } from "./vault.js";
 import { toast } from "../stores/notes.js";
 
 // Signing in and out. A device remembers who used it last: when someone else signs in,
@@ -17,7 +18,9 @@ const wipe = () => PERSONAL.forEach((k) => localStorage.removeItem(k));
 
 // Runs before any store reads this device's copy (this module is imported first): a sign-out or a change
 // of person asked for a clean start, and anything a closing page wrote back afterwards is dropped here.
-if (localStorage.getItem(WIPE)) { wipe(); localStorage.removeItem(WIPE); clearNotebooks((name) => name.startsWith(notebookPrefix())); dropCopies(); }
+if (localStorage.getItem(WIPE)) { wipe(); localStorage.removeItem(WIPE); const mine = (name) => name.startsWith(notebookPrefix()); clearNotebooks(mine); forgetKeys(mine); dropCopies(); }
+// (the other windows of Notes on this device still have the notes and their key: they start over too)
+addEventListener("storage", (e) => { if (e.key === WIPE && e.newValue) { stopRemembering(); location.reload(); } });
 
 function startOver() {
   wipe();
@@ -86,6 +89,7 @@ async function sayWhy(res) {
 }
 
 // first: making the very first account. Throws with a plain reason.
+/** @param {any} name @param {any} password @param {{ first?: boolean, server?: string }} [o] */
 export async function signIn(name, password, { first = false, server } = {}) {
   if (server !== undefined) setServerBase(server);
   try {
@@ -112,6 +116,7 @@ export async function signIn(name, password, { first = false, server } = {}) {
   }
 }
 
+// (from Settings by way of core/locks.js leave, which sends and locks what is here first)
 export async function signOut(everywhere = false) {
   await call("auth/logout", { method: "POST", body: { everywhere } }).catch(() => {});
   setToken(null);

@@ -39,7 +39,8 @@ async function keyStore(mode, fn) {
 }
 let slot = "here"; // which account's key (core/notebookDb.js names the database: one per account and person)
 export const REMEMBER = "notes:remember-key";
-export const remembers = () => localStorage.getItem(REMEMBER) !== "0";
+let leaving = false; // (signing out: nothing is kept open on this device from here on, whatever that setting says)
+export const remembers = () => !leaving && localStorage.getItem(REMEMBER) !== "0";
 // The key's generation (the vault record's gen, raised when the password is changed or the recovery code used): a
 // device that remembered the key of an older generation forgets it and asks for the password again (security audit
 // M-6: a new password didn't sign the key out anywhere). Kept beside the key.
@@ -53,6 +54,23 @@ export async function loadKey(name) {
 }
 const keepKey = (key, gen = keyGen) => { keyGen = gen; return remembers() ? keyStore("readwrite", (s) => { s.put(key, slot); s.put(gen, slot + ":gen"); }).catch(() => {}) : Promise.resolve(); };
 export const forgetKey = () => keyStore("readwrite", (s) => { s.delete(slot); s.delete(slot + ":gen"); }).catch(() => {});
+// Signing out (core/locks.js leave, core/session.js): what is still written here goes locked, then the key goes, and the
+// fingerprint that gives it. Words not sent yet wait for the Notes password at the next sign-in. What stays is the keys of
+// locks taken off (left, below), until the server has nothing under them: each waits under the lock there is now.
+export function stopRemembering() { leaving = true; }
+export async function forgetHere() {
+  await forgetKey();
+  if ((localStorage.getItem(BIO) ?? slot) === slot) await bioForget();
+}
+// The keys kept for accounts and people whose notes leave this device (fits: as in clearNotebooks). all: also those of locks
+// taken off, when the account itself is gone.
+export async function forgetKeys(fits, { all = false } = {}) {
+  try {
+    const mine = (k) => { const [, name, what] = /^(.*?)(:gen|:left)?$/.exec(String(k)); return fits(name) && (all || what !== ":left"); };
+    const gone = (await keyStore("readonly", (s) => s.getAllKeys())).filter(mine);
+    if (gone.length) await keyStore("readwrite", (s) => { for (const k of gone) s.delete(k); });
+  } catch { /* no database here */ }
+}
 // The vault's record as the server has it now: the key this device remembers is of an older generation (the password
 // was changed, or the recovery code used, on another device): it's forgotten here, and the password asked for again.
 // (or it's another password altogether: the one before was turned off, and a new one made)
@@ -141,10 +159,11 @@ export async function oldKeys(record) {
   olds.set(tag, { key, keys });
   return keys;
 }
-// Turning the Notes password off is said in its record by a text locked with the notes' key and bound to this record
-// (its salt): only a device that has the password can say it, and the others believe nothing else.
-export const sealOff = (record) => sealText(vault.key, OFF, "off:" + record.salt);
-export const isOff = async (record) => typeof record?.off === "string" && !!vault.key && (await openText(vault.key, record.off, "off:" + record.salt).catch(() => null)) === OFF;
+// Turning the Notes password off is said in its record by a text locked with the notes' key: only a device that has
+// the password can say it. (not bound to the record, as servers and apps before N-20 wouldn't take it: a server can show it
+// again later. That's why the other devices ask their person, stores/notebook.js askOff)
+export const sealOff = (record) => sealText(vault.key, OFF);
+export const isOff = async (record) => typeof record?.off === "string" && !!vault.key && (await openText(vault.key, record.off).catch(() => null)) === OFF;
 // Text or a file locked with the notes' key: opened with the current key, or else an earlier one (old: true, so it's
 // locked again with the current key). Throws when no key here opens it.
 async function notesKeys(record) {
@@ -183,7 +202,6 @@ export async function openAnyFile(record, blob, type = "image/webp") {
 }
 // This device keeps the key at the record's new generation (after its own change of password)
 export const keepGen = (gen) => (vault.key ? keepKey(vault.key, gen) : Promise.resolve());
-export const keyBytes = () => lastRaw;
 export function lockKeyAway() { lastRaw = null; }
 
 // ---- text and files, with the notes' key or a lock's own ----
@@ -312,6 +330,7 @@ export function watchAway(minutes, appLock) {
 export function lockNow(appLock) { relockAll(); if (appLock) vault.appLocked = true; }
 
 // ---- Android: a fingerprint (NotesBiometricPlugin keeps the key's bytes locked by the phone's own key store) ----
+const BIO = "notes:fingerprint-for"; // whose key it gives (slot): the phone keeps one
 const bioPlugin = () => (window.notesApp?.android ? window.Capacitor?.Plugins?.NotesBiometric ?? null : null);
 export async function bioCheck() {
   const p = bioPlugin();
@@ -323,7 +342,7 @@ export async function bioCheck() {
 export async function bioEnroll() {
   const p = bioPlugin();
   if (!p || !lastRaw) return false;
-  try { await p.enroll({ secret: b64(lastRaw) }); vault.bio.on = true; return true; } catch { return false; }
+  try { await p.enroll({ secret: b64(lastRaw) }); localStorage.setItem(BIO, slot); vault.bio.on = true; return true; } catch { return false; }
 }
 export async function bioForget() { try { await bioPlugin()?.forget(); } catch {} vault.bio.on = false; }
 // The fingerprint: unlocks (gives the notes' key) when the phone says it's the owner's.

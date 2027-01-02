@@ -67,7 +67,7 @@ export function palette({ night, bg, tx, acc, tx2 }) {
 // the frame's own rule. (A page of its own, public/drawn.html: with the app installed or kept for offline, Firefox stops
 // a frame written here from loading even Notes' own scripts.)
 const came = (el, add) => new Promise((ok, no) => { el.onload = ok; el.onerror = () => no(new Error("not loaded")); add(el); });
-let frameP = null, idle = 0;
+let frameP = null, idle = /** @type {any} */ (0);
 function closeFrame() { clearTimeout(idle); frameP?.then((f) => f.remove(), () => {}); frameP = null; }
 async function openFrame() {
   const f = document.createElement("iframe");
@@ -115,7 +115,7 @@ async function drawOne(code, print) {
   if (!text) return { error: "Write a diagram here, like: graph TD; A-->B" };
   clearTimeout(idle);
   // (a frame taken away while it draws may never answer: the diagrams after it don't wait for it)
-  let late = 0;
+  let late = /** @type {any} */ (0);
   const limit = new Promise((ok) => { late = setTimeout(ok, 60_000, LATE); });
   try {
     const got = await Promise.race([drawIn(text, print), limit]);

@@ -93,7 +93,7 @@ export function useDrawer({ drawer, navEl, root, stack, overlay }) {
     return Math.max(0, Math.min(1, 1 - Math.abs(x) / w));
   };
   // (audit L-6) while a phone's sidebar slides, a list's rows aren't drawn in more steps (that waits for the slide's end)
-  const drawerMoving = ref(false); let drawerMovingT = 0;
+  const drawerMoving = ref(false); let drawerMovingT = /** @type {any} */ (0);
   function moveDrawer(el, open, done) {
     const scrim = scrimEl.value, rtl = getComputedStyle(el).direction === "rtl";
     const motion = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-scale")) || 1;

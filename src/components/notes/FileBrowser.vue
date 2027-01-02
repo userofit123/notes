@@ -12,7 +12,6 @@ import { importFiles, pickFiles } from "../../core/importFiles.js";
 import { copyTree, entriesOf, pickFolderInBrowser } from "../../core/importFolder.js";
 import { toast } from "../../stores/notes.js";
 import { openMenu } from "../../core/menu.js";
-import { phone } from "../../core/device.js";
 
 // Files on the server and on this device, to bring into Notes: Copy (a note of its own; the file stays as it is) or
 // Link (it stays where it is, Notes shows it and saves changes back to it). Files or a whole folder, either way: a copied

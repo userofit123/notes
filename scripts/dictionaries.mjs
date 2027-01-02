@@ -1,5 +1,5 @@
-// (R) The spelling dictionaries, part of the app itself: nothing is fetched from outside, and spelling works with no
-// connection, on the phone's own account too. After the build, each dictionary of src/core/spell.js DICTS (the
+// (R) The common spelling dictionaries, part of the app itself: spelling works with no connection, on the phone's own
+// account too (the others are fetched when picked). After the build, each dictionary of src/core/spell.js BUNDLED (the
 // Hunspell "dictionary-*" packages, wooorm/dictionaries, installed as the app's build packages) is packed into
 // <dist>/dictionaries/<code>.aff.z and <code>.dic.z (gzip, read in src/lib/spellWorker.js), with its licence beside
 // it as <code>.license.txt. Packed here, so the app's download grows by the packed size only; nothing is read until
@@ -13,8 +13,9 @@ import { textOf } from "./licenses.mjs";
 const root = path.resolve(import.meta.dirname, "..");
 const dist = path.resolve(process.argv[2] ?? path.join(root, "dist"));
 const spell = fs.readFileSync(path.join(root, "src/core/spell.js"), "utf8");
-const list = spell.match(/export const DICTS = "([^"]+)"/)?.[1]?.split(" ") ?? [];
-if (!list.length) throw new Error("No dictionaries named in src/core/spell.js (DICTS)");
+const named = (what) => spell.match(new RegExp(`export const ${what} = "([^"]+)"`))?.[1]?.split(" ") ?? [];
+const inApp = new Set(named("BUNDLED")), list = named("DICTS").filter((x) => inApp.has(x.split("@")[0]));
+if (!list.length || list.length !== inApp.size) throw new Error("src/core/spell.js: BUNDLED must name dictionaries of DICTS");
 const out = path.join(dist, "dictionaries");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });

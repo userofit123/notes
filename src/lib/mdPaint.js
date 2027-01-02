@@ -57,14 +57,6 @@ export function lineMarks(line, fence) {
   return { out, fence: null };
 }
 
-// the whole note: [start, end, kind] pieces in order (kind "h" a heading's text, "k" code in a block, "f" a fence line)
-export function mdMarks(text) {
-  const out = [];
-  let at = 0, fence = null;
-  for (const line of String(text ?? "").split("\n")) { const r = lineMarks(line, fence); fence = r.fence; for (const [a, z, k] of r.out) out.push([at + a, at + z, k]); at += line.length + 1; }
-  return out;
-}
-
 const rank = { m: 5, u: 4, c: 3, k: 3, f: 5, b: 2, h: 1 };
 // one line painted: its pieces, each with the marks that cover it (a heading or strong text can hold a mark: the mark
 // wins), and the misspelt words in it (misses from the line's own start)

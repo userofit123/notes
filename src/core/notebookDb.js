@@ -8,6 +8,8 @@ export const nameNow = () => notebookPrefix() + (localStorage.getItem("notes:use
 // versions: a note's earlier versions on a device with no server (stores/notebook.js, Version history)
 // and words typed in a linked file that its file doesn't have yet (TYPED, stores/notebook.js keepTypedHere)
 export const TYPED = "typed:";
+// a book file a backup put here for a moment (stores/notebook.js)
+export const SPOOL = "backup:";
 // books: (R) book files kept on this device (core/books.js)
 const STORES = ["notes", "folders", "pictures", "versions", "books"];
 const ask = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -47,24 +49,28 @@ export async function openNotebookDb() {
   };
 }
 
-// Does this database hold something that never reached its server?
-async function unsentIn(name) {
+// What never reached its server, by store (TYPED: words typed in a linked file that its file doesn't have yet)
+const WAITS = { notes: (x) => x.dirty, folders: (x) => x.dirty, versions: (x) => String(x.id).startsWith(TYPED),
+  pictures: (x) => x.sent === false || x.refused, books: (x) => x.sent === false && !x.id.startsWith(SPOOL) };
+// Does this database hold something of that? only: the notes, pictures and books the server has go, and what waits stays.
+// (The folders stay with it: they say which lock the waiting notes go under.)
+async function unsentIn(name, { only = false } = {}) {
   const db = await open(name);
-  const t = db.transaction(["notes", "folders", "versions"], "readonly");
-  // (TYPED: words typed in a linked file that its file doesn't have yet)
-  const [n, f, v] = await Promise.all([ask(t.objectStore("notes").getAll()), ask(t.objectStore("folders").getAll()), ask(t.objectStore("versions").getAllKeys())]);
-  db.close();
-  return [...n, ...f].some((x) => x.dirty) || v.some((id) => String(id).startsWith(TYPED));
+  try {
+    const stores = Object.keys(WAITS).filter((s) => db.objectStoreNames?.contains?.(s) ?? true), t = db.transaction(stores, only ? "readwrite" : "readonly");
+    const rows = await Promise.all(stores.map((s) => ask(t.objectStore(s).getAll())));
+    const some = stores.some((s, i) => rows[i].some(WAITS[s]));
+    if (only && some) {
+      const done = new Promise((ok, no) => { t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); });
+      stores.forEach((s, i) => { if (s !== "folders" && s !== "versions") for (const x of rows[i]) if (!WAITS[s](x)) t.objectStore(s).delete(x.id); });
+      await done;
+    }
+    return some;
+  } finally { db.close(); }
 }
-// The same for the person signed in now, without making a database for someone who has none.
-export async function hasUnsent() {
-  const name = nameNow();
-  try { return (await indexedDB.databases()).some((d) => d.name === name) && await unsentIn(name); } catch { return false; }
-}
-
 // Removes the databases whose name fits: after signing out (session.js), or an account taken off this device
-// (accounts.js). One holding something that never reached its server is kept, unless unsent is true: it belongs to that
-// person alone, and goes out when they sign in again.
+// (accounts.js). One holding something that never reached its server is kept with only that, unless unsent is true: it belongs
+// to that person alone, and goes out when they sign in again.
 // (and what a closing page put beside them in localStorage: words that may be nowhere else, so kept and gone alike)
 const LASTS = ["notes:linked-last:", "notes:notebook-last:"];
 export async function clearNotebooks(fits, { unsent = false } = {}) {
@@ -73,7 +79,7 @@ export async function clearNotebooks(fits, { unsent = false } = {}) {
   try {
     for (const { name } of await indexedDB.databases()) {
       if (!name?.startsWith("notes-notebook:") || !fits(name)) continue;
-      if (!unsent && (beside(name) || await unsentIn(name))) continue;
+      if (!unsent && (await unsentIn(name, { only: true }) || beside(name))) continue;
       indexedDB.deleteDatabase(name);
     }
   } catch { /* no databases here */ }

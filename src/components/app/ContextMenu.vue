@@ -112,7 +112,7 @@ async function openSub(n, btn, focus = false) {
   if (focus) subEl.value.querySelector("button")?.focus();
 }
 // Resting on an item opens its submenu after a moment (and closes another one), so passing over doesn't flicker.
-let hoverT = 0;
+let hoverT = /** @type {any} */ (0);
 const keepSub = () => clearTimeout(hoverT);
 function hover(n, e) {
   clearTimeout(hoverT);
@@ -169,7 +169,7 @@ function run(it, e, n) {
 }
 
 // Typing letters jumps to the next item that starts with them ("r" Rename, "re" Remove...), as in a system menu.
-let typed = "", typedT = 0;
+let typed = "", typedT = /** @type {any} */ (0);
 function typeAhead(e, items) {
   if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || (e.key === " " && !typed)) return false;
   clearTimeout(typedT);

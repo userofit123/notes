@@ -19,6 +19,7 @@ function arm(id) {
 // to do about it (an Undo, a button) or something went wrong; a message that has to stay (life: 0, or longer) says so
 // (level "busy": something is going on, with a spinner; it stays until dismissToast says it's over)
 export const TOAST_SHORT = 3500, TOAST_LONG = 7000, TOAST_BUSY = 3_600_000;
+/** @param {string} title @param {{ message?: string, action?: { label: string, run: () => any }, level?: string, life?: number, key?: string }} [o] */
 export function toast(title, { message, action, level = "info", life, key } = {}) {
   life ??= level === "busy" ? TOAST_BUSY : action || level === "warn" || level === "error" ? TOAST_LONG : TOAST_SHORT;
   const same = key && notes.toasts.find((t) => t.key === key);

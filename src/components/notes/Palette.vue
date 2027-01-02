@@ -6,7 +6,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Icon from "../Icon.vue";
 import { useBack } from "../../core/back.js";
 
-const props = defineProps({ commands: Array });
+const props = defineProps({ commands: /** @type {import("vue").PropType<any[]>} */ (Array) });
 const emit = defineEmits(["close", "run"]);
 useBack(() => true, () => emit("close"));
 const q = ref(""), at = ref(0), input = ref(null), list = ref(null);

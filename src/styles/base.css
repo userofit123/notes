@@ -1,9 +1,9 @@
 * { box-sizing: border-box; }
-html { background-color: var(--bg); color: var(--tx); font-family: var(--font); font-size: var(--fs-body); line-height: 1.4; -webkit-font-smoothing: antialiased; }
+html { background-color: var(--bg); color: var(--tx); font-family: var(--font); line-height: 1.4; -webkit-font-smoothing: antialiased; }
 /* the text the size it is set to: a phone's browser may make text bigger by itself after the page is laid out ("text
    autosizing", on in some Android web views), and the boxes laid out for the smaller text then overlapped */
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { margin: 0; min-height: 100dvh; }
+body { margin: 0; min-height: 100dvh; font-size: var(--fs-body); }
 /* The browser's own parts (scroll bars, the text cursor) follow the light or dark mode. */
 html { color-scheme: light; }
 html[data-mode="dark"] { color-scheme: dark; }
@@ -110,19 +110,15 @@ body { overflow: hidden; height: 100dvh; }
 .fade-r { -webkit-mask-image: linear-gradient(to left, transparent, #000 28px); mask-image: linear-gradient(to left, transparent, #000 28px); } /* fixed side: as above */
 .fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
   mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
-.fade-t { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px); mask-image: linear-gradient(to bottom, transparent, #000 28px); } /* a column: more above (phone dock, landscape) */
-.fade-b { -webkit-mask-image: linear-gradient(to top, transparent, #000 28px); mask-image: linear-gradient(to top, transparent, #000 28px); } /* a column: more below */
-.fade-t.fade-b { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
 /* a field inside a search pill: the pill shows the focus, the field itself none (no second outline inside it) */
 /* a field's hint in the same quiet grey as other secondary text (the browser's own is too faint to read) */
 ::placeholder { color: var(--tx2); opacity: 1; }
-:is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search) input:focus { border-color: transparent; box-shadow: none; outline: none; }
+.n-search input:focus { border-color: transparent; box-shadow: none; outline: none; }
 /* On a phone a field that has the focus shows no ring and no outline, anywhere: the caret and the keyboard say
    where you type, as in the phone's own apps. A field with an
    edge of its own darkens that edge a little (in ink, not the accent); a search pill stays as it is; a field marked
    wrong keeps its red edge. Stronger than every field's own focus rule (hence !important), checkboxes and sliders aside. */
 html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):is(:focus, :focus-visible),
-html.phone :is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search, .qw-field, .pw-add):focus-within { outline: none !important; box-shadow: none !important; }
-html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):focus:not([aria-invalid="true"], :is(.cal-q, .lg-q, .srv-find, .s-search, .lsearch, .keys-find, .n-find, .n-search, .qw-field, .pw-add) *) {
+html.phone .n-search:focus-within { outline: none !important; box-shadow: none !important; }
+html.phone :is(input:not([type=range], [type=checkbox], [type=radio]), textarea):focus:not([aria-invalid="true"], .n-search *) {
   border-color: color-mix(in srgb, var(--tx) 28%, transparent) !important; }

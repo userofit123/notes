@@ -66,7 +66,7 @@ const keyR = (e) => {
 .nb-find-in input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--tx); font: inherit; font-size: var(--fs-small); outline: none; }
 .nb-find-in:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 45%, transparent); }
 .nb-find-n { flex: none; font-size: var(--fs-label); color: var(--tx2); font-variant-numeric: tabular-nums; }
-.nb-find-aa { font-size: 13px; font-weight: var(--fw-medium); }
+.nb-find-aa { font-size: .8125rem; font-weight: var(--fw-medium); }
 .nb-findbar .ib.on { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
 .nb-findbar .ib .down { transform: rotate(90deg); }
 .nb-find-tog .icon { transition: transform calc(160ms * var(--motion-scale, 1)) var(--ease-out); }

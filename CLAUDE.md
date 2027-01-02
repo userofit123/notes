@@ -38,8 +38,9 @@ looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](
 - **Older apps and servers meet newer ones.** A device uses a new server ability only when the server says it has it
   (`CAPS` in `server/notebook.js`), and data kept by an earlier version still opens (`test/migrate.test.js`).
 - **The server stays free of npm packages** (Node's own modules only), and never imports from `src/`: it ships without it.
-- **Nothing is asked of other sites** except GitHub for a newer version, and a web picture in a note after a tap. The server
-  asks through `safeFetch` (`server/net.js`). Fonts, scripts and dictionaries ship with the app.
+- **Nothing is asked of other sites** except GitHub for a newer version and for a spelling dictionary the app doesn't
+  carry (once, when its language is picked), and a web picture in a note after a tap. The server asks through `safeFetch`
+  (`server/net.js`). Fonts, scripts and the common dictionaries ship with the app.
 - **The page calls the server through `src/core/server.js`**, so it also works in the apps, where the server is elsewhere.
 - **How Notes looks and behaves is each device's own setting**, never sent to the server. Only encryption and locks go with
   the notes (`SYNCED` in `src/lib/settings.js`).
@@ -55,7 +56,7 @@ looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](
 
 ## Develop and check
 - `docker compose -f docker-compose.dev.yml up -d`: live reload with data of its own (docs/development.md).
-- Once, when the change is done: `npm test`, `npm run lint`, `npm run typecheck` (the server) and `npm run build`; for
+- Once, when the change is done: `npm test`, `npm run lint`, `npm run typecheck` and `npm run build`; for
   `src/` also `npm run build:android`; for visible changes the screen checks.
 - Once per clone: `git config core.hooksPath .githooks`.
 
