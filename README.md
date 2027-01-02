@@ -20,8 +20,8 @@ a web app you can install from the browser, desktop apps for Linux and Windows, 
   note) can choose whether it's kept on the device.
 - **Encryption:** with a Notes password, the names, words and pictures of notes are encrypted on the device before
   they reach the server. Anyone with the server's files can still see when each note was made and changed, its size,
-  kind, folder and pin, the kind of device, and how many pictures it has. The name and path of a linked file stay
-  readable too, even in an encrypted folder. Notes asks whether to encrypt all your notes once the password is made; a
+  kind, folder and pin, the kind of device, and how many pictures it has. Linked files aren't encrypted, even in
+  an encrypted folder: their name and path stay readable, and so do the words of files linked from the server. Notes asks whether to encrypt all your notes once the password is made; a
   folder can choose for itself. A recovery code is shown once.
   Changing the password (or using the recovery code) gives the notes a new key, and every device asks for the new
   password. Update Notes on every device first: a device on 0.1.24 or older can't take the new key, and keeps what was

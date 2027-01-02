@@ -44,3 +44,12 @@ test("where a link leads is never a tag, whatever the link looks like", () => {
   assert.deepEqual(tagRanges('[a](#work "t") #home'), [{ from: 15, to: 20, tag: "home" }]);
   assert.deepEqual(tagRanges("[a]: #work"), []);
 });
+
+test("a line that only looks like a link definition keeps its tag; a real definition gives none", () => {
+  assert.deepEqual(tagsOf("[Bob]: #idea call him\n[10:00]: #meeting notes"), ["idea", "meeting"]);
+  assert.deepEqual(tagsOf('[x]: #part\n[y]: #part "Title"\r\n[z]: <#part> \'Title\'  \n[w]: #part (Title)'), []);
+  assert.deepEqual(tagRanges("[Bob]: #idea call him"), [{ from: 7, to: 12, tag: "idea" }]);
+  const t = performance.now();
+  for (const line of ["[a]: x" + " ".repeat(100_000) + "y", "[a]: " + "(".repeat(100_000) + " (", "[a]: x " + "(".repeat(100_000), "[a]: " + "x".repeat(100_000) + " y"]) tagsOf(line);
+  assert.ok(performance.now() - t < 2000, `${Math.round(performance.now() - t)} ms`);
+});

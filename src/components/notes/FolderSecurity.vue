@@ -30,7 +30,7 @@ async function setEncrypt(v) {
     <div class="sbox">
       <!-- encryption is for what goes to a server: notes kept only on this device have no server to hide them from -->
       <div v-if="!noServer()" class="srow col">
-        <span class="lbl"><b>Encrypt</b><small class="wrap">{{ notebook.vault ? "Names, words and pictures are encrypted on this device before they reach the server. A linked file's name and path aren't. Off: the server keeps these notes as they are." : "Make a Notes password to encrypt your notes before they reach the server." }}</small></span>
+        <span class="lbl"><b>Encrypt</b><small class="wrap">{{ notebook.vault ? "Names, words and pictures are encrypted on this device before they reach the server. A linked file isn't: its name and path stay readable, and so do its words if it's on the server. Off: the server keeps these notes as they are." : "Make a Notes password to encrypt your notes before they reach the server." }}</small></span>
         <div class="seg wrap" role="radiogroup" aria-label="Encrypt">
           <button role="radio" :class="{ on: own('encrypt') === null }" :aria-checked="own('encrypt') === null" @click="setEncrypt(null)">{{ up.from === "account" ? "As set for all" : `As ${up.from}` }} ({{ notebook.vault && up.value ? "on" : "off" }})</button>
           <button role="radio" :class="{ on: own('encrypt') === true }" :aria-checked="own('encrypt') === true" @click="setEncrypt(true)">On</button>

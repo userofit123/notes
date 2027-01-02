@@ -30,7 +30,7 @@ export async function setUpPassword() {
     // (R, decision 1) making the password doesn't encrypt anything by itself: once the recovery code is saved, Notes asks.
     // A folder that was set to encrypt on its own still is
     if (!noServer()) {
-      const all = await ask("Encrypt all your notes now?", "Their names, words and pictures are encrypted on this device before they reach the server. Settings, under Security, lists what the server can still see. You can change this there any time.", "Encrypt them", { danger: false, no: "Not now" });
+      const all = await ask("Encrypt all your notes now?", "Their names, words and pictures are encrypted on this device before they reach the server. Linked files aren't. Settings, under Security, lists what the server can still see. You can change this there any time.", "Encrypt them", { danger: false, no: "Not now" });
       saveSettings({ encrypt: all });
     }
     relocked((n) => encOf(n) === 1);
@@ -180,7 +180,7 @@ export async function setLock(target, kind, value) {
   if (value === "app" && !notebook.vault && !(await setUpPassword())) return false;
   let rec = null, key = null;
   if (value === "own") {
-    const pw = await askPassword({ title: `A password for “${name}”`, text: "Its words are encrypted with it everywhere, this device included. Without it they can't be read: Notes can't get them back.", yes: "Lock with it", twice: true });
+    const pw = await askPassword({ title: `A password for “${name}”`, text: "Its words are encrypted with it everywhere, this device included; linked files aren't. Without it they can't be read: Notes can't get them back.", yes: "Lock with it", twice: true });
     if (!pw) return false;
     // (its earlier password's key goes with the new one: what is still locked with it opens with the new password)
     ({ lock: rec, key } = await makeOwnLock(pw, cur.value === "own" && cur.owner === target.id ? ownFor(cur) : null, noServer() || notebook.caps.includes("relock") ? 4000 : 400));

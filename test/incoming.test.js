@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { arrivals, arrived, onIncoming, fromApp, sharedBody, sharedTitle, withTexts } from "../src/core/incoming.js";
+import { arrivals, arrived, onIncoming, fromApp, sharedBody, sharedTitle, withTexts, nextTurn } from "../src/core/incoming.js";
 
 test("shared text becomes a note's words: links stay links, nothing runs", () => {
   assert.equal(sharedBody("Look\nhttps://example.com/a?b=1", [], true), '<p>Look</p><p><a href="https://example.com/a?b=1">https://example.com/a?b=1</a></p>');
@@ -55,4 +55,11 @@ test("several books opened at once each get their turn", async () => {
   await fromApp({ kind: "open", id: 9, files: [{ id: 9, name: "A.fb2" }, { id: 10, name: "B.fb2" }] });
   assert.deepEqual(arrivals.map((x) => x.files.map((f) => f.name)), [["A.fb2"], ["B.fb2"]]);
   assert.notEqual(arrivals[0].key, arrivals[1].key); arrivals.length = 0;
+});
+test("whose turn it is: one thing at a time on a phone, a computer's books don't wait for each other", () => {
+  const book = { kind: "open" }, share = { kind: "share" }, idle = { desk: false, shared: null, outside: null, reading: false };
+  assert.equal(nextTurn([book, share], idle), book);
+  assert.equal(nextTurn([book, share], { ...idle, outside: {} }), undefined);
+  assert.equal(nextTurn([book, share], { ...idle, desk: true, outside: {} }), book);
+  assert.equal(nextTurn([book, share], { ...idle, desk: true, reading: true }), share);
 });

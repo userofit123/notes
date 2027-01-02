@@ -8,8 +8,8 @@ const TAG = /(^|[\s([{,;:!?"'“‘])#([\p{L}][\p{L}\p{N}_-]*(?:\/[\p{L}\p{N}_-]
 const cache = new Map();
 // a rich note's code (<pre>, <code>) and a Markdown note's code (``` and `…`) are left out
 const noCode = (body) => String(body ?? "").replace(/<pre[\s\S]*?<\/pre>/gi, " ").replace(/<code[\s\S]*?<\/code>/gi, " ").replace(/```[\s\S]*?(```|$)/g, " ").replace(/`[^`\n]*`/g, " ");
-// where a Markdown link leads: [words](here "title"), and [name]: here on a line of its own (not a footnote, [^1]: words)
-const TARGET = /\]\(\s*(?:<[^<>\n]*>|[^)\s]*)(?=\s*\)|\s+["'(])|^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|\S+)/gm;
+// where a Markdown link leads: [words](here "title"), and [name]: here on a line of its own, with at most a title after it (not a footnote, [^1]: words)
+const TARGET = /\]\(\s*(?:<[^<>\n]*>|[^)\s]*)(?=\s*\)|\s+["'(])|^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:<[^<>\n]*>|\S+)(?=(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*$)/gm;
 // where tags are not read in a note as written: code, a web address, a link's target, and the marks of a rich note
 const NOT_TEXT = new RegExp(`<pre[^]*?</pre>|<code[^]*?</code>|\`\`\`[^]*?(?:\`\`\`|(?![^]))|\`[^\`\\n]*\`|https?://[^\\s<]+|${TARGET.source}|</?[a-z][^<>]*>`, "gim");
 // A tag, and the tags inside it, renamed in a note's words as written; to = null takes only the # off, so the words

@@ -24,7 +24,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
     <div class="sbox">
       <div v-if="!has" class="srow col">
         <span v-if="noServer()" class="lbl"><b>Make a Notes password</b><small class="wrap">It locks Notes, and the folders and notes you choose to lock.</small></span>
-        <span v-else class="lbl"><b>Encrypt your notes</b><small class="wrap">Make a Notes password, and your notes' names, words and pictures are encrypted on this device before they reach the server. It also unlocks Notes and the folders you lock.</small></span>
+        <span v-else class="lbl"><b>Encrypt your notes</b><small class="wrap">Make a Notes password, and your notes' names, words and pictures, though not linked files, are encrypted on this device before they reach the server. It also unlocks Notes and the folders you lock.</small></span>
         <button class="btn filled sm sec-go" @click="setUpPassword"><Icon name="lock" :size="16" />Make a Notes password</button>
       </div>
       <template v-else>
@@ -44,7 +44,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
         </div>
       </template>
       <div v-if="!noServer()" class="srow">
-        <span class="lbl"><b>What the server can still see</b><small class="wrap">When each encrypted note was made and changed, its size, kind, folder and pin, the kind of device, and how many pictures it has. The name and path of a linked file, even in an encrypted folder. Anyone with the server's files can read that.</small></span>
+        <span class="lbl"><b>What the server can still see</b><small class="wrap">When each encrypted note was made and changed, its size, kind, folder and pin, the kind of device, and how many pictures it has. Linked files aren't encrypted, even in an encrypted folder: their name and path stay readable, and so do the words of those on the server. Anyone with the server's files can read all this.</small></span>
       </div>
     </div>
   </section>
@@ -62,7 +62,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
       <label v-if="vault.bio.can && has" class="srow tog"><span class="lbl"><b>Unlock with fingerprint</b><small class="wrap">On this phone, instead of typing your Notes password.</small></span>
         <input type="checkbox" :checked="vault.bio.on" @change="$event.target.checked ? turnOnFingerprint() : bioForget()" /></label>
       <div class="srow col">
-        <span class="lbl"><small class="wrap">A folder or a note can be locked too: from its menu, or in a folder's settings. With your Notes password, its words are encrypted before they reach the server; with a password of its own, they're encrypted everywhere, this device included. Locks go with your notes, so they're the same on all your devices.</small></span>
+        <span class="lbl"><small class="wrap">A folder or a note can be locked too: from its menu, or in a folder's settings. With your Notes password, its words are encrypted before they reach the server; with a password of its own, they're encrypted everywhere, this device included. Linked files aren't encrypted either way. Locks go with your notes, so they're the same on all your devices.</small></span>
         <button v-if="has" class="btn tonal sm sec-go" @click="lockNow(notebook.settings.lock === 'app')"><Icon name="lock" :size="16" />Lock now</button>
       </div>
     </div>

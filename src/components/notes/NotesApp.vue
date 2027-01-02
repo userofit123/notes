@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, toRaw, watch, TransitionGroup } from "vue";
+import { computed, defineAsyncComponent, markRaw, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch, TransitionGroup } from "vue";
 import Icon from "../Icon.vue";
 import WhyNote from "../WhyNote.vue";
 import UpdateNotice from "../app/UpdateNotice.vue";
@@ -37,7 +37,7 @@ import NoteDetails from "./NoteDetails.vue";
 import NoteSide from "./NoteSide.vue";
 import OpenNotes from "./OpenNotes.vue";
 import SaveShared from "./SaveShared.vue";
-import { onIncoming, fileFromApp, arrivals, arrived } from "../../core/incoming.js";
+import { onIncoming, fileFromApp, arrivals, arrived, nextTurn } from "../../core/incoming.js";
 import OutsideBook from "./OutsideBook.vue";
 import Palette from "./Palette.vue";
 import FindBar from "./FindBar.vue";
@@ -1743,14 +1743,19 @@ watch(browsing, (v) => { if (v) trashOpen.value = false; });
 // (R, Round B) from outside Notes (core/incoming.js): Share from another app opens "Save to Notes"; the widget and the
 // icon's shortcuts open a new note or today's note, ready to type
 const shared = ref(null);
+const asked = shallowRef(null); // { items, note }: what waits while the note asked for from outside is open (note: null, still opening)
+watch(() => [asked.value, lvl.value, win.nitem], () => { const h = asked.value; if (h?.note && (lvl.value !== 2 || win.nitem !== h.note)) asked.value = null; });
 onMounted(() => {
   if (props.solo) return;
   const stop = onIncoming((item) => {
     dropBlank(false);
+    const open = item.kind === "today" ? openToday : item.kind === "new" ? add : null;
+    // (a phone: what already waits would open over the note asked for, so it waits until that note is left)
+    const hold = !desk.value && open && arrivals.length ? { items: new Set(arrivals), note: null } : null;
+    if (hold) asked.value = hold;
     // (a book from outside would lie over the note: a phone closes it, a computer keeps its tab)
     if (desk.value) outside.value = null; else closeOut();
-    if (item.kind === "today") comes(openToday);
-    else if (item.kind === "new") comes(add);
+    if (open) comes(open).finally(() => { if (hold && asked.value === hold) asked.value = { ...hold, note: win.nitem }; });
   });
   onUnmounted(stop);
 });
@@ -1789,9 +1794,9 @@ const outsideFolders = computed(() => folderRows(false).map(({ f, lvl }) => ({ i
 // time. Only a computer's books don't wait for each other: each has its tab.
 let reading = false, ended = false;
 const mustWait = () => ended || props.solo || !notebook.loaded || vault.appLocked;
-const itsTurn = (x) => (x.kind === "share" ? !shared.value && (desk.value || !(outside.value || reading)) : !reading && (desk.value || !(outside.value || shared.value)));
+const waiting = () => arrivals.filter((x) => !asked.value?.items.has(x));
 async function nextArrival() {
-  const item = mustWait() ? null : arrivals.find(itsTurn);
+  const item = mustWait() ? null : nextTurn(waiting(), { desk: desk.value, shared: shared.value, outside: outside.value, reading });
   if (!item) return;
   if (item.kind === "share") { dropBlank(true); shared.value = item; return; }
   reading = true;
@@ -1800,18 +1805,18 @@ async function nextArrival() {
 }
 onMounted(nextArrival);
 onUnmounted(() => (ended = true));
-watch(() => [arrivals.length, notebook.loaded, vault.appLocked, shared.value, outside.value, desk.value], nextArrival, { flush: "post" });
+watch(() => [arrivals.length, notebook.loaded, vault.appLocked, shared.value, outside.value, desk.value, asked.value], nextArrival, { flush: "post" });
 // A phone's book from outside covers everything, so what waits for it to close is said, with a way on
 let waitSaid = null;
-const behind = computed(() => (desk.value || !outside.value || mustWait() ? 0 : arrivals.length));
+const behind = computed(() => (desk.value || !outside.value || mustWait() ? 0 : waiting().length));
 watch(() => [behind.value, outside.value?.id], ([n]) => {
   if (!n) { if (waitSaid) dismissToast(waitSaid); waitSaid = null; return; }
-  waitSaid = toast(`${whatWaits(arrivals, "What you shared")} when you close this book`, { key: "waiting", level: "tip", action: { label: "Open now", run: () => closeOut() } });
+  waitSaid = toast(`${whatWaits(waiting(), "What you shared")} when you close this book`, { key: "waiting", level: "tip", action: { label: "Open now", run: () => closeOut() } });
 });
 const whatWaits = (list, aShare) => (list.length > 1 ? `${list.length} more open` : `${list[0].kind === "share" ? aShare : `“${list[0].files?.[0]?.name ?? "A book"}”`} opens`);
 // "Save to Notes" says itself what opens after it (a phone's notices step back while a sheet is up)
 const afterShared = computed(() => {
-  const list = shared.value ? arrivals.filter((x) => x !== toRaw(shared.value) && (x.kind === "share" || !desk.value)) : [];
+  const list = shared.value ? waiting().filter((x) => x !== toRaw(shared.value) && (x.kind === "share" || !desk.value)) : [];
   return list.length ? `${whatWaits(list, "Something else you shared")} when you close this.` : "";
 });
 async function openOutside(item) {
@@ -1820,7 +1825,7 @@ async function openOutside(item) {
   try { file = item.files[0] = await fileFromApp(it); } catch (e) { console.warn("Notes: a file from outside didn't come:", e?.message); toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); return arrived(item); }
   const got = await bookKind(file).catch((e) => { console.warn("Notes: a file from outside couldn't be read:", e?.message); return null; });
   if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`, { level: "error" }); return arrived(item); }
-  if (mustWait()) return; // (locked or signed out meanwhile: it waits, read already)
+  if (mustWait() || asked.value?.items.has(item)) return; // (locked, signed out or a note asked for meanwhile: it waits, read already)
   arrived(item);
   dropBlank(true);
   await nextTick(); // (a change of the open note puts the book shown away: that change comes first)
