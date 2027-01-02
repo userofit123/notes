@@ -47,7 +47,7 @@ function foliateGuards() {
   return {
     name: "foliate-guards",
     transform(code, id) {
-      if (!/foliate-js[\\/]paginator\.js$/.test(id)) return null;
+      if (!/foliate-js[\\/]paginator\.js(?:\?|$)/.test(id)) return null;
       let out = code;
       for (const [from, to] of fixes) { if (!out.includes(from)) throw new Error("foliate-guards: not found: " + from); out = out.replace(from, to); }
       return { code: out, map: null };
@@ -95,6 +95,8 @@ export default defineConfig(({ mode }) => {
   define: { "import.meta.env.VITE_APP_VERSION": JSON.stringify(version) },
   // In development, /api goes to the server (npm start)
   server: { proxy: { "/api": "http://localhost:8080" } },
+  // (and as it comes, not packed first: the guards above see only its own files)
+  optimizeDeps: { exclude: ["foliate-js"] },
   // (books) a module file kept as an asset (PDF.js's worker is .mjs) is named .js, so every server and the Android
   // app's own file server send it as a script
   build: { ...(mode === "android" ? { outDir: "dist-android" } : {}), target: OLD_TARGET, cssTarget: OLD_TARGET, cssMinify: "esbuild", rollupOptions: { output: { assetFileNames: (a) => (/\.mjs$/.test(a.names?.[0] ?? a.name ?? "") ? "assets/[name]-[hash].js" : "assets/[name]-[hash][extname]") } } },

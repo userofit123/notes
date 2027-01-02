@@ -14,7 +14,7 @@ import { fold } from "../../lib/fold.js";
 import { sharedBody, sharedTitle } from "../../core/incoming.js";
 import { chainOf } from "../../lib/settings.js";
 
-const props = defineProps({ item: Object, folder: { type: String, default: null } });
+const props = defineProps({ item: Object, folder: { type: String, default: null }, next: { type: String, default: "" } }); // next: what opens after this, in words
 const emit = defineEmits(["close", "saved"]);
 const box = ref(null);
 useBack(() => true, () => emit("close"));
@@ -95,6 +95,7 @@ async function addTo(n) {
             <li v-if="!choices.length" class="ss-none">No note by that name</li>
           </ul>
         </template>
+        <p class="ss-next" role="status">{{ next }}</p>
       </div>
       <footer v-if="mode === 'new'" class="rd-foot ss-foot"><button class="btn filled" :disabled="busy" @click="saveNew"><Icon name="check" :size="16" />Save</button></footer>
     </section>
@@ -109,7 +110,9 @@ async function addTo(n) {
 .ss-what p { margin: 0; }
 .ss-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tx); font-size: var(--fs-small); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .ss-pics { display: flex; align-items: center; gap: 6px; color: var(--tx2); font-size: var(--fs-label); }
-.ss-skip { color: var(--tx3, var(--tx2)); font-size: var(--fs-label); }
+.ss-skip, .ss-next { color: var(--tx3, var(--tx2)); font-size: var(--fs-label); }
+.ss-next { margin: 0; overflow-wrap: anywhere; }
+.ss-next:empty { display: none; }
 .ss-seg { justify-self: stretch; display: grid; grid-template-columns: 1fr 1fr; }
 .ss-lab { display: grid; gap: 6px; }
 .ss-lab > span { color: var(--tx2); font-size: var(--fs-label); font-weight: var(--fw-medium); }

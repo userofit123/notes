@@ -129,6 +129,24 @@ test("a linked document not opened here is read for the backup, or left out by n
   globalThis.notesApp = { android: true };
   assert.deepEqual(JSON.parse(r.data).notes.map((n) => n.body.trim()), ["near words"]); assert.deepEqual(r.noRead, ["away"]); assert.equal(r.notes, 1);
 });
+test("a linked document not opened here is read for the Markdown files too, or left out by name, never saved empty", async () => {
+  await wipe();
+  globalThis.notesApp = { files: { read: async (p) => { if (p !== "/near.md") throw new Error("away"); return { bytes: new TextEncoder().encode("near words"), mtime: 1 }; } } };
+  for (const f of ["near.md", "away.md"]) S.addNote({ title: f.slice(0, 4), body: "", type: "plain", link: linkTo(f) });
+  for (const n of S.liveNotes()) n.thin = true;
+  const r = await B.exportMarkdown({ unlock: none }); globalThis.notesApp = { android: true };
+  const z = await (await import("jszip")).default.loadAsync(Buffer.from(await r.blob.arrayBuffer()));
+  assert.deepEqual(Object.keys(z.files), ["near.md"]); assert.match(await z.file("near.md").async("string"), /near words/);
+  assert.deepEqual(r.noRead, ["away"]); assert.equal(r.notes, 1);
+});
+test("a book whose copy in the backup is damaged is told from one that isn't in it", async () => {
+  await wipe(); await S.addBook(pdf("Torn")); await S.addBook(pdf("Whole")); await settle(300);
+  const made = await B.makeBackup({ unlock: none, books: true }), bytes = Buffer.from(await made.data.arrayBuffer()), at = bytes.indexOf("%PDF-1.4\nTorn");
+  assert.ok(at > 0); bytes[at + 9] ^= 1;
+  await wipe();
+  const o = await B.openBackup(new Blob([bytes])), r = await B.putBack(o.b, o);
+  assert.deepEqual([r.added, r.books, r.damaged, r.noFile], [2, 1, 1, 0]);
+});
 test("the day in a backup's name is this device's own", () => {
   const day = (tz) => execFileSync(process.execPath, ["--input-type=module", "-e", `const f = (await import("node:fs")).readFileSync("src/stores/notebook.js", "utf8"); const pad = (n) => String(n).padStart(2, "0"); const todayName = eval(f.match(/export const todayName = (.*);/)[1]); console.log(todayName(new Date("2027-01-02T02:00:00Z")))`], { cwd: path.join(import.meta.dirname, ".."), env: { ...process.env, TZ: tz }, encoding: "utf8" }).trim();
   assert.equal(day("America/New_York"), "2027-01-01"); assert.equal(day("Asia/Tokyo"), "2027-01-02");

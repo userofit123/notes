@@ -42,6 +42,14 @@ const asData = (blob) => new Promise((ok, no) => { const r = new FileReader(); r
 // { data (the file's contents: text, or a .zip as a Blob), notes, books (their files are in it), noFile (only their notes
 // are), linkedBooks, noRead (names of linked documents whose file can't be reached now: left out), unread (not on this
 // device and not to be had from the server now), locked, missed (pictures) }
+// The linked documents among these not read on this device yet: their files are read now. The ones that can't be: given back
+async function unreadLinked(list) {
+  const unopened = list.filter((n) => n.link && n.thin && n.type !== "book"), no = [];
+  if (!unopened.length) return no;
+  const { openLinked } = await import("./linked.js");
+  for (const n of unopened) if (!(await openLinked(n.id).catch(() => false)) || n.thin) no.push(n);
+  return no;
+}
 export async function makeBackup(how = {}) {
   try { return await gather(how); } catch (e) { await clearSpool(); throw e; }
 }
@@ -55,8 +63,7 @@ async function gather({ unlock = needKey, books = false, onBook = null }) {
   const unread = all.filter((n) => n.thin && !n.link);
   const locked = all.filter((n) => !(n.thin && !n.link) && (n.sealed || isShut(n)));
   // a linked document not opened on this device yet: read from its file now
-  const noRead = [], unopened = all.filter((n) => n.link && n.thin && n.type !== "book" && !locked.includes(n));
-  if (unopened.length) { const { openLinked } = await import("./linked.js"); for (const n of unopened) if (!(await openLinked(n.id).catch(() => false)) || n.thin) noRead.push(n); }
+  const noRead = await unreadLinked(all.filter((n) => !locked.includes(n)));
   const skip = new Set([...unread, ...locked, ...noRead]);
   const shown = all.filter((n) => !skip.has(n)), isBook = (n) => n.type === "book";
   const notes = shown.map((n) => ({ ...Object.fromEntries(FIELDS.map((k) => [k, n[k] ?? null])), ...(isBook(n) ? bookEntry(n) : {}) }));
@@ -116,7 +123,8 @@ export async function openBackup(file, { most = MOST } = {}) {
 // as it is), then its notes as new notes next to the ones here, so nothing here is changed or lost. A note already
 // here, word for word, is left out. A book already here whose file is gone gets it from the backup.
 // A note that goes under a password of its own needs that password first: without it the note is left out and counted.
-// { added, same, badPictures, books (files put back), noFile (books whose file is nowhere), locked }
+// { added, same, badPictures, books (files put back), noFile (books whose file is nowhere), damaged (books whose file in
+// the backup can't be read whole), locked }
 export async function putBack(b, { fileOf = async () => null, onBook = null } = {}) {
   if (b?.app !== "notes" || !Array.isArray(b.notes)) throw new Error("not a backup");
   await ensureNotebook();
@@ -142,7 +150,7 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
   const here = new Map(liveNotes().map((n) => [`${n.title ?? ""}\n${n.body}`, n.id]));
   const links = new Map(liveNotes().filter((n) => n.link && n.type === "book").flatMap((n) => [[linkKey(n.link), n.id], ["title:" + n.title, n.id]]));
   const newId = new Map(); // the backup's note ids → the notes here, so links between notes still lead somewhere (S-11)
-  let added = 0, same = 0, books = 0, noFile = 0, done = 0, locked = 0;
+  let added = 0, same = 0, books = 0, noFile = 0, damaged = 0, done = 0, locked = 0;
   const refused = new Set(); // (locks whose password wasn't given)
   const bookFiles = Object.keys(b.files ?? {}).length, looked = new Map(); // (a book's file id → is it there?)
   for (const x of b.notes) {
@@ -160,11 +168,12 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
       if (book && !looked.has(book.file)) {
         let there = await bookThere(book.file);
         if (there === false) {
-          try { const blob = await fileOf(book.file); if (blob) { onBook?.(++done, bookFiles); await putBookFile(book.file, blob, book.kind); books++; there = true; } } catch { /* counted below */ }
+          try { const blob = await fileOf(book.file).catch(() => { there = "damaged"; return null; }); if (blob) { onBook?.(++done, bookFiles); await putBookFile(book.file, blob, book.kind); books++; there = true; } } catch { /* counted below */ }
         }
         looked.set(book.file, there);
       }
       if (book && looked.get(book.file) === false) noFile++;
+      if (book && looked.get(book.file) === "damaged") damaged++;
     };
     const k = `${n.title ?? ""}\n${n.body}`;
     // (put back by a Notes from before this, a book was a note with a line of code: it's a book again)
@@ -187,13 +196,13 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     const body = n.body.replace(/#note=([0-9a-f-]{36})/gi, (m, old) => (newId.has(old) ? `#note=${newId.get(old)}` : m));
     if (body !== n.body) editNote(id, { body }, { touch: false });
   }
-  return { added, same, badPictures, books, noFile, locked };
+  return { added, same, badPictures, books, noFile, damaged, locked };
 }
 
 // (R, decision 18) Every note as a Markdown file, in a .zip with the folders as folders: files any app can read, not a
 // backup to put back. Pictures go in a "pictures" folder beside them, and links between notes lead to the other file.
 // Books (their own files) and notes this device can't read now are left out and counted, as in a backup.
-// { blob, notes, unread, locked, books, missed }
+// { blob, notes, unread, locked, noRead (linked files that can't be read now, by name), books, missed }
 export async function exportMarkdown({ unlock = needKey } = {}) {
   await ensureNotebook();
   if (!noServer()) await syncNotebook().catch(() => {});
@@ -203,7 +212,8 @@ export async function exportMarkdown({ unlock = needKey } = {}) {
   const books = all.filter((n) => n.type === "book");
   const unread = all.filter((n) => n.type !== "book" && n.thin && !n.link);
   const locked = all.filter((n) => n.type !== "book" && !(n.thin && !n.link) && (n.sealed || isShut(n)));
-  const skip = new Set([...books, ...unread, ...locked]);
+  const noRead = await unreadLinked(all.filter((n) => !locked.includes(n)));
+  const skip = new Set([...books, ...unread, ...locked, ...noRead]);
   const notes = all.filter((n) => !skip.has(n));
   // each folder's path, its name made safe for a file system, and two same-named folders side by side kept apart
   const folders = notebook.folders.filter((f) => !f.gone), byId = new Map(folders.map((f) => [f.id, f]));
@@ -252,5 +262,5 @@ export async function exportMarkdown({ unlock = needKey } = {}) {
     zip.file(p, (title ? `# ${title}\n\n` : "") + md.replace(/\s+$/, "") + "\n", { date: new Date(Number(n.at) || Date.now()) });
   }
   const blob = await zip.generateAsync({ type: "blob", mimeType: "application/zip", compression: "DEFLATE" });
-  return { blob, notes: notes.length, unread: unread.length, locked: locked.length, books: books.length, missed };
+  return { blob, notes: notes.length, unread: unread.length, locked: locked.length, noRead: noRead.map((n) => n.title || n.link.name), books: books.length, missed };
 }

@@ -31,7 +31,7 @@ async function backup() {
     const size = books.value.size, r = await makeBackup({ books: withBooks.value, onBook }), zip = r.data instanceof Blob;
     step.value = "";
     if (await saveFile(`notes-backup-${todayName()}.${zip ? "zip" : "json"}`, r.data, zip ? "application/zip" : "application/json")) {
-      const out = r.noFile && !zip && !withBooks.value, left = [r.noRead.length && `${many(r.noRead.length, "linked file")} couldn't be read, so ${r.noRead.length === 1 ? "it isn't" : "they aren't"} in it: ${r.noRead.slice(0, 5).map((t) => `“${t}”`).join(", ")}${r.noRead.length > 5 ? ` and ${r.noRead.length - 5} more` : ""}`, r.noFile && !out && `the ${r.noFile === 1 ? "file of 1 book" : `files of ${r.noFile} books`} couldn't be read, so only ${r.noFile === 1 ? "its name is" : "their names are"} in it`, r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
+      const out = r.noFile && !zip && !withBooks.value, left = [cantRead(r.noRead), r.noFile && !out && `the ${r.noFile === 1 ? "file of 1 book" : `files of ${r.noFile} books`} couldn't be read, so only ${r.noFile === 1 ? "its name is" : "their names are"} in it`, r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
       const text = left.join("; ");
       say("backup", `Saved ${many(r.notes, "note")}${r.books ? ` and ${many(r.books, "book")}` : ""}.${out ? ` Without books: ${r.noFile === 1 ? "the file of 1 book isn't" : `the files of ${r.noFile} books aren't`} in it (${sizeText(size)}), only ${r.noFile === 1 ? "its name" : "their names"}.` : ""}${r.linkedBooks ? ` ${many(r.linkedBooks, "linked book")} ${r.linkedBooks === 1 ? "stays where it is, so its file isn't" : "stay where they are, so their files aren't"} in it.` : ""}${text ? ` ${text[0].toUpperCase()}${text.slice(1)}.` : ""}`, left.length > 0);
     }
@@ -39,13 +39,14 @@ async function backup() {
   finally { busy.value = ""; step.value = ""; clearSpool(); }
 }
 
+const cantRead = (names) => names.length && `${many(names.length, "linked file")} couldn't be read, so ${names.length === 1 ? "it isn't" : "they aren't"} in it: ${names.slice(0, 5).map((t) => `“${t}”`).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 // (R, decision 18) every note as a Markdown file, folders as folders, in one .zip
 async function exportMd() {
   busy.value = "md"; say("md", "");
   try {
     const r = await exportMarkdown();
     if (await saveFile(`notes-markdown-${todayName()}.zip`, r.blob, "application/zip")) {
-      const left = [r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.books && `${r.books} ${r.books === 1 ? "book isn't" : "books aren't"} in it (${r.books === 1 ? "it has" : "they have"} ${r.books === 1 ? "its" : "their"} own ${r.books === 1 ? "file" : "files"})`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
+      const left = [cantRead(r.noRead), r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.books && `${r.books} ${r.books === 1 ? "book isn't" : "books aren't"} in it (${r.books === 1 ? "it has" : "they have"} ${r.books === 1 ? "its" : "their"} own ${r.books === 1 ? "file" : "files"})`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
       say("md", `Saved ${r.notes} ${r.notes === 1 ? "note" : "notes"} as Markdown files.${left.length ? ` ${left.join("; ")}.` : ""}`, false);
     }
   } catch { say("md", "Couldn't make the files. Try again.", true); }
@@ -59,8 +60,8 @@ async function restore(e) {
   busy.value = "restore"; say("restore", "");
   try {
     const { b, fileOf } = await openBackup(file);
-    const { added, same, badPictures, books: back, noFile, locked } = await putBack(b, { fileOf, onBook });
-    say("restore", `${added} ${added === 1 ? "note" : "notes"} put back.${back ? ` ${many(back, "book file")} came with ${added === 1 ? "it" : "them"}.` : ""}${noFile ? ` ${noFile === 1 ? "1 book has no file here. Open it" : `${noFile} books have no file here. Open one`} to add its file again.` : ""}${same ? ` ${same} ${same === 1 ? "was" : "were"} already here.` : ""}${locked ? ` ${locked} ${locked === 1 ? "needs its" : "need their"} own password first, so ${locked === 1 ? "it wasn't" : "they weren't"} put back.` : ""}${badPictures ? ` ${badPictures} ${badPictures === 1 ? "picture" : "pictures"} in it couldn't be read.` : ""}`, !!badPictures);
+    const { added, same, badPictures, books: back, noFile, damaged, locked } = await putBack(b, { fileOf, onBook });
+    say("restore", `${added} ${added === 1 ? "note" : "notes"} put back.${back ? ` ${many(back, "book file")} came with ${added === 1 ? "it" : "them"}.` : ""}${noFile ? ` ${noFile === 1 ? "1 book has no file here. Open it" : `${noFile} books have no file here. Open one`} to add its file again.` : ""}${damaged ? ` ${damaged === 1 ? "The backup's copy of 1 book is damaged. Open the book" : `The backup's copies of ${damaged} books are damaged. Open each book`} to add its file again.` : ""}${same ? ` ${same} ${same === 1 ? "was" : "were"} already here.` : ""}${locked ? ` ${locked} ${locked === 1 ? "needs its" : "need their"} own password first, so ${locked === 1 ? "it wasn't" : "they weren't"} put back.` : ""}${badPictures ? ` ${badPictures} ${badPictures === 1 ? "picture" : "pictures"} in it couldn't be read.` : ""}`, !!(badPictures || damaged));
   } catch (err) {
     // (only a file that isn't one is called that: anything else that went wrong is said as it is, S-5)
     say("restore", err.big ? "That file is too big." : err.notBackup || err.message === "not a backup" ? "That file isn't a Notes backup, or it's damaged." : "Part of the backup couldn't be put back. Try again: what's already here isn't added twice.", true);

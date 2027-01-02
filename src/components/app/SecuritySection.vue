@@ -24,7 +24,7 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
     <div class="sbox">
       <div v-if="!has" class="srow col">
         <span v-if="noServer()" class="lbl"><b>Make a Notes password</b><small class="wrap">It locks Notes, and the folders and notes you choose to lock.</small></span>
-        <span v-else class="lbl"><b>Encrypt your notes</b><small class="wrap">Make a Notes password, and your notes are encrypted on this device before they reach the server: the server only keeps scrambled copies. It also unlocks Notes and the folders you lock.</small></span>
+        <span v-else class="lbl"><b>Encrypt your notes</b><small class="wrap">Make a Notes password, and your notes' names, words and pictures are encrypted on this device before they reach the server. It also unlocks Notes and the folders you lock.</small></span>
         <button class="btn filled sm sec-go" @click="setUpPassword"><Icon name="lock" :size="16" />Make a Notes password</button>
       </div>
       <template v-else>
@@ -43,6 +43,9 @@ async function toggleRemember(on) { remember.value = on; await setRemember(on); 
           <button class="btn ghost sm danger-t" @click="turnOffPassword">{{ noServer() ? "Remove the Notes password" : "Turn off encryption" }}</button>
         </div>
       </template>
+      <div v-if="!noServer()" class="srow">
+        <span class="lbl"><b>What the server can still see</b><small class="wrap">When each encrypted note was made and changed, its size, kind, folder and pin, the kind of device, and how many pictures it has. The name and path of a linked file, even in an encrypted folder. Anyone with the server's files can read that.</small></span>
+      </div>
     </div>
   </section>
   <section class="grp">

@@ -2,6 +2,8 @@
 // changed, and wherever it stops halfway.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { world, DAY } from "./lib-devices.js";
 
 const words = (d, id) => d.run((D, id) => { const n = D.S.noteById(id); return n && { title: n.title, body: n.body, sealed: !!n.sealed, shut: D.S.isShut(n), dirty: !!n.dirty }; }, id);
@@ -259,4 +261,32 @@ test("a note deleted while its last words are on their way, and changed on anoth
   await sync(a);
   const all = await a.run(async (D) => { let s = D.S.liveNotes().map((n) => n.body).join("\n"); for (const n of (await D.S.trashList()).notes) s += `\n${(await D.S.trashNote(n)).body}`; return s; });
   assert.match(all, /from a/); assert.match(all, /from b/);
+});
+
+for (const sent of [true, false]) test(`Undo of deleting a folder puts a note still shut under its own password back in it, locked (deletion ${sent ? "already sent" : "not yet sent"})`, async (t) => {
+  const w = world(t), a = await w.device(), f = await folder(a, "Trips"), id = await write(a, f, "my secret"), open = await write(a, f, "plain words");
+  await lock(a, id, "own", ["note password"]); await sync(a); await relock(a);
+  await a.run(async (D, x) => {
+    const dirs = JSON.parse(JSON.stringify(D.S.notebook.folders.filter((y) => y.id === x.f))), was = x.ids.map((i) => ({ ...D.S.noteById(i) }));
+    for (const i of x.ids) D.S.deleteNote(i);
+    D.S.deleteFolder(x.f); if (x.sent) await D.sync(2);
+    await D.S.reviveDeleted(dirs, was); await D.sync(3);
+  }, { f, ids: [id, open], sent });
+  const b = await w.device(); await sync(b);
+  for (const d of [a, b]) {
+    for (const i of [id, open]) assert.equal(await d.run((D, i) => D.S.noteById(i)?.folder, i), f);
+    assert.equal((await words(d, id)).sealed, true);
+    await unlock(d, ["note password"]); assert.equal((await words(d, id)).body, "my secret");
+  }
+});
+test("a version from a list made again opens, though the note has had another kind of lock since", async (t) => {
+  const w = world(t), a = await w.device();
+  await password(a, "notes password"); const id = await write(a, null, "the first words"); await sync(a);
+  w.later(3_600_000); await edit(a, id, "the second words"); await sync(a);
+  const dir = path.join(w.data, "notebook", fs.readdirSync(path.join(w.data, "notebook"))[0], "v", id), locked = fs.readdirSync(dir).find((f) => f.endsWith(".md")), before = fs.readFileSync(path.join(dir, locked));
+  await lock(a, id, "own", ["note password"]); await sync(a);
+  // (one that was still locked as before, and its list is lost)
+  fs.writeFileSync(path.join(dir, locked), before); fs.rmSync(path.join(dir, "list.json")); w.restartServer();
+  const got = await a.run(async (D, id) => { const n = D.S.noteById(id), [v] = await D.S.versionList(n); return D.S.versionOf(n, v.at); }, id);
+  assert.equal(got.body, "the first words");
 });

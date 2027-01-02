@@ -1,7 +1,7 @@
 import { reactive } from "vue";
 import { call, noServer } from "./server.js";
 import { desk } from "./desktopApp.js";
-import { toast } from "../stores/notes.js";
+import { toast, TOAST_LONG } from "../stores/notes.js";
 
 // Is there a newer Notes? The server reads the newest release on GitHub (server/release.js); this compares it with
 // this app (the desktop or Android app's own version) and with the server itself. Settings → About shows it,
@@ -107,7 +107,7 @@ export async function installUpdate() {
     if (r?.ok) return;
     self.state = "ready";
     // the password prompt closed: nothing happened, the update is still ready
-    if (r?.cancelled) { toast("The update wasn't installed", { level: "tip", message: "The password prompt was closed. Choose Restart to try again." }); return; }
+    if (r?.cancelled) { toast("The update wasn't installed", { level: "tip", message: "The password prompt was closed. Choose Restart to try again.", life: TOAST_LONG }); return; }
     // Linux, after a real failure only: the system's software installer opened with the update, and why
     if (r?.handed) { toast("Install the update in your software installer", { level: "warn", message: `Notes couldn't install it itself (${r.error || "the system refused"}), so it opened in your software installer. Choose Install there, then open Notes again.`, life: 20000 }); return; }
     if (r && r.ok === false) toast("The update couldn't be installed", { level: "error", message: `${r.error} You can also install it from the release page.`, action: update.url ? { label: "Release page", run: openRelease } : null, life: 15000 });

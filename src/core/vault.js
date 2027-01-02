@@ -6,7 +6,7 @@ import { b64, unb64, subtle, fromPassword, keyFrom, newKeyBytes, seal, open, sea
 //
 // Encryption: the notes have a key of their own (32 random bytes). It's kept on the server only locked: once with the
 // Notes password, once with a recovery code shown when the password is made. A note in an encrypted folder goes to
-// the server locked with that key, so the server only ever has scrambled copies; this device keeps it readable, to
+// the server locked with that key, so the server never has their words (what it still sees: SecuritySection.vue); this device keeps it readable, to
 // open offline. The key, once unlocked, is kept on this device (unless it's turned off), so the password is asked
 // once per device.
 //

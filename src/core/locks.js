@@ -30,7 +30,7 @@ export async function setUpPassword() {
     // (R, decision 1) making the password doesn't encrypt anything by itself: once the recovery code is saved, Notes asks.
     // A folder that was set to encrypt on its own still is
     if (!noServer()) {
-      const all = await ask("Encrypt all your notes now?", "They're encrypted on this device before they reach the server, so the server only keeps scrambled copies. You can change this any time in Settings, under Security.", "Encrypt them", { danger: false, no: "Not now" });
+      const all = await ask("Encrypt all your notes now?", "Their names, words and pictures are encrypted on this device before they reach the server. Settings, under Security, lists what the server can still see. You can change this there any time.", "Encrypt them", { danger: false, no: "Not now" });
       saveSettings({ encrypt: all });
     }
     relocked((n) => encOf(n) === 1);

@@ -313,6 +313,14 @@ test("a history whose list is missing or damaged keeps every version, also after
     assert.deepEqual(fs.readdirSync(path.dirname(list)).sort(), [`${at[0]}.md`, "list.json"].sort());
   }
 });
+test("one long word or a checksum in an earlier version isn't taken for locked when its list is made again", async () => {
+  for (const words of ["a".repeat(60), "HA".repeat(40), "0123456789abcdef".repeat(4), "Aa".repeat(30) + "a"]) {
+    const clock = later(0), s = open(mkdir(), clock);
+    await s.put({ id: id(1), title: "Odd", body: words }, 0); clock.t += SESSION * 2; await s.put({ id: id(1), title: "Odd", body: "now" }, 1);
+    fs.rmSync(path.join(s.me, "v", id(1), "list.json"));
+    assert.deepEqual((await all(s)).versions[id(1)].map((v) => [v.title, v.enc, v.body]), [["Odd", 0, words]]);
+  }
+});
 test("an older list put back from a backup: notes made, deleted or put back since keep their text for 30 days", async () => {
   const clock = later(0), dir = mkdir(), s = open(dir, clock), f = path.join(s.me, "index.json");
   await s.put({ id: id(1), title: "a", body: "one" }, 0); await s.ask("POST /api/notebook/delete", { id: id(1), base: 1 });

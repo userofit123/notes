@@ -13,7 +13,9 @@ export const arrivals = shallowReactive([]);
 export const arrived = (item) => { const i = arrivals.indexOf(item); if (i >= 0) arrivals.splice(i, 1); };
 const give = (item) => {
   if (!item?.kind) return;
-  if (item.kind === "share" || item.kind === "open") arrivals.push({ ...item, key: ++count });
+  if (item.kind === "share") arrivals.push({ ...item, key: ++count });
+  // (several files opened at once: each is a book of its own, with its own turn)
+  else if (item.kind === "open") for (const f of item.files ?? []) arrivals.push({ ...item, files: [f], key: ++count });
   else if (handler) handler(item); else waiting.push(item);
 };
 
@@ -78,7 +80,7 @@ export async function fromApp(item, { after = 1000 } = {}) {
 // What a log or a DOS text carries besides its words: a terminal's codes (colours, titles), the bell, the backspace
 // and the end-of-file sign after the last line. Left out of the note.
 // eslint-disable-next-line no-control-regex
-const NOT_WORDS = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)|[()][0-~]|[=>78])|[\x07\x08]|\x1a+$/g;
+const NOT_WORDS = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)|[()][0-~]|[=>78])|[\x07\x08]|(?<!\x1a)\x1a+$/g;
 // eslint-disable-next-line no-control-regex -- (what no text has in it)
 const NOT_TEXT = /[\x00-\x08\x0e-\x1f\x7f\ufffe\uffff]/;
 // Shared files of text, as the shared words: read in the letters they're written in, like a linked one (lib/docKeep.js).

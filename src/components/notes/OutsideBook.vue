@@ -62,5 +62,7 @@ function saveMenu(e) {
 /* a computer: the whole note area, as Files has, not a box in the middle */
 :global(.nb.desk .set-catch > .fb.obk > *) { max-width: none; }
 :global(html.phone .set-catch:has(> .obk)) { padding: 0; }
-:global(html.phone .set-catch > .obk) { width: 100%; height: 100%; max-height: none; border-radius: 0; padding-top: var(--st, 0px); }
+:global(html.phone .set-catch > .set.obk) { width: 100%; height: 100%; max-height: none; border-radius: 0; padding-top: var(--st, 0px); }
+:global(html.phone .set-catch > .set.obk > .obk-head) { padding-top: 10px; }
+:global(html.phone .obk > .obk-head::before) { content: none; } /* a page, not a sheet: nothing to drag */
 </style>

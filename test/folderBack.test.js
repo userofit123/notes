@@ -45,11 +45,13 @@ test("without a server, a folder back from Recently deleted is locked as before"
   window.notesApp = { desktop: true };
   try {
     const rec = { v: 1, mark: "what the password is checked against" };
-    const id = S.saveFolder("Private", undefined, { set: { lock: "own" }, lock: rec });
+    const link = { where: "device", root: "", path: "/papers", device: "d", name: "papers", mtime: 0 };
+    const id = S.saveFolder("Private", undefined, { set: { lock: "own", encrypt: true }, lock: rec, link, order: 3 });
     S.deleteFolder(id);
     assert.ok(!live(id));
     await S.restoreTrash({ id, kind: "folder" });
     const back = live(id);
     assert.deepEqual([back.name, back.set.lock, back.lock], ["Private", "own", rec]);
+    assert.deepEqual([back.set.encrypt, back.order, back.link], [true, 3, link], "its encryption, its place in the list and the folder it's linked to");
   } finally { delete window.notesApp; }
 });

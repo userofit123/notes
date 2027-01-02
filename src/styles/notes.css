@@ -586,8 +586,6 @@ body:has(.nb-resize.on) { cursor: col-resize; user-select: none; }
 .nb.stack:has(> .upd.bar) .nb-fab { translate: 0 calc(-1 * (var(--upd-bar-h, 56px) + 4px)); }
 .nb.stack:has(> .upd.bar) :is(.n-items, .nb-tiles) { padding-bottom: calc(var(--sb, 0px) + 112px + var(--upd-bar-h, 56px)); }
 @media (prefers-reduced-motion: reduce) { .nb.stack .nb-fab { transition: transform calc(160ms * var(--motion-scale, 1)) var(--ease-out); } }
-/* the phone's notices come up above New note (and the update bar, when it shows), not over them */
-html.phone:has(.nb.stack .nb-fab) .toasts { bottom: calc(var(--sb, 0px) + 84px + var(--upd-bar-h, 0px)); }
 
 /* ===== 0.1.8: the computer, from R's notes ===== */
 /* the whole top bar moves the window (only its buttons, the search box and the menus don't): nothing from the note's
@@ -1688,9 +1686,9 @@ html.phone .nb-files-enter-from > .set { transform: translateY(100%); }
 .nb.desk .nb-lhead-d > .nb-ltt { flex: 0 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
 .nb.desk .nb-lhead-d > .nb-ltt .nb-count { flex: none; }
 /* (audit D-L10, P-L14) the Undo notice never covers the bars: on a computer it sits at the bottom right; on a phone it
-   keeps clear of the + button */
+   keeps clear of the + button (and the update bar over it), which a book from outside covers */
 html:not(.phone) .toasts { top: auto !important; bottom: 20px; }
-html.phone:has(.nb.stack .nb-fab) .toasts { bottom: calc(var(--sb, 0px) + 92px + var(--upd-bar-h, 0px)); }
+html.phone:has(.nb.stack .nb-fab):not(:has(.set-catch > .obk)) .toasts { bottom: calc(var(--sb, 0px) + 92px + var(--upd-bar-h, 0px)); }
 
 /* (audit D-L13, P-L19) the folder list fades out under the sidebar's foot instead of ending on a cut row */
 .nb .nb-navscroll { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }

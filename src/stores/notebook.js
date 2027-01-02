@@ -821,7 +821,7 @@ function dropFolder(f, id, up) {
   for (const n of notebook.notes) if (n.folder === id) { touchNote(n); n.folder = up; if (n.base) n.base.folder = up; keep(n); }
   Object.assign(f, { gone: true, dirty: true });
   if (noServer()) {
-    const was = localTrash(); was.unshift({ id, name: f.name, parent: up, set: f.set ?? {}, lock: f.lock ?? null, deleted: Date.now(), folders: notebook.folders.filter((c) => c.parent === up && movedUp.folders.includes(c.id)).map((c) => c.id), notes: movedUp.notes });
+    const was = localTrash(); was.unshift({ id, name: f.name, parent: up, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: f.order ?? null, recs: f.recs ?? [], deleted: Date.now(), folders: notebook.folders.filter((c) => c.parent === up && movedUp.folders.includes(c.id)).map((c) => c.id), notes: movedUp.notes });
     localStorage.setItem(TRASH_FOLDERS, JSON.stringify(was.filter((x) => Date.now() - x.deleted <= KEEP_DELETED).slice(0, 200))); notebook.folders = notebook.folders.filter((x) => x !== f); writes = writes.then(() => db.remove("folders", id)).then(() => tell({ folder: id })).catch(noted("Something deleted couldn't be cleared from this device"));
   }
 }
@@ -856,7 +856,11 @@ export async function reviveDeleted(folders, notes) {
   for (const f of folders) if (left.has(f.parent)) left.add(f.id); else await reviveFolder(f).catch(() => left.add(f.id));
   for (const n of notes) {
     undelete(n);
-    if (notebook.folders.some((f) => f.id === n.folder && !f.gone)) editNote(n.id, { folder: n.folder }, { touch: false });
+    if (!notebook.folders.some((f) => f.id === n.folder && !f.gone)) continue;
+    const x = noteById(n.id);
+    // (one still shut under a password of its own goes back as it is, locked)
+    if (x?.sealed) { touchNote(x); relocking(() => Object.assign(x, { folder: n.folder, dirty: true })); changed(x); }
+    else editNote(n.id, { folder: n.folder }, { touch: false });
   }
   return !left.size;
 }
@@ -982,12 +986,15 @@ export async function versionList(n) {
   if (n.dirty) await push().catch(() => {});
   return (await call(`notebook/versions?id=${n.id}`)).versions ?? [];
 }
+// A version's words. One from a list the server had to make again (its own was lost) may say the other kind of lock: the
+// server can't tell them apart, so both are tried.
+const versionWords = async (v) => (await unsealed(v)) ?? (await unsealed({ ...v, enc: v.enc === 2 ? 1 : 2 }));
 // One version with its words: { title, body, type } or { shut: true } when this device has no key for it
 export async function versionOf(n, at) {
   const v = noServer() ? await db.get("versions", `${n.id}:${at}`) : await call(`notebook/version?id=${n.id}&at=${at}`);
   if (!v) throw new Error("gone");
   if (!v.enc) return { title: v.title ?? "", body: v.body ?? "", type: v.type ?? n.type, at: v.at, by: v.by };
-  const open = await unsealed({ ...n, enc: v.enc, cipher: v.body, body: v.body });
+  const open = await versionWords({ ...n, enc: v.enc, cipher: v.body, body: v.body });
   return open ? { ...open, type: v.type ?? n.type, at: v.at, by: v.by } : { shut: true, at: v.at, by: v.by, type: v.type, enc: v.enc, rec: v.lock ?? null, id: n.id, cipher: v.body };
 }
 // Back to an earlier version: it becomes the note's words (what was there becomes a version itself, as any change)
@@ -1132,7 +1139,7 @@ async function relockVersions(id, f) {
     if ((!f.enc && !v.enc) || (v.enc === 2 && (!canRelock() || (f.enc === 2 && saltOf(v.lock) === saltOf(f.rec))))) continue;
     const got = await call(`notebook/version?id=${id}&at=${v.at}`).catch(gone);
     if (!got) continue;
-    const words = got.enc ? await unsealed({ id, enc: got.enc, cipher: got.body, folder: null, set: {} }) : { title: got.title ?? "", body: got.body ?? "" };
+    const words = got.enc ? await versionWords({ id, enc: got.enc, cipher: got.body, folder: null, set: {} }) : { title: got.title ?? "", body: got.body ?? "" };
     if (!words || (got.enc === 1 && f.enc === 1 && !words.old)) continue;
     const body = f.key ? await sealWith(f.key, JSON.stringify({ t: words.title, b: words.body }), id) : words.body;
     await call("notebook/version/seal", { method: "POST", body: { id, at: v.at, body, ...(canRelock() ? { relock: true, enc: f.enc, lock: f.rec, title: words.title } : {}), from: page } });
@@ -1193,7 +1200,7 @@ export async function restoreTrash(item) {
     if (item.kind === "folder") {
       const rec = localTrash().find((x) => x.id === item.id); if (!rec) return;
       const parent = rec.parent && notebook.folders.some((f) => f.id === rec.parent && !f.gone) ? rec.parent : null;
-      notebook.folders.push({ id: rec.id, name: rec.name, parent, set: rec.set ?? {}, lock: rec.lock ?? null, dirty: false }); keepFolder(notebook.folders.at(-1));
+      notebook.folders.push({ id: rec.id, name: rec.name, parent, set: rec.set ?? {}, lock: rec.lock ?? null, link: rec.link ?? null, order: rec.order ?? null, recs: rec.recs ?? [], dirty: false }); keepFolder(notebook.folders.at(-1));
       relocking(() => {
       for (const c of notebook.folders) if (rec.folders.includes(c.id) && (c.parent ?? null) === parent) { c.parent = rec.id; keepFolder(c); }
       for (const n of notebook.notes) if (rec.notes.includes(n.id) && (n.folder ?? null) === parent) { touchNote(n); n.folder = rec.id; keep(n); }

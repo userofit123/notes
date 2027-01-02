@@ -1747,6 +1747,8 @@ onMounted(() => {
   if (props.solo) return;
   const stop = onIncoming((item) => {
     dropBlank(false);
+    // (a book from outside would lie over the note: a phone closes it, a computer keeps its tab)
+    if (desk.value) outside.value = null; else closeOut();
     if (item.kind === "today") comes(openToday);
     else if (item.kind === "new") comes(add);
   });
@@ -1804,28 +1806,27 @@ let waitSaid = null;
 const behind = computed(() => (desk.value || !outside.value || mustWait() ? 0 : arrivals.length));
 watch(() => [behind.value, outside.value?.id], ([n]) => {
   if (!n) { if (waitSaid) dismissToast(waitSaid); waitSaid = null; return; }
-  const [first] = arrivals, share = n === 1 && first.kind === "share";
-  const what = n > 1 ? `${n} more open` : share ? "What you shared opens" : `“${first.files?.[0]?.name ?? "A book"}” opens`;
-  waitSaid = toast(`${what} when you close this book`, { key: "waiting", level: "tip", action: { label: share ? "Save now" : "Open now", run: () => closeOut() } });
+  waitSaid = toast(`${whatWaits(arrivals, "What you shared")} when you close this book`, { key: "waiting", level: "tip", action: { label: "Open now", run: () => closeOut() } });
+});
+const whatWaits = (list, aShare) => (list.length > 1 ? `${list.length} more open` : `${list[0].kind === "share" ? aShare : `“${list[0].files?.[0]?.name ?? "A book"}”`} opens`);
+// "Save to Notes" says itself what opens after it (a phone's notices step back while a sheet is up)
+const afterShared = computed(() => {
+  const list = shared.value ? arrivals.filter((x) => x !== toRaw(shared.value) && (x.kind === "share" || !desk.value)) : [];
+  return list.length ? `${whatWaits(list, "Something else you shared")} when you close this.` : "";
 });
 async function openOutside(item) {
-  const files = item.files ?? [];
-  for (let i = 0; i < files.length; i++) {
-    const it = files[i];
-    let file;
-    try { file = files[i] = await fileFromApp(it); } catch (e) { console.warn("Notes: a file from outside didn't come:", e?.message); toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); continue; }
-    const got = await bookKind(file).catch((e) => { console.warn("Notes: a file from outside couldn't be read:", e?.message); return null; });
-    if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`, { level: "error" }); continue; }
-    if (mustWait()) return; // (locked or signed out meanwhile: it waits, read already)
-    arrived(item);
-    dropBlank(true);
-    await nextTick(); // (a change of the open note puts the book shown away: that change comes first)
-    const o = { id: "out-" + crypto.randomUUID(), file, kind: got.kind };
-    if (desk.value) outs.value = [...outs.value, o];
-    showOut(o);
-    return;
-  }
+  const [it] = item.files;
+  let file;
+  try { file = item.files[0] = await fileFromApp(it); } catch (e) { console.warn("Notes: a file from outside didn't come:", e?.message); toast(`${it?.name ?? "The file"} couldn't be opened.`, { level: "error" }); return arrived(item); }
+  const got = await bookKind(file).catch((e) => { console.warn("Notes: a file from outside couldn't be read:", e?.message); return null; });
+  if (!got?.kind) { toast(`${file.name}: ${cantSay(got)}`, { level: "error" }); return arrived(item); }
+  if (mustWait()) return; // (locked or signed out meanwhile: it waits, read already)
   arrived(item);
+  dropBlank(true);
+  await nextTick(); // (a change of the open note puts the book shown away: that change comes first)
+  const o = { id: "out-" + crypto.randomUUID(), file, kind: got.kind };
+  if (desk.value) outs.value = [...outs.value, o];
+  showOut(o);
 }
 async function saveOutside(folder) {
   const o = outside.value;
@@ -3824,7 +3825,7 @@ function onKey(e) {
     <Transition name="nb-files"><OpenNotes v-if="openNotesOn" :ids="openIds" :current="lvl === 2 || !stack ? win.nitem : null" :title="(id) => titleOf(noteById(id))" :where="(id) => pathName(noteById(id)?.folder) || 'All notes'" :shut="(id) => shut(noteById(id))"
       @close="openNotesOn = false" @open="(id) => { openNotesOn = false; open(id); }" @shut="shutNote" @shut-all="shutAll" @menu="openRowMenu" /></Transition>
     <Transition name="nb-files"><VersionHistory v-if="versionsOf && pageReady.versions" :id="versionsOf" @close="versionsOf = null" /></Transition>
-    <Transition name="nb-files"><SaveShared v-if="shared" :key="shared.key" :item="shared" :folder="inFolder ?? null" @close="sharedDone" @saved="sharedSaved" /></Transition>
+    <Transition name="nb-files"><SaveShared v-if="shared" :key="shared.key" :item="shared" :folder="inFolder ?? null" :next="afterShared" @close="sharedDone" @saved="sharedSaved" /></Transition>
     <Palette v-if="palette" :commands="palCommands" @close="palette = null" @run="palRun" />
     <Transition name="nb-files"><OutsideBook v-if="outside" :key="outside.id" :file="outside.file" :kind="outside.kind" :folders="outsideFolders" :saving="outsideSaving" :tabbed="desk" @close="closeOut()" @save="saveOutside" /></Transition>
     <Transition name="nb-files"><FileBrowser v-if="browsing && pageReady.files" :folder="filesFor" @close="browsing = false" @open="(id) => { browsing = false; open(id); }" @folder="(id) => { browsing = false; pick(id); }" /></Transition>

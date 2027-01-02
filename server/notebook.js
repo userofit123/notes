@@ -103,7 +103,8 @@ const isId = (v) => typeof v === "string" && ID.test(v);
 const own = (o, id) => (typeof id === "string" && Object.hasOwn(o, id) ? o[id] : null);
 const DAY = 86_400_000;
 // a text as a device locks it (src/core/crypto.js sealText), told from a readable one
-const CIPHER = /^(n2:)?[A-Za-z0-9+/]{56,}={0,2}$/;
+// (base64 of random bytes: whole groups of four, in capitals and small letters. One long word, or a checksum, isn't)
+const CIPHER = /^(?:n2:)?(?=[^A-Z]*[A-Z])(?=[^a-z]*[a-z])(?=(?:.{4})+$)[A-Za-z0-9+/]{56,}={0,2}$/;
 export const KEEP_DELETED = 30 * DAY;
 // (R, Round B) Version history: a note's earlier versions, kept on the server under v/<id>/ (list.json and <at>.md).
 // One version per sitting: when a save comes and the note's words were last saved more than SESSION ago, the note as it

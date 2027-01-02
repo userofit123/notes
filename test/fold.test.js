@@ -88,3 +88,15 @@ test("search inside a book finds words without their accents, at their own place
   assert.deepEqual(at("smorgasbord"), ["sm\u00adorgasbord"]);
   assert.equal(bookPlaces(strs, "creme")[0].match, "cre\u0301me");
 });
+
+test("a picture sign is found whole, never as a part of another one", () => {
+  const family = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}", dark = "\u{1f44d}\u{1f3fd}", flags = "\u{1f1fa}\u{1f1f8}\u{1f1ea}\u{1f1f8}";
+  for (const exact of [true, false]) {
+    const at = (text, q) => finder(text, { exact })(q);
+    for (const [text, part] of [[family, "\u{1f468}"], [family, "\u{1f469}"], [family, "\u{1f467}"], [dark, "\u{1f44d}"], [dark, "\u{1f3fd}"], [flags, "\u{1f1f8}\u{1f1ea}"], ["1\ufe0f\u20e3", "1"]]) assert.deepEqual(at(`a ${text} b`, part), [], `${part} in ${text}`);
+    for (const whole of [family, dark, "1\ufe0f\u20e3", "\u2764\ufe0f"]) assert.deepEqual(at(`a ${whole} b`, whole), [[2, 2 + whole.length]], whole);
+    assert.deepEqual(at(flags, "\u{1f1ea}\u{1f1f8}"), [[4, 8]]);
+    assert.deepEqual(at(`${dark}\u{1f44d}\u{1f44d}1`, "\u{1f44d}"), [[4, 6], [6, 8]]);
+  }
+  assert.deepEqual(finder("I \u2764\ufe0f tea")("\u2764"), [[2, 4]], "in colour or not, it is the same sign");
+});

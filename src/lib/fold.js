@@ -2,7 +2,9 @@
 // accents on Latin and Greek letters, the two dots of the Cyrillic io, stress signs, Hebrew vowel points and Arabic
 // marks. A letter and its accent written as one sign or as two are the same. Signs that make another letter or sound
 // (the voicing marks of kana, vowel signs written as marks, the Cyrillic short i) stay.
-const LEFT_OUT = /(?<=[\p{sc=Latin}\p{sc=Greek}][\u0300-\u036f]*)[\u0300-\u036f]|(?<=[еЕ])\u0308|(?<=[аеиоуыэюяіАЕИОУЫЭЮЯІ])\u0301|[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed]/gu;
+const LEFT_OUT = /(?<=[\p{sc=Latin}\p{sc=Greek}][\u0300-\u036f]*)[\u0300-\u036f]|(?<=[еЕ])\u0308|(?<=[аеиоуыэюяіАЕИОУЫЭЮЯІ])\u0301|[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed]|(?<=\p{Extended_Pictographic})\ufe0f/gu; // (\ufe0f: in colour, a picture sign looks the same with and without it)
+// one picture sign made of several: a flag's two letters, a key, one with a skin colour, or several joined (a family)
+const JOINED = /\p{RI}{2}|[0-9#*]\ufe0f?\u20e3|\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}\u{e0020}-\u{e007f}]*(?:\u200d\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}\u{e0020}-\u{e007f}]*)*/gu;
 // eslint-disable-next-line no-control-regex
 const PLAIN = /^[\x00-\x7f]*$/;
 // marks that are still there after folding and make the letter before them another one
@@ -26,8 +28,10 @@ export function fold(text) {
 export function finder(text, { caseSensitive = false, exact = false } = {}) {
   const s = String(text ?? "");
   let hay = "", from = null, to, opens, closes;
+  const inside = new Set(); // (the places within such a sign: no match starts or ends there)
   if (PLAIN.test(s)) hay = caseSensitive ? s : s.toLowerCase();
   else {
+    for (const m of s.matchAll(JOINED)) for (let i = 1; i < m[0].length; i++) inside.add(m.index + i);
     // letter by letter, each part remembering where it came from
     let all = "";
     const at = [];
@@ -54,7 +58,7 @@ export function finder(text, { caseSensitive = false, exact = false } = {}) {
     for (let i = hay.indexOf(needle); i >= 0;) {
       const end = i + needle.length;
       if (!from) { found.push([i, end]); i = hay.indexOf(needle, end); }
-      else if (opens[i] && closes[end - 1] && !more.test(String.fromCodePoint(hay.codePointAt(end) ?? 32))) { found.push([from[i], to[end - 1]]); i = hay.indexOf(needle, end); }
+      else if (opens[i] && closes[end - 1] && !inside.has(from[i]) && !inside.has(to[end - 1]) && !more.test(String.fromCodePoint(hay.codePointAt(end) ?? 32))) { found.push([from[i], to[end - 1]]); i = hay.indexOf(needle, end); }
       else i = hay.indexOf(needle, i + 1);
     }
     return found;

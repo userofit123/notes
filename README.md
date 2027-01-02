@@ -18,11 +18,15 @@ a web app you can install from the browser, desktop apps for Linux and Windows, 
   subfolder or note can set its own, and the closest one wins.
 - **Works offline:** each change is saved on the device first and sent to the server a moment later. Each folder (or
   note) can choose whether it's kept on the device.
-- **Encryption:** with a Notes password, notes are encrypted on the device before they reach the server, which only keeps
-  scrambled copies. On by default once the password is made; a folder can turn it off. A recovery code is shown once.
+- **Encryption:** with a Notes password, the names, words and pictures of notes are encrypted on the device before
+  they reach the server. Anyone with the server's files can still see when each note was made and changed, its size,
+  kind, folder and pin, the kind of device, and how many pictures it has. The name and path of a linked file stay
+  readable too, even in an encrypted folder. Notes asks whether to encrypt all your notes once the password is made; a
+  folder can choose for itself. A recovery code is shown once.
   Changing the password (or using the recovery code) gives the notes a new key, and every device asks for the new
   password. Update Notes on every device first: a device on 0.1.24 or older can't take the new key, and keeps what was
-  written on it until it is updated.
+  written on it until it is updated. Turning off the Notes password needs the updated server, and taking a folder's lock
+  off needs an app newer than 0.1.27.
 - **Locks:** lock Notes itself, or any folder or note, with the Notes password, a password of its own, or a fingerprint
   on Android. Locked again when Notes has been away a while.
 - **Every kind of note file:** open Markdown, text, HTML, Word (.docx), OpenDocument (.odt), RTF and PDF files, and

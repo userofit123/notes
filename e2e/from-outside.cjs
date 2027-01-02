@@ -109,7 +109,7 @@ const watched = (p) => { p.setDefaultTimeout(10000); p.on("pageerror", (e) => er
     }));
     const is = async (name, words, act) => { await sleep(900); const got = await said(); check(`waiting ${width} ${colorScheme}: ${name}`, got.length === 1 && got[0].words === words && got[0].act === act && got[0].seen && got[0].whole, got); };
     await tell(p, opened(20, "A")); await p.waitForSelector(".obk"); await sleep(1500);
-    await tell(p, words(21, "Note.txt", "Some words")); await is("shared text is said", "What you shared opens when you close this book", "Save now"); await shot("share");
+    await tell(p, words(21, "Note.txt", "Some words")); await is("shared text is said", "What you shared opens when you close this book", "Open now"); await shot("share");
     await p.locator(".toast .t-act").click(); await sleep(1500);
     check(`waiting ${width} ${colorScheme}: and the button closes the book and offers it`, !(await p.locator(".obk").count()) && (await p.locator(".ss-title").inputValue()) === "Note", null);
     await p.keyboard.press("Escape"); await sleep(900);
@@ -118,9 +118,30 @@ const watched = (p) => { p.setDefaultTimeout(10000); p.on("pageerror", (e) => er
     await tell(p, words(24, "Note.txt", "Some words")); await is("several are one message", "2 more open when you close this book", "Open now"); await shot("several");
     await p.locator(".toast .t-act").click(); await sleep(2000);
     check(`waiting ${width} ${colorScheme}: the next one opens`, /B/.test(await at()), await at());
-    await is("and what still waits is said", "What you shared opens when you close this book", "Save now");
+    await is("and what still waits is said", "What you shared opens when you close this book", "Open now");
     await p.locator(".obk .ib[aria-label=Close]").click(); await sleep(1500);
     check(`waiting ${width} ${colorScheme}: closing the book ends the message`, (await p.locator(".ss").count()) === 1 && !(await said()).length, await said());
+    // "Save to Notes" open: a book that comes waits for it, and that's said on the sheet
+    const next = () => p.locator(".ss-next").innerText();
+    check(`waiting ${width} ${colorScheme}: nothing waits behind the sheet`, (await next()) === "", await next());
+    await tell(p, opened(25, "C")); await sleep(900);
+    check(`waiting ${width} ${colorScheme}: a book behind the sheet is said on it`, (await next()) === "“C.fb2” opens when you close this.", await next()); await shot("sheet");
+    await p.keyboard.press("Escape"); await sleep(2500);
+    check(`waiting ${width} ${colorScheme}: and opens after it`, /C/.test(await at()), await at());
+    // the book is a whole page: square corners, no handle to drag; a notice sits at its foot, not above a + button
+    const page = await p.evaluate(() => { const k = document.querySelector(".set.obk"), c = getComputedStyle(k), r = k.getBoundingClientRect(); return { corners: [c.borderTopLeftRadius, c.borderTopRightRadius], handle: getComputedStyle(k.querySelector(".set-head"), "::before").content, full: r.x === 0 && r.y === 0 && r.width === innerWidth && r.height === innerHeight }; });
+    check(`waiting ${width} ${colorScheme}: the book fills the screen`, page.corners.every((x) => x === "0px") && page.handle === "none" && page.full, page);
+    // several books in one "open with": all of them, one after the other
+    await p.locator(".obk .ib[aria-label=Close]").click(); await sleep(900);
+    await tell(p, { kind: "open", id: 26, files: [opened(26, "D").files[0], opened(27, "E").files[0]] }); await p.waitForSelector(".obk"); await sleep(1800);
+    await is("the second of two opened at once is said", "“E.fb2” opens when you close this book", "Open now");
+    const low = await p.evaluate(() => Math.round(innerHeight - document.querySelector(".toast").getBoundingClientRect().bottom));
+    check(`waiting ${width} ${colorScheme}: the message sits at the foot of the book`, low <= 16, low);
+    await p.locator(".toast .t-act").click(); await sleep(2000);
+    check(`waiting ${width} ${colorScheme}: and opens`, /E/.test(await at()), await at());
+    // a new note asked for from the widget isn't behind the book
+    await tell(p, { kind: "new" }); await sleep(1500);
+    check(`waiting ${width} ${colorScheme}: a new note comes in front of the book`, !(await p.locator(".obk").count()) && await p.evaluate(() => { const e = document.querySelector(".ProseMirror, .nb-ta, .n-read textarea"), r = e?.getBoundingClientRect(); return !!e && e.contains(document.elementFromPoint(r.x + 20, r.y + 10)); }), null); await shot("new-note");
     await p.context().close();
   });
 

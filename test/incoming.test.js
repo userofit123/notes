@@ -45,3 +45,14 @@ test("what the Android app sends reaches the page once it's there", async () => 
   arrived(arrivals[0]);
   assert.deepEqual(arrivals.map((x) => x.kind), ["share"]);
 });
+test("a long run of end-of-file signs in the middle doesn't hold Notes up", async () => {
+  const t = performance.now(), got = await withTexts({ texts: [file("a.log", "a" + "\x1a".repeat(300_000) + "b")] });
+  assert.ok(performance.now() - t < 2000, `${Math.round(performance.now() - t)} ms`); assert.equal(got.notText, 1);
+  assert.equal((await withTexts({ texts: [file("a.log", "a\x1a\x1a\x1a")] })).text, "a");
+});
+test("several books opened at once each get their turn", async () => {
+  arrivals.length = 0;
+  await fromApp({ kind: "open", id: 9, files: [{ id: 9, name: "A.fb2" }, { id: 10, name: "B.fb2" }] });
+  assert.deepEqual(arrivals.map((x) => x.files.map((f) => f.name)), [["A.fb2"], ["B.fb2"]]);
+  assert.notEqual(arrivals[0].key, arrivals[1].key); arrivals.length = 0;
+});

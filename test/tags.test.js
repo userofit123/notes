@@ -36,3 +36,11 @@ test("a link's target stays when the link has a title", () => {
 test("removing a tag takes only the #", () => {
   assert.equal(retag('"#a/b" and <code>#a/b</code> (#a)', "a", null), '"a/b" and <code>#a/b</code> (a)');
 });
+test("where a link leads is never a tag, whatever the link looks like", () => {
+  const md = '[a [b]](#work "t") and [go][a]\n\n[a]: #work\n[c]: <#work> "t"\n[^1]: #work\n(#work "t")';
+  assert.deepEqual(tagsOf('[a [b]](#work "t") [x](#work "t")\n[a]: #work\n  [c]: <#work> "t"'), []);
+  assert.deepEqual(tagsOf(md), ["work"]);
+  assert.equal(retag(md, "work", "job"), md.replace("[^1]: #work\n(#work", "[^1]: #job\n(#job"));
+  assert.deepEqual(tagRanges('[a](#work "t") #home'), [{ from: 15, to: 20, tag: "home" }]);
+  assert.deepEqual(tagRanges("[a]: #work"), []);
+});
