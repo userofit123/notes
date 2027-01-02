@@ -268,6 +268,7 @@ export function ensureNotebook() {
     listen();
     unsealAll();
     if (notes.some((n) => n.dirty)) notebook.state = noServer() ? "saved" : "here";
+    clearSpool();
     if (read) dropPictures(); // a list that couldn't be read says nothing about which pictures are used
     setTimeout(sendWaitingBooks, 4000);
     // (this device's copy is the only one, with no server: the browser is asked never to clear it to make room, BP-4)
@@ -557,22 +558,61 @@ document.addEventListener("visibilitychange", () => document.visibilityState ===
 // ---- words typed in a linked file that its file doesn't have yet (core/linked.js) ----
 // A linked note's words are kept in its file, not here. Until the file has what was typed, it waits on this device, so
 // closing Notes (or a server that is away) never loses it: kept among the versions, each page of Notes its own, and
-// locked as the note is. rec: what core/linked.js needs to put it in the file later.
+// locked as the note is (rec: the record of the password of its own it's locked with), and again when the note's lock
+// changes (relockTyped). rec given: what core/linked.js needs to put it in the file later.
 const LAST_TYPED = () => "notes:linked-last:" + db.name;
 const lastTyped = () => { try { return JSON.parse(localStorage.getItem(LAST_TYPED()) ?? "{}"); } catch { return {}; } };
 const dropLastTyped = (id, at = Infinity) => { const all = lastTyped(); if (!all[id] || all[id].at > at) return; delete all[id]; if (Object.keys(all).length) mark(LAST_TYPED(), JSON.stringify(all)); else localStorage.removeItem(LAST_TYPED()); };
 const typedId = (id) => `${TYPED}${id}:${page}`;
-// closing: the page is going away, so it goes in localStorage too, which is written at once (as leave() does)
-export function keepTypedHere(n, rec, closing = false) {
-  const enc = encOf(n), key = keyOf(n, enc), readable = !enc || (enc === 1 && remembers());
-  if (!db || (!readable && !key)) return writes;
-  const v = { id: typedId(n.id), of: n.id, tab: page, at: Date.now(), enc: readable ? 0 : enc, pics: pictureIds(rec.body) }, text = JSON.stringify(rec);
-  if (closing && readable) mark(LAST_TYPED(), JSON.stringify({ ...lastTyped(), [v.id]: { ...v, text } }));
-  return (writes = writes.then(async () => {
-    await db.put("versions", { ...v, text: readable ? text : await sealWith(key, text) });
-    if (closing && db.kept) dropLastTyped(v.id, v.at);
-  }).catch(noted("Words typed in a linked file couldn't be kept on this device")));
+// How they're kept as the note is now: { enc (0: readable, as the notes' key is on this device too), key, rec, tag }
+function typedForm(n) {
+  const e = encOf(n), enc = e === 1 && remembers() ? 0 : e, rec = enc === 2 ? lockOf(n).rec : null;
+  return { enc, key: keyOf(n, enc), rec, tag: tagOf(enc, rec) };
 }
+export const typedTag = (n) => { const f = typedForm(n); return `${n.id}:${f.tag}:${!!f.key}`; };
+// closing: the page is going away, so it goes in localStorage too, which is written at once (as leave() does)
+// Gives true once it's on this device to stay (not where the browser gives no database, or has no room)
+export function keepTypedHere(n, rec, closing = false) {
+  const { enc, key, rec: lock } = typedForm(n);
+  if (!db || (enc && !key)) return Promise.resolve(false);
+  const v = { id: typedId(n.id), of: n.id, tab: page, at: Date.now(), enc, rec: lock, pics: pictureIds(rec.body) }, text = JSON.stringify(rec);
+  if (closing && !enc) mark(LAST_TYPED(), JSON.stringify({ ...lastTyped(), [v.id]: { ...v, text } }));
+  const done = writes.then(async () => {
+    await db.put("versions", { ...v, text: enc ? await sealWith(key, text, n.id) : text });
+    if (closing && db.kept) dropLastTyped(v.id, v.at);
+    return db.kept;
+  }).catch((e) => { noted("Words typed in a linked file couldn't be kept on this device")(e); return false; });
+  writes = done;
+  return done;
+}
+// Such words, read: with the key their lock had, if it's open here
+async function typedText(x, keys = ownKeys()) {
+  if (!x.enc) return x.text;
+  if (x.enc === 1) return (await openNotesText(notebook.vault, x.text, x.of)).text;
+  for (const k of keys) { try { return await openWith(k, x.text, x.of); } catch { /* the next */ } }
+  throw new Error("locked");
+}
+// A note's lock changed, or this device forgets the notes' key: the words this page has waiting are kept the way the
+// note is now. Ones that can't be opened, or whose new key isn't here yet, stay as they are.
+const taken = new Set(); // (rows of pages that are closed, now this page's: takeTyped)
+export function relockTyped() {
+  if (!db) return writes;
+  const now = new Map(notebook.notes.filter((n) => n.link).map((n) => [n.id, typedForm(n)])), keys = ownKeys();
+  return (writes = writes.then(async () => {
+    const last = lastTyped(), rows = new Map((await db.all("versions")).filter((x) => x.id.startsWith(TYPED)).map((x) => [x.id, x]));
+    for (const x of Object.values(last)) if (!(rows.get(x.id)?.at > x.at)) rows.set(x.id, x);
+    for (const x of rows.values()) {
+      const f = now.get(x.of);
+      if ((x.tab !== page && !taken.has(x.id)) || !f || (f.enc && !f.key) || tagOf(x.enc, x.rec) === f.tag) continue;
+      const text = await typedText(x, keys).catch(() => null);
+      if (text === null) continue;
+      const row = { ...x, tab: page, enc: f.enc, rec: f.rec, text: f.enc ? await sealWith(f.key, text, x.of) : text };
+      const put = await db.put("versions", row).then(() => db.kept, () => false);
+      if (put) dropLastTyped(x.id); else mark(LAST_TYPED(), JSON.stringify({ ...lastTyped(), [x.id]: row }));
+    }
+  }).catch(noted("Words typed in a linked file couldn't be locked again")));
+}
+addEventListener("notes:locking", relockTyped); // (while the keys are here)
 export function dropTyped(row) {
   if (!db) return writes;
   const id = row.row ?? typedId(row);
@@ -589,21 +629,31 @@ async function typedRows() {
 const claimed = (fn) => (globalThis.navigator?.locks?.query ? navigator.locks.request(CLAIM(), fn) : fn());
 // The notes that have such words waiting
 export async function typedWaiting() { await writes; return db ? [...new Set((await claimed(typedRows)).map((x) => x.of))] : []; }
-// A note's, newest first, now this page's to put in the file (dropTyped once they're safe). null: they're locked and the
-// key isn't here. n: the note, or only its id when it has left Notes.
+// A note's, newest first, now this page's to put in the file (dropTyped once they're safe). n: the note, or only its id
+// when it has left Notes. { left, shut }: shut are the ones locked with a key that isn't here, which stay as they are.
 export async function takeTyped(n) {
   await writes;
   const rows = await claimed(async () => {
     const mine = (await typedRows()).filter((x) => x.of === n.id);
-    for (const x of mine) { await db.put("versions", { ...x, tab: page }); dropLastTyped(x.id, x.at); }
+    for (const x of mine) {
+      taken.add(x.id);
+      if (x.tab === page) continue;
+      // (no database, or no room in it: the copy in localStorage is the only one that lasts, and stays)
+      try { await db.put("versions", { ...x, tab: page }); if (db.kept) dropLastTyped(x.id, x.at); } catch (e) { noted("Words typed in a linked file couldn't be moved into the device's database (they stay kept beside it)")(e); }
+    }
     return mine;
   });
-  const out = [];
-  for (const x of rows) {
-    try { out.push({ ...JSON.parse(!x.enc ? x.text : x.enc === 1 ? (await openNotesText(notebook.vault, x.text)).text : await openWith(keyOf(n, 2), x.text)), row: x.id }); }
-    catch { return null; }
-  }
-  return out;
+  const left = [], shut = [];
+  for (const x of rows) { try { left.push({ ...JSON.parse(await typedText(x)), row: x.id }); } catch { shut.push(x); } }
+  if (rows.length) relockTyped();
+  return { left, shut };
+}
+// A note is on this device to stay, or on the server
+export async function keptSafe(id) {
+  await keepNow(id);
+  if (db.kept && await db.get("notes", id).catch(() => null)) return true;
+  await syncNotebook().catch(() => {});
+  return !!noteById(id)?.rev;
 }
 
 // ---- changing ----
@@ -1372,9 +1422,12 @@ export async function addBook(file, { folder = null, kind = null } = {}) {
   return { id, kind: kept.kind };
 }
 // A book whose file is gone (put back from a backup without its books) gets it again: {} or { error }. Its name stays.
-export async function giveBookFile(id, file) {
+// { other: true }: the file is of another kind or size than the book's own was, and nothing is done unless sure.
+export async function giveBookFile(id, file, { sure = false } = {}) {
   const was = bookOf(noteById(id)?.body);
   if (!was) return { error: "This book isn't in Notes any more." };
+  const got = file?.size ? await bookKind(file).catch(() => null) : null;
+  if (!sure && got?.kind && ((was.kind && got.kind !== was.kind) || (was.size && file.size !== was.size))) return { other: true };
   const kept = await keepBookFile(file);
   if (kept.error) return kept;
   editNote(id, { body: bookBody({ ...was, file: kept.file, kind: kept.kind, size: kept.size }) }, { touch: false });
@@ -1396,16 +1449,20 @@ async function keepBookFile(file, kind = null) {
 }
 // ---- books in a backup (core/backup.js) ----
 // A book's file as a Blob that is on the disk, not in memory: this device's own, or the server's, kept here for the
-// while (dropPictures clears it a day later, clearSpool before the next backup)
+// while (clearSpool: once the backup is saved or failed, when Notes locks, and when it starts). One that is kept here only
+// locked is never put there readable: it stays in memory.
 const SPOOL = "backup:";
 export async function bookForBackup(n) {
   const f = await bookFile(n, { keep: false });
   if (!(f instanceof RangeFile)) return f;
+  const blob = await f.blob();
+  if (n.enc === 2 || typedForm(n).enc) return blob;
   const id = SPOOL + crypto.randomUUID();
-  await db.put("books", { id, blob: await f.blob(), size: f.size, at: Date.now(), sent: true });
-  return (await db.get("books", id)).blob;
+  await db.put("books", { id, blob, size: f.size, at: Date.now(), sent: true });
+  return (await db.get("books", id))?.blob ?? blob;
 }
-export async function clearSpool() { for (const b of await db.all("books").catch(() => [])) if (b.id.startsWith(SPOOL)) await db.remove("books", b.id).catch(() => {}); }
+addEventListener("notes:locking", () => clearSpool());
+export async function clearSpool() { if (db) for (const b of await db.all("books").catch(() => [])) if (b.id.startsWith(SPOOL)) await db.remove("books", b.id).catch(() => {}); }
 // Is a book's file anywhere it can be read from? true, false, or null: the server can't say now
 export async function bookThere(fileId) {
   await ensureNotebook();

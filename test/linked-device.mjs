@@ -25,6 +25,10 @@ globalThis.fetch = async (url, o = {}) => {
   if (u.pathname === "/api/files/write") { const r = await f.write(p, new Uint8Array(await new Response(o.body).arrayBuffer()), Number(u.searchParams.get("mtime"))); return r.ok ? json(200, r) : json(r.error === "changed" ? 409 : 503, {}); }
   return real(url, o);
 };
+// (a browser that gives no database, as some private windows; and a database with no room for what was typed)
+if (steps[0].nodb) { const open = indexedDB.open.bind(indexedDB); indexedDB.open = (name, v) => { if (name.startsWith("notes-notebook:")) throw new Error("no database"); return open(name, v); }; }
+let full = !!steps[0].full && !steps[0].link;
+{ const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...a) { if (full && this.name === "versions") throw Object.assign(new Error("The quota has been exceeded."), { name: "QuotaExceededError" }); return put.apply(this, a); }; }
 const S = await loadStore(), { deviceId } = await import("../src/core/server.js"), L = await import("../src/core/linked.js"), A = await import("../src/core/ask.js"), V = await import("../src/core/vault.js");
 await S.ensureNotebook(); await S.syncNotebook();
 for (const s of steps) {
@@ -40,8 +44,15 @@ for (const s of steps) {
   }
   if (s.type) { const n = S.noteById(st.id); S.editNote(st.id, { body: n.type === "plain" ? n.body + s.type : n.body.replace(/<\/p>\s*$/, `${s.type}</p>`) }); }
   if (s.swap) S.editNote(st.id, { body: S.noteById(st.id).body.replace(s.swap[0], s.swap[1]) });
+  if (s.full) full = true;
+  if (s.move) S.editNote(st.id, { folder: null });
+  if (s.shutIn) { const { lock, key } = await V.makeOwnLock("its own password"), f = S.saveFolder("Shut", undefined, { set: { lock: "own" }, lock }); V.vault.own = new Map([[f, key]]); S.editNote(st.id, { folder: f }); await settle(200); }
+  if (s.open) await L.openLinked(st.id);
+  if (s.unlockWords) { S.toasts.find((t) => /still locked/.test(t.title)).action.run(); await settle(100); A.asking.input = "its own password"; await A.submit(); }
   if (s.hide) { hidePage(); await settle(150); }
   if (s.unlock) { const f = S.notebook.folders[0]; V.vault.own = new Map([[f.id, await V.openOwnLock(f.lock, "its own password")]]); await S.unsealAll(); }
+  // (until the file has the words: a busy computer takes longer)
+  if (s.saved) { for (let k = 0; k < 150 && L.linked.state[st.id] !== "saved"; k++) await settle(100); await settle(200); }
   if (s.wait) await settle(s.wait);
   if (s.wait && A.asking.open) asked++;
   if (s.answer != null) { A.answer(s.answer); await settle(100); }

@@ -65,11 +65,15 @@ export async function hasUnsent() {
 // Removes the databases whose name fits: after signing out (session.js), or an account taken off this device
 // (accounts.js). One holding something that never reached its server is kept, unless unsent is true: it belongs to that
 // person alone, and goes out when they sign in again.
+// (and what a closing page put beside them in localStorage: words that may be nowhere else, so kept and gone alike)
+const LASTS = ["notes:linked-last:", "notes:notebook-last:"];
 export async function clearNotebooks(fits, { unsent = false } = {}) {
+  const beside = (name) => LASTS.some((p) => localStorage.getItem(p + name));
+  if (unsent) for (const k of Array.from({ length: localStorage.length ?? 0 }, (_, i) => localStorage.key(i))) { const p = LASTS.find((x) => k?.startsWith(x)); if (p && fits(k.slice(p.length))) localStorage.removeItem(k); }
   try {
     for (const { name } of await indexedDB.databases()) {
       if (!name?.startsWith("notes-notebook:") || !fits(name)) continue;
-      if (!unsent && await unsentIn(name)) continue;
+      if (!unsent && (beside(name) || await unsentIn(name))) continue;
       indexedDB.deleteDatabase(name);
     }
   } catch { /* no databases here */ }

@@ -3,6 +3,7 @@
 import { ref } from "vue";
 import { giveBookFile } from "../../stores/notebook.js";
 import { toast } from "../../stores/notes.js";
+import { ask } from "../../core/ask.js";
 import { pickAccept } from "../../lib/books.js";
 import Icon from "../Icon.vue";
 
@@ -13,7 +14,9 @@ async function add(e) {
   e.target.value = "";
   if (!file) return;
   busy.value = true;
-  const { error } = await giveBookFile(props.id, file).catch(() => ({ error: "The file couldn't be read." }));
+  const give = (how) => giveBookFile(props.id, file, how).catch(() => ({ error: "The file couldn't be read." }));
+  let { error, other } = await give();
+  if (other && (await ask("Use this file?", "This looks like a different file. Use it anyway?", "Use it", { danger: false }))) ({ error } = await give({ sure: true }));
   busy.value = false;
   if (error) toast("The file wasn't added", { message: error, level: "error" });
 }

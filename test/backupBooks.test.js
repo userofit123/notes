@@ -83,6 +83,52 @@ test("a backup from before: its books are books, also ones an earlier Notes put 
 test("a file that is cut off, or no backup at all, puts nothing back", async () => {
   for (const f of [zip.slice(0, zip.size - 40), new Blob(["hello"])]) await assert.rejects(B.openBackup(f), (e) => e.notBackup);
 });
+test("a .zip with one byte changed, or more in it than it says, is never put back", async () => {
+  const bytes = new Uint8Array(await zip.arrayBuffer()), at = Buffer.from(bytes).indexOf('"words"');
+  bytes[at + 1] = 87;
+  await assert.rejects(B.openBackup(new Blob([bytes])), (e) => e.notBackup);
+  const z = new (await import("jszip")).default(); z.file("notes.json", " ".repeat(3_000_000) + "{}");
+  const more = await z.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+  more.writeUInt32LE(1000, more.indexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 24); more.writeUInt32LE(1000, 22);
+  await assert.rejects(B.openBackup(new Blob([more]), { most: 1_000_000 }), (e) => e.big);
+});
+test("a long name with an emoji where it's cut: the book is found again", async () => {
+  for (const title of ["a".repeat(99) + "\u{1F600} tea", "half \ud83d of one"]) {
+    await wipe();
+    const { id } = await S.addBook(pdf("Long")); await settle(100); S.editNote(id, { title });
+    const o = await B.openBackup((await B.makeBackup({ unlock: none, books: true })).data);
+    await wipe(); const r = await B.putBack(o.b, o);
+    assert.equal(r.books, 1); assert.equal(r.noFile, 0);
+  }
+});
+test("a file that isn't the book's own is asked about first", async () => {
+  await wipe(); const { id } = await S.addBook(pdf("Tea")); await settle(100);
+  const was = S.noteById(id).body;
+  assert.deepEqual(await S.giveBookFile(id, pdf("Another one")), { other: true }); assert.equal(S.noteById(id).body, was);
+  assert.deepEqual(await S.giveBookFile(id, pdf("Another one"), { sure: true }), {}); assert.notEqual(S.noteById(id).body, was);
+});
+const { deviceId } = await import("../src/core/server.js");
+const linkTo = (name, device = deviceId) => ({ where: "device", root: "", path: "/" + name, device, name, mtime: 1 });
+test("a linked book, never opened here: put back, it's the same link, and never a book without its file", async () => {
+  await wipe();
+  const id = S.addNote({ title: "Far", body: "", type: "book", link: linkTo("far.epub") }), r0 = await B.makeBackup({ unlock: none, books: true });
+  assert.equal(r0.linkedBooks, 1);
+  let o = await B.openBackup(new Blob([r0.data])), r = await B.putBack(o.b, o);
+  assert.equal(r.same, 1); assert.equal(r.added, 0); assert.equal(r.noFile, 0); assert.equal(books().length, 1);
+  const before = structuredClone(o.b); for (const n of before.notes) delete n.link;
+  assert.equal((await B.putBack(before, o)).same, 1);
+  S.deleteNote(id); r = await B.putBack(o.b, o);
+  assert.equal(r.added, 1); assert.equal(r.noFile, 0); assert.equal(books()[0].link.path, "/far.epub");
+});
+test("a linked document not opened here is read for the backup, or left out by name", async () => {
+  await wipe();
+  globalThis.notesApp = { files: { read: async (p) => { if (p !== "/near.md") throw new Error("away"); return { bytes: new TextEncoder().encode("near words"), mtime: 1 }; } } };
+  for (const f of ["near.md", "away.md"]) S.addNote({ title: f.slice(0, 4), body: "", type: "plain", link: linkTo(f) });
+  for (const n of S.liveNotes()) n.thin = true;
+  const r = await B.makeBackup({ unlock: none });
+  globalThis.notesApp = { android: true };
+  assert.deepEqual(JSON.parse(r.data).notes.map((n) => n.body.trim()), ["near words"]); assert.deepEqual(r.noRead, ["away"]); assert.equal(r.notes, 1);
+});
 test("the day in a backup's name is this device's own", () => {
   const day = (tz) => execFileSync(process.execPath, ["--input-type=module", "-e", `const f = (await import("node:fs")).readFileSync("src/stores/notebook.js", "utf8"); const pad = (n) => String(n).padStart(2, "0"); const todayName = eval(f.match(/export const todayName = (.*);/)[1]); console.log(todayName(new Date("2027-01-02T02:00:00Z")))`], { cwd: path.join(import.meta.dirname, ".."), env: { ...process.env, TZ: tz }, encoding: "utf8" }).trim();
   assert.equal(day("America/New_York"), "2027-01-01"); assert.equal(day("Asia/Tokyo"), "2027-01-02");

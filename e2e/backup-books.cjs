@@ -49,6 +49,12 @@ const PDF = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2
     await m.locator(".n-list .n-item", { hasText: "Garden book" }).first().tap(); await m.waitForSelector(".bk-cant:visible"); await m.waitForTimeout(700);
     await m.screenshot({ path: path.join(shots, `phone-missing-${colorScheme}.png`) }); await m.context().close();
   }
+  fs.writeFileSync(path.join(dir, "Other.pdf"), Buffer.concat([PDF, Buffer.from("% more\n")]));
+  await q.locator(".bk-cant:visible input[type=file]").setInputFiles(path.join(dir, "Other.pdf"));
+  await q.waitForSelector("text=This looks like a different file. Use it anyway?");
+  await shot(q, "different");
+  await q.locator("button:visible", { hasText: /^\s*Cancel\s*$/ }).click(); await q.waitForTimeout(500);
+  check("another file is asked about first, and Cancel changes nothing", await q.locator(".bk-cant:visible").count() === 1);
   await q.locator(".bk-cant:visible input[type=file]").setInputFiles(path.join(dir, "Garden book.pdf"));
   await q.waitForSelector(".nb-bookpage:not(.asleep) canvas");
   check("the file is added, and the book opens", !(await q.locator(".bk-cant:visible").count()));

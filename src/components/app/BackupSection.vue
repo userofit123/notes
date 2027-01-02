@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from "vue";
 import { arriving } from "../../core/arrive.js";
-import { arrivalName, notebook, todayName } from "../../stores/notebook.js";
+import { arrivalName, clearSpool, notebook, todayName } from "../../stores/notebook.js";
 import { importFiles } from "../../core/importFiles.js";
 import { makeBackup, openBackup, putBack, booksHere, exportMarkdown } from "../../core/backup.js";
 import { setPref } from "../../core/prefs.js";
@@ -31,12 +31,12 @@ async function backup() {
     const size = books.value.size, r = await makeBackup({ books: withBooks.value, onBook }), zip = r.data instanceof Blob;
     step.value = "";
     if (await saveFile(`notes-backup-${todayName()}.${zip ? "zip" : "json"}`, r.data, zip ? "application/zip" : "application/json")) {
-      const out = r.noFile && !zip && !withBooks.value, left = [r.noFile && !out && `the ${r.noFile === 1 ? "file of 1 book" : `files of ${r.noFile} books`} couldn't be read, so only ${r.noFile === 1 ? "its name is" : "their names are"} in it`, r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
+      const out = r.noFile && !zip && !withBooks.value, left = [r.noRead.length && `${many(r.noRead.length, "linked file")} couldn't be read, so ${r.noRead.length === 1 ? "it isn't" : "they aren't"} in it: ${r.noRead.slice(0, 5).map((t) => `“${t}”`).join(", ")}${r.noRead.length > 5 ? ` and ${r.noRead.length - 5} more` : ""}`, r.noFile && !out && `the ${r.noFile === 1 ? "file of 1 book" : `files of ${r.noFile} books`} couldn't be read, so only ${r.noFile === 1 ? "its name is" : "their names are"} in it`, r.unread && `${r.unread} ${r.unread === 1 ? "note isn't" : "notes aren't"} kept on this device and couldn't be read from the server now`, r.locked && `${r.locked} locked ${r.locked === 1 ? "note isn't" : "notes aren't"} in it: unlock ${r.locked === 1 ? "it" : "them"} first`, r.missed && `${r.missed} ${r.missed === 1 ? "picture" : "pictures"} couldn't be read`].filter(Boolean);
       const text = left.join("; ");
       say("backup", `Saved ${many(r.notes, "note")}${r.books ? ` and ${many(r.books, "book")}` : ""}.${out ? ` Without books: ${r.noFile === 1 ? "the file of 1 book isn't" : `the files of ${r.noFile} books aren't`} in it (${sizeText(size)}), only ${r.noFile === 1 ? "its name" : "their names"}.` : ""}${r.linkedBooks ? ` ${many(r.linkedBooks, "linked book")} ${r.linkedBooks === 1 ? "stays where it is, so its file isn't" : "stay where they are, so their files aren't"} in it.` : ""}${text ? ` ${text[0].toUpperCase()}${text.slice(1)}.` : ""}`, left.length > 0);
     }
   } catch (e) { say("backup", e?.name === "QuotaExceededError" ? "There isn't enough room on this device to make the backup with books. Make room, or choose Without books." : "Couldn't make the backup. Try again.", true); }
-  finally { busy.value = ""; step.value = ""; }
+  finally { busy.value = ""; step.value = ""; clearSpool(); }
 }
 
 // (R, decision 18) every note as a Markdown file, folders as folders, in one .zip

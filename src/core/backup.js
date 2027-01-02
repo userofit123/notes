@@ -12,7 +12,7 @@
 // a .json back with those words, and says a .zip isn't a backup, so nothing comes back half. Its own line is in book.
 import { notebook, ensureNotebook, liveNotes, pictureBlob, putPicture, bookForBackup, clearSpool, bookThere, putBookFile, addNote, editNote, noteById, saveFolder, syncNotebook, isShut, lockOf } from "../stores/notebook.js";
 import { pictureIds } from "../lib/notebook.js";
-import { KINDS, bookBody, bookOf, bookShown, sizeText } from "../lib/books.js";
+import { KINDS, MAX_BOOK, bookBody, bookOf, bookShown, isBookName, sizeText } from "../lib/books.js";
 import { cleanFolderSet, cleanNoteSet } from "../lib/settings.js";
 import { noServer } from "./server.js";
 import { ownFor, saltOf, vault } from "./vault.js";
@@ -20,13 +20,18 @@ import { needKey, openLock } from "./locks.js";
 
 const FIELDS = ["id", "title", "body", "type", "folder", "pinned", "at", "created", "set", "lock"];
 const dataBlob = (d) => { const [head, b64] = d.split(","); const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); return new Blob([bytes], { type: head.slice(5).split(";")[0] }); };
-const SAFE = (s, max = 80) => String(s ?? "").replace(/\p{Cc}+/gu, " ").replace(/[/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, max).trim();
+// (cut between whole characters: half an emoji is written differently in the .zip than in notes.json)
+const SAFE = (s, max = 80) => [...String(s ?? "").replace(/\p{Cc}+/gu, " ").replace(/[/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").replace(/^[.\s]+|[.\s]+$/g, "").replace(/\p{Cs}/gu, "")].slice(0, max).join("").trim();
+// (R) a linked book goes in with where its file is, and comes back as a link to it, never as a book of Notes' own
+const linkKey = (l) => JSON.stringify([l.where, l.root ?? "", l.path, l.device ?? ""]);
+const cleanLink = (l) => (["server", "device"].includes(l?.where) && typeof l.path === "string" && l.path && typeof l.name === "string" && isBookName(l.name)
+  ? { where: l.where, root: String(l.root ?? ""), path: l.path, device: String(l.device ?? ""), name: l.name, mtime: Number(l.mtime) || 0, ...(l.ro ? { ro: true } : {}) } : null);
 const NO_FILE = "00000000-0000-4000-8000-000000000000"; // (a linked book never opened here: it has no line yet)
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 function bookEntry(n) {
   const b = bookOf(n.body) ?? { ...bookShown(n), file: NO_FILE };
   if (!b.kind) return {};
-  return { type: "rich", book: bookBody(b), body: `<p>${b.author ? `By ${esc(b.author)}. ` : ""}This is a book (${KINDS[b.kind].badge}${b.size ? `, ${sizeText(b.size)}` : ""}). This version of Notes can't put books back. Update Notes, then put the backup back again.</p>` };
+  return { type: "rich", ...(n.link ? { link: n.link } : {}), book: bookBody(b), body: `<p>${b.author ? `By ${esc(b.author)}. ` : ""}This is a book (${KINDS[b.kind].badge}${b.size ? `, ${sizeText(b.size)}` : ""}). This version of Notes can't put books back. Update Notes, then put the backup back again.</p>` };
 }
 // The books a backup can hold, each file once: { count, size } (a linked book's file stays where it is)
 const ownBooks = (notes) => [...new Map(notes.filter((n) => n.type === "book" && !n.link && !isShut(n) && bookOf(n.body)).map((n) => [bookOf(n.body).file, n])).values()];
@@ -35,8 +40,12 @@ const asData = (blob) => new Promise((ok, no) => { const r = new FileReader(); r
 
 // books: with the books' files. onBook(done, of) as they go in.
 // { data (the file's contents: text, or a .zip as a Blob), notes, books (their files are in it), noFile (only their notes
-// are), linkedBooks, unread (not on this device and not to be had from the server now), locked, missed (pictures) }
-export async function makeBackup({ unlock = needKey, books = false, onBook = null } = {}) {
+// are), linkedBooks, noRead (names of linked documents whose file can't be reached now: left out), unread (not on this
+// device and not to be had from the server now), locked, missed (pictures) }
+export async function makeBackup(how = {}) {
+  try { return await gather(how); } catch (e) { await clearSpool(); throw e; }
+}
+async function gather({ unlock = needKey, books = false, onBook = null }) {
   await ensureNotebook();
   // the notes this device doesn't keep are read from the server first, as opening them would
   if (!noServer()) await syncNotebook().catch(() => {});
@@ -45,7 +54,10 @@ export async function makeBackup({ unlock = needKey, books = false, onBook = nul
   const all = liveNotes();
   const unread = all.filter((n) => n.thin && !n.link);
   const locked = all.filter((n) => !(n.thin && !n.link) && (n.sealed || isShut(n)));
-  const skip = new Set([...unread, ...locked]);
+  // a linked document not opened on this device yet: read from its file now
+  const noRead = [], unopened = all.filter((n) => n.link && n.thin && n.type !== "book" && !locked.includes(n));
+  if (unopened.length) { const { openLinked } = await import("./linked.js"); for (const n of unopened) if (!(await openLinked(n.id).catch(() => false)) || n.thin) noRead.push(n); }
+  const skip = new Set([...unread, ...locked, ...noRead]);
   const shown = all.filter((n) => !skip.has(n)), isBook = (n) => n.type === "book";
   const notes = shown.map((n) => ({ ...Object.fromEntries(FIELDS.map((k) => [k, n[k] ?? null])), ...(isBook(n) ? bookEntry(n) : {}) }));
   const pictures = {};
@@ -55,7 +67,7 @@ export async function makeBackup({ unlock = needKey, books = false, onBook = nul
     try { const blob = await pictureBlob(id); if (!blob) throw new Error("gone"); pictures[id] = await asData(blob); } catch { missed++; }
   }
   const folders = notebook.folders.filter((f) => !f.gone).map((f) => ({ id: f.id, name: f.name, parent: f.parent ?? null, order: Number.isFinite(f.order) ? f.order : null, set: f.set ?? {}, lock: f.lock ?? null }));
-  const mine = ownBooks(shown), files = {}, out = { notes: shown.filter((n) => !isBook(n)).length, linkedBooks: shown.filter((n) => isBook(n) && n.link).length, unread: unread.length, locked: locked.length, missed };
+  const mine = ownBooks(shown), files = {}, out = { notes: shown.filter((n) => !isBook(n)).length, linkedBooks: shown.filter((n) => isBook(n) && n.link).length, noRead: noRead.map((n) => n.title || n.link.name), unread: unread.length, locked: locked.length, missed };
   const text = () => JSON.stringify({ app: "notes", backup: 3, made: new Date().toISOString(), folders, notes, pictures, files });
   if (!books || !mine.length) return { ...out, data: text(), books: 0, noFile: mine.length };
   await clearSpool();
@@ -77,19 +89,27 @@ export async function makeBackup({ unlock = needKey, books = false, onBook = nul
 
 // A picked file as a backup: { b (what makeBackup wrote), fileOf (a book's file by its id, as a Blob, or null) }
 const MOST = 500_000_000; // (as text, in memory: the notes and pictures; the books beside them may be any size)
-export async function openBackup(file) {
+// A file out of the .zip, as a Blob: whole as its checksum says, and never more than most, whatever size it claims
+async function unpack(entry, most, big) {
+  let size = 0, over = false;
+  const s = new TransformStream({ transform(c, to) { if ((size += c.length) > most) { over = true; throw big(); } to.enqueue(c); } });
+  const out = new Response(s.readable).blob();
+  out.catch(() => {});
+  try { await entry.getData({ writable: s.writable }, { checkSignature: true }); return await out; } catch (e) { throw over ? big() : e; }
+}
+export async function openBackup(file, { most = MOST } = {}) {
   const not = (e) => Object.assign(new Error("not a backup", { cause: e }), { notBackup: true }), big = () => Object.assign(new Error("too big"), { big: true });
   const zipped = (await file.slice(0, 2).text()) === "PK";
-  if (!zipped) { if (file.size > MOST) throw big(); try { return { b: JSON.parse(await file.text()), fileOf: async () => null }; } catch (e) { throw not(e); } }
-  const { ZipReader, BlobReader, BlobWriter, TextWriter, configure } = await import("foliate-js/vendor/zip.js");
+  if (!zipped) { if (file.size > most) throw big(); try { return { b: JSON.parse(await file.text()), fileOf: async () => null }; } catch (e) { throw not(e); } }
+  const { ZipReader, BlobReader, configure } = await import("foliate-js/vendor/zip.js");
   configure({ useWebWorkers: false });
   let b, entries;
   try {
     entries = new Map((await new ZipReader(new BlobReader(file)).getEntries()).map((e) => [e.filename, e]));
-    if (entries.get("notes.json")?.uncompressedSize > MOST) throw big();
-    b = JSON.parse(await entries.get("notes.json").getData(new TextWriter()));
+    if (entries.get("notes.json")?.uncompressedSize > most) throw big();
+    b = JSON.parse(await (await unpack(entries.get("notes.json"), most, big)).text());
   } catch (e) { throw e?.big ? e : not(e); }
-  return { b, fileOf: async (id) => entries.get(b.files?.[id])?.getData(new BlobWriter(), { checkSignature: true }) ?? null };
+  return { b, fileOf: async (id) => { const e = entries.get(b.files?.[id]); return e ? unpack(e, MAX_BOOK, big) : null; } };
 }
 
 // Puts a backup back: its folders in their tree (a folder already here with the same name in the same place is used
@@ -120,6 +140,7 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     try { await putPicture(id, dataBlob(data)); } catch { badPictures++; }
   }
   const here = new Map(liveNotes().map((n) => [`${n.title ?? ""}\n${n.body}`, n.id]));
+  const links = new Map(liveNotes().filter((n) => n.link && n.type === "book").flatMap((n) => [[linkKey(n.link), n.id], ["title:" + n.title, n.id]]));
   const newId = new Map(); // the backup's note ids → the notes here, so links between notes still lead somewhere (S-11)
   let added = 0, same = 0, books = 0, noFile = 0, done = 0, locked = 0;
   const refused = new Set(); // (locks whose password wasn't given)
@@ -129,8 +150,13 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     // (a backup from before this names a book by its line alone)
     const line = typeof x.book === "string" ? x.book : x.type === "book" ? x.body : "", book = bookOf(line);
     const n = book ? { ...x, type: "book", body: line } : x;
+    const link = book ? cleanLink(x.link) : null;
+    // (a linked book is known by where its file is; a backup from before this has only its name)
+    const linkedAs = link ? links.get(linkKey(link)) : book?.file === NO_FILE ? links.get("title:" + (n.title ?? "")) : null;
+    if (linkedAs) { same++; if (typeof n.id === "string") newId.set(n.id, linkedAs); continue; }
     // (its file first, one at a time; one that can't be read or has no room leaves the note, which says what to do)
     const itsFile = async () => {
+      if (link) return;
       if (book && !looked.has(book.file)) {
         let there = await bookThere(book.file);
         if (there === false) {
@@ -143,13 +169,13 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     const k = `${n.title ?? ""}\n${n.body}`;
     // (put back by a Notes from before this, a book was a note with a line of code: it's a book again)
     if (book && here.has(k) && noteById(here.get(k))?.type !== "book") editNote(here.get(k), { type: "book" }, { touch: false });
-    if (here.has(k)) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, here.get(k)); continue; }
+    if (!link && here.has(k)) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, here.get(k)); continue; }
     const set = cleanNoteSet(n.set ?? {});
     if (set.lock === "own" && typeof n.lock !== "string") delete set.lock;
     const own = set.lock === "own" ? n.lock : null, l = own ? { value: "own", owner: "rec:" + saltOf(own), rec: own } : lockOf({ folder: folderOf.get(n.folder) ?? null, set });
     if (l.value === "own" && (refused.has(l.rec) || !(await openLock(l, own ? n.title || "a note" : notebook.folders.find((f) => f.id === l.owner)?.name ?? "a folder")))) { refused.add(l.rec); locked++; continue; }
     await itsFile();
-    const id = addNote({ title: n.title ?? "", body: n.body, type: book ? "book" : n.type === "plain" ? "plain" : "rich", folder: folderOf.get(n.folder) ?? null, pinned: n.pinned,
+    const id = addNote({ title: n.title ?? "", body: link ? "" : n.body, link, type: book ? "book" : n.type === "plain" ? "plain" : "rich", folder: folderOf.get(n.folder) ?? null, pinned: n.pinned,
       at: Number(n.at) || Date.now(), created: Number(n.created) || Number(n.at) || Date.now(), set, lock: own });
     if (own) vault.own = new Map([...vault.own, [id, ownFor(l)]]);
     if (typeof n.id === "string") newId.set(n.id, id);
