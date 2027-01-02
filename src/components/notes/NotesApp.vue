@@ -852,7 +852,7 @@ async function removeFolder(f) {
       for (const id of deepest) deleteFolder(id);
       deleteFolder(f.id);
       toast(`“${f.name}” and ${what} deleted`, { message: linkedHere ? "The linked files are still on the disk." : undefined, action: { label: "Restore notes", run: async () => {
-        if (!(await reviveDeleted(dirs, was))) toast(`“${f.name}” couldn't be put back`, { message: "The server can't be reached right now. Your notes are back, and the folders are in Recently deleted.", level: "warn" });
+        if (!(await reviveDeleted(dirs, was))) toast(`Not all of “${f.name}” could be put back`, { message: "The server can't be reached right now. Your notes are back, and the folders that aren't are in Recently deleted.", level: "warn" });
       } } });
     }
   }
@@ -1880,8 +1880,8 @@ async function renameBook(n) {
 // Print, or save as PDF from the print window: only the note is printed
 // (audit E-3) printing (or saving as PDF) lays the note out on its own, as a plain page under the body: printed inside
 // the app's fixed, scrolling panes it was cut to the first page
-let wholeNote = null, getReady = null, whole = null; // lib/wholeNote.js once it's here, and what it drew for the print
-const loadWhole = () => import("../../lib/wholeNote.js").then((m) => { wholeNote = m.wholeNote; getReady = m.getReady; }).catch(() => null);
+let wholeNote = null, getReady = null, printDrawn = null, drawing = null, whole = null; // lib/wholeNote.js once it's here, and what it drew for the print
+const loadWhole = () => import("../../lib/wholeNote.js").then((m) => { wholeNote = m.wholeNote; getReady = m.getReady; printDrawn = m.printDrawn; }).catch(() => null);
 function printSheet() {
   if (document.getElementById("print-note")) return true;
   const page = root.value?.querySelector(":scope > .n-read:not(.nb-side) .nb-page"); if (!page) return false;
@@ -1889,6 +1889,7 @@ function printSheet() {
   const copy = page.cloneNode(true);
   for (const x of copy.querySelectorAll("[contenteditable]")) x.removeAttribute("contenteditable");
   for (const x of copy.querySelectorAll(".nb-tools, .nb-pull")) x.remove();
+  drawing = printDrawn?.(copy) ?? null;
   // a note's Markdown being written shows only the lines in sight: the whole note goes in its place, as View shows it
   // (its Markdown, where that can't be drawn yet)
   const md = copy.querySelector(".nb-plain"), text = plainWriting() ? area.value.value : source.value ? sourceText.value : note.value?.body ?? "";
@@ -1911,7 +1912,7 @@ function printNote(n) {
     await loadWhole();
     // pictures, diagrams and formulas first, so the copy has them at once (10 seconds at most)
     await Promise.race([getReady?.(plainWriting() ? area.value.value : note.value?.body ?? ""), new Promise((r) => setTimeout(r, 10000))]);
-    printSheet(); await whole?.ready; window.print();
+    printSheet(); await Promise.all([whole?.ready, drawing]); window.print();
   }, 300);
 }
 watch(() => win.nnew, (v) => { if (v) { win.nnew = false; add(); } }, { immediate: true });

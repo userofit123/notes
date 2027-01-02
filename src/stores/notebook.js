@@ -800,15 +800,15 @@ export async function reviveFolder(was) {
 }
 
 // Undo of deleting a folder with what is in it: the folders come back (given outermost first), then each note in its
-// folder. false: a folder couldn't be put back (reviveFolder); the notes come back all the same.
+// folder. false: a folder couldn't be put back (reviveFolder), and so none inside it; the notes come back all the same.
 export async function reviveDeleted(folders, notes) {
-  let all = true;
-  for (const f of folders) await reviveFolder(f).catch(() => { all = false; });
+  const left = new Set(); // (a folder whose parent stayed deleted would be inside nothing)
+  for (const f of folders) if (left.has(f.parent)) left.add(f.id); else await reviveFolder(f).catch(() => left.add(f.id));
   for (const n of notes) {
     undelete(n);
     if (notebook.folders.some((f) => f.id === n.folder && !f.gone)) editNote(n.id, { folder: n.folder }, { touch: false });
   }
-  return all;
+  return !left.size;
 }
 
 // ---- (R) Where imported and linked notes go when no folder was chosen: a folder "Imported" and one "Linked", made when
@@ -1194,7 +1194,9 @@ export const pictureNow = (id) => seen.get(id) ?? null;
 // Locked again: the addresses of locked notes' pictures are freed, and asked for anew with the key.
 function freeLockedPictures() {
   relocks++;
-  for (const n of notebook.notes) if (n.enc) for (const id of pictureIds(n.body)) if (seen.has(id)) { URL.revokeObjectURL(seen.get(id)); seen.delete(id); }
+  // (all but the ones an unlocked note shows: one taken out of a locked note before locking is in no note's words)
+  const open = new Set(notebook.notes.filter((n) => !n.gone && !n.enc && !n.sealed).flatMap((n) => pictureIds(n.body)));
+  for (const [id, url] of seen) if (!open.has(id)) { URL.revokeObjectURL(url); seen.delete(id); }
 }
 // Keeps a picked, pasted or dropped picture and gives its address for the note ("note-image:…"), or null (and says why).
 export async function addPicture(file, { quiet = false } = {}) {

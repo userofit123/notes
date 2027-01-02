@@ -4,6 +4,9 @@
 // run code, no HTML of the note's own.
 let mermaidP = null, katexP = null, katexIs = null, n = 0;
 const drawnAs = new Map(); // look and code → a diagram already drawn, for printing at once (the last 60)
+// Locked again: the drawings are forgotten (a locked note's words are in them); an open note's are drawn afresh
+let locks = 0;
+globalThis.addEventListener?.("notes:relock", () => { locks++; drawnAs.clear(); });
 // any CSS colour as #rrggbb (through a 1×1 canvas), and two colours mixed
 function hex(css) {
   if (!css) return null;
@@ -13,15 +16,18 @@ function hex(css) {
   return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
 }
 const mix = (a, b, t) => "#" + [0, 2, 4].map((i) => Math.round(parseInt(a.slice(1 + i, 3 + i), 16) * (1 - t) + parseInt(b.slice(1 + i, 3 + i), 16) * t).toString(16).padStart(2, "0")).join("");
-const dark = () => document.documentElement.classList.contains("dark") || matchMedia("(prefers-color-scheme: dark)").matches && !document.documentElement.classList.contains("light");
-async function mermaid() {
+// (what core/theme.js shows right now, whether chosen, the device's or the hour's)
+const dark = () => document.documentElement.dataset.mode === "dark";
+async function mermaid(print) {
   mermaidP ??= import("mermaid").then((m) => m.default);
   const m = await mermaidP;
-  // the app's own colours (Mermaid takes plain #rrggbb): boxes in the surface colour, edged in the accent
-  const c = (v, fb) => hex(getComputedStyle(document.documentElement).getPropertyValue(v).trim()) ?? fb;
-  const bg = c("--bg", dark() ? "#15131f" : "#ffffff"), tx = c("--tx", dark() ? "#ece9f5" : "#1b1b22"), acc = c("--acc", "#7c5cf0"), tx2 = c("--tx2", "#9a96a8");
+  // the app's own colours (Mermaid takes plain #rrggbb): boxes in the surface colour, edged in the accent. For paper,
+  // fixed light ones: whatever Notes looks like, the page is white
+  const night = !print && dark();
+  const c = (v, fb) => (print ? fb : hex(getComputedStyle(document.documentElement).getPropertyValue(v).trim()) ?? fb);
+  const bg = c("--bg", night ? "#15131f" : "#ffffff"), tx = c("--tx", night ? "#ece9f5" : "#1b1b22"), acc = c("--acc", "#7c5cf0"), tx2 = c("--tx2", print ? "#5a5865" : "#9a96a8");
   m.initialize({ startOnLoad: false, securityLevel: "strict", theme: "base", fontFamily: "inherit", flowchart: { htmlLabels: false },
-    themeVariables: { darkMode: dark(), background: bg, primaryColor: mix(bg, acc, .16), primaryBorderColor: acc, primaryTextColor: tx, secondaryColor: mix(bg, acc, .08), tertiaryColor: mix(bg, tx, .06),
+    themeVariables: { darkMode: night, background: bg, primaryColor: mix(bg, acc, .16), primaryBorderColor: acc, primaryTextColor: tx, secondaryColor: mix(bg, acc, .08), tertiaryColor: mix(bg, tx, .06),
       lineColor: tx2, textColor: tx, edgeLabelBackground: bg, clusterBkg: mix(bg, tx, .04), clusterBorder: tx2, noteBkgColor: mix(bg, acc, .1), noteTextColor: tx, noteBorderColor: acc } });
   return m;
 }
@@ -32,27 +38,28 @@ export async function katex() {
 // A diagram's picture (an SVG's markup) or { error }. (review) Mermaid keeps state while it draws, so diagrams are
 // drawn one after another, each with its own id: a broken diagram can never mark the one before it as broken.
 let queue = Promise.resolve();
-// the app's colours are part of a drawn diagram: another theme draws it again
-const look = (code) => {
+// the app's colours are part of a drawn diagram: another theme draws it again (the one for paper is the same in all)
+const look = (code, print) => {
+  if (print) return `print\n${String(code ?? "").trim()}`;
   const s = getComputedStyle(document.documentElement);
   return [dark(), ...["--bg", "--tx", "--tx2", "--acc"].map((v) => s.getPropertyValue(v)), String(code ?? "").trim()].join("\n");
 };
-export const diagramNow = (code) => drawnAs.get(look(code)) ?? null;
-export function drawDiagram(code) {
-  const run = queue.then(async () => {
-    const k = look(code), got = drawnAs.get(k) ?? await drawOne(code);
-    if (got.svg) { drawnAs.set(k, got); if (drawnAs.size > 60) drawnAs.delete(drawnAs.keys().next().value); }
+export const diagramNow = (code, print = false) => drawnAs.get(look(code, print)) ?? null;
+export function drawDiagram(code, print = false) {
+  const was = locks, run = queue.then(async () => {
+    const k = look(code, print), got = drawnAs.get(k) ?? await drawOne(code, print);
+    if (got.svg && was === locks) { drawnAs.set(k, got); if (drawnAs.size > 60) drawnAs.delete(drawnAs.keys().next().value); }
     return got;
   });
   queue = run.catch(() => {});
   return run;
 }
-async function drawOne(code) {
+async function drawOne(code, print) {
   const text = String(code ?? "").trim();
   if (!text) return { error: "Write a diagram here, like: graph TD; A-->B" };
   const id = `nb-dg-${++n}`;
   try {
-    const m = await mermaid();
+    const m = await mermaid(print);
     await m.parse(text);
     const { svg } = await m.render(id, text);
     return { svg };

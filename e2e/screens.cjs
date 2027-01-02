@@ -42,8 +42,8 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
   // a phone opens on a blank note: from there to the list
   const toList = async (p) => { await p.locator(".nb-backonly").waitFor(); await p.locator(".nb-backonly").tap(); await p.locator(".nb-backonly").waitFor({ state: "hidden" }); await sleep(500); };
   // (through the real clipboard: Firefox gives a made-up paste no words)
-  const paste = async (p, html) => {
-    await p.evaluate((h) => addEventListener("copy", (e) => { e.clipboardData.setData("text/html", h); e.clipboardData.setData("text/plain", "x"); e.preventDefault(); e.stopImmediatePropagation(); }, { capture: true, once: true }), html);
+  const paste = async (p, html, text = "x") => {
+    await p.evaluate(([h, t]) => addEventListener("copy", (e) => { if (h) e.clipboardData.setData("text/html", h); e.clipboardData.setData("text/plain", t); e.preventDefault(); e.stopImmediatePropagation(); }, { capture: true, once: true }), [html, text]);
     await p.keyboard.press("Control+c"); await p.keyboard.press("Control+v");
   };
 
@@ -105,16 +105,44 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
     await d.evaluate(() => dispatchEvent(new Event("afterprint")));
   });
 
+  // paper is white: a dark Notes (on a light device, and the other way round) prints in dark inks
+  await part("print is dark on white in either theme", async () => {
+    for (const [mode, device] of [["dark", "light"], ["light", "dark"]]) {
+      const p = await page(1280, 720, { theme: { mode }, colorScheme: device });
+      await add(p, "New Markdown note", `Ink ${mode}`);
+      await p.locator(".nb-plain .cm-content").fill("## Head\n\nWords\n\n```mermaid\ngraph TD; A-->B\n```\n\n```math\nE = mc^2\n```");
+      await saved(p); await sleep(3000);
+      // how light a colour is, 0 to 255
+      const LUM = `(c) => { const x = document.createElement("canvas").getContext("2d"); x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = x.getImageData(0, 0, 1, 1).data; return 0.3 * r + 0.6 * g + 0.1 * b; }`;
+      const inks = () => p.evaluate((f) => { const lum = eval(f), s = document.querySelector("#print-note"), of = (q, k = "color") => { const e = s.querySelector(q); return e ? Math.round(lum(getComputedStyle(e)[k])) : null; };
+        return { title: of(".nb-title"), head: of("h2"), formula: of(".katex"), box: of(".nb-drawn.diagram svg .node rect", "fill"), label: of(".nb-drawn.diagram svg .nodeLabel, .nb-drawn.diagram svg .node text", "fill") }; }, LUM);
+      const good = (g) => g.title < 90 && g.head < 90 && g.formula < 90 && g.box > 180 && g.label < 90;
+      const print = async () => { await p.evaluate(() => dispatchEvent(new Event("beforeprint"))); await p.emulateMedia({ media: "print" }); const got = await inks(); return got; };
+      const done = async () => { await p.emulateMedia({ media: null }); await p.evaluate(() => dispatchEvent(new Event("afterprint"))); };
+      const written = await print();
+      if (!FF && out) await p.pdf({ path: `${out}/print-${mode}.pdf` });
+      await done();
+      check(`a ${mode} Notes prints dark on white while writing`, good(written), written);
+      await p.locator("body").press("Control+e"); await p.locator(".nb-drawn.diagram svg").waitFor(); await sleep(1500);
+      const screen = () => p.evaluate((f) => Math.round(eval(f)(getComputedStyle(document.querySelector(".nb-drawn.diagram svg .node rect")).fill)), LUM);
+      const on = await screen();
+      check(`a ${mode} Notes draws its diagrams ${mode} on screen`, mode === "dark" ? on < 120 : on > 180, on);
+      const view = await print(); await done();
+      check(`a ${mode} Notes prints dark on white from View`, good(view), view);
+      // turned the other way with the note open
+      await p.locator("[aria-label=Theme]:visible").first().click(); await p.locator(".ctx button", { hasText: mode === "dark" ? "Light" : "Dark" }).first().click(); await sleep(1500);
+      const turned = await screen();
+      check(`a diagram follows Notes turning ${mode === "dark" ? "light" : "dark"}`, turned !== on, [on, turned]);
+      await p.locator("body").press("Control+e"); await p.context().close();
+    }
+  });
+
   // a very long note: how long the print copy takes to make
   await part("the print copy of 5,000 lines", async () => {
     await add(d, "New Markdown note", "Huge");
     // (pasted: typed in by the test's own fill, 5,000 lines take minutes)
     await d.locator(".nb-plain .cm-content").click();
-    await d.evaluate(() => {
-      const t = Array.from({ length: 5000 }, (_, i) => (i % 100 === 0 ? `## Part ${i}` : i % 2 ? "" : i % 10 ? `Line ${i + 1} of the note with **words**` : `- [ ] thing ${i + 1}`)).join("\n") + "\nlast line";
-      const data = new DataTransfer(); data.setData("text/plain", t);
-      document.querySelector(".nb-plain .cm-content").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    });
+    await paste(d, "", Array.from({ length: 5000 }, (_, i) => (i % 100 === 0 ? `## Part ${i}` : i % 2 ? "" : i % 10 ? `Line ${i + 1} of the note with **words**` : `- [ ] thing ${i + 1}`)).join("\n") + "\nlast line");
     await saved(d);
     const [ms, whole] = await d.evaluate(() => { const t = performance.now(); dispatchEvent(new Event("beforeprint")); const took = performance.now() - t; const whole = document.querySelector("#print-note .nb-body")?.textContent.includes("last line"); dispatchEvent(new Event("afterprint")); return [Math.round(took), whole]; });
     console.log(`print copy of 5,000 lines: ${ms} ms`);
@@ -200,7 +228,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwA
       if (font === "sans" || font === "mono") await shot(d, `file-menu-${font}`);
     }
     await d.evaluate(() => document.documentElement.style.removeProperty("--font"));
-    await d.keyboard.press("Escape"); await sleep(250); await d.reload(); await d.waitForSelector(".nb-tab");
+    await d.keyboard.press("Escape"); await sleep(250); await d.reload(); await d.waitForSelector(".nb-tab:not(.tab-off)");
   });
 
   // ---- structure ----

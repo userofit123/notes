@@ -24,10 +24,18 @@ let drawT = 0, drawRun = 0;
 async function draw() {
   const run = ++drawRun, code = props.node.textContent;
   const got = kind.value === "diagram" ? await drawDiagram(code) : kind.value === "math" ? await drawMath(code, true) : null;
-  if (run === drawRun) picture.value = got;
+  if (run !== drawRun) return;
+  picture.value = got;
+  // (and the one for paper, ahead of time: the browser's own Print can't wait for it)
+  if (got?.svg) drawDiagram(code, true);
 }
 watch(() => [kind.value, props.node.textContent], () => { clearTimeout(drawT); if (!kind.value) { picture.value = null; return; } drawT = setTimeout(draw, picture.value ? 450 : 0); }, { immediate: true });
-onBeforeUnmount(() => clearTimeout(drawT));
+// Notes turned light or dark (or took other colours), or locked and forgot its drawings: a diagram is drawn again
+const again = () => { if (kind.value === "diagram") { clearTimeout(drawT); drawT = setTimeout(draw, 100); } };
+const looks = new MutationObserver(again);
+looks.observe(document.documentElement, { attributes: true, attributeFilter: ["data-mode", "style"] });
+addEventListener("notes:relock", again);
+onBeforeUnmount(() => { clearTimeout(drawT); looks.disconnect(); removeEventListener("notes:relock", again); });
 const copied = ref(false);
 let t = 0;
 async function copy() {

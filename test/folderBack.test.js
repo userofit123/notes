@@ -27,6 +27,20 @@ for (const sent of [true, false]) {
   });
 }
 
+test("a folder that can't be put back: none inside it is, and the notes still come back", async () => {
+  const outer = S.saveFolder("Up"), inner = S.saveFolder("Down", undefined, { parent: outer });
+  const a = S.addNote({ title: "c", body: "words", folder: inner });
+  await sync();
+  const dirs = JSON.parse(JSON.stringify([live(outer), live(inner)])), was = [{ ...S.noteById(a) }];
+  S.deleteNote(a); S.deleteFolder(inner); S.deleteFolder(outer);
+  await sync();
+  const real = globalThis.fetch;
+  globalThis.fetch = (url, o) => (String(url).includes("trash/restore") && String(o?.body).includes(outer) ? Promise.reject(new TypeError("Failed to fetch")) : real(url, o));
+  try { assert.equal(await S.reviveDeleted(dirs, was), false); } finally { globalThis.fetch = real; }
+  assert.deepEqual([live(outer), live(inner)], [undefined, undefined]);
+  assert.ok(S.noteById(a));
+});
+
 test("without a server, a folder back from Recently deleted is locked as before", async () => {
   window.notesApp = { desktop: true };
   try {

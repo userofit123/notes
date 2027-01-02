@@ -11,6 +11,27 @@ import { TagMarks } from "./tagMarks.js";
 
 const kindOf = (lang) => (lang === "mermaid" ? "diagram" : lang === "math" || lang === "latex" ? "math" : null);
 
+// a drawing (or why there's none) in the place of what's there
+function put(at, kind, r) {
+  const x = document.createElement(r.error ? "p" : "div");
+  x.className = r.error ? "nb-drawn-err" : r.svg ? "nb-drawn-svg" : "nb-drawn-math";
+  if (r.error) x.textContent = `This ${kind === "diagram" ? "diagram" : "formula"} can't be drawn yet: ${r.error}`;
+  else x.innerHTML = r.svg ?? r.html;
+  at.replaceChildren(x); at.classList.remove("nb-drawn-wait");
+}
+
+// The diagrams of a copied page (View, a rich note) are in the screen's colours: paper gets its own, at once where it's
+// drawn already, else the code stands there until it is. Resolves when all are in.
+export function printDrawn(copy) {
+  return Promise.all([...copy.querySelectorAll(".nb-drawn.diagram")].map((at) => {
+    const code = at.closest(".nb-code")?.querySelector("pre")?.textContent ?? "", now = diagramNow(code, true);
+    if (now) return put(at, "diagram", now);
+    const pre = document.createElement("pre"); pre.textContent = code;
+    at.replaceChildren(pre);
+    return drawDiagram(code, true).then((r) => put(at, "diagram", r));
+  }));
+}
+
 // In the copy a diagram or formula is drawn as View shows it (CodeBlockView.vue's classes); its code stays until it is.
 const Drawn = CodeBlock.extend({
   addNodeView() {
@@ -22,15 +43,8 @@ const Drawn = CodeBlock.extend({
       const dom = document.createElement("div"), at = document.createElement("div");
       dom.className = "nb-code drawn"; at.className = `nb-drawn ${kind} nb-drawn-wait`;
       code.textContent = node.textContent; at.append(pre); dom.append(at);
-      const put = (r) => {
-        const x = document.createElement(r.error ? "p" : "div");
-        x.className = r.error ? "nb-drawn-err" : r.svg ? "nb-drawn-svg" : "nb-drawn-math";
-        if (r.error) x.textContent = `This ${kind === "diagram" ? "diagram" : "formula"} can't be drawn yet: ${r.error}`;
-        else x.innerHTML = r.svg ?? r.html;
-        at.replaceChildren(x); at.classList.remove("nb-drawn-wait");
-      };
-      const now = kind === "diagram" ? diagramNow(node.textContent) : mathNow(node.textContent, true);
-      if (now) put(now); else (kind === "diagram" ? drawDiagram(node.textContent) : drawMath(node.textContent, true)).then(put);
+      const now = kind === "diagram" ? diagramNow(node.textContent, true) : mathNow(node.textContent, true);
+      if (now) put(at, kind, now); else (kind === "diagram" ? drawDiagram(node.textContent, true) : drawMath(node.textContent, true)).then((r) => put(at, kind, r));
       return { dom, ignoreMutation: () => true };
     };
   },
@@ -39,20 +53,21 @@ const Drawn = CodeBlock.extend({
 // What a print needs that can't be had at once (pictures' addresses, diagrams, the formula drawer and its letters),
 // got ahead of time: when a Markdown note with any of them is being written, and before the menu's PDF.
 const held = []; // the note's pictures, loaded: the browser's own Print shows them without waiting
-addEventListener("notes:relock", () => { held.length = 0; });
+let locks = 0;
+addEventListener("notes:relock", () => { locks++; held.length = 0; });
 export async function getReady(text) {
   const pics = [...new Set([...text.matchAll(/note-image:[\w-]+/g)].map((m) => pictureId(m[0])).filter(Boolean))];
   const blocks = [...text.matchAll(/^[ \t]*(`{3,}|~{3,})[ \t]*(mermaid|math|latex)\b[^\n]*\n([\s\S]*?)^[ \t]*\1/gm)];
   const math = blocks.some((m) => m[2] !== "mermaid") || (text.includes("$") && mathIn(text).length > 0);
-  const loaded = [];
+  const loaded = [], was = locks;
   const jobs = pics.map(async (id) => {
     const url = await pictureUrl(id).catch(() => null); if (!url) return;
     const img = new Image(); img.src = url; loaded.push(img); await img.decode().catch(() => {});
   });
-  for (const m of blocks) if (m[2] === "mermaid") jobs.push(drawDiagram(m[3].replace(/\n$/, "")));
+  for (const m of blocks) if (m[2] === "mermaid") jobs.push(drawDiagram(m[3].replace(/\n$/, ""), true));
   if (math) jobs.push(katex().then(() => Promise.all([...document.fonts].filter((f) => f.family.includes("KaTeX")).map((f) => f.load()))));
   await Promise.allSettled(jobs);
-  held.splice(0, held.length, ...loaded);
+  if (was === locks) held.splice(0, held.length, ...loaded); // (not when Notes locked meanwhile)
 }
 
 // A Markdown note drawn whole, as View shows it, for printing (its editor draws only the lines in sight).
