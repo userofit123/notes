@@ -102,6 +102,19 @@ const saltOf = (rec) => { try { return JSON.parse(Buffer.from(rec, "base64").toS
 const sameRec = (a, b) => a === b || (!!a && !!b && saltOf(a) !== null && saltOf(a) === saltOf(b));
 // How a note, version or deleted note is locked here, as the devices call it (src/stores/notebook.js tagOf)
 const tagOf = (n) => (n.enc === 2 ? "2:" + saltOf(n.lock) : String(n.enc ?? 0));
+// The list as it's saved: its fingerprint first. Saved by an earlier version of Notes, it doesn't fit any more
+const SUM = /^\{"sum":"[0-9a-f]{32}",/;
+const signed = (text) => `{"sum":"${crypto.createHash("sha256").update(text).digest("hex").slice(0, 32)}",${text.slice(1)}`;
+// A file's name under a lock, when the plain one (its id) is taken
+const nameFor = (id, as) => `${id}.${crypto.createHash("sha256").update(as).digest("hex").slice(0, 12)}`;
+// The records of every password of their own that notes and folders have, or had (recs)
+const recordsIn = (db) => [...new Set([...Object.values(db.notes), ...Object.values(db.trash.notes)].map((n) => n.lock).concat([...Object.values(db.folders), ...Object.values(db.trash.folders)].flatMap((f) => [f.lock, ...(f.recs ?? [])]), db.recs ?? []).filter((r) => r && saltOf(r)))];
+// What an earlier server goes by: the file with the plain name, whether it's locked, and how big it is there
+function plainFile(id, f) {
+  const x = f.forms.find((y) => y.file === id) ?? { as: "?", stored: f.forms[0]?.stored ?? f.size, type: "application/octet-stream" };
+  f.enc = x.as === "0" ? 0 : 1; f.stored = x.stored;
+  if (x.type) f.type = x.type;
+}
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isId = (v) => typeof v === "string" && ID.test(v);
 // (an id from a request is only ever looked up this way: "constructor" is in every object, and is no note)
@@ -147,7 +160,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   function book(user) {
     const dir = dirOf(user), key = path.basename(dir), file = path.join(dir, "index.json");
     if (books.has(key)) return books.get(key);
-    const read = (f) => { const v = JSON.parse(fs.readFileSync(f, "utf8")); if (!v || typeof v.notes !== "object" || typeof v.folders !== "object" || !v.notes || !v.folders) throw new SyntaxError("not a list of notes"); return v; };
+    // (elsewhere: the list was last saved by another version of Notes, as its fingerprint, sum, no longer fits)
+    let elsewhere = false;
+    const read = (f) => { const text = fs.readFileSync(f, "utf8"), v = JSON.parse(text); elsewhere = !!v?.sum && text !== signed(text.replace(SUM, "{")); if (v) delete v.sum; if (!v || typeof v.notes !== "object" || typeof v.folders !== "object" || !v.notes || !v.folders) throw new SyntaxError("not a list of notes"); return v; };
     const names = (d) => { try { return fs.readdirSync(path.join(dir, d)); } catch (e) { if (e.code === "ENOENT") return []; throw e; } };
     let db = { folders: {}, notes: {}, pictures: {}, books: {}, settings: {}, prefs: {}, vault: null, locks: {}, trash: { notes: {}, folders: {} } };
     // A list that can't be read is an error, not an empty one: saving over it would lose every note, and devices would
@@ -172,9 +187,26 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     db.books ??= {}; db.pictures ??= {}; db.trash ??= { notes: {}, folders: {} }; db.trash.notes ??= {}; db.trash.folders ??= {};
     for (const o of [db.notes, db.folders, db.trash.notes, db.trash.folders]) for (const id of Object.keys(o)) if (!isId(id)) delete o[id]; // (nameless ones an earlier version could make)
     // (a file kept before there were forms: readable, or under a lock that isn't known)
-    for (const list of [db.pictures, db.books]) for (const [id, f] of Object.entries(list)) if (!Array.isArray(f.forms)) {
-      const sealed = f.type === "application/octet-stream" || !!f.enc;
-      list[id] = { size: f.size, ...(f.free ? { free: f.free } : {}), forms: [{ as: sealed ? "?" : "0", v: "0", file: id, stored: f.stored ?? f.size, ...(f.type ? { type: f.type } : {}) }] };
+    // An earlier server only knows the file with the plain name, by enc, type and stored beside the forms (plainFile). If
+    // one was used meanwhile, that file may be another by now: its lock isn't known any more. What it left out of the list
+    // is found by its name, which says its lock
+    const names12 = new Map();
+    for (const [list, d] of /** @type {[any, string][]} */ ([[db.pictures, "p"], [db.books, "b"]])) {
+      const loose = /** @type {Map<string, string[]>} */ (new Map());
+      if (elsewhere) for (const f of names(d)) { const m = /^([0-9a-f-]{36})(?:\.([0-9a-f]{12}))?$/.exec(f); if (m && own(list, m[1])) loose.set(m[1], [...(loose.get(m[1]) ?? []), f]); }
+      if (elsewhere && loose.size && !names12.size) for (const as of ["0", "1", ...recordsIn(db).map((r) => "2:" + saltOf(r))]) names12.set(nameFor("", as).slice(1), as);
+      for (const [id, f] of Object.entries(list)) {
+        const known = Array.isArray(f.forms);
+        if (known && !elsewhere) continue;
+        const sealed = f.type === "application/octet-stream" || !!f.enc, plainOne = { as: sealed ? "?" : "0", v: known ? crypto.randomBytes(6).toString("hex") : "0", file: id, stored: f.stored ?? f.size, ...(f.type ? { type: f.type } : {}) };
+        const forms = known ? f.forms.filter((x) => x.file !== id && x.as !== plainOne.as) : [], files = loose.get(id) ?? [];
+        if (!known || files.includes(id)) forms.push(plainOne);
+        for (const x of files) if (x !== id && !forms.some((y) => y.file === x)) {
+          const as = names12.get(x.slice(37)) ?? "?" + x.slice(37, 43);
+          if (!forms.some((y) => y.as === as)) forms.push({ as, v: crypto.randomBytes(6).toString("hex"), file: x, stored: fs.statSync(path.join(dir, d, x)).size, ...(d === "p" ? { type: as === "0" ? pictureType(fs.readFileSync(path.join(dir, d, x))) ?? "application/octet-stream" : "application/octet-stream" } : {}) });
+        }
+        list[id] = { size: f.size, ...(f.free ? { free: f.free } : {}), forms };
+      }
     }
     const at = (f) => path.join(dir, f);
     const folderFor = (f) => fs.mkdirSync(path.dirname(at(f)), { recursive: true, mode: 0o700 });
@@ -226,8 +258,10 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
         for (const [to, data] of Object.entries(put)) { const [, id] = /^v\/([^/]+)\/list\.json$/.exec(to) ?? []; if (id) history.set(id, shows(JSON.parse(data))); }
         for (const f of drop) { const [, id] = /^v\/([^/]+)$/.exec(f) ?? []; if (id) history.set(id, []); }
         drop = [...drop, ...spare(b)];
+        remember(b);
+        for (const l of [db.pictures, db.books]) for (const [id, f] of Object.entries(l)) plainFile(id, f);
         db.save = crypto.randomUUID(); // (so no two lists have the same fingerprint)
-        const list = JSON.stringify(db), mark = markOf(list), waits = [];
+        const list = signed(JSON.stringify(db)), mark = markOf(list), waits = [];
         const wait = (to) => { const f = at(`w/${mark}~${to.replaceAll("/", "~")}`); waits.push([f, to]); return f; };
         try {
           folderFor("w/x");
@@ -303,7 +337,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   // A picture or book never belongs to one note: other notes, earlier versions and deleted notes can show it too, each
   // under a lock of its own. So a file is kept once for each lock that something showing it has: its forms, { as (the lock,
   // as tagOf; "?…": locked, and an app up to 0.1.27 didn't say how), key (as "1": which of the notes' keys, "salt:gen"), v (new
-  // each time it's sent), file, stored, type }. Nothing is ever put over a form that is still shown. What a form is missing for is
+  // each time it's sent), file, stored, type, rec (as "2:…": the record of its password, as long as the file is here) }. Nothing is ever put over a form that is still shown. What a form is missing for is
   // told to the devices (lacking, needs), and a form that nothing needs any more goes (spare).
   const KINDS = { picture: "pictures", book: "books" };
   // What shows each file: pictures / books → id → Map(lock → a note that shows it so). null: a note's history can't be read now
@@ -319,6 +353,17 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     try { for (const list of [b.db.notes, b.db.trash.notes]) for (const [id, n] of Object.entries(list)) for (const v of b.history(id)) add(id, v, n); } catch { return null; }
     return out;
   }
+  // The record of the password a form is under stays with it: its note or folder may have another by then, or be gone for good.
+  // (A form whose lock isn't known: the folders' records stay, db.recs)
+  function remember(b) {
+    const forms = [...Object.values(b.db.pictures), ...Object.values(b.db.books)].flatMap((f) => f.forms);
+    if (forms.some((x) => x.as[0] === "?")) b.db.recs = recordsIn({ ...b.db, notes: {}, trash: { ...b.db.trash, notes: {} } }).slice(0, 50); else delete b.db.recs;
+    const bare = forms.filter((x) => x.as[0] === "2" && !x.rec);
+    if (!bare.length) return;
+    const recs = new Map(recordsIn(b.db).map((r) => ["2:" + saltOf(r), r]));
+    if (bare.some((x) => !recs.has(x.as))) for (const l of [b.db.notes, b.db.trash.notes]) for (const id of Object.keys(l)) { try { for (const v of b.history(id)) if (v.enc === 2 && v.lock) recs.set("2:" + saltOf(v.lock), v.lock); } catch { /* read at the next save */ } }
+    for (const x of bare) if (recs.has(x.as)) x.rec = recs.get(x.as);
+  }
   const formOf = (f, as) => f?.forms.find((x) => x.as === as);
   const keyParts = (key) => { const k = String(key ?? "").lastIndexOf(":"); return k < 0 ? [null, -1] : [key.slice(0, k), Number(key.slice(k + 1))]; };
   // Locked with the notes' key as it is now? (an earlier one still opens, once it's given: it's asked for again)
@@ -331,9 +376,19 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
     const all = shown(b), out = [];
     if (all) for (const kind of ["picture", "book"]) for (const [id, tags] of all[KINDS[kind]]) for (const [as, note] of tags) {
       if (out.length >= 2000) return out;
-      if (lacking(b, kind, [id], as, true).length) out.push({ kind, id, as, note, ...(own(b.db[KINDS[kind]], id) ? { size: b.db[KINDS[kind]][id].size } : {}) });
+      if (!lacking(b, kind, [id], as, true).length) continue;
+      // (recs: the passwords it's here under: a device that has none of them open asks for one)
+      const f = own(b.db[KINDS[kind]], id), recs = f ? [...new Set(f.forms.flatMap((x) => (x.as[0] === "?" ? b.db.recs ?? [] : x.rec ? [x.rec] : [])))] : [];
+      out.push({ kind, id, as, note, ...(f ? { size: f.size } : {}), ...(recs.length ? { recs } : {}) });
     }
     return out;
+  }
+  // The passwords of their own that something here is still under (their salts; null: it can't be told now): a device that took
+  // one off keeps its key as long
+  function under(b) {
+    const tags = new Set([...Object.values(b.db.pictures), ...Object.values(b.db.books)].flatMap((f) => f.forms.flatMap((x) => (x.as[0] === "?" ? (b.db.recs ?? []).map((r) => "2:" + saltOf(r)) : [x.as]))));
+    try { for (const list of [b.db.notes, b.db.trash.notes]) for (const [id, n] of Object.entries(list)) for (const x of [n, ...b.history(id)]) tags.add(tagOf(x)); } catch { return null; }
+    return [...tags].filter((t) => t[0] === "2").map((t) => t.slice(2));
   }
   // Forms nothing needs any more. One under a lock nobody has now stays while another is missing, as it can be made from
   // it; a readable one goes as soon as the file is here locked (however: an app up to 0.1.27 may have) and nothing readable shows it.
@@ -374,7 +429,7 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   // Kept in the list: gives the file's name. (Of a lock that wasn't said only the last two: nothing tells which is needed.)
   function addForm(b, kind, id, form, size) {
     const list = b.db[KINDS[kind]], had = own(list, id)?.forms ?? [], same = had.find((x) => x.as === form.as);
-    const file = same?.file ?? (had.some((x) => x.file === id) ? `${id}.${crypto.createHash("sha256").update(form.as).digest("hex").slice(0, 12)}` : id);
+    const file = same?.file ?? (had.some((x) => x.file === id) ? nameFor(id, form.as) : id);
     let forms = [...had.filter((x) => x !== same), { ...form, v: crypto.randomBytes(6).toString("hex"), file }];
     const go = form.as[0] === "?" ? forms.filter((x) => x.as[0] === "?").slice(0, -2) : [];
     forms = forms.filter((x) => !go.includes(x));
@@ -549,9 +604,9 @@ export function createNotebook(dataDir, { broadcast = () => {}, ownPage = () => 
   const routes = {
     "GET /api/notebook": (req, res, url, send) => {
       const { db } = book(req.user.id);
-      const need = needs(book(req.user.id));
+      const need = needs(book(req.user.id)), still = under(book(req.user.id));
       send(res, 200, { folders: Object.entries(db.folders).map(([id, f]) => ({ id, name: f.name, parent: f.parent ?? null, set: f.set ?? {}, lock: f.lock ?? null, link: f.link ?? null, order: Number.isFinite(f.order) ? f.order : null, ...(f.enc ? { enc: 1 } : {}), ...(f.recs?.length ? { recs: f.recs } : {}) })),
-        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null, ...(db.retired?.length ? { retired: db.retired } : {}), ...(need.length ? { need } : {}), caps: CAPS });
+        notes: Object.entries(db.notes).map(([id, n]) => ({ id, rev: n.rev })), settings: db.settings ?? {}, prefs: db.prefs ?? {}, vault: db.vault ?? null, ...(db.retired?.length ? { retired: db.retired } : {}), ...(need.length ? { need } : {}), ...(still?.length === 0 ? {} : { under: still }), caps: CAPS });
     },
     // Several notes with their text: as many of those asked for as fit in one answer (the device asks again for the rest).
     "POST /api/notebook/read": change((b, { ids }, reply) => {

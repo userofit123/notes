@@ -148,6 +148,8 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     try { await putPicture(id, dataBlob(data)); } catch { badPictures++; }
   }
   const here = new Map(liveNotes().map((n) => [`${n.title ?? ""}\n${n.body}`, n.id]));
+  // (the books that were here before this: two notes of the backup can show one file, and both come back)
+  const shelf = new Map(liveNotes().filter((n) => !n.link && !n.sealed && n.type === "book").map((n) => [bookOf(n.body)?.file, n.id]));
   const links = new Map(liveNotes().filter((n) => n.link && n.type === "book").flatMap((n) => [[linkKey(n.link), n.id], ["title:" + n.title, n.id]]));
   const newId = new Map(); // the backup's note ids → the notes here, so links between notes still lead somewhere (S-11)
   let added = 0, same = 0, books = 0, noFile = 0, damaged = 0, done = 0, locked = 0;
@@ -177,8 +179,8 @@ export async function putBack(b, { fileOf = async () => null, onBook = null } = 
     };
     const k = `${n.title ?? ""}\n${n.body}`;
     // (a book already here under another name, or with its cover or author read since: it's the same file, so the same book)
-    const named = book && !link ? liveNotes().find((y) => !y.link && !y.sealed && y.type === "book" && bookOf(y.body)?.file === book.file) : null;
-    if (named) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, named.id); continue; }
+    const named = book && !link ? shelf.get(book.file) : null;
+    if (named) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, named); continue; }
     // (put back by a Notes from before this, a book was a note with a line of code: it's a book again)
     if (book && here.has(k) && noteById(here.get(k))?.type !== "book") editNote(here.get(k), { type: "book" }, { touch: false });
     if (!link && here.has(k)) { await itsFile(); same++; if (typeof n.id === "string") newId.set(n.id, here.get(k)); continue; }

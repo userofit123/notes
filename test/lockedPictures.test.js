@@ -7,7 +7,7 @@ await S.ensureNotebook();
 
 test("locking frees the address of a picture that was taken out of a locked note", async () => {
   const out = "11111111-1111-4111-8111-111111111111", kept = "22222222-2222-4222-8222-222222222222";
-  for (const id of [out, kept]) await S.putPicture(id, new Blob(["x"], { type: "image/png" }));
+  for (const id of [out, kept]) await S.putPicture(id, new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }));
   S.addNote({ title: "open", body: `![k](note-image:${kept})` });
   const n = S.noteById(S.addNote({ title: "private", body: `![o](note-image:${out})` }));
   n.enc = 1;

@@ -44,7 +44,7 @@ import FindBar from "./FindBar.vue";
 import NoteRow from "./NoteRow.vue";
 import BookCover from "./BookCover.vue";
 import { bookOf, bookShown, KINDS, sizeText, pickAccept, isBookName, cantSay } from "../../lib/books.js";
-import { bookFile, addBook, bookHere, bookState, bookKind, addNote } from "../../stores/notebook.js";
+import { bookFile, addBook, bookHere, bookState, bookWaits, bookKind, addNote } from "../../stores/notebook.js";
 // (R) the reader loads only when a book is opened (foliate-js, PDF.js)
 const BookReader = defineAsyncComponent(() => import("./BookReader.vue"));
 const AddBookFile = defineAsyncComponent(() => import("./AddBookFile.vue"));
@@ -2091,6 +2091,7 @@ const source = ref(false); // a rich note's Markdown, to read and copy
 const save = (patch) => editNote(note.value.id, patch);
 const vFocus = { mounted: (el) => el.focus({ preventScroll: true }) };
 const STATE = { saving: ["sync", "Saving…"], saved: ["check", "Saved"], here: ["sync", "Waiting for the server", "Your changes are kept on this device and go to the server when it answers"],
+  file: ["sync", "Not on your server yet", "This book's file is only on this device so far. It goes to your server when it can"],
   password: ["lock", "Waiting for its password", "Your changes are kept on this device and go to the server once you type it"],
   answer: ["info", "Waiting for your answer", "The Notes password is gone from your server. Your changes are kept on this device until you choose what to do"],
   failed: ["info", "Not saved", "This device has no room or doesn't let Notes keep notes. Copy the text to keep it."] };
@@ -2101,7 +2102,7 @@ const detailsPanel = ref(localStorage.getItem(DETS) === "1");
 const detailsPop = ref(null);
 function setDetailsPanel(on) { detsFrom = detsCol()?.getBoundingClientRect().left ?? null; detailsPanel.value = !!on; localStorage.setItem(DETS, on ? "1" : "0"); }
 function showDetails(n, inBar) { if (inBar && desk.value && !overlay.value && n.id === win.nitem) setDetailsPanel(!detailsPanel.value); else detailsPop.value = n.id; }
-const stateOf = (n) => (!n?.dirty ? "saved" : notebook.state === "failed" ? "failed" : waitsOn(n) ?? (notebook.state === "here" ? "here" : "saving"));
+const stateOf = (n) => (!n?.dirty ? (bookWaits(n) ? "file" : "saved") : notebook.state === "failed" ? "failed" : waitsOn(n) ?? (notebook.state === "here" ? "here" : "saving"));
 // (R, Round B) "Linked from": the notes whose words link to this one, most recently edited first
 const linkedFrom = (n) => linksTo(notebook.notes, n.id, isShut).sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).map((x) => ({ id: x.id, name: nameOf(x), folder: folderName(x.folder) ?? "" }));
 const detailsOf = (n) => ({ note: n, server: whereName.value, device: thisDevice, folder: pathName(n.folder) ?? "", offline: !!offlineOf(n).value, state: stateOf(n), linked: linkedFrom(n) });
@@ -2142,7 +2143,7 @@ function detsOut(el, done) {
 // (R3) The open note's own state: "Saved" once this note is on the server, whatever else is still waiting. (Before, the
 // whole notebook's state showed in every note, so one folder not yet sent made every note say it.)
 const noteDirty = computed(() => !!note.value?.dirty);
-const noteStateKey = computed(() => (notebook.state === "failed" && noteDirty.value ? "failed" : !noteDirty.value ? "saved" : waitsOn(note.value) ?? (notebook.state === "here" ? "here" : "saving")));
+const noteStateKey = computed(() => (notebook.state === "failed" && noteDirty.value ? "failed" : !noteDirty.value ? (bookWaits(note.value) ? "file" : "saved") : waitsOn(note.value) ?? (notebook.state === "here" ? "here" : "saving")));
 const state = computed(() => STATE[noteStateKey.value]);
 // (audit A-12) a screen reader hears when saving stops working ("Not saved", "Waiting for the server") and when it's
 // fine again ("Saved"); not every save as you type
@@ -3697,7 +3698,7 @@ function onKey(e) {
           <!-- a phone: where the note is and when it changed, in its own bar (the title stays clean) -->
           <div v-if="!desk" class="nb-nwhere">
             <span class="nb-nwhere-f"><Icon v-if="lockOf(note).value !== 'none'" name="lock" :size="12" aria-label="Locked" /><Icon v-else-if="note.enc" name="shield" :size="12" aria-label="Encrypted" /><Icon v-if="!note.link && !noServer() && !offlineOf(note).value" name="cloud" :size="12" aria-label="Online only" /><bdi dir="auto">{{ pathName(note.folder) ?? "All notes" }}</bdi></span>
-            <span class="nb-nwhere-s" :class="lineOfFile(note) ? linked.state[note.id] : noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="lineOfFile(note)"><WhyNote v-if="linked.why[note.id]" :text="LINKSTATE[linked.state[note.id]] ?? note.link.name" :why="linked.why[note.id]" /><template v-else>{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</template></template><template v-else-if="note.type === 'book'">{{ bookLine(note) }}</template><template v-else-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
+            <span class="nb-nwhere-s" :class="lineOfFile(note) ? linked.state[note.id] : noteStateKey"><!-- (audit P-L10) one state at a time: "Saving…" or when it was edited, never both --><template v-if="lineOfFile(note)"><WhyNote v-if="linked.why[note.id]" :text="LINKSTATE[linked.state[note.id]] ?? note.link.name" :why="linked.why[note.id]" /><template v-else>{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</template></template><template v-else-if="note.type === 'book' && noteStateKey !== 'file'">{{ bookLine(note) }}</template><template v-else-if="noteStateKey === 'file'">Not sent yet<!-- (the whole line is cut off here: it's in the details) --></template><template v-else-if="noteStateKey !== 'saved'">{{ state[1] }}</template><template v-else>Edited {{ ago(note.at, nowAt).replace(/^Just/, "just") }}</template></span>
           </div>
           <!-- (R) a computer: the open note's place in the note bar, under the tabs -->
           <!-- where you are: the server's nickname (a click goes to the top), then the folders; with a note open, its own place and when it changed -->
@@ -3713,8 +3714,8 @@ function onKey(e) {
             
           </nav>
           <span v-if="note.link && desk" class="nb-state nb-linkstate" :class="linked.state[note.id]" :data-tip="linked.why[note.id] || note.link.name"><Icon name="linkfile" :size="14" /><span class="nb-state-t">{{ LINKSTATE[linked.state[note.id]] ?? note.link.name }}</span></span>
-          <!-- (R) a book isn't written in: its bar says what it is, not when it was saved -->
-          <span v-else-if="desk && note.type === 'book'" class="nb-state nb-bookstate"><span class="nb-state-t">{{ bookLine(note) }}</span></span>
+          <!-- (R) a book isn't written in: its bar says what it is, not when it was saved (only when its file isn't on the server yet) -->
+          <span v-else-if="desk && note.type === 'book' && noteStateKey !== 'file'" class="nb-state nb-bookstate"><span class="nb-state-t">{{ bookLine(note) }}</span></span>
           <span v-else-if="!note.link && noteStateKey === 'failed'" class="nb-state failed"><WhyNote :text="state[1]" :why="state[2]" /></span>
           <span v-else-if="desk && !blankNote(note)" class="nb-state" :class="noteStateKey" :data-tip="phone ? state[2] ? `${state[1]}. ${state[2]}` : state[1] : state[2]"><Icon :name="state[0]" :size="14" /><span class="nb-state-t">{{ state[1] }}</span></span>
           <!-- a computer: when the note changed, in its own bar beside its saved state (R: not in the app's top bar) -->

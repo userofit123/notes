@@ -3,19 +3,21 @@
 // picture and book is there and opens with its password, on a new device, and nothing that's locked is readable on the
 // server, or on a device that locked itself.
 // LOCK_SEEDS: which runs ("1-40"; a few by default). NOTES_OLD_APP: a folder with the source of an earlier version, which
-// one of the devices then runs.
+// one of the devices then runs. NOTES_OLD_SERVER: the same; the server then goes back to that version now and then, a device
+// opens its books there, and the server is updated again.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { world, beforeUpdate } from "./lib-devices.js";
 
-const [from, to] = (process.env.LOCK_SEEDS ?? "1-6").split("-").map(Number), OLD = process.env.NOTES_OLD_APP;
+const [from, to] = (process.env.LOCK_SEEDS ?? "1-6").split("-").map(Number), OLD = process.env.NOTES_OLD_APP, BACK = process.env.NOTES_OLD_SERVER;
+const older = BACK && (await import(`file://${BACK}/server/notebook.js`)).createNotebook;
 const random = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order (${seed})`, async (t) => {
   const r = random(seed), faults = random(seed + 1e6), pick = (l) => l[Math.floor(r() * l.length)], w = world(t), log = [];
   // (one request in eight fails, and half of those were done all the same)
-  const real = w.ask; let faulty = false;
-  w.ask = async (...a) => { if (!faulty || faults() >= 0.12) return real(...a); if (faults() < 0.5) await real(...a); return { status: 503, headers: {}, body: Buffer.from("{}") }; };
+  const real = w.ask; let faulty = false, noBooks = false;
+  w.ask = async (...a) => { if (noBooks && a[0] === "POST" && /notebook\/book\?/.test(a[1])) return { status: 503, headers: {}, body: Buffer.from("{}") }; if (!faulty || faults() >= 0.12) return real(...a); if (faults() < 0.5) await real(...a); return { status: 503, headers: {}, body: Buffer.from("{}") }; };
   const devices = [await w.device(), await w.device(), ...(OLD ? [await w.device({ root: OLD })] : [])];
   const pws = ["notes 0"], forgot = new Set(), typed = new Map(); // a word typed → the device that kept it
   let no = 0;
@@ -39,9 +41,11 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
     if (d.stopped) { await d.restart(); say(`${k} starts again`); }
     const { folders, notes, filed, down } = (await see(d)) ?? { folders: [], notes: [], filed: [], down: true }, f = pick([null, ...folders]), g = pick([null, ...folders]), n = pick(sharing && filed.length ? filed : notes);
     if (!old && r() < 0.2 && !down) { d.stopAt = { in: Math.floor(r() * 8), applied: r() < 0.5 }; }
-    const op = pick(sharing && r() < 0.75 ? ["move", "move", "lock", "lock", "lockNote", "lockNote", "lockNote", "delete", "forget", "restore", "samePicture", "samePicture", "dropPicture", "sameBook", "version", "sync", "sync", "swap", "offline", "encrypt", "unlock", "later"] : ["write", "write", "edit", "edit", "edit", "move", "moveFolder", "newFolder", "rename", "lock", "lock", "lock", "encrypt", "delete", "deleteFolder", "restore", "offline", "relock", "unlock", "sync", "sync", "later", "password", "restart", "turnOff", "setUp", "remember", "version", "undoDelete", "picture", "samePicture", "samePicture", "book", "sameBook", "dropPicture", "forget", "swap"]);
+    const op = pick(sharing && r() < 0.75 ? ["move", "move", "lock", "lock", "lockNote", "lockNote", "lockNote", "delete", "forget", "restore", "samePicture", "samePicture", "dropPicture", "sameBook", "version", "sync", "sync", "swap", "offline", "encrypt", "unlock", "later", "bookWaits", "bareLock", "rollback"] : ["write", "write", "edit", "edit", "edit", "move", "moveFolder", "newFolder", "rename", "lock", "lock", "lock", "encrypt", "delete", "deleteFolder", "restore", "offline", "relock", "unlock", "sync", "sync", "later", "password", "restart", "turnOff", "setUp", "remember", "version", "undoDelete", "picture", "samePicture", "samePicture", "book", "sameBook", "dropPicture", "forget", "swap", "bookWaits", "bareLock", "rollback"]);
     const gaveUp = old && !["write", "edit", "rename", "offline", "relock", "unlock", "sync", "restart"].includes(op);
     if (gaveUp) continue;
+    // (a change of lock sends much after it: stopped anywhere in that, too)
+    if (!old && !down && ["lock", "lockNote", "move", "encrypt", "password", "turnOff"].includes(op) && r() < 0.35) d.stopAt = { in: Math.floor(r() * 30), applied: r() < 0.7 };
     say(`${step}: ${k} ${op} ${JSON.stringify({ f, g, n, stop: d.stopAt })}`);
     const word = `word${seed}x${++no}y`, pw = `password ${no}`;
     let wrote = false;
@@ -89,6 +93,38 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
     }, r()); for (const [word] of typed) if (gone === undefined || gone.includes(word)) forgot.add(word); }
     // a new device in the place of this one, with none of its files (not while something waits on it)
     if (op === "swap" && !down) { const clean = await d.run(async (D) => { await D.sync(3); const b = Object.values(await D.L.idbDump())[0]; return !D.S.notebook.notes.some((y) => y.dirty || y.redo) && !D.S.notebook.folders.some((y) => y.dirty) && ![...(b.pictures ?? []), ...(b.books ?? [])].some((y) => !y.sent) && D.S.notebook.state === "saved"; }); if (clean && !d.stopped) { await d.stop(); d.state = null; say("  (a new device)"); await d.restart(); } }
+    // (the three below are things a few steps in any order hardly ever make: each is done as a whole, on both devices)
+    const e = devices[1 - k], both = ["bookWaits", "bareLock", "rollback"].includes(op) && !down && !e.stopped && !(await see(e))?.down;
+    if (both) d.stopAt = e.stopAt = null;
+    const give = (x, l) => x.run(async (D, p) => { for (const y of D.S.toasts.filter((z) => /waits? for (its|their) password/.test(z.title) && z.action)) await D.withPasswords(p, () => y.action.run()); }, l);
+    // a book that couldn't be sent yet, whose note is deleted on another device; opened again days later
+    if (op === "bookWaits" && both) {
+      noBooks = true;
+      const id = await d.run(async (D, a) => { const b = await D.S.addBook(new File(["%PDF-1.4 a book"], `${a.word}.pdf`), { folder: a.f, kind: "pdf" }); await D.L.settle(300); await D.sync(2); return b.id; }, { f, word });
+      await e.run(async (D, x) => { await D.sync(2); if (D.S.noteById(x)) D.S.deleteNote(x); await D.sync(2); }, id);
+      await d.run((D) => D.sync(2)); await d.stop(); w.later(2 * 86_400_000); await d.restart(); await d.run((D) => D.L.settle(100)); noBooks = false;
+    }
+    // a password of its own taken off where no device has the files any more, stopped anywhere in what follows
+    if (op === "bareLock" && both) {
+      const clean = (x) => x.run(async (D) => { await D.sync(3); const b = Object.values(await D.L.idbDump())[0]; return !D.S.notebook.notes.some((y) => y.dirty || y.redo) && ![...D.L.kept.keys()].some((y) => y.startsWith("notes:owed:")) && !D.S.notebook.folders.some((y) => y.dirty) && ![...(b.pictures ?? []), ...(b.books ?? [])].some((y) => !y.sent) && D.S.notebook.state === "saved"; });
+      pws.push(pw); const own = await d.run(async (D, a) => { const p = `![x](${await D.S.addPicture(new File([D.PNG], "dot.png", { type: "image/png" }))})`, q = D.S.saveFolder(a.word); D.S.editNote(D.S.newNote({ folder: q, type: "plain" }), { title: "a note", body: p }); await D.S.addBook(new File(["%PDF-1.4 a book"], "x.pdf"), { folder: q, kind: "pdf" }); await D.withPasswords(a.pws, () => D.Lk.setLock(D.S.notebook.folders.find((y) => y.id === q), "folder", "own")); await D.L.settle(400); await D.sync(3); await D.L.settle(400); return q; }, { word: `own ${no}`, pws: known() });
+      if (await clean(d) && await clean(e)) {
+        for (const x of [d, e]) { await x.stop(); x.state = null; await x.restart(); await x.run((D) => D.sync(2)); }
+        say("  (two new devices)"); await d.run((D, p) => D.unlockAll(p), known()); d.stopAt = { in: Math.floor(r() * 16), applied: r() < 0.7 };
+        await d.run((D, a) => { const x = D.S.notebook.folders.find((y) => y.id === a.q); return x && D.withPasswords(a.pws, () => D.Lk.setLock(x, "folder", "none")); }, { q: own, pws: known() }); await d.run((D) => D.sync(2)); await d.restart();
+      }
+    }
+    // the server goes back to an older version, an encrypted book is opened there, and after the update it gets another lock
+    if (op === "rollback" && both && older) {
+      const id = await d.run(async (D, a) => { const b = await D.S.addBook(new File(["%PDF-1.4 a book"], `${a.word}.pdf`), { folder: null, kind: "pdf" }); await D.L.settle(200); await D.withPasswords(a.pws, () => D.Lk.setLock(D.S.noteById(b.id), "note", "app")); await D.sync(3); await D.L.settle(300); return b.id; }, { word, pws: known() });
+      const ready = (x) => x.run((D) => !D.S.notebook.notes.some((y) => y.dirty || y.redo) && !D.S.notebook.folders.some((y) => y.dirty)); await e.run((D) => D.sync(3)); await e.run((D, p) => D.unlockAll(p), known()); await e.run((D) => D.sync(3));
+      if (await ready(d) && await ready(e)) {
+        w.server = older(w.data, { now: () => Date.now() + w.shift }); say("  (the server was an older one)");
+        await e.run(async (D, x) => { await D.sync(1); const y = D.S.noteById(x); if (y && !y.sealed) await D.S.bookFile(y).catch(() => {}); await D.L.settle(200); }, id);
+        w.restartServer(); await e.run((D) => D.sync(2)); await give(e, known());
+        if (r() < 0.8) { pws.push(pw); await e.run(async (D, a) => { const y = D.S.noteById(a.id); if (!y) return; await D.withPasswords(a.pws, () => D.Lk.setLock(y, "note", "own")); await D.L.settle(200); await D.sync(3); }, { id, pws: known() }); }
+      }
+    }
     if (op === "book") await d.run(async (D, a) => { await D.S.addBook(new File(["%PDF-1.4 a book"], `${a.word}.pdf`), { folder: a.f, kind: "pdf" }); await D.L.settle(300); }, { f, word });
   }
   faulty = false;
@@ -130,6 +166,7 @@ for (let seed = from; seed <= (to || from); seed++) test(`anything, in any order
   // (a file can wait on its device for a password that wasn't typed there, and its note got another lock just now: it goes at
   // that device's next sync. Everything deleted is back by now, so all of it is looked at again)
   if (got.files.length) {
+    console.log(`(${seed}: ${got.files.length} looked at again after one more sync)`);
     for (let k = 0; k < 2; k++) for (const d of devices) { await d.run((D) => D.sync(2)); await d.run((D, p) => D.unlockAll(p), known()); await d.run(async (D) => { await D.sync(2); await D.L.settle(300); }); }
     got.files = await x.run(async (D) => { const { S } = D, bad = []; await D.sync(2);
       const look = async (body, what) => { for (const [, p] of body.matchAll(/note-image:([^)]*)/g)) if (!/^[0-9a-f-]{36}$/.test(p) || !(await S.pictureBlob(p).catch(() => null))?.size) bad.push(`picture ${p} of ${what}`); };

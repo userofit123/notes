@@ -47,7 +47,8 @@ let keyGen = 0;
 export async function loadKey(name) {
   slot = name;
   vault.key = null; keyGen = 0;
-  try { vault.key = (await keyStore("readonly", (s) => s.get(slot))) ?? null; keyGen = (await keyStore("readonly", (s) => s.get(slot + ":gen"))) ?? 0; } catch { /* no database here */ }
+  left = []; leftKeys.clear();
+  try { vault.key = (await keyStore("readonly", (s) => s.get(slot))) ?? null; keyGen = (await keyStore("readonly", (s) => s.get(slot + ":gen"))) ?? 0; left = (await keyStore("readonly", (s) => s.get(slot + ":left"))) ?? []; } catch { /* no database here */ }
   return vault.key;
 }
 const keepKey = (key, gen = keyGen) => { keyGen = gen; return remembers() ? keyStore("readwrite", (s) => { s.put(key, slot); s.put(gen, slot + ":gen"); }).catch(() => {}) : Promise.resolve(); };
@@ -212,15 +213,45 @@ export async function makeOwnLock(password, was = null, max = 4000) {
   return { lock, key };
 }
 export async function openOwnLock(lock, password) {
-  try {
-    const { s, i, c, o = [] } = JSON.parse(atob(lock));
-    const { raw, key } = await ownKey(password, s, i);
-    if ((await openText(key, c)) !== OWN_CHECK) return null;
-    const olds = [];
-    for (const x of o) { try { const r = await open(key, unb64(x)); olds.push({ raw: r, key: await keyFrom(r) }); } catch { /* not this one's */ } }
-    ownInfo.set(key, { raw, rec: lock, olds });
-    return key;
-  } catch { return null; }
+  try { const { s, i } = JSON.parse(atob(lock)); return await ownOf(lock, await ownKey(password, s, i)); } catch { return null; }
+}
+// This key as the one of this record, with the earlier ones that go with it (null: it isn't)
+async function ownOf(lock, { raw, key }) {
+  const { c, o = [] } = JSON.parse(atob(lock)), olds = [];
+  if ((await openText(key, c)) !== OWN_CHECK) return null;
+  for (const x of o) { try { const r = await open(key, unb64(x)); olds.push({ raw: r, key: await keyFrom(r) }); } catch { /* not this one's */ } }
+  ownInfo.set(key, { raw, rec: lock, olds });
+  return key;
+}
+// ---- the key of a password of its own that was taken off on this device ----
+// The rule: the device that takes a lock off keeps its key until the server has nothing under it any more. The words change
+// lock at once, and their pictures, books and versions follow: stopped between, those would be left under a password that's
+// nobody's any more. (A new password of its own takes the earlier key with it, makeOwnLock.) The key waits under the lock
+// there is now, or as it is when there's none: then nothing it opens is to stay locked.
+let left = []; // [{ of (the folder or note), rec, tag (the lock there is now), k (the key's bytes, locked with that lock's key) }]
+const leftKeys = new Map(); // salt → key, those open now
+const saveLeft = () => keyStore("readwrite", (s) => (left.length ? s.put(left, slot + ":left") : s.delete(slot + ":left"))).catch(() => {});
+export const leftLocks = () => [...left];
+// key: of the lock taken off now (null: only those kept before get the new lock); now: the lock there is from now on, { tag, key }
+export async function leaveLock(of, key, now) {
+  const next = [];
+  for (const k of new Set([key, ...left.filter((x) => x.of === of).map((x) => leftKeys.get(saltOf(x.rec)))].filter((x) => ownInfo.has(x)))) {
+    const { raw, rec } = ownInfo.get(k);
+    next.push({ of, rec, tag: now.tag, k: b64(now.key ? await seal(now.key, raw) : raw) });
+    leftKeys.set(saltOf(rec), k);
+  }
+  if (!next.length) return;
+  left = [...left.filter((x) => !next.some((y) => y.rec === x.rec)), ...next];
+  await saveLeft();
+}
+export async function dropLeft(x) { left = left.filter((y) => y.rec !== x.rec); leftKeys.delete(saltOf(x.rec)); await saveLeft(); }
+export async function openLeft(record) {
+  for (const x of left) {
+    if (leftKeys.has(saltOf(x.rec))) continue;
+    for (const k of x.tag === "0" ? [null] : await allKeys(record)) {
+      try { const raw = k ? await open(k, unb64(x.k)) : unb64(x.k), key = await ownOf(x.rec, { raw, key: await keyFrom(raw) }); if (key) { leftKeys.set(saltOf(x.rec), key); break; } } catch { /* the next */ }
+    }
+  }
 }
 // Does this key (or an earlier one that goes with it) open what is locked with this record's password, or this locked copy?
 export async function opensFor(key, rec, { id = null, cipher = null } = {}) {
@@ -240,7 +271,7 @@ export function saltOf(rec) {
 }
 export const recOf = (key) => ownInfo.get(key)?.rec ?? null;
 // Every key of a password of its own that is open now, the earlier ones too
-export const ownKeys = () => [...new Set([...vault.own.values()].flatMap((k) => [k, ...(ownInfo.get(k)?.olds ?? []).map((x) => x.key)]))];
+export const ownKeys = () => [...new Set([...vault.own.values(), ...leftKeys.values()].flatMap((k) => [k, ...(ownInfo.get(k)?.olds ?? []).map((x) => x.key)]))];
 // The open key of this lock (lockOf in the store), or null: under its own name, or opened for something else that is locked
 // with the very same password (a note, an earlier version or a deleted one it was asked for)
 export function ownFor(l) {
@@ -266,6 +297,7 @@ export function relockAll() {
   vault.open = new Set();
   vault.own = new Map();
   vault.past = [];
+  for (const x of left) if (x.tag !== "0") leftKeys.delete(saltOf(x.rec));
   lockKeyAway();
   dispatchEvent(new CustomEvent("notes:relock"));
 }

@@ -1,8 +1,8 @@
 import { ownSet } from "../lib/settings.js";
 import { reactive } from "vue";
 import { askPassword, ask, askChoice } from "./ask.js";
-import { lockOfCopy, notebook, ensureNotebook, saveVault, saveFolder, saveSettings, editNote, unsealAll, relocked, lockOf, encOf, markRekey, resumeRekey, finishOff, syncNotebook, acceptOff } from "../stores/notebook.js";
-import { opensFor, ownFor, ownMoved, recOf, vault, createVault, useVault, newRecovery, newKey, recoveryCode, keepGen, unlockVault, unlockPast, checkPassword, rewrap, makeOwnLock, openOwnLock, saltOf, bioUnlock, bioEnroll, bioCheck, relockAll, sealOff, pastShut } from "./vault.js";
+import { lockOfCopy, notebook, ensureNotebook, saveVault, saveFolder, saveSettings, editNote, unsealAll, relocked, lockOf, encOf, formUnder, markRekey, resumeRekey, finishOff, syncNotebook, acceptOff } from "../stores/notebook.js";
+import { opensFor, ownFor, ownMoved, recOf, vault, createVault, useVault, newRecovery, newKey, recoveryCode, keepGen, unlockVault, unlockPast, checkPassword, rewrap, makeOwnLock, openOwnLock, leaveLock, saltOf, bioUnlock, bioEnroll, bioCheck, relockAll, sealOff, pastShut } from "./vault.js";
 import { noServer } from "./server.js";
 import { toast } from "../stores/notes.js";
 import { descendants } from "../lib/folders.js";
@@ -206,6 +206,12 @@ export async function setLock(target, kind, value) {
     ({ lock: rec, key } = await makeOwnLock(pw, cur.value === "own" && cur.owner === target.id ? ownFor(cur) : null, noServer() || notebook.caps.includes("relock") ? 4000 : 400));
   }
   const apply = (set) => { if (value === null) delete set.lock; else set.lock = value; return set; };
+  // (before anything changes: what is still under the password it had can be opened here until it has followed)
+  const own = cur.value === "own" && cur.owner === target.id ? ownFor(cur) : null;
+  if (own && value !== "own" && !noServer() && notebook.caps.includes("file-forms")) {
+    const now = formUnder(kind, target, apply({ ...(kind === "folder" ? ownSet("folder", target) : target.set ?? {}) }), null);
+    if (!now.enc || now.key) await leaveLock(target.id, own, now);
+  }
   if (kind === "folder") {
     const f = notebook.folders.find((x) => x.id === target.id);
     if (!f) return false; // (deleted on another device while its password was asked)
