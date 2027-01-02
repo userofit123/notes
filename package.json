@@ -152,7 +152,7 @@
     "@tiptap/extension-code-block-lowlight": "^3.35.3",
     "@tiptap/suggestion": "^3.35.3",
     "dompurify": "^3.5.3",
-    "katex": "^0.19.5",
+    "katex": "^0.19.6",
     "lowlight": "^3.3.0",
     "mermaid": "^11.17.2",
     "nspell": "^2.1.5"
