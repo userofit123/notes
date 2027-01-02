@@ -17,9 +17,10 @@ function arm(id) {
 // the same kind of change (folders moved one after another) shows as one pop-up, not a pile.
 // (audit C-18d) two lengths: a short one for a plain word that something happened, a long one when there's something
 // to do about it (an Undo, a button) or something went wrong; a message that has to stay (life: 0, or longer) says so
-export const TOAST_SHORT = 3500, TOAST_LONG = 7000;
+// (level "busy": something is going on, with a spinner; it stays until dismissToast says it's over)
+export const TOAST_SHORT = 3500, TOAST_LONG = 7000, TOAST_BUSY = 3_600_000;
 export function toast(title, { message, action, level = "info", life, key } = {}) {
-  life ??= action || level === "warn" || level === "error" ? TOAST_LONG : TOAST_SHORT;
+  life ??= level === "busy" ? TOAST_BUSY : action || level === "warn" || level === "error" ? TOAST_LONG : TOAST_SHORT;
   const same = key && notes.toasts.find((t) => t.key === key);
   if (same) {
     Object.assign(same, { title, message, action, level, at: Date.now() });

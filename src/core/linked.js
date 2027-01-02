@@ -2,7 +2,7 @@ import { reactive, watch } from "vue";
 import { MAX_DEPTH, roomInside } from "../lib/folders.js";
 import { api, call, token, noServer, deviceId } from "./server.js";
 import { notebook, noteById, addNote, saveFolder, placeOf, isShut, keepTypedHere, keepNow, dropTyped, takeTyped, typedWaiting } from "../stores/notebook.js";
-import { toast } from "../stores/notes.js";
+import { toast, dismissToast } from "../stores/notes.js";
 import { blobBase64, base64Bytes } from "../lib/saveFile.js";
 import { ask } from "./ask.js";
 import { vault } from "./vault.js";
@@ -122,9 +122,10 @@ export async function bookFrom(l) {
   }
   // (R) on Android a file of another app that can't be read in pieces (one from a server) is copied to the phone first
   // (FileCopies.java), which can take a while: said when it does
-  const wait = android() && setTimeout(() => toast(`Getting “${name}”…`, { message: "The app it comes from only hands it over whole, so Notes copies it to this phone first.", key: "getting:" + l.path, life: 8000 }), 1500);
+  let said = null;
+  const wait = android() && setTimeout(() => (said = toast(`Getting “${name}”…`, { message: "The app it comes from only hands it over whole, so Notes copies it to this phone first.", key: "getting:" + l.path, level: "busy" })), 1500);
   let first;
-  try { first = await part(0, 0); } finally { clearTimeout(wait); }
+  try { first = await part(0, 0); } finally { clearTimeout(wait); if (said) dismissToast(said); }
   if (!first) throw new Error("Notes isn't allowed to open this file any more. Link it again.");
   if (first.size > MAX_BOOK) throw new Error("It's larger than 500 MB.");
   return { file: new RangeFile({ size: first.size, name, type, read: async (s, e) => { const r = await part(s, e); if (!r) throw new Error("The file can't be read any more."); if (r.copied && r.size !== first.size) throw new Error("The file has changed. Open it again."); return r.bytes; } }), mtime: first.mtime ?? 0 };

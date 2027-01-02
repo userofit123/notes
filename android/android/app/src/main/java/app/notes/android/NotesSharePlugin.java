@@ -8,12 +8,16 @@ import android.util.Base64;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -24,10 +28,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 @CapacitorPlugin(name = "NotesShare")
 public class NotesSharePlugin extends Plugin {
     static final String ACTION_NEW = "app.notes.android.NEW_NOTE", ACTION_TODAY = "app.notes.android.TODAY_NOTE";
-    private static final int MAX_PICTURES = 10, MAX_BYTES = 10_000_000, MAX_TEXT = 1_000_000;
+    private static final int MAX_PICTURES = 10, MAX_TEXTS = 10, MAX_BYTES = 10_000_000, MAX_TEXT = 1_000_000;
     private static final long MAX_BOOK = 500L * 1024 * 1024;
     private FileCopies opened;
-    private String last = null; // (the copy of the book opened last)
+    private final Map<Integer, String> unread = new ConcurrentHashMap<>(); // the copies the page hasn't read yet
     private final AtomicInteger count = new AtomicInteger();
 
     @Override
@@ -63,7 +67,7 @@ public class NotesSharePlugin extends Plugin {
             new Thread(() -> {
                 JSObject item;
                 try { item = view || (Intent.ACTION_SEND.equals(action) && sentBook(in)) ? book(in, id) : shared(in, id); }
-                catch (RuntimeException e) { item = failed("the file", UNREADABLE); } // (another app's answer can be anything)
+                catch (RuntimeException e) { item = failed(null, UNREADABLE); } // (another app's answer can be anything)
                 if (item == null) return;
                 item.put("id", id);
                 tell(item);
@@ -75,7 +79,10 @@ public class NotesSharePlugin extends Plugin {
 
     // (review) never Notes' own files (its file provider): only what another app shares
     private boolean foreign(Uri u) {
-        return u != null && "content".equals(u.getScheme()) && (u.getAuthority() == null || !u.getAuthority().startsWith(getContext().getPackageName()));
+        if (u == null || !"content".equals(u.getScheme())) return false;
+        // (a user's number can stand before the name: 0@the.name)
+        String whose = u.getAuthority() == null ? "" : u.getAuthority().substring(u.getAuthority().lastIndexOf('@') + 1);
+        return !whose.startsWith(getContext().getPackageName());
     }
 
     private void coming(int id, String name) {
@@ -90,7 +97,7 @@ public class NotesSharePlugin extends Plugin {
     private static JSObject failed(String name, String why) {
         JSObject item = new JSObject();
         item.put("kind", "failed");
-        item.put("name", name);
+        if (name != null) item.put("name", name);
         item.put("why", why);
         return item;
     }
@@ -108,6 +115,7 @@ public class NotesSharePlugin extends Plugin {
         catch (Exception e) { return failed(name, UNREADABLE); }
         String type = getContext().getContentResolver().getType(u);
         JSObject one = new JSObject();
+        one.put("id", id); // (the page gives it back once it has read the file: taken)
         one.put("name", name);
         one.put("type", type == null ? "" : type);
         one.put("path", f.getAbsolutePath());
@@ -137,14 +145,15 @@ public class NotesSharePlugin extends Plugin {
         if (text == null && uris.isEmpty()) return null;
         if (!uris.isEmpty()) coming(id, null);
         JSArray pictures = new JSArray(), texts = new JSArray();
-        int skipped = 0;
+        int skipped = 0, left = MAX_TEXT; // (all files of text together)
         for (Uri u : uris) {
-            if (pictures.length() >= MAX_PICTURES || !foreign(u)) { skipped++; continue; }
+            if (!foreign(u)) { skipped++; continue; }
             String type = getContext().getContentResolver().getType(u);
             boolean picture = type != null && type.startsWith("image/");
-            if (!picture && !isText(type, in.getType())) { skipped++; continue; }
-            byte[] data = read(u, picture ? MAX_BYTES : MAX_TEXT);
+            if (picture ? pictures.length() >= MAX_PICTURES : texts.length() >= MAX_TEXTS || !isText(type, in.getType())) { skipped++; continue; }
+            byte[] data = read(u, picture ? MAX_BYTES : left);
             if (data == null) { skipped++; continue; }
+            if (!picture) left -= data.length;
             JSObject p = new JSObject();
             p.put("type", type);
             p.put("name", nameOf(u, picture ? "picture" : ""));
@@ -198,13 +207,21 @@ public class NotesSharePlugin extends Plugin {
         return u != null && BOOK_NAME.matcher(nameOf(u, "")).matches();
     }
 
-    // The opened file, copied into the cache (FileCopies: its limits, and why not in words); the one before it goes
+    // The opened file, copied into the cache (FileCopies: its limits, and why not in words) until the page has read it
     private File copied(Uri u, int id) throws IOException {
         String key = id + " " + u;
         long size = sizeOf(u);
         File f = opened.get(key, 0, size > MAX_BOOK ? size : 0, () -> getContext().getContentResolver().openInputStream(u));
-        synchronized (this) { if (last != null) opened.drop(last); last = key; }
+        unread.put(id, key);
         return f;
+    }
+
+    // The page has read the file of this id: its copy goes. (One never read goes when the app starts: load.)
+    @PluginMethod
+    public void taken(PluginCall call) {
+        String key = unread.remove(call.getInt("id", 0));
+        if (key != null) opened.drop(key);
+        call.resolve();
     }
 
     // What its app says, or 0

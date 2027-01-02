@@ -20,6 +20,7 @@ html.phone .toasts { top: auto; bottom: calc(var(--sb) + 14px); inset-inline: 10
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 12px; padding: 12px 10px 12px 14px; border-radius: var(--r-md);
   background: color-mix(in srgb, var(--pop) 94%, var(--acc) 6%); box-shadow: 0 12px 32px -12px #0006; }
 .toast .t-ic { color: var(--acc); }
+.toast.busy .t-ic { display: grid; flex: none; color: var(--tx2); }
 .toast.warn .t-ic { color: var(--warn-fg, var(--acc)); }
 .toast.error .t-ic { color: var(--down-fg); }
 .toast .t-txt { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; overflow-wrap: anywhere; font-size: var(--fs-small); }
