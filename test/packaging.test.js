@@ -20,7 +20,10 @@ const script = (name) => { const s = flow.split(`- name: ${name}\n`)[1]; return 
 test("a release is a draft until every app is built and attached, and one last job publishes it", () => {
   assert.match(job("web"), /gh release create "\$TAG" [^\n]*--draft/);
   const last = job("publish");
-  assert.match(last, /needs: \[web, desktop, android\]/);
+  assert.match(last, /needs: \[web, touch, desktop, android\]/);
+  // (the touch checks run beside the web job, in shares: nothing else is built or published when one fails)
+  for (const name of ["desktop", "android"]) assert.match(job(name), /needs: \[web, touch\]/);
+  assert.match(job("touch"), /share: \[1, 2, 3, 4\][\s\S]*TOUCH_RUN: "\$\{\{ matrix\.share \}\}\/4"/, "every share is run");
   assert.match(last, /gh release edit "\$TAG" --draft=false --latest="\$latest"/);
   assert.match(last, /concurrency:\n {6}group: release-publish\n/, "two versions don't pick the latest at once");
   assert.ok(last.indexOf("Every file is there") < last.indexOf("--draft=false"), "looked at first");

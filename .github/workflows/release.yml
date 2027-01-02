@@ -75,15 +75,6 @@ jobs:
           node e2e/still.cjs
           node e2e/open-blank.cjs
           node e2e/screens.cjs
-      # The touch gate: with a real finger on phones (360, 390, sideways) and a mouse on computers, on a server of its
-      # own. Every screen scrolls, every button can be tapped, the formatting bar and the settings behave. It fails
-      # the release.
-      - name: Touch checks
-        run: |
-          D="$(mktemp -d)"
-          DATA_DIR="$D" AUTH=off PORT=8098 node server/index.js > server-touch.log 2>&1 &
-          for i in $(seq 30); do curl -fs http://localhost:8098/ >/dev/null && break; sleep 1; done
-          NOTES_URL=http://localhost:8098/ node e2e/touch.cjs
       # (R) linked files and folders: Unlink, never Delete, and the files on the disk are never touched
       - name: Link checks
         run: |
@@ -97,6 +88,22 @@ jobs:
           DATA_DIR="$D" AUTH=off PORT=8098 node server/index.js > server-books.log 2>&1 &
           for i in $(seq 30); do curl -fs http://localhost:8098/ >/dev/null && break; sleep 1; done
           NOTES_URL=http://localhost:8098/ node e2e/books.cjs
+      # a finger held on a word selects it and opens no menu; 700 notes scroll and work far down the list; a big
+      # notebook on a slow phone (that one starts its own server, on dist/)
+      - name: Long press check
+        run: |
+          D="$(mktemp -d)"
+          DATA_DIR="$D" AUTH=off PORT=8094 node server/index.js > server-press.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://localhost:8094/ >/dev/null && break; sleep 1; done
+          NOTES_URL=http://localhost:8094/ node e2e/long-press.cjs
+      - name: Long list check
+        run: |
+          D="$(mktemp -d)"
+          DATA_DIR="$D" AUTH=off PORT=8093 node server/index.js > server-list.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://localhost:8093/ >/dev/null && break; sleep 1; done
+          NOTES_URL=http://localhost:8093/ node e2e/long-list.cjs
+      - name: Many folders check
+        run: node e2e/many-folders.cjs
       # (R) books that stay where they are: Link, linked folders, Import a folder, the apps' file bridges
       - name: Linked book checks
         run: |
@@ -113,7 +120,7 @@ jobs:
           for i in $(seq 30); do curl -fs http://localhost:8095/ >/dev/null && break; sleep 1; done
           OUTNET_LOG="$O" NOTES_URL=http://localhost:8095/ node e2e/no-outside.cjs
       - if: failure()
-        run: cat server.log server-touch.log server-links.log server-books.log server-linked-books.log server-outside.log || true
+        run: cat server.log server-links.log server-books.log server-press.log server-list.log server-linked-books.log server-outside.log || true
       - run: cd dist && zip -qr "../notes-web-${TAG#v}.zip" .
       - name: Create the release as a draft, with the web app
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -123,10 +130,41 @@ jobs:
           while read -r id tag; do if [ "$tag" = "$TAG" ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; fi; done <<< "$drafts"
           gh release create "$TAG" notes-web-*.zip --draft --target "$GITHUB_SHA" --title "Notes ${TAG#v}" --generate-notes
 
+  # The touch gate: with a real finger on phones (360, 390, sideways) and a mouse on computers. Every screen scrolls,
+  # every button can be tapped, the formatting bar and the settings behave. Long, so its parts are shared between four
+  # runs side by side, each against a server of its own; together they do every part once. Any one failing stops the
+  # release: nothing is published.
+  touch:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Version from the tag
+        shell: bash
+        run: npm version "${TAG#v}" --no-git-tag-version --allow-same-version
+      - run: npm ci && npm run build
+      - name: Install a browser for the screen checks
+        run: npx playwright install --with-deps chromium
+      - name: Touch checks
+        env: { TOUCH_RUN: "${{ matrix.share }}/4" }
+        run: |
+          D="$(mktemp -d)"
+          DATA_DIR="$D" AUTH=off PORT=8098 node server/index.js > server-touch.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://localhost:8098/ >/dev/null && break; sleep 1; done
+          NOTES_URL=http://localhost:8098/ node e2e/touch.cjs
+      - if: failure()
+        run: cat server-touch.log || true
+
   desktop:
     permissions:
       contents: write
-    needs: web
+    needs: [web, touch]
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +192,11 @@ jobs:
       - name: The Linux packages' file types
         if: runner.os == 'Linux'
         run: node e2e/linux-types.cjs
+      # Import files, Import a folder, Link files and Link a folder open the computer's own dialog (the app on dist/,
+      # on a screen that isn't there)
+      - name: The desktop app's file pickers
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node e2e/desktop-pickers.cjs
       - name: Upload the installers
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -168,7 +211,7 @@ jobs:
   android:
     permissions:
       contents: write
-    needs: web
+    needs: [web, touch]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,7 +269,7 @@ jobs:
   publish:
     permissions:
       contents: write
-    needs: [web, desktop, android]
+    needs: [web, touch, desktop, android]
     # one at a time across versions, so two that finish together can't both take themselves for the highest
     concurrency:
       group: release-publish
