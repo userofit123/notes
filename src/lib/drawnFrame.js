@@ -31,7 +31,9 @@ function thinDates(svg) {
     dates.forEach((d, i) => { if (i % n) d.remove(); });
   }
 }
-// { svg } (clean) or { error } in plain words
+// A piece of Mermaid (each kind of diagram is one) that couldn't be fetched, in each browser's words: no mistake in the note
+const notFetched = (e) => e?.name === "TypeError" && /import(ed|ing)\b.*\bmodule|module script/i.test(e.message);
+// { svg } (clean), { error } in plain words, or { missing: true }
 async function draw({ id, text, config }) {
   try {
     const [m, purify] = await load();
@@ -54,6 +56,7 @@ async function draw({ id, text, config }) {
     at.remove();
     return { svg: clean(at.innerHTML) };
   } catch (e) {
+    if (notFetched(e)) return { missing: true };
     // (review) in plain words: which line has the mistake, not the parser's own message
     const msg = String(e?.message ?? e), line = /line (\d+)/i.exec(msg)?.[1];
     return { error: line ? `there's a mistake on line ${line}` : /no diagram type/i.test(msg) ? "the first line should name the kind of diagram, like graph TD" : "check how it's written" };

@@ -62,21 +62,24 @@ export function palette({ night, bg, tx, acc, tx2 }) {
       + `.links .link{mix-blend-mode:normal!important;stroke-opacity:.4}.node-labels text{paint-order:stroke;stroke:${bg};stroke-width:3px;stroke-linejoin:round}.grid .tick text{font-size:11px;fill:${tx}}.grid .tick line{stroke:${mix(bg, tx, .25)}}` };
 }
 // The frame, kept while diagrams are being drawn: shown to nobody, with the page's own looks and letters, so a word
-// measures there as it does in the note. What a diagram names outside Notes is stopped by the frame's own rule,
-// on top of the page's (index.html), which holds in the frame too: scripts, styles and letters only from Notes itself.
-const RULE = ["connect", "frame", "manifest", "media", "object", "worker"].map((k) => `${k}-src 'none'; `).join("") + "img-src data:; base-uri 'none'; form-action 'none'";
+// measures there as it does in the note. (Wider than any phone: Mermaid measures a chart's words as they are shown, so in a
+// narrow frame they came out too small for their places.) What a diagram names outside Notes is stopped by
+// the frame's own rule. (A page of its own, public/drawn.html: with the app installed or kept for offline, Firefox stops
+// a frame written here from loading even Notes' own scripts.)
 const came = (el, add) => new Promise((ok, no) => { el.onload = ok; el.onerror = () => no(new Error("not loaded")); add(el); });
 let frameP = null, idle = 0;
 function closeFrame() { clearTimeout(idle); frameP?.then((f) => f.remove(), () => {}); frameP = null; }
 async function openFrame() {
   const f = document.createElement("iframe");
   f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
-  f.style.cssText = "position:fixed;top:0;left:0;height:800px;border:0;visibility:hidden;pointer-events:none";
-  f.srcdoc = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${RULE}"></head><body></body></html>`;
+  f.style.cssText = "position:fixed;top:0;left:0;width:1280px;height:800px;border:0;visibility:hidden;pointer-events:none";
+  f.src = "drawn.html";
   try {
     const here = (await import("./drawnFrame.js?worker&url")).default; // (built by itself: nothing of the app comes along)
     await came(f, (x) => document.body.append(x));
-    const d = f.contentDocument, put = (x) => d.head.append(x);
+    const d = f.contentDocument;
+    if (!d?.querySelector("meta[name=notes-page][content=drawn]")) throw new Error("not loaded"); // (some other page came in its place)
+    const put = (x) => d.head.append(x);
     await Promise.all([...document.querySelectorAll("link[rel=stylesheet], style")].map((s) => { const x = d.importNode(s, true); return x.localName === "link" ? came(x, put).catch(() => {}) : put(x); }));
     const s = d.createElement("script"); s.type = "module"; s.src = here;
     await came(s, put);
@@ -106,20 +109,34 @@ export function drawDiagram(code, print = false) {
   queue = run.catch(() => {});
   return run;
 }
+const LATE = { error: "it took too long" };
 async function drawOne(code, print) {
   const text = String(code ?? "").trim();
   if (!text) return { error: "Write a diagram here, like: graph TD; A-->B" };
   clearTimeout(idle);
+  // (a frame taken away while it draws may never answer: the diagrams after it don't wait for it)
+  let late = 0;
+  const limit = new Promise((ok) => { late = setTimeout(ok, 60_000, LATE); });
   try {
-    const f = await (frameP ??= openFrame()), d = f.contentDocument, root = document.documentElement;
-    // as wide as a note's page at most, so a diagram that fills its page keeps its letters' size
-    f.style.width = (print ? 720 : Math.min(innerWidth, 720)) + "px";
-    for (const { name, value } of root.attributes) if (d.documentElement.getAttribute(name) !== value) d.documentElement.setAttribute(name, value);
-    const font = getComputedStyle(document.body).fontFamily;
-    await Promise.all(["400", "700"].map((w) => d.fonts.load(`${w} 16px ${font}`, text))).catch(() => {});
-    return await f.contentWindow.notesDraw({ id: `nb-dg-${++n}`, text, config: colours(print) });
-  } catch { closeFrame(); return { error: "Notes couldn't load what draws it" }; }
-  finally { idle = setTimeout(() => { queue = queue.then(closeFrame); }, 20_000); }
+    const got = await Promise.race([drawIn(text, print), limit]);
+    if (got.missing) throw new Error("not loaded");
+    if (got === LATE) closeFrame();
+    return got;
+  } catch {
+    // a piece is gone, as after an update: the next try gets a new frame (this one remembers what failed), and the page
+    // loads again, as for any piece of its own (core/stale.js hears this)
+    closeFrame(); dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    return { error: "Notes couldn't load what draws it" };
+  } finally { clearTimeout(late); idle = setTimeout(() => { queue = queue.then(closeFrame); }, 20_000); }
+}
+async function drawIn(text, print) {
+  const f = await (frameP ??= openFrame()), d = f.contentDocument, root = document.documentElement;
+  for (const { name, value } of root.attributes) if (d.documentElement.getAttribute(name) !== value) d.documentElement.setAttribute(name, value);
+  const font = getComputedStyle(document.body).fontFamily;
+  await Promise.all(["400", "700"].map((w) => d.fonts.load(`${w} 16px ${font}`, text))).catch(() => {});
+  return f.contentWindow.notesDraw({ id: `nb-dg-${++n}`, text,
+    // (a Gantt chart fills its page: as wide as a note's at most, so its letters keep their size)
+    config: { ...colours(print), gantt: { useWidth: print ? 720 : Math.min(innerWidth, 720) } } });
 }
 // Why there's no drawing, in a sentence
 export const whyNot = (kind, { error, never }) => `This ${kind === "diagram" ? "diagram" : "formula"} can't be drawn${never ? "" : " yet"}: ${error}`;

@@ -159,10 +159,11 @@ const routes = {
 
 // What the page itself may load and run: its own scripts only (nothing inline, no eval). The server it talks to can be
 // another one (the desktop app, the Android app). index.html carries the same list.
-// (R) books: the reader shows each part of a book in a frame of its own (blob:), with the book's own fonts (blob:); the
+// (R) books: the reader shows each part of a book in a frame of its own (blob:), with the book's own fonts (blob:), and diagrams
+// are drawn in one (drawn.html, which has a stricter rule of its own and may stand only in Notes' own page); the
 // comic and PDF readers run WebAssembly ('wasm-unsafe-eval', never eval). A book's own scripts never run (script-src).
 const CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: http: https:; " +
-  "font-src 'self' data: blob:; connect-src 'self' http: https:; frame-src blob:; worker-src 'self' blob:; " +
+  "font-src 'self' data: blob:; connect-src 'self' http: https:; frame-src 'self' blob:; worker-src 'self' blob:; " +
   "manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'";
 
 // A request to a name this server doesn't answer to (sign-in off): a page that says exactly what to add and where
@@ -245,7 +246,7 @@ async function answer(req, res) {
   const st = fs.statSync(file), packable = PACKS.has(path.extname(file)) && st.size > 1024;
   const how = packable ? packed(req) : null, pack = how ? packedFile(file, how, st) : null;
   res.writeHead(200, { ...(pack ? { "content-encoding": how } : {}), ...(packable ? { vary: "accept-encoding" } : {}), "content-type": TYPES[path.extname(file)] ?? "application/octet-stream", "x-content-type-options": "nosniff",
-    ...(html ? { "content-security-policy": CSP + "; frame-ancestors 'none'", "referrer-policy": "same-origin" } : {}),
+    ...(html ? { "content-security-policy": `${CSP}; frame-ancestors ${file === path.join(WEB, "drawn.html") ? "'self'" : "'none'"}`, "referrer-policy": "same-origin" } : {}),
     ...(TLS ? { "strict-transport-security": "max-age=31536000" } : {}),
     // the page itself must never be cached, or a new version never arrives; built files have hashed names
     "cache-control": html || file.endsWith("sw.js") ? "no-cache" : url.pathname.includes("/assets/") ? "public, max-age=31536000, immutable" : "public, max-age=3600" });
