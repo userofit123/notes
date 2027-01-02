@@ -1,6 +1,6 @@
 // (R) "Each device is a standalone device! Standalone settings!" How Notes looks and is laid out, and the server's
 // nickname, are this device's own, kept here (localStorage) and never sent to the server, like the calendar app. The
-// look itself lives in core/theme.js; the view, the sidebar and the widths in NotesApp.vue. The first time this
+// look itself lives in core/theme.js; the view, the sidebar and the widths in components/notes/ (useScreen.js, usePanes.js, useSizes.js). The first time this
 // version runs, the server's nickname is taken over once (stores/notebook.js pull), and nothing after that.
 import { watch } from "vue";
 import { notebook } from "../stores/notebook.js";

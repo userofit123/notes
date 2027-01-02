@@ -275,7 +275,7 @@ select.fld-in:disabled { opacity: .6; }
 /* printing a note (or saving it as PDF): the note alone */
 #print-note { display: none; }
 @media print {
-  /* the note's own copy (NotesApp printNote): the app itself isn't printed; the note runs over as many pages as it needs */
+  /* the note's own copy (usePrint.js): the app itself isn't printed; the note runs over as many pages as it needs */
   html.printing body > :not(#print-note) { display: none !important; }
   html.printing, html.printing body { height: auto !important; overflow: visible !important; background: #fff !important; }
   html.printing #print-note { display: block; color: #000; }
@@ -765,7 +765,7 @@ html.phone .ask-catch { background: color-mix(in srgb, #000 45%, transparent); }
    does); another folder from the sidebar comes in in place */
 @keyframes nb-fold-in { from { opacity: 0; transform: translateX(24%); } }
 @keyframes nb-fold-out { from { opacity: 0; transform: translateX(-12%); } }
-/* (layout audit L-1) only when the list's contents change (list-in, set for that moment by NotesApp), never when the
+/* (layout audit L-1) only when the list's contents change (list-in, set for that moment by useList.js), never when the
    list comes back into view: coming back from a note it is simply there, as it was */
 .nb.stack.list-in .n-list .n-items { animation: nb-list-in var(--d-m) var(--ease-out); }
 .nb.stack.list-in .n-list .n-items[data-fdir="in"] { animation: nb-fold-in var(--d-l) var(--ease-drawer); }
@@ -1024,7 +1024,7 @@ html:not(.phone) .toasts { width: min(340px, calc(100vw - 28px)); }
 
 /* ===== R3: the sidebar is one block (motion-map.md). Tree: one pane (300px). Panels: the folders (240) and their notes
    (300). Explorer: one pane as wide as Panels' two (540). ☰ slides the whole block out to the left and back
-   (NotesApp slideSide()); a view switch changes what's in it, in place (switchDesk()). Nothing here animates by itself:
+   (usePanes.js slideSide()); a view switch changes what's in it, in place (switchDesk()). Nothing here animates by itself:
    the motion is all in those two. ===== */
 .nb.desk { --nb-navw: 280px; --nb-listw: 300px; }
 /* (audit L23) a narrower window gives the note more room: the panes start narrower (a width you drag stays yours) */
@@ -1732,12 +1732,12 @@ html.phone .seg:not(.wrap) > button { height: max(38px, 2.375rem) !important; mi
    and only what it says changes (the note's fades out as the list's fades in, in the same place) */
 /* the note's ground while it moves: the wallpaper and its texture, laid to the screen as they are behind it at rest, from
    the note's edge to the screen's edge under the bar (nothing of the list shows through, and the note looks as it does
-   still); a soft shadow at its edge. Its edge, and what moves and fades, are set frame by frame (NotesApp peekPaint) */
+   still); a soft shadow at its edge. Its edge, and what moves and fades, are set frame by frame (useSwipeBack.js peekPaint) */
 .nb .nb-peekground { display: none; }
 .nb.stack.peek > .n-read > .nb-peekground { display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--wall, var(--bg)); background-attachment: fixed;
   box-shadow: -10px 0 24px -6px color-mix(in srgb, #000 var(--peek-sh, 0%), transparent); }
 :root[dir=rtl] .nb.stack.peek > .n-read > .nb-peekground { box-shadow: 10px 0 24px -6px color-mix(in srgb, #000 var(--peek-sh, 0%), transparent); }
-/* the same ground under a note sliding in over the list or away off it (its top set when the move starts, NotesApp
+/* the same ground under a note sliding in over the list or away off it (its top set when the move starts, useSwipeBack.js
    groundTop); it moves and fades with the note's page */
 .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-leave-active):is(.n-read) > .nb-peekground { display: block; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background: var(--wall, var(--bg)); background-attachment: fixed; box-shadow: -10px 0 24px -6px color-mix(in srgb, #000 18%, transparent); }
@@ -1934,12 +1934,12 @@ html.phone .nb .nb-secrow::before { inset: 9px 0 -1px 0; } /* a phone's rows are
 @keyframes m-push-back-out { from { transform: none; opacity: 1; } 55% { opacity: 0; } to { transform: translateX(var(--push-in, 100%)); opacity: 0; } }
 /* (R "why did you choose to make the top bar fade out?") the top bar never fades: the one going stays solid, over the
    page as it moves, and the one coming waits unseen in the same place; they swap in one frame when the move ends
-   (the page's enter and leave take the same time, NotesApp pushMs) */
+   (the page's enter and leave take the same time, useSwipeBack.js pushMs) */
 .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-read) > .n-rbar,
 .nb.stack > :is(.m-push-fwd-enter-active, .m-push-back-enter-active):is(.n-list) > .nb-pullbody > .n-lhead { animation: none; }
 /* (R "the top bar only changes after the note is opened or closed, this should happen at the same time") the bars swap
    in the frame the page starts to move: the one coming shows at once, in the same place; the one going is gone */
-/* (review 2b) on Back the list's bar stays unseen until the note's slide has really started (NotesApp barGo) */
+/* (review 2b) on Back the list's bar stays unseen until the note's slide has really started (useSwipeBack.js barGo) */
 .nb.stack:not(.bar-hold) > .m-push-back-enter-active:is(.n-list) > .nb-pullbody > .n-lhead { visibility: hidden; }
 .nb.stack.bar-hold > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-read) > .n-rbar,
 .nb.stack.bar-hold > :is(.m-push-fwd-leave-active, .m-push-back-leave-active):is(.n-list) > .nb-pullbody > .n-lhead { visibility: hidden; }
@@ -2090,7 +2090,7 @@ html.phone :is(.set, .fb, .rd, .vh, .nb-qscope) :is(.ib, .btn.sm, .seg > button,
 html.phone .nb .nb-secrow.nb-secrow { padding-top: 5px; margin-top: 9px; }
 html.phone .nb .nb-secrow.nb-tagsec { margin-top: 17px; }
 html.phone .nb .nb-secrow.nb-secrow::before { inset: 0 0 -1px 0; }
-/* (review) room at the note's top while the find box would sit over its title (NotesApp: --find-room) */
+/* (review) room at the note's top while the find box would sit over its title (useFind.js: --find-room) */
 .nb .n-read > .nb-page { margin-top: var(--find-room, 0px); }
 /* (R, decision 11) a Markdown note's editor (CodeMirror): the box it replaced, letter for letter: the note's own font, size,
    line height and margins; marks dimmed, headings and bold strong, code tinted; the lines of a code block in a code font */

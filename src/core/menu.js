@@ -19,6 +19,8 @@ export function openMenu(e, items, opts = {}) {
   const keyboard = opts.keyboard ?? (e.kb || e.type === "keydown" || (e.type === "click" && e.detail === 0));
   Object.assign(menu, { open: true, x: e.clientX, y: e.clientY, items, at: Date.now(), anchor: opts.at ?? e.at ?? null, keyboard, keep: !!opts.keep });
 }
+// Where a menu opened from a button goes: by it
+export const below = (e) => ({ at: e.at ?? e.currentTarget?.getBoundingClientRect() ?? e.target?.getBoundingClientRect?.() }); // (M-13) a hold gives the button's place as e.at
 export const closeMenu = () => { menu.open = false; };
 // A menu in labelled groups: groups(["Note", [...]], ["Folder", [...]]) gives each non-empty group its small heading and
 // a line between them; a group named null has no heading. Leading and doubled lines inside a group go.

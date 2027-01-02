@@ -83,7 +83,7 @@ html.phone .nb-findbar .nb-find-row { gap: 0; }
 html.phone .nb-findbar .nb-find-row > .nb-find-in { margin-inline: 2px; }
 html.phone .nb-findbar .btn.sm { min-height: 44px; }
 
-/* (R) a small box under the find button, its right edge under the button's (--find-r, set by NotesApp), over the note:
+/* (R) a small box under the find button, its right edge under the button's (--find-r, set by useFind.js), over the note:
    it moves nothing. It opens from the button: a quick fade and a small grow from its top right corner, and leaves
    quicker than it came */
 .nb-findbar { position: absolute; top: calc(100% + 4px); right: var(--find-r, 8px); left: auto; z-index: 40; width: min(400px, calc(100vw - 16px)); margin: 0;

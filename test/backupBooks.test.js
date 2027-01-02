@@ -148,7 +148,7 @@ test("a book whose copy in the backup is damaged is told from one that isn't in 
   assert.deepEqual([r.added, r.books, r.damaged, r.noFile], [2, 1, 1, 0]);
 });
 test("the day in a backup's name is this device's own", () => {
-  const day = (tz) => execFileSync(process.execPath, ["--input-type=module", "-e", `const f = (await import("node:fs")).readFileSync("src/stores/notebook.js", "utf8"); const pad = (n) => String(n).padStart(2, "0"); const todayName = eval(f.match(/export const todayName = (.*);/)[1]); console.log(todayName(new Date("2027-01-02T02:00:00Z")))`], { cwd: path.join(import.meta.dirname, ".."), env: { ...process.env, TZ: tz }, encoding: "utf8" }).trim();
+  const day = (tz) => execFileSync(process.execPath, ["--input-type=module", "-e", `const f = (await import("node:fs")).readFileSync("src/stores/notebook/templates.js", "utf8"); const pad = (n) => String(n).padStart(2, "0"); const todayName = eval(f.match(/export const todayName = (.*);/)[1]); console.log(todayName(new Date("2027-01-02T02:00:00Z")))`], { cwd: path.join(import.meta.dirname, ".."), env: { ...process.env, TZ: tz }, encoding: "utf8" }).trim();
   assert.equal(day("America/New_York"), "2027-01-01"); assert.equal(day("Asia/Tokyo"), "2027-01-02");
   const page = fs.readFileSync(path.join(import.meta.dirname, "../src/components/app/BackupSection.vue"), "utf8");
   assert.equal(page.match(/-\$\{todayName\(\)\}/g)?.length, 2); assert.doesNotMatch(page, /toISOString/);

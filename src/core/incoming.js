@@ -19,7 +19,7 @@ const give = (item) => {
   else if (handler) handler(item); else waiting.push(item);
 };
 
-// Which of those waiting opens now (NotesApp.vue), if any. A computer's books don't wait for each other (each has its
+// Which of those waiting opens now (useArrivals.js), if any. A computer's books don't wait for each other (each has its
 // tab); else one thing at a time. shared, outside: what is open; reading: a book is being read
 export const nextTurn = (list, { desk, shared, outside, reading }) => list.find((x) => (x.kind === "share" ? !shared && (desk || !(outside || reading)) : !reading && (desk || !(outside || shared))));
 

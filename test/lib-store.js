@@ -11,7 +11,8 @@ import { Readable, Writable } from "node:stream";
 const { createNotebook } = await import(new URL(`file://${path.join(process.env.NOTES_SERVER_ROOT ?? path.resolve(import.meta.dirname, ".."), "server", "notebook.js")}`).href);
 
 // Vite fills in import.meta.env in the app; here there is none
-registerHooks({ load: (url, ctx, next) => { const r = next(url, ctx); return url.includes("/src/") && r.source ? { ...r, source: String(r.source).replaceAll("import.meta.env", "({})") } : r; } });
+// (the store asked for afresh, "?restart": its parts in stores/notebook/ are fresh then too)
+registerHooks({ resolve: (to, ctx, next) => { const r = next(to, ctx), q = new URL(ctx.parentURL ?? r.url).search; return q && r.url.includes("/src/stores/notebook/") ? { ...r, url: r.url + q } : r; }, load: (url, ctx, next) => { const r = next(url, ctx); return url.includes("/src/") && r.source ? { ...r, source: String(r.source).replaceAll("import.meta.env", "({})") } : r; } });
 
 // (keys made here can be read back as bytes, so a device that remembers the notes' key keeps it from one process to the
 // next: dumpDevice / restoreDevice below. In the app they can't be.)

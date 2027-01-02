@@ -17,7 +17,7 @@ test("every colour set's main button and coloured words are easy to read, light 
 });
 
 test("no two actions show the same keys", () => {
-  const ed = read("components/notes/NoteEditor.vue"), app = read("components/notes/NotesApp.vue");
+  const ed = read("components/notes/NoteEditor.vue"), app = read("components/notes/usePalette.js");
   const format = [...ed.matchAll(/(?:btn\("\w+", "[^"]+", |\["\w+", "[^"]+", "\w+", )"((?:Ctrl|Shift)\+[^"]+)"/g)].map((m) => m[1]), actions = [...app.matchAll(/ id: "\w+", .*?keys: `\$\{MOD\}\+([^`]+)`/g)].map((m) => `Ctrl+${m[1].replace("\\\\", "\\")}`);
   assert.ok(format.length > 10 && actions.length > 8, `${format.length} ${actions.length}`);
   const all = [...format, ...actions];

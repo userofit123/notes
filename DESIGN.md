@@ -93,7 +93,7 @@ Counts use `tabular-nums`. A Markdown note reads in the same font as a rich one,
 ## Layout
 
 `<html>` has the class `phone` on a screen of 640px or less, or a touch screen whose short side is 500px or less
-(`src/core/device.js`). `NotesApp.vue` then follows its own width: `.stack` is one pane at a time, `.desk` a computer.
+(`src/core/device.js`). `NotesApp.vue` (`useScreen.js`) then follows its own width: `.stack` is one pane at a time, `.desk` a computer.
 
 - **A computer (720px and wider):** a 56px top bar across the window (where you are, tabs, search, New note), then the
   sidebar, the list and the note. The note's own bar is 44px, and the panes' first rows end on one line.

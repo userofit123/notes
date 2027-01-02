@@ -2,7 +2,7 @@
 import { fullOf } from "../../lib/when.js";
 // A note's details, in plain words: where it's kept, its folder, when it was made and last changed (and on which kind of
 // device), and whether this note has reached the server. Shown in a panel beside the open note on a computer, or in a
-// small window (a sheet on a phone) for any note (NotesApp: details).
+// small window (a sheet on a phone) for any note (useNoteInfo.js).
 import { computed } from "vue";
 import Icon from "../Icon.vue";
 import { noServer } from "../../core/server.js";

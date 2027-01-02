@@ -10,7 +10,8 @@ import { Readable } from "node:stream";
 import { createNotebook, LIMITS } from "../server/notebook.js";
 
 // Vite fills in import.meta.env in the app; here there is none
-registerHooks({ load: (url, ctx, next) => { const r = next(url, ctx); return url.includes("/src/") && r.source ? { ...r, source: String(r.source).replaceAll("import.meta.env", "({})") } : r; } });
+// (the store asked for afresh, "?restart": its parts in stores/notebook/ are fresh then too)
+registerHooks({ resolve: (to, ctx, next) => { const r = next(to, ctx), q = new URL(ctx.parentURL ?? r.url).search; return q && r.url.includes("/src/stores/notebook/") ? { ...r, url: r.url + q } : r; }, load: (url, ctx, next) => { const r = next(url, ctx); return url.includes("/src/") && r.source ? { ...r, source: String(r.source).replaceAll("import.meta.env", "({})") } : r; } });
 const kept = new Map();
 globalThis.localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
 await import("vue"); // before the page below is made up: Vue looks for a real one

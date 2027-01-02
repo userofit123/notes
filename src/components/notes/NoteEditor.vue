@@ -670,7 +670,7 @@ async function pasteHere(plain = false) {
 const selectAll = () => editor.value?.chain().focus().selectAll().run();
 const history = (redo) => (redo ? editor.value?.commands.redo() : editor.value?.commands.undo());
 const focusKeep = () => editor.value?.commands.focus();
-// text typed before the editor was there, put in at the cursor as typing would (NotesApp's toBody)
+// text typed before the editor was there, put in at the cursor as typing would (useNewNote.js toBody)
 function write(text) { const c = editor.value?.chain(); text.split("\n").forEach((t, i) => { if (i) c?.splitBlock(); if (t) c?.insertContent({ type: "text", text: t }); }); c?.run(); }
 defineExpose({ spellItemsAt, focus, write: touching(write), find, findStep, replaceOne: touching(replaceOne), replaceEvery: touching(replaceEvery), findInfo, textItems, pasteHere: touching(pasteHere), selectAll, focusKeep, history: touching(history), touch });
 </script>

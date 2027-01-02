@@ -13,13 +13,17 @@ looks: [DESIGN.md](DESIGN.md). Running it while you work: [docs/development.md](
   `auth.js` (the account), `notebook.js` (notes, folders, pictures, versions; files under `DATA_DIR/notebook/`), `files.js`
   (the folders in `NOTES_FILES`), `release.js` (newer versions), `dictionaries.js` (for older apps). `hosts.js`: the names it
   answers to. `net.js`: reading requests and asking other addresses. `folders.js`: folder rules, used by the page too.
-- `src/stores/notebook.js`: the notes on this device, saved first and then sent. `stores/notes.js`: the pop-up messages.
+- `src/stores/notebook.js`: the notes on this device, saved first and then sent. The app imports from this file; the code is in
+  `stores/notebook/`, a file per job: `state`, `keep` (the device's copy), `edit`, `folders`, `push`, `pull`, `sync`, `locked`, `relock`,
+  `off`, `pictures`, `files` (a file's locks), `books`, `trash`, `versions`, `windows` (two open at once) and a few small ones. `stores/notes.js`: the pop-up messages.
 - `src/core/`: app-wide behaviour. `notebookDb.js` (the device's database), `server.js`, `accounts.js`, `vault.js` and
   `locks.js` (encryption, locks), `linked.js` (files that stay where they are), `theme.js`, `device.js`, `platform.js`,
   `back.js`, `popups.js`, `menu.js`, `ask.js`, `tip.js`, `motion.js`, `spell.js`.
 - `src/lib/`: note formats, settings in layers, books, tags, links, gestures, away from the screens.
 - `src/components/`: `notes/` the app itself, `app/` Settings and pop-ups, `auth/` sign-in, `fields/` choice fields.
-  - `notes/NotesApp.vue` puts it together: sidebar, list, tabs, the open note, keys. `NoteEditor.vue` is a rich note
+  - `notes/NotesApp.vue` puts it together: sidebar, list, tabs, the open note, keys. Each part's code is in a
+    `use….js` beside it (`useTabs`, `useSearch`, `useTree`, `useNoteMenu`, `useFind`, `usePrint`, `useDrag`, `useKeys` …); what opens and
+    goes to a note or folder, and the template, are in the file itself. `NoteEditor.vue` is a rich note
     (Tiptap), `MdEditor.vue` a Markdown one (CodeMirror), `BookReader.vue` books and PDFs, `FileBrowser.vue` Files.
 - `src/styles/`: all CSS, tokens first (`src/style.css` gives the order). A later rule in `notes.css` often replaces an
   earlier one: search the whole file for a class before changing it.

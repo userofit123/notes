@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { haptic } from "../../core/haptic.js";
 // One note in the list, on its own (D-1): it draws again only when its own props change, not on every key typed in
 // the open note (the list holds hundreds; drawing them all each key made typing lag). `ver` is the note's edit time,
-// so a change to the note shows once the list takes it in (NotesApp: listTick).
+// so a change to the note shows once the list takes it in (useList.js: listTick).
 import Icon from "../Icon.vue";
 import { ago } from "../../lib/when.js";
 import { nameOf, snippet, textDir } from "../../lib/notebook.js";
