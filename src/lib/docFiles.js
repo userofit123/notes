@@ -8,7 +8,7 @@
 import JSZip from "jszip";
 import { cleanHtml, htmlToMarkdown, markdownToHtml, isHtml, noHandlers } from "./noteFormat.js";
 import { plainText, pictureIds, safePicture } from "./notebook.js";
-import { toBlocks, toRtf, toDocx, toOdt, nestLists, MARK } from "./docWrite.js";
+import { toBlocks, toBlocksEach, toRtf, toDocx, toOdt, nestLists, MARK } from "./docWrite.js";
 import { decoded, encoded, sameBytes, spliced, mark, unmarked, sameBlocks, cleaned, newPictures, outline, trailOf, placedIn, step, packed, unpacked, harmed, seenDocx, seenOdt, seenHtml, seenRtf, docxUnits, docxNumbering, patchDocx, odtUnits, patchOdt, htmlUnits, patchHtml, patchRtf } from "./docKeep.js";
 
 export const FORMATS = {
@@ -247,7 +247,9 @@ function groupOf(rtf, start) {
   return rtf.slice(at);
 }
 // utf8: the text was read as UTF-8, not byte by byte. rec: filled with where each letter stands (docKeep.js patchRtf)
-export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
+export function readRtf(rtf, how) { const go = rtfReader(rtf, how); for (;;) { const x = go.next(); if (x.done) return x.value; } }
+// The same, a stretch at a time. words: false: only where each letter stands
+function* rtfReader(rtf, { utf8 = false, rec = null, words = true } = {}) {
   let out = "", para = "", i = 0, skipChars = 0;
   const stack = [], st = { b: false, i: false, u: false, s: false, v: "", look: "", skip: 0, uc: 1, font: null, href: null, inst: null, field: null };
   // the paragraph's own settings, from \pard to the end of the paragraph
@@ -275,7 +277,10 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
   const sync = () => { const want = open(); if (want.join() === shown.join()) return; para += shut() + want.map((t) => `<${t}>`).join(""); shown = want; };
   // (how a letter looks: what the note shows, and the rest; out: how many groups end before the one of its link does)
   const now = () => ({ b: st.b, i: st.i, u: st.u, s: st.s, v: st.v, look: st.look, href: st.href ?? undefined, out: st.href ? stack.length - st.field.depth + 1 : 0 });
-  const put = (t, from, to) => { sync(); para += esc(t); if (rec) for (const ch of t.split("")) rec.push({ ch, from, to, uc: st.uc, ...now() }); };
+  const put = (t, from, to) => { if (words) { sync(); para += esc(t); } if (rec) for (const ch of t.split("")) rec.push({ ch, from, to, uc: st.uc, ...now() }); };
+  // (a paragraph's end, with how letters look from there on; pard: where its settings begin, and how letters looked there)
+  const ended = (par, from) => rec?.push({ ch: "\u2029", end: true, par, from, to: i, pard, depth: stack.length, uc: st.uc, ...now() });
+  let pard = null;
   const text = (t, from) => { if (st.inst) { st.inst.words += t; return; } if (st.skip) return; if (skipChars) { skipChars--; if (rec?.length) rec.at(-1).to = i; return; } put(t, from, i); };
   // a letter as a byte: some alphabets take two for one letter
   let half = null;
@@ -318,7 +323,8 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
   const SKIP = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator", "themedata", "datastore", "latentstyles", "xmlnstbl", "listtext", "pntext", "pn", "headerl", "headerr", "headerf", "footerl", "footerr", "footerf", "object", "shp", "nonshppict"]);
   const LOOK = new Set("f fs cf cb highlight chcbpat chshdng expnd expndtw charscalex kerning caps scaps up dn outl shad embo impr cs uld uldb ulwave v".split(" "));
   const word = /\\([a-z]+)(-?\d+)? ?|\\'([0-9a-f]{2})|\\([^])/iy;
-  while (i < rtf.length) {
+  for (let rest = 100_000; i < rtf.length;) {
+    if (i > rest) { rest = i + 100_000; yield; }
     const c = rtf[i], from = i;
     if (c === "{") { skipChars = 0; stack.push({ ...st }); i++; if (rtf.startsWith("\\*", i)) { st.skip++; } continue; }
     if (c === "}") { skipChars = 0; half = null; Object.assign(st, stack.pop() ?? st); i++; continue; }
@@ -328,7 +334,7 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
       if (!m) { i++; continue; }
       i += m[0].length;
       if (m[3]) { byte(parseInt(m[3], 16), from); continue; }
-      if (m[4]) { if (m[4] === "\n" || m[4] === "\r") { if (!st.skip) { endPara(); rec?.push({ ch: "\u2029", end: true, par: true, from, to: i }); } } else if ("\\{}".includes(m[4])) text(m[4], from); else if (m[4] === "~") text("\u00a0", from); else if (m[4] === "_") text("\u2011", from); continue; }
+      if (m[4]) { if (m[4] === "\n" || m[4] === "\r") { if (!st.skip) { endPara(); ended(true, from); } } else if ("\\{}".includes(m[4])) text(m[4], from); else if (m[4] === "~") text("\u00a0", from); else if (m[4] === "_") text("\u2011", from); continue; }
       const w = m[1], n = m[2] === undefined ? null : Number(m[2]);
       if (w === "bin") { i += Math.max(0, n ?? 0); continue; }
       // a link: its address in one group ({\*\fldinst HYPERLINK "…"}), its words in the next (\fldrslt)
@@ -342,11 +348,11 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
       if (SKIP.has(w)) { st.skip++; continue; }
       if (st.skip) continue;
       if (Object.hasOwn(SIGNS, w)) { text(SIGNS[w], from); continue; }
-      if (w === "par" || w === "sect") { endPara(); rec?.push({ ch: "\u2029", end: true, par: w === "par", from, to: i }); }
+      if (w === "par" || w === "sect") { endPara(); ended(w === "par", from); }
       else if (w === "line") { para += "<br>"; rec?.push({ ch: "\n", from, to: i, ...now() }); }
-      else if (w === "cell") { endCell(); rec?.push({ ch: "\u2029", end: true, from, to: i }); }
+      else if (w === "cell") { endCell(); ended(false, from); }
       else if (w === "row") endRow();
-      else if (w === "pard") { pp = plainPara(); }
+      else if (w === "pard") { pp = plainPara(); if (rec) pard = { from, depth: stack.length, uc: st.uc, ...now() }; }
       else if (w === "intbl") pp.cell = true;
       else if (w === "ls") pp.list = n || null;
       else if (w === "ilvl") pp.level = n ?? 0;
@@ -369,7 +375,7 @@ export function readRtf(rtf, { utf8 = false, rec = null } = {}) {
   }
   if (para) endPara();
   flushList(); flushTable();
-  return cleanHtml(out.replace(/<p><\/p>(?=<p><\/p>)/g, ""));
+  return !words ? "" : cleanHtml(out.replace(/<p><\/p>(?=<p><\/p>)/g, ""));
 }
 
 async function readPdf(b) {
@@ -436,15 +442,16 @@ export async function writeBack(n, format, kept, { picture = storePicture } = {}
     const text = spliced(kept.text.text, format === "md" ? mdOf(n) : n.type === "plain" ? n.body : plainText(mdOf(n))), bytes = encoded(text, kept.text);
     return bytes ? out(bytes) : out(encoded(text, { enc: "utf-8", bom: new Uint8Array() }), true, { alphabet: kept.text.enc });
   }
-  follow(n, kept, true); // (handed over already, unless it's from before)
-  const html = htmlOf(n), { olds, news: plain, trail } = trailOn(kept), news = placedIn(plain, trail);
+  const { olds, news: plain, trail } = await trailAt(n, kept), news = placedIn(plain, trail);
   if (sameBlocks(olds, news)) return out(kept.bytes);
+  await breath();
   const some = (ids) => picturesOf([...ids].map((id) => `note-image:${id}`).join(" "), picture, format === "html" ? null : format === "rtf" ? KINDS.slice(0, 2) : KINDS);
   kept.seen ??= await seenOf(format, kept.bytes, kept);
   // (whatever wrote it: the file is read again before it's saved, to see that nothing anyone left alone is another way)
-  const safe = async (bytes, rtf) => { const why = harmed(kept.seen, await seenOf(format, bytes, rtf), olds, news); if (why) console.debug("linked file, not placed:", why); return !why; };
+  // (words from before with no trail, changed in more than one place: nobody can say what became of which, so it's asked)
+  const safe = async (bytes, rtf) => { await breath(); const now = await seenOf(format, bytes, rtf); await breath(); const why = trail.unsure ? "more than one change at once" : harmed(kept.seen, now, olds, news); if (why) console.debug("linked file, not placed:", why); return !why; };
   if (format === "rtf") {
-    const got = patchRtf(kept.rtf, kept.rec, olds, news), rec = [], body = got && readRtf(got.rtf, { utf8: kept.utf8, rec });
+    const got = patchRtf(kept.rtf, kept.rec, olds, news), rec = [], body = got && await inSlices(rtfReader(got.rtf, { utf8: kept.utf8, rec, words: got.check }));
     const fits = got && (!got.check || outline(toBlocks(body)) === outline(news)) && await safe(null, { rtf: got.rtf, rec });
     return fits ? out(kept.utf8 ? new TextEncoder().encode(got.rtf) : Uint8Array.from(got.rtf, (c) => c.charCodeAt(0))) : out(await write(n, "rtf", { picture }), true, await goesFrom(format, kept));
   }
@@ -452,7 +459,7 @@ export async function writeBack(n, format, kept, { picture = storePicture } = {}
     if (format === "docx") return patchDocx(kept.bytes, olds, news, pics, f.mime, all);
     if (format === "odt") return patchOdt(kept.bytes, olds, news, pics, f.mime, odtListKinds(await (await unpack(kept.bytes)).doc("styles.xml")), all);
     const data = (id) => (pics.has(id) ? `data:${pics.get(id).type};base64,${base64(pics.get(id).bytes)}` : /^[0-9a-f-]{36}$/.test(id) ? `note-image:${id}` : id);
-    const got = patchHtml(noHandlers(kept.text.text), olds, news, { pic: safePicture, data, all, whole: () => withData(cleanHtml(html), pics) });
+    const got = patchHtml(noHandlers(kept.text.text), olds, news, { pic: safePicture, data, all, whole: () => withData(cleanHtml(htmlOf(n)), pics) });
     return { blob: encoded(got.text.replaceAll("data-was-on", "on"), kept.text, { html: true }), lost: got.lost, check: got.check };
   };
   let got = await patch(await some(newPictures(olds, news)));
@@ -475,29 +482,65 @@ export function follow(n, kept, rough = false, before = null) {
   if (!kept?.blocks) return;
   const wait = (kept.wait ??= []), on = kept.on ?? kept, last = wait.at(-1) ?? on, was = wait.at(-2) ?? on;
   if (last.body === n.body) return;
-  if (wait.length && !rough && !last.rough) {
+  if (wait.length && !rough && !last.rough && !last.held) {
     const ends = (a, b) => { const most = Math.min(a.length, b.length); let p = 0, s = 0; while (p < most && a[p] === b[p]) p++; while (s < most - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++; return [p, s]; };
     const [p1, s1] = ends(was.body, last.body), [p2, s2] = ends(last.body, n.body), end = last.body.length - s1;
     // (only letters put in, in a place that is sure, and then more right after them)
     if (p1 + s1 === was.body.length && end > p1 && last.body[end - 1] !== was.body[p1 - 1] && p2 === end && p2 + s2 === last.body.length) wait.pop();
   }
   wait.push({ type: n.type, body: n.body, rough, before });
-  if (wait.length > 40) trailOn(kept);
+  // (never many at once: each change takes one that waits along)
+  if (wait.length > 3) goOn(kept);
 }
-const first = (kept) => (kept.first ??= (() => { const trail = trailOf(kept.blocks); return { olds: placedIn(kept.blocks, trail), all: trail.ls, trail }; })());
-function trailOn(kept) {
-  const { olds, all, trail } = first(kept);
-  kept.on ??= { body: kept.body, news: kept.blocks, trail };
-  for (const x of kept.wait ?? []) { const news = cleaned(toBlocks(htmlOf(x))); kept.on = { body: x.body, news, trail: step(kept.on.trail, news, all, x.rough, x.before) }; }
-  kept.wait = [];
-  return { olds, ...kept.on };
+const first = (kept) => (kept.first ??= (() => { const trail = trailOf(kept.blocks); return { olds: placedIn(kept.blocks, trail), trail }; })());
+// A text's blocks: a paragraph that was there a moment ago is the one it was then, and isn't read again
+function blocksOf(x, kept) {
+  const html = htmlOf(x), had = kept.parts ?? new Map(), parts = new Map(), pieces = inPieces(html), times = new Map();
+  const names = pieces.map((p) => { const n = (times.get(p) ?? 0) + 1; times.set(p, n); return n > 1 ? `${n} ${p}` : p; }), fresh = pieces.flatMap((p, i) => (had.has(names[i]) ? [] : [i])), read = toBlocksEach(fresh.map((i) => pieces[i])), made = new Map(fresh.map((i, k) => [i, read[k]]));
+  names.forEach((name, i) => parts.set(name, had.get(name) ?? cleaned(made.get(i) ?? [])));
+  kept.parts = parts;
+  return [...parts.values()].flat();
 }
-// The trail, to keep with words that wait for their file (null: a text so long that it would hold up the keys), and taken up again
-export function trailFor(n, kept) { if (!kept?.blocks || n.body.length > (n.type === "rich" ? 300_000 : 20_000)) return null; follow(n, kept); return packed(trailOn(kept).trail); }
+// A text's HTML in its outermost elements (all of it in one piece where it isn't plain which those are)
+function inPieces(html) {
+  const out = [], tag = /<(\/?)([a-z][\w-]*)(?:"[^"]*"|'[^']*'|[^"'>])*>/gi;
+  let depth = 0, from = 0;
+  for (let m; (m = tag.exec(html));) {
+    if (!depth && !m[1] && m.index > from) return [html];
+    if (/^(?:br|img|hr|input|col|wbr)$/i.test(m[2])) { if (!depth) { out.push(html.slice(from, tag.lastIndex)); from = tag.lastIndex; } continue; }
+    depth += m[1] ? -1 : 1;
+    if (depth < 0) return [html];
+    if (!depth) { out.push(html.slice(from, tag.lastIndex)); from = tag.lastIndex; }
+  }
+  return depth || html.slice(from).trim() ? [html] : out;
+}
+// The trail goes on by one text that waits
+function goOn(kept) {
+  const x = kept.wait.shift(), { trail } = first(kept), on = (kept.on ??= { body: kept.body, trail }), news = blocksOf(x, kept);
+  kept.on = { body: x.body, news, trail: step(on.trail, news, trail, x.rough, x.before) };
+  if (x.held) x.held(kept.on);
+}
+function trailOn(kept) { const { olds } = first(kept); while (kept.wait?.length) goOn(kept); return { olds, news: kept.blocks, trail: kept.first.trail, ...kept.on }; }
+// The same for a text that's being saved, with a breath between two changes (what is typed meanwhile comes after it)
+async function trailAt(n, kept) {
+  follow(n, kept, true); // (handed over already, unless it's from before)
+  const last = kept.wait?.at(-1); let at = null;
+  if (!last) return trailOn(kept);
+  last.held = (on) => { at = on; };
+  while (!at && kept.wait.length) { goOn(kept); await breath(); }
+  if (!at) return trailOn(kept);
+  return { olds: first(kept).olds, ...at };
+}
+// Between two pieces of work: what was typed or touched meanwhile goes first
+const breath = () => new Promise((go) => { if (typeof MessageChannel === "undefined") { setTimeout(go); return; } const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); go(); }; c.port2.postMessage(0); });
+async function inSlices(work) { for (;;) { const x = work.next(); if (x.done) return x.value; await breath(); } }
+// The trail, to keep with words that wait for their file (null: a long Markdown text, which would hold up the keys each
+// time: once they're taken up again, it's asked before they're saved), and taken up again
+export function trailFor(n, kept) { if (!kept?.blocks || (n.type !== "rich" && n.body.length > 20_000)) return null; follow(n, kept); return packed(trailOn(kept).trail); }
 export function takeUp(n, kept, trail) {
-  if (!kept?.blocks || !trail) return;
-  const news = cleaned(toBlocks(htmlOf(n))), t = unpacked(trail, news, first(kept).all);
-  if (t) { kept.wait = []; kept.on = { body: n.body, news, trail: t }; }
+  if (!kept?.blocks) return;
+  const news = trail && blocksOf(n, kept), t = trail && unpacked(trail, news, first(kept).trail);
+  if (t) { kept.wait = []; kept.on = { body: n.body, news, trail: t }; } else follow(n, kept, true);
 }
 // What a file has that goes when its text is written again: [words for the person]
 async function goesFrom(format, kept, lost = true) {

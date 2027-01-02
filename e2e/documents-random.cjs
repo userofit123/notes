@@ -1,6 +1,7 @@
 // Random edits in linked documents (Word, OpenDocument, RTF, web pages), several in one sitting. Every letter's origin is
 // followed here, by the edits themselves, and the file that is written is read by this script's own small readers: a letter
-// that stayed has the look and the link it had, and a bookmark between two that stayed is still there. It shares no code
+// that stayed has the look and the link it had, a bookmark between two that stayed is still there, and a paragraph that
+// was neither joined nor turned stands on the side it did. It shares no code
 // with what it checks. Prints how often Notes asked, and every silent change. Fails (exit 1) on any.
 //   node e2e/documents-random.cjs [runs per kind, 300] [first seed, 1]     (starts its own Vite server for this folder)
 //   NOTES_ROOT=<folder> another copy · ONLY=docx,odt,rtf,html · HOW=steps,jump,markdown · FILES=<folder of .docx and .odt> · SHOW=1 every step · EACH=<n> also n of each single edit · WHY=1 why Notes asked · BROWSER=firefox
@@ -20,7 +21,7 @@ function helpers() {
     let marks = 0;
     const runs = () => { const out = [], n = 1 + rnd(5); for (let k = 0; k < n; k++) { const words = Array.from({ length: 1 + rnd(4) }, () => WORDS[rnd(WORDS.length)]).join(" "); out.push({ t: words + (k < n - 1 && rnd(6) ? " " : ""), ...LOOKS[rnd(LOOKS.length)], b: !rnd(5), i: !rnd(7), a: rnd(6) ? null : LINKS[rnd(2)], m: rnd(7) ? 0 : ++marks }); } return out; };
     const out = Array.from({ length: 3 + rnd(5) }, () => ({ k: rnd(5) ? "p" : "li", s: rnd(4) ? 0 : 1 + rnd(2), runs: runs() }));
-    for (const b of out) if (b.k === "li") b.s = 0;
+    for (const b of out) { if (b.k === "li") b.s = 0; b.c = !rnd(5); }
     if (!rnd(3)) out.splice(1 + rnd(out.length), 0, { k: "table", rows: [[runs(), runs()], [runs(), runs()]] });
     out.push({ k: "p", s: 0, runs: [{ t: "Last line." }] });
     return out;
@@ -28,7 +29,7 @@ function helpers() {
   const make = {
     docx: (m) => {
       const run = (r) => { const pr = `${r.f ? `<w:rFonts w:ascii="${r.f}" w:hAnsi="${r.f}"/>` : ""}${r.b ? "<w:b/>" : ""}${r.i ? "<w:i/>" : ""}${r.c ? `<w:color w:val="${r.c}"/>` : ""}${r.z ? `<w:sz w:val="${r.z}"/>` : ""}`, x = `<w:r>${pr && `<w:rPr>${pr}</w:rPr>`}<w:t xml:space="preserve">${r.t}</w:t></w:r>`; return (r.m ? `<w:bookmarkStart w:id="${r.m}" w:name="m${r.m}"/>` : "") + (r.a ? `<w:hyperlink r:id="rId${r.a.endsWith("?") ? 6 : 5}">${x}</w:hyperlink>` : x) + (r.m ? `<w:bookmarkEnd w:id="${r.m}"/>` : ""); };
-      const para = (b) => `<w:p>${b.s ? `<w:pPr><w:pStyle w:val="S${b.s}"/></w:pPr>` : b.k === "li" ? '<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>' : ""}${b.runs.map(run).join("")}</w:p>`;
+      const para = (b) => `<w:p>${b.s || b.c || b.k === "li" ? `<w:pPr>${b.s ? `<w:pStyle w:val="S${b.s}"/>` : ""}${b.k === "li" ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ""}${b.c ? '<w:jc w:val="center"/>' : ""}</w:pPr>` : ""}${b.runs.map(run).join("")}</w:p>`;
       const body = m.map((b) => (b.k === "table" ? `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid>${b.rows.map((r) => `<w:tr>${r.map((c) => `<w:tc><w:tcPr/>${para({ runs: c })}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>` : para(b))).join(""), R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships", PK = "http://schemas.openxmlformats.org/package/2006/", CT = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
       return T.zip({ "[Content_Types].xml": `${H}<Types xmlns="${PK}content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${CT}document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${CT}styles+xml"/><Override PartName="/word/numbering.xml" ContentType="${CT}numbering+xml"/></Types>`,
         "_rels/.rels": `${H}<Relationships xmlns="${PK}relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`,
@@ -40,21 +41,21 @@ function helpers() {
     odt: (m) => {
       const styles = new Map(), style = (r) => { const k = `${r.c ? ` fo:color="#${r.c.toLowerCase()}"` : ""}${r.f ? ` style:font-name="${r.f}"` : ""}${r.z ? ` fo:font-size="${r.z / 2}pt"` : ""}${r.b ? ' fo:font-weight="bold"' : ""}${r.i ? ' fo:font-style="italic"' : ""}`; if (!k) return null; if (!styles.has(k)) styles.set(k, `C${styles.size}`); return styles.get(k); };
       const run = (r) => { const s = style(r), x = s ? `<text:span text:style-name="${s}">${r.t}</text:span>` : r.t; return (r.m ? `<text:bookmark-start text:name="m${r.m}"/>` : "") + (r.a ? `<text:a xlink:type="simple" xlink:href="${r.a}">${x}</text:a>` : x) + (r.m ? `<text:bookmark-end text:name="m${r.m}"/>` : ""); };
-      const para = (b) => `<text:p${b.s ? ` text:style-name="S${b.s}"` : ""}>${b.runs.map(run).join("")}</text:p>`;
+      const para = (b) => `<text:p${b.s || b.c ? ` text:style-name="${b.c ? "C" : ""}S${b.s ?? 0}"` : ""}>${b.runs.map(run).join("")}</text:p>`;
       const body = m.map((b) => (b.k === "table" ? `<table:table><table:table-column table:number-columns-repeated="2"/>${b.rows.map((r) => `<table:table-row>${r.map((c) => `<table:table-cell>${para({ runs: c })}</table:table-cell>`).join("")}</table:table-row>`).join("")}</table:table>` : b.k === "li" ? `<text:list><text:list-item>${para(b)}</text:list-item></text:list>` : para(b))).join("");
       const ns = `xmlns:office="${O}office:1.0" xmlns:text="${O}text:1.0" xmlns:table="${O}table:1.0" xmlns:style="${O}style:1.0" xmlns:fo="${O}xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"`;
       return T.zip({ mimetype: "application/vnd.oasis.opendocument.text", "META-INF/manifest.xml": `<manifest:manifest xmlns:manifest="${O}manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/></manifest:manifest>`,
-        "styles.xml": `${H}<office:document-styles ${ns}><office:styles><style:style style:name="S1" style:family="paragraph"><style:text-properties fo:color="#800080"/></style:style><style:style style:name="S2" style:family="paragraph" style:parent-style-name="S1"><style:text-properties fo:font-size="7pt"/></style:style></office:styles></office:document-styles>`,
-        "content.xml": `${H}<office:document-content ${ns}><office:automatic-styles>${[...styles].map(([k, n]) => `<style:style style:name="${n}" style:family="text"><style:text-properties${k}/></style:style>`).join("")}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>` });
+        "styles.xml": `${H}<office:document-styles ${ns}><office:styles><style:style style:name="S1" style:family="paragraph"><style:text-properties fo:color="#800080"/></style:style><style:style style:name="S2" style:family="paragraph" style:parent-style-name="S1"><style:text-properties fo:font-size="7pt"/></style:style><style:style style:name="S0" style:family="paragraph"/></office:styles></office:document-styles>`,
+        "content.xml": `${H}<office:document-content ${ns}><office:automatic-styles>${[0, 1, 2].map((n) => `<style:style style:name="CS${n}" style:family="paragraph" style:parent-style-name="S${n}"><style:paragraph-properties fo:text-align="center"/></style:style>`).join("")}${[...styles].map(([k, n]) => `<style:style style:name="${n}" style:family="text"><style:text-properties${k}/></style:style>`).join("")}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>` });
     },
     html: (m) => {
       const run = (r) => { const css = `${r.c ? `color:#${r.c};` : ""}${r.f ? `font-family:${r.f};` : ""}`; let x = r.t; if (r.z) x = `<span class="z${r.z}">${x}</span>`; if (r.b) x = `<b${css && ` style="${css}"`}>${x}</b>`; else if (css) x = `<span class="k${r.c ?? ""}${r.f ?? ""}">${x}</span>`; if (r.i) x = `<i>${x}</i>`; if (r.a) x = `<a href="${r.a}">${x}</a>`; return (r.m ? `<a id="m${r.m}"></a>` : "") + x; };
       const para = (b) => b.runs.map(run).join("");
-      return new TextEncoder().encode(`<!doctype html>\n<html><head><title>x</title></head>\n<body>\n${m.map((b) => (b.k === "table" ? `<table>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${para({ runs: c })}</td>`).join("")}</tr>`).join("\n")}</table>` : b.k === "li" ? `<ul><li>${para(b)}</li></ul>` : `<p${b.s ? ` class="s${b.s}"` : ""}>${para(b)}</p>`)).join("\n")}\n</body></html>\n`);
+      return new TextEncoder().encode(`<!doctype html>\n<html><head><title>x</title></head>\n<body>\n${m.map((b) => (b.k === "table" ? `<table>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${para({ runs: c })}</td>`).join("")}</tr>`).join("\n")}</table>` : b.k === "li" ? `<ul><li>${para(b)}</li></ul>` : `<p${b.s ? ` class="s${b.s}"` : ""}${b.c ? ' style="text-align: center"' : ""}>${para(b)}</p>`)).join("\n")}\n</body></html>\n`);
     },
     rtf: (m) => {
       const run = (r) => { const on = `${r.f ? "\\f1" : ""}${r.z ? `\\fs${r.z}` : ""}${r.c ? `\\cf${["CC0000", "00AA00", "0000FF"].indexOf(r.c) + 1}` : ""}${r.b ? "\\b" : ""}${r.i ? "\\i" : ""}`, x = on ? `{${on} ${r.t}}` : r.t; return r.a ? `{\\field{\\*\\fldinst{HYPERLINK "${r.a}"}}{\\fldrslt{${x}}}}` : x; };
-      const s = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}{\\f1 Georgia;}}{\\colortbl;\\red204\\green0\\blue0;\\red0\\green170\\blue0;\\red0\\green0\\blue255;}\\pard\\f0\\fs22 ${m.map((b) => (b.k === "table" ? b.rows.map((r) => `\\trowd\\cellx3000\\cellx6000\\pard\\intbl ${r.map((c) => c.map(run).join("") + "\\cell ").join("")}\\row\n`).join("") + "\\pard " : `${b.s ? "\\pard\\qj " : "\\pard "}${b.runs.map(run).join("")}\\par\n`)).join("")}}`;
+      const s = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}{\\f1 Georgia;}}{\\colortbl;\\red204\\green0\\blue0;\\red0\\green170\\blue0;\\red0\\green0\\blue255;}\\pard\\f0\\fs22 ${m.map((b) => (b.k === "table" ? b.rows.map((r) => `\\trowd\\cellx3000\\cellx6000\\pard\\intbl ${r.map((c) => c.map(run).join("") + "\\cell ").join("")}\\row\n`).join("") + "\\pard " : `\\pard${b.c ? "\\qc" : b.s ? "\\qj" : ""}${b.k === "li" ? "{\\pntext\\f1\\'B7\\tab}{\\*\\pn\\pnlvlblt\\pnf1\\pnindent0{\\pntxtb\\'B7}}\\fi-360\\li720" : ""} ${b.runs.map(run).join("")}\\par\n`)).join("")}}`;
       return Uint8Array.from(s, (c) => c.charCodeAt(0));
     },
   };
@@ -66,36 +67,37 @@ function helpers() {
       const z = await T.parts(u), d = xmlOf(z["word/document.xml"]), st = new Map([...(xmlOf(z["word/styles.xml"] ?? "<x/>").getElementsByTagName("*"))].filter((e) => e.localName === "style").map((s) => [attr(s, "styleId"), s])), rel = new Map([...xmlOf(z["word/_rels/document.xml.rels"] ?? "<x/>").documentElement.children].map((r) => [r.getAttribute("Id"), r.getAttribute("Target")]));
       const base = [...st.values()].find((s) => attr(s, "default") === "1" && attr(s, "type") === "paragraph"), out = [], marks = [];
       const add = (to, pr) => { for (const e of pr?.children ?? []) { const k = { color: "c", sz: "z", rFonts: "f", highlight: "h", shd: "g", caps: "k" }[e.localName]; if (k && !(k in to)) to[k] = k === "f" ? attr(e, "ascii") : k === "g" ? attr(e, "fill") : attr(e, "val") ?? "on"; } return to; }, chain = (to, id) => { for (let s = st.get(id), n = 0; s && n < 9; n++, s = st.get(attr(by(s, "basedOn"), "val"))) add(to, by(s, "rPr")); return to; };
-      const walk = (e, p, a) => { for (const c of e.children) { const t = c.localName; if (/^(del|txbxContent|Fallback|pPr|rPr|instrText|sectPr)$/.test(t)) continue; if (t === "bookmarkStart") marks.push({ name: attr(c, "name"), at: out.length }); if (t === "t") { const r = c.parentNode, pr = by(r, "rPr"), o = add({}, pr); chain(o, attr(by(pr, "rStyle"), "val")); chain(o, attr(by(by(p, "pPr"), "pStyle"), "val") ?? attr(base, "styleId")); if (o.z === "20") delete o.z; for (const ch of c.textContent) out.push({ ch, look: show(o), a }); } else walk(c, t === "p" ? c : p, t === "hyperlink" ? (rel.get(attr(c, "id")) ?? "") + (attr(c, "anchor") ?? "") : a); } };
+      const walk = (e, p, a) => { for (const c of e.children) { const t = c.localName; if (/^(del|txbxContent|Fallback|pPr|rPr|instrText|sectPr)$/.test(t)) continue; if (t === "bookmarkStart") marks.push({ name: attr(c, "name"), at: out.length }); if (t === "t") { const r = c.parentNode, pr = by(r, "rPr"), o = add({}, pr); chain(o, attr(by(pr, "rStyle"), "val")); chain(o, attr(by(by(p, "pPr"), "pStyle"), "val") ?? attr(base, "styleId")); if (o.z === "20") delete o.z; for (const ch of c.textContent) out.push({ ch, look: show(o), a, p, side: attr(by(by(p, "pPr"), "jc"), "val") ?? "" }); } else walk(c, t === "p" ? c : p, t === "hyperlink" ? (rel.get(attr(c, "id")) ?? "") + (attr(c, "anchor") ?? "") : a); } };
       walk(d.documentElement, null, ""); return { out, marks };
     },
     odt: async (u) => {
       const z = await T.parts(u), d = xmlOf(z["content.xml"]), st = new Map([z["styles.xml"] ?? "<x/>", z["content.xml"]].flatMap((x) => [...xmlOf(x).getElementsByTagName("*")].filter((e) => e.localName === "style").map((s) => [`${attr(s, "family")} ${attr(s, "name")}`, s]))), out = [], marks = [];
       const chain = (to, kind, id) => { for (let s = st.get(`${kind} ${id}`), n = 0; s && n < 9; n++, s = st.get(`${kind} ${attr(s, "parent-style-name")}`)) { const pr = by(s, "text-properties"); for (const [k, n2] of [["c", "color"], ["z", "font-size"], ["f", "font-name"], ["h", "background-color"]]) if (!(k in to)) { const v = attr(pr, n2) ?? (k === "c" && attr(pr, "use-window-font-color") === "true" ? "auto" : undefined); if (v !== undefined) to[k] = v; } } return to; };
-      const walk = (e, looks, p, a) => { for (const c of e.childNodes) { const t = c.localName; if (c.nodeType === 3) { if (!p) continue; const o = {}; for (const s of [...looks].reverse()) chain(o, "text", s); chain(o, "paragraph", p); for (const ch of c.nodeValue) out.push({ ch, look: show(o), a }); continue; } if (c.nodeType !== 1 || /^(annotation|tracked-changes)$/.test(t)) continue; if (t === "bookmark-start" || t === "bookmark") marks.push({ name: attr(c, "name"), at: out.length }); walk(c, t === "span" ? [...looks, attr(c, "style-name")] : looks, t === "p" || t === "h" ? attr(c, "style-name") ?? "-" : p, t === "a" ? attr(c, "href") : a); } };
+      const side = (id) => { for (let s = st.get(`paragraph ${id}`), n = 0; s && n < 9; n++, s = st.get(`paragraph ${attr(s, "parent-style-name")}`)) { const v = attr(by(s, "paragraph-properties"), "text-align"); if (v) return v === "start" ? "" : v; } return ""; };
+      const walk = (e, looks, p, a, el) => { for (const c of e.childNodes) { const t = c.localName; if (c.nodeType === 3) { if (!p) continue; const o = {}; for (const s of [...looks].reverse()) chain(o, "text", s); chain(o, "paragraph", p); for (const ch of c.nodeValue) out.push({ ch, look: show(o), a, p: el, side: side(p) }); continue; } if (c.nodeType !== 1 || /^(annotation|tracked-changes)$/.test(t)) continue; if (t === "bookmark-start" || t === "bookmark") marks.push({ name: attr(c, "name"), at: out.length }); walk(c, t === "span" ? [...looks, attr(c, "style-name")] : looks, t === "p" || t === "h" ? attr(c, "style-name") ?? "-" : p, t === "a" ? attr(c, "href") : a, t === "p" || t === "h" ? c : el); } };
       walk([...d.getElementsByTagName("*")].find((e) => e.localName === "text" && e.prefix === "office"), [], null, ""); return { out, marks };
     },
     html: async (u) => {
       const d = new DOMParser().parseFromString(new TextDecoder().decode(u), "text/html"), out = [], marks = [];
-      const walk = (e, o, a) => { for (const c of e.childNodes) { if (c.nodeType === 3) { for (const ch of c.nodeValue) out.push({ ch, look: show(o), a }); continue; } if (c.nodeType !== 1 || /^(script|style)$/.test(c.localName)) continue; if (/^m\d/.test(c.id)) marks.push({ name: c.id, at: out.length }); const n = { ...o }; for (const k of c.classList) { const m = /^z(\d+)$/.exec(k); if (m) n.z = m[1]; if (k === "s1") n.c = "s1"; else if (k === "s2") { n.c = "s1"; n.z = "s2"; } else if (/^k/.test(k)) n.k = k; } for (const k of ["color", "font-family", "font-size", "background-color"]) if (c.style.getPropertyValue(k)) n[k] = c.style.getPropertyValue(k); walk(c, n, c.localName === "a" && c.hasAttribute("href") ? c.getAttribute("href") : a); } };
+      const walk = (e, o, a) => { for (const c of e.childNodes) { if (c.nodeType === 3) { const p = c.parentNode.closest("p, li, td, body"); for (const ch of c.nodeValue) out.push({ ch, look: show(o), a, p, side: p.style.textAlign }); continue; } if (c.nodeType !== 1 || /^(script|style)$/.test(c.localName)) continue; if (/^m\d/.test(c.id)) marks.push({ name: c.id, at: out.length }); const n = { ...o }; for (const k of c.classList) { const m = /^z(\d+)$/.exec(k); if (m) n.z = m[1]; if (k === "s1") n.c = "s1"; else if (k === "s2") { n.c = "s1"; n.z = "s2"; } else if (/^k/.test(k)) n.k = k; } for (const k of ["color", "font-family", "font-size", "background-color"]) if (c.style.getPropertyValue(k)) n[k] = c.style.getPropertyValue(k); walk(c, n, c.localName === "a" && c.hasAttribute("href") ? c.getAttribute("href") : a); } };
       walk(d.body, {}, ""); return { out, marks };
     },
     rtf: async (u) => {
-      const s = T.latin(u), out = [], stack = []; let st = { c: "", f: "0", z: "", a: "", skip: false }, field = "";
+      const s = T.latin(u), out = [], stack = []; let st = { c: "", f: "0", z: "", a: "", skip: false }, field = "", p = 0, side = "";
       for (const m of s.matchAll(/\\([a-z]+)(-?\d+)? ?|\\'([\da-f]{2})|\\(\*)|\\([^a-z])|([{}])|([^\\{}])/gi)) {
         const [, w, n, , star, sign, brace, ch] = m;
         if (brace === "{") stack.push({ ...st }); else if (brace) st = stack.pop() ?? st;
-        else if (star || /^(fonttbl|colortbl|stylesheet|info)$/.test(w ?? "")) st.skip = true;
+        else if (star || /^(fonttbl|colortbl|stylesheet|info|pntext|listtext)$/.test(w ?? "")) st.skip = true;
         else if (w === "fldinst") { st.skip = true; st.inst = true; field = ""; } else if (w === "fldrslt") st.a = /"([^"]*)"/.exec(field)?.[1] ?? "";
-        else if (w === "cf") st.c = n === "0" ? "" : n; else if (w === "f") st.f = n; else if (w === "fs") st.z = n; else if (w === "plain") Object.assign(st, { c: "", f: "0", z: "" });
-        else if (ch || sign) { if (st.inst) field += ch ?? sign; else if (!st.skip && !/[\r\n]/.test(ch ?? sign)) out.push({ ch: ch ?? sign, look: show({ c: st.c, f: st.f, z: st.z }), a: st.a }); }
+        else if (w === "par" || w === "cell") p++; else if (w === "pard") side = ""; else if (/^q[clrj]$/.test(w ?? "")) side = w === "ql" ? "" : w; else if (w === "cf") st.c = n === "0" ? "" : n; else if (w === "f") st.f = n; else if (w === "fs") st.z = n; else if (w === "plain") Object.assign(st, { c: "", f: "0", z: "" });
+        else if (ch || sign) { if (st.inst) field += ch ?? sign; else if (!st.skip && !/[\r\n]/.test(ch ?? sign)) out.push({ ch: ch ?? sign, look: show({ c: st.c, f: st.f, z: st.z }), a: st.a, p, side }); }
       }
       return { out, marks: [] };
     },
   };
   const solid = ({ out, marks }) => { const n = [0]; for (const l of out) n.push(n.at(-1) + (/\S/.test(l.ch) ? 1 : 0)); return { ls: out.filter((l) => /\S/.test(l.ch)), marks: marks.map((m) => ({ name: m.name, at: n[m.at] })) }; };
   // ---- edits, as a person makes them in the note. Each text node knows where its letters come from (node.o) ----
-  const OPS = { letter: 1, type: 1, enter: 1, joining: 1, "cut words": 1, "cut anywhere": 1, "cut across": 1, "bold words": 1, "bold anywhere": 1, slanted: 1, "typed over": 1, "moved paragraph": 1, "cut and pasted": 1, dragged: 1, copied: 1, undone: 1, "paragraph gone": 1, "new paragraph": 1, unbold: 1, "one letter gone": 1 };
+  const OPS = { letter: 1, type: 1, enter: 1, joining: 1, "cut words": 1, "cut anywhere": 1, "cut across": 1, "bold words": 1, "bold anywhere": 1, slanted: 1, "typed over": 1, "moved paragraph": 1, "cut and pasted": 1, dragged: 1, copied: 1, undone: 1, "paragraph gone": 1, "new paragraph": 1, unbold: 1, "one letter gone": 1, "edited and moved": 1, "cut, edited, pasted": 1, "item lifted": 1 };
   const edits = (d, rnd, between) => { // (between: the editor hands over here too, e.g. after Enter and before what is typed on the new line)
     let typed = 0; const past = [], texts = (x = d.body) => { const w = d.createTreeWalker(x, 4), out = []; while (w.nextNode()) if (w.currentNode.length) out.push(w.currentNode); return out; };
     const part = (n, k) => { if (k <= 0) return n; const o = n.o, t = n.splitText(k); t.o = o.slice(k); n.o = o.slice(0, k); return t; };
@@ -104,20 +106,34 @@ function helpers() {
     const ps = () => [...d.querySelectorAll("p")].filter((x) => x.textContent.trim()), len = (x) => x.textContent.length, holds = (p) => (p.parentNode.localName === "li" ? p.parentNode : p);
     // the text nodes of a stretch of a paragraph, cut free at both ends
     const stretch = (p, from, to) => { const out = []; let at = 0; for (let n of texts(p)) { const a = Math.max(0, from - at), z = Math.min(n.length, to - at), l = n.length; if (z > a) { n = part(n, a); part(n, z - a); out.push(n); } at += l; } return out; };
-    const put = (p, at, nodes) => { let n = texts(p), k = 0; for (const t of n) { if (at <= k + t.length) { const off = at - k; if (off === t.length) t.after(...nodes); else if (!off) t.before(...nodes); else { part(t, off); t.after(...nodes); } return; } k += t.length; } p.append(...nodes); };
+    const place = (p, at, nodes) => { let n = texts(p), k = 0; for (const t of n) { if (at <= k + t.length) { const off = at - k; if (off === t.length) t.after(...nodes); else if (!off) t.before(...nodes); else { part(t, off); t.after(...nodes); } return; } k += t.length; } p.append(...nodes); };
+    // (a link pasted into another one parts it in two, as in the editor)
+    const unnest = () => {
+      for (let x; (x = d.querySelector("a a"));) {
+        const over = x.parentNode.closest("a"), g = d.createRange(), side = (add) => { const e = over.cloneNode(false); e.append(g.extractContents()); if (e.textContent) add(e); };
+        g.setStart(over, 0); g.setEndBefore(x); side((e) => over.before(e));
+        g.setStartAfter(x); g.setEnd(over, over.childNodes.length); side((e) => over.after(e));
+        over.replaceWith(...over.childNodes);
+      }
+    };
+    const put = (...to) => { place(...to); unnest(); };
     const bare = () => { for (let again = true; again;) { again = false; for (const e of d.querySelectorAll("strong, em, a, u, s")) if (!e.textContent) { e.remove(); again = true; } } };
     const words = (p) => { const w = [...p.textContent.matchAll(/[^\s]+/g)], i = rnd(w.length), j = Math.min(w.length - 1, i + rnd(4)); return [w[i].index, w[j].index + w[j][0].length, w.length]; };
     const any = (p) => { const a = rnd(len(p)), z = a + 1 + rnd(len(p) - a); return [a, z]; };
     const wrap = (p, [a, z], tag) => { for (const n of stretch(p, a, z)) if (!n.parentNode.closest(tag)) { const e = d.createElement(tag); n.replaceWith(e); e.append(n); } };
     const drop = (p) => { const b = holds(p), over = b.parentNode; if (over.localName === "td") p.replaceChildren(); else { b.remove(); if (/^[uo]l$/.test(over.localName) && !over.children.length) over.remove(); } };
     const join = (p, q) => { p.append(...q.childNodes); drop(q); }, near = (p, q) => q && !p.closest("td") && !q.closest("td") && !(q.compareDocumentPosition(p) & 8) && ![...d.querySelectorAll("table")].some((t) => p.compareDocumentPosition(t) & 4 && t.compareDocumentPosition(q) & 4);
+    // (small things done elsewhere between a cut and its paste)
+    const little = async (n, not) => { for (; n > 0; n--) { const l = ps().filter((x) => x !== not && len(x) > 3), p = l[rnd(l.length)]; if (!p) return; const k = rnd(3); if (!k) put(p, rnd(len(p) + 1), [text("theornXQ"[rnd(8)])]); else if (k === 1) { const a = rnd(len(p)); stretch(p, a, a + 1).forEach((x) => x.remove()); } else { const [a, z, all] = words(p); if (all < 3 || z - a > len(p) - 3) continue; stretch(p, a, z).forEach((x) => x.remove()); } await between(); } };
+    // (what is taken out of a paragraph, with its bold and its links)
+    const lift = (p, a, z) => { stretch(p, a, z); const g = d.createRange(), ts = texts(p); let at = 0, one = null, two = null; for (const t of ts) { if (at >= a && at + t.length <= z) { one ??= t; two = t; } at += t.length; } g.setStartBefore(one); g.setEndAfter(two); const mine = ts.slice(ts.indexOf(one), ts.indexOf(two) + 1), marks = mine.map((t) => { const l = []; for (let e = t.parentNode; e !== p; e = e.parentNode) l.push(e.cloneNode(false)); return l; }); mine.forEach((t) => t.remove()); return mine.map((t, i) => marks[i].reduce((x, e) => { e.append(x); return e; }, t)); };
     return async (op) => {
       const all = ps(), p = all[rnd(all.length)], next = all[all.indexOf(p) + 1]; if (!p) return false;
       if (op === "undone") { if (!past.length) return false; d.body.replaceChildren(...past.pop().childNodes); return true; }
       const was = copy(d.body); let ok = true;
       if (op === "letter") put(p, rnd(len(p) + 1), [text("theornXQ"[rnd(8)])]);
       else if (op === "type") put(p, rnd(len(p) + 1), [text([" the offer", "new words ", "the ", " one"][rnd(4)])]);
-      else if (op === "enter") { if (len(p) < 3) return false; const at = 1 + rnd(len(p) - 1), b = holds(p), q = d.createElement("p"), g = d.createRange(); stretch(p, 0, at); const first = texts(p); let k = 0, n = first.find((t) => (k += t.length) > at - 0 && k - t.length >= at); if (!n) return false; g.setStart(n, 0); g.setEnd(p, p.childNodes.length); const keep = new Map(texts(p).map((t) => [t.nodeValue + "\0" + t.o.join(), t])), rest = texts(p).slice(texts(p).indexOf(n)).map((t) => t.o); q.append(g.extractContents()); texts(q).forEach((t, i) => { t.o = rest[i]; }); if (keep.size && b !== p) { const li = d.createElement("li"); li.append(q); b.after(li); } else p.after(q); }
+      else if (op === "enter") { if (len(p) < 3) return false; const at = 1 + rnd(len(p) - 1), b = holds(p), q = d.createElement("p"), g = d.createRange(); if (p.style.textAlign) q.style.textAlign = p.style.textAlign; stretch(p, 0, at); const first = texts(p); let k = 0, n = first.find((t) => (k += t.length) > at - 0 && k - t.length >= at); if (!n) return false; g.setStart(n, 0); g.setEnd(p, p.childNodes.length); const keep = new Map(texts(p).map((t) => [t.nodeValue + "\0" + t.o.join(), t])), rest = texts(p).slice(texts(p).indexOf(n)).map((t) => t.o); q.append(g.extractContents()); texts(q).forEach((t, i) => { t.o = rest[i]; }); if (keep.size && b !== p) { const li = d.createElement("li"); li.append(q); b.after(li); } else p.after(q); }
       else if (op === "joining") { if (!near(p, next)) return false; join(p, next); }
       else if (op === "cut words" || op === "cut anywhere") { const [a, z] = op === "cut words" ? words(p) : any(p); if (op === "cut words" && a === 0 && z === len(p)) return false; stretch(p, a, z + (op === "cut words" && /\s/.test(p.textContent[z] ?? "") ? 1 : 0)).forEach((n) => n.remove()); }
       else if (op === "one letter gone") { const a = rnd(len(p)); stretch(p, a, a + 1).forEach((n) => n.remove()); }
@@ -127,6 +143,15 @@ function helpers() {
       else if (op === "typed over") { const [a, z] = words(p), ns = stretch(p, a, z); ns[0].before(text(["order", "the", "one other", "X"][rnd(4)])); ns.forEach((n) => n.remove()); }
       else if (op === "moved paragraph") { const tops = all.filter((x) => x.parentNode === d.body); if (tops.length < 2) return false; const x = tops[rnd(tops.length)], y = tops[rnd(tops.length)]; if (x === y) return false; y.before(x); }
       else if (op === "cut and pasted" || op === "dragged" || op === "copied") { const [a, z] = words(p), ns = stretch(p, a, z), q = all[rnd(all.length)], moved = text(ns.map((n) => n.nodeValue).join("")); if (op !== "copied") { moved.o = ns.flatMap((n) => n.o); ns.forEach((n) => n.remove()); if (op !== "dragged") await between(); } put(q, rnd(len(q) + 1), [moved]); }
+      else if (op === "edited and moved") { // (typed in or cut from, cut whole, the empty line taken away or not, something else done, and pasted on a new line or among words)
+        const tops = all.filter((x) => x.parentNode === d.body && len(x) > 3); if (tops.length < 2) return false; const x = tops[rnd(tops.length)];
+        for (let n = rnd(3); n > 0; n--) { if (rnd(3)) put(x, rnd(len(x) + 1), [text([" five", "the", "o", " one offer"][rnd(4)])]); else { const a = rnd(len(x) - 1); stretch(x, a, a + 1).forEach((n) => n.remove()); } await between(); }
+        const mine = lift(x, 0, len(x)); await between(); if (rnd(3)) { x.remove(); await between(); } await little(rnd(4), x);
+        const others = ps().filter((y) => y !== x && y.parentNode === d.body); if (!others.length) return false; const y = others[rnd(others.length)];
+        if (rnd(4)) { const q = d.createElement("p"); if (x.style.textAlign) q.style.textAlign = x.style.textAlign; if (rnd(2)) y.after(q); else y.before(q); await between(); q.append(...mine); } else put(y, rnd(len(y) + 1), mine);
+      }
+      else if (op === "cut, edited, pasted") { const [a, z] = rnd(3) ? words(p) : any(p), mine = lift(p, a, z); await between(); await little(1 + rnd(3), null); const l = ps(); if (!l.length) return false; const q = l[rnd(l.length)]; put(q, rnd(len(q) + 1), mine); }
+      else if (op === "item lifted") { const l = [...d.querySelectorAll("li > p")]; if (!l.length) return false; const q = l[rnd(l.length)], li = q.parentNode, over = li.parentNode; if (li.nextElementSibling || over.parentNode !== d.body) return false; over.after(q); li.remove(); if (!over.children.length) over.remove(); }
       else if (op === "paragraph gone") { if (all.length < 3) return false; texts(p).forEach((n) => n.remove()); await between(); drop(p); }
       else if (op === "new paragraph") { const q = d.createElement("p"); if (holds(p) !== p || p.closest("td")) return false; p.after(q); await between(); q.append(text("fresh new line")); }
       if (!ok) return false;
@@ -138,7 +163,7 @@ function helpers() {
     const d = new DOMParser().parseFromString(got.body, "text/html"); let n = 0;
     { const w = d.createTreeWalker(d.body, 4); while (w.nextNode()) w.currentNode.o = Array.from(w.currentNode.nodeValue.split(""), (ch) => (/\S/.test(ch) ? n++ : null)); }
     const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-    const note = () => { const w = d.createTreeWalker(d.body, 4), out = []; while (w.nextNode()) w.currentNode.nodeValue.split("").forEach((ch, i) => /\S/.test(ch) && out.push({ ch, o: w.currentNode.o[i], a: w.currentNode.parentNode.closest("a")?.getAttribute("href") ?? "" })); return out; };
+    const note = () => { const w = d.createTreeWalker(d.body, 4), out = []; while (w.nextNode()) w.currentNode.nodeValue.split("").forEach((ch, i) => /\S/.test(ch) && out.push({ ch, o: w.currentNode.o[i], a: w.currentNode.parentNode.closest("a")?.getAttribute("href") ?? "", p: w.currentNode.parentNode.closest("p, td") })); return out; };
     if (!same(note().map((l) => l.ch), base.ls.map((l) => l.ch))) return { skip: true };
     let body = got.body, type = "rich", truth;
     // (the caret stands where a change ended, and the editor says so, but not always: three sittings in four)
@@ -176,7 +201,11 @@ function helpers() {
       else {
         truth.forEach((l, i) => { const o = base.ls[l.o]; if (!o) return; const seen = (x) => (l.a !== null && l.a !== o.a ? x.replace(/\b(c|cf|color)=\S+( \d+, \d+\))?/, "").trim() : x); if (seen(now.ls[i].look) !== seen(o.look)) say("LOOK", word(truth, i), o.look, "=>", now.ls[i].look); if ((l.a === null || l.a === o.a) && now.ls[i].a !== o.a) say("LINK", word(truth, i), o.a, "=>", now.ls[i].a); });
         const at = new Map(truth.map((l, i) => [l.o, i]));
-        for (const m of base.marks) { const x = at.get(m.at - 1), y = at.get(m.at); if (x === undefined || y !== x + 1) continue; if (!now.marks.some((k) => k.name === m.name && k.at === y)) say("PLACE", m.name, word(truth, y)); }
+        const lines = new Map(); truth.forEach((l, i) => { if (l.p) lines.set(l.p, [...(lines.get(l.p) ?? []), i]); });
+        // (a web page's side is shown in the note: what it shows is right)
+        const shownAt = f === "html" ? [...T.N.cleanHtml(body).matchAll(/<(p|li|td|th|h\d)\b([^>]*)>|<[^>]*>|&[#\w]+;|[^<]/g)].reduce((o, [x, tag, rest]) => { if (tag) o.side = /text-align: ?(\w+)/.exec(rest)?.[1] ?? ""; else if (x[0] !== "<" && /\S/.test(x) && x !== "&nbsp;") o.at.push(o.side); return o; }, { side: "", at: [] }).at : null;
+        for (const l of lines.values()) { const from = new Set(l.flatMap((i) => base.ls[truth[i].o] ?? []).map((x) => x.p)), one = l.find((i) => base.ls[truth[i].o]); if (from.size === 1 && now.ls[one].side !== base.ls[truth[one].o].side && shownAt?.[one] !== now.ls[one].side) say("SIDE", word(truth, one), base.ls[truth[one].o].side || "-", "=>", now.ls[one].side || "-"); }
+        for (const m of base.marks) { if (!m.at) continue; const x = at.get(m.at - 1), y = at.get(m.at); if (x === undefined || y !== x + 1) continue; if (!now.marks.some((k) => k.name === m.name && k.at === y)) say("PLACE", m.name, word(truth, y)); }
       }
     }
     return { lost: !!lost, bad, log };

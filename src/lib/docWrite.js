@@ -14,10 +14,13 @@ export { nestLists };
 export const MARK = /\uE000nb(\d+)(?:,([a-z]*),(-?\d*))?\uE001/;
 const BLOCKS = new Set("address article aside blockquote body center dd details div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre section summary table tbody td tfoot th thead tr caption ul".split(" "));
 export const isBlock = (el) => el.nodeType === 1 && BLOCKS.has(el.localName);
-export function toBlocks(html, title = "") {
-  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+const parsed = (html) => new DOMParser().parseFromString(html, "text/html").body;
+export const toBlocks = (html, title = "") => blocksIn(parsed(`<div>${html}</div>`).firstElementChild, title);
+// Several pieces of a text, each as its own blocks (each piece with all its tags closed)
+export const toBlocksEach = (pieces) => [...parsed(pieces.map((x) => `<div>${x}</div>`).join("")).children].map((el) => blocksIn(el));
+let lists = 0; // (each list has a number of its own)
+function blocksIn(el, title = "") {
   const out = title ? [{ kind: "h1", runs: [{ text: title }] }] : [];
-  let lists = 0;
   const runsOf = (nodes, st = {}) => {
     const r = [];
     for (const c of nodes) {
@@ -85,7 +88,7 @@ export function toBlocks(html, title = "") {
       walk(kids, to, depth + 1, para);
     }
   };
-  walk(doc.body.firstElementChild.childNodes, out, 0, (runs, align) => add(out, { kind: "p", runs, align }));
+  walk(el.childNodes, out, 0, (runs, align) => add(out, { kind: "p", runs, align }));
   return out;
 }
 // Word and RTF have no second paragraph in a list's item: it follows on a new line

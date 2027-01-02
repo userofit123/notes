@@ -7,7 +7,7 @@
 import StarterKit from "@tiptap/starter-kit";
 import Image from "@tiptap/extension-image";
 import { TaskList, TaskItem } from "@tiptap/extension-list";
-import { Table, TableKit } from "@tiptap/extension-table";
+import { Table, TableKit, TableCell, TableHeader } from "@tiptap/extension-table";
 import Paragraph from "@tiptap/extension-paragraph";
 import Heading from "@tiptap/extension-heading";
 import { Markdown, MarkdownManager } from "@tiptap/markdown";
@@ -17,7 +17,8 @@ import Highlight from "@tiptap/extension-highlight";
 import TextAlign from "@tiptap/extension-text-align";
 import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
-import { generateHTML, generateJSON } from "@tiptap/core";
+import { generateHTML, generateJSON, getSchema, elementFromString } from "@tiptap/core";
+import { DOMParser as Reader } from "@tiptap/pm/model";
 import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { createLowlight, common } from "lowlight";
 import { safeLink, safePicture } from "./notebook.js";
@@ -58,6 +59,27 @@ const Tasks = TaskList.extend({ markdownTokenizer: cheap(TaskList.config.markdow
   return end.test(src) ? src.slice(0, end.lastIndex) : src;
 }) });
 
+// A cell's width was looked up by going through its whole table, again for each cell: a table says once whether it has any
+const wide = new WeakMap(), hasWidths = (table) => { if (!wide.has(table)) wide.set(table, !!table.querySelector("colgroup > col[width]")); return wide.get(table); };
+const quickWidth = (cell) => cell.extend({ addAttributes() { const own = this.parent(), { parseHTML } = own.colwidth; return { ...own, colwidth: { ...own.colwidth, parseHTML: (el) => { const t = el.closest("table"); return el.hasAttribute("colwidth") || (t && hasWidths(t)) ? parseHTML(el) : null; } } }; } });
+// Where a mark of ours begins (<u>, ==) was looked for through all the text that follows, at every few words: what counts
+// is only whether it's in the words read next, which end at the next sign that may begin something. Longer words are read
+// in parts of at most a thousand letters, parted at a space
+const WORDS_END = /[\\<![`*~_]/, WORDS = 1000, MOST = 20_000;
+const nearby = (mark) => { const own = mark.config.markdownTokenizer; return mark.extend({ markdownTokenizer: { ...own, start: (src) => {
+  const on = /^[`~]{0,1000}/.exec(src)[0].length, near = src.slice(on, on + WORDS), end = near.search(WORDS_END), at = own.start(src.slice(0, on + (end < 0 ? WORDS : end) + 9));
+  return at >= 0 || end >= 0 || src.length <= on + WORDS ? at : on + Math.max(near.search(/\s\S*$/), 0) || on + WORDS;
+}, tokenize: (src, ...a) => own.tokenize(src.slice(0, MOST), ...a) } }); };
+// HTML in a Markdown text comes tag by tag, and each was read with all the editor's rules made anew for it: made once
+const schemas = new WeakMap(), readTag = MarkdownManager.prototype.parseHTMLToken;
+MarkdownManager.prototype.parseHTMLToken = function (token) {
+  const html = token.text || token.raw || "";
+  if (!html.trim() || html.startsWith("<!--") || typeof window === "undefined" || this.isUnrecognizedHtml(html)) return readTag.call(this, token);
+  if (!schemas.has(this)) schemas.set(this, Reader.fromSchema(getSchema(this.baseExtensions)));
+  const { content = [] } = schemas.get(this).parse(elementFromString(html)).toJSON(), inline = token.block ? content : this.toInlineContent(content);
+  return token.block || inline.length ? inline : null;
+};
+
 // (R) Code blocks with colours (lowlight, the languages most used): the language is kept with the block ("```js");
 // without one, it's guessed from the code. The editor gives each block a language list and Copy (CodeBlockView.vue).
 export const lowlight = createLowlight(common);
@@ -88,6 +110,10 @@ const reading = () => {
   // (and plain words: each time it's looked whether they begin an e-mail address, which is never this long)
   const words = t.inlineText;
   t.inlineText = function (src) { return words.call(this, /^[\w.!#$%&'*+/=?`{|}~-]{300}/.test(src) && !src.slice(0, NEAR).includes("@") ? src.slice(0, NEAR) : src); };
+  const { url, table } = t;
+  t.url = function (src) { return /^(?!www\.)[\w.+-]{300}/i.test(src) ? undefined : url.call(this, src); };
+  // (a table has "|" or ":" in its second line: looked at first, not after all its rows)
+  t.table = function (src) { return /^[^\n]*\n[^\n]*[|:]/.test(src) ? table.call(this, src) : undefined; };
   return { gfm: true, tokenizer: t };
 };
 
@@ -103,7 +129,8 @@ export const formatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) =>
   Lines,
   Titles,
   Tables.configure({ resizable: false }),
-  TableKit.configure({ table: false }),
+  TableKit.configure({ table: false, tableCell: false, tableHeader: false }),
+  quickWidth(TableCell), quickWidth(TableHeader),
   Tasks,
   TaskItem.configure({ nested: true }),
   Markdown.configure({ markedOptions: reading() }),
@@ -120,9 +147,9 @@ export const MARKS = { Yellow: "#ffe36b", Green: "#a6eec3", Blue: "#a8d8ff", Pin
 // A rich note, as a full document.
 export const documentFormatting = ({ picture = Picture, codeBlock = CodeBlock } = {}) => [
   ...formatting({ picture, codeBlock }),
-  Underline,
+  nearby(Underline),
   TextStyle, Color, FontFamily, FontSize,
-  Highlight.configure({ multicolor: true }),
+  nearby(Highlight).configure({ multicolor: true }),
   TextAlign.configure({ types: ["heading", "paragraph"] }),
   // (D-8) Ctrl+, is Settings and Ctrl+. is the app's: sub- and superscript take Ctrl+Shift+, and Ctrl+Shift+.
   Subscript.extend({ addKeyboardShortcuts() { return { "Mod-Shift-,": () => this.editor.commands.toggleSubscript() }; } }),
@@ -183,6 +210,8 @@ function calm(text) {
   // (too many of one mark left open: all of that mark in this paragraph are words; "!" reads the same either way)
   const over = new Set([...open].filter(([k, l]) => l.length > MANY && "*_~".includes(k[0])).map(([k]) => k[0]));
   for (const l of [...open.values(), inner, runs.filter(([i]) => over.has(text[i])), shouts.length > 10 * MANY ? shouts : []]) if (l.length > MANY || l[0] && over.has(text[l[0][0]])) for (const [i, n] of l) { for (let k = 0; k < n; k++) put.add(i + k); if (text[i] === "[" && text[i - 1] === "!") put.add(i - 1); }
+  // (and thousands of pieces of code in one paragraph: each has the whole paragraph gone through again)
+  const ticks = [...text.matchAll(/(?<!\\)`/g)]; if (ticks.length > 50 * MANY) for (const m of ticks) put.add(m.index);
   return put.size ? Array.from({ length: text.length }, (_, i) => (!put.has(i) ? text[i] : text[i] === "~" ? "\\~" : `&#${text.charCodeAt(i)};`)).join("") : text;
 }
 // Markdown as a rich note's HTML (a Markdown note switched to rich, a Markdown file added as a rich note).
