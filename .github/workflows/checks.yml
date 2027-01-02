@@ -1,7 +1,7 @@
 name: Checks
 # The code checks (npm run lint: ESLint; npm run typecheck: the server and the app type-checked), the tests, the web app build, a first look at the app in a
 # browser (e2e/smoke.cjs, backup.cjs, files.cjs, documents.cjs, second-device.cjs, still.cjs, open-blank.cjs, screens.cjs, conflict-restart.cjs), the setup code in a container (e2e/container.cjs),
-# the Linux packages' file types, and the Android app compiled. About 15 minutes of Linux runner time.
+# the Linux packages' file types, and the Android app compiled. About 20 minutes of Linux runner time.
 # Open with on an Android emulator (e2e/android-open.cjs, about 30 minutes more) runs when asked for only.
 # The desktop installers are built by CI and Release.
 # Runs on every push to main, on every pull request, and when asked for (Actions › Checks › Run workflow).
@@ -16,7 +16,8 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  web:
+  # (the tests and the screen checks run side by side: one after the other they no longer fit in a quarter of an hour)
+  tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -28,6 +29,15 @@ jobs:
       - name: Code checks
         run: npm run lint && npm run typecheck
       - run: npm test
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
       - run: npm run build
       - name: Install a browser for the screen checks
         run: npx playwright install --with-deps chromium
